@@ -1,0 +1,339 @@
+//! Copying, moving and deleting in the background.
+//!
+//! A [`Job`] runs on a thread of its own. The user interface looks at its
+//! [`Snapshot`] whenever it redraws, and answers the [`Question`] it may hold.
+
+mod run;
+
+use crate::Location;
+use ferro_vfs::{Entry, VPath, Vfs, VfsError};
+use std::{
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// What a copy or move works on.
+#[derive(Clone)]
+pub struct Transfer {
+    pub from: Arc<dyn Vfs>,
+    pub items: Vec<VPath>,
+    /// The folder to put the items into.
+    pub to: Location,
+    /// Name for the target if there is only one item. Otherwise ignored.
+    pub new_name: Option<String>,
+}
+
+#[derive(Clone)]
+pub enum Action {
+    Copy(Transfer),
+    Move(Transfer),
+    Delete {
+        fs: Arc<dyn Vfs>,
+        items: Vec<VPath>,
+    },
+    /// Only for local files.
+    Trash {
+        fs: Arc<dyn Vfs>,
+        items: Vec<VPath>,
+    },
+}
+
+impl Action {
+    /// Folders whose contents this action changes.
+    pub fn touched(&self) -> Vec<Location> {
+        let parents = |fs: &Arc<dyn Vfs>, items: &[VPath]| {
+            let mut folders: Vec<_> = items.iter().filter_map(VPath::parent).collect();
+            folders.sort();
+            folders.dedup();
+            folders
+                .into_iter()
+                .map(|path| Location::new(fs.clone(), path))
+                .collect::<Vec<_>>()
+        };
+        match self {
+            Action::Copy(transfer) => vec![transfer.to.clone()],
+            Action::Move(transfer) => {
+                let mut folders = parents(&transfer.from, &transfer.items);
+                folders.push(transfer.to.clone());
+                folders
+            }
+            Action::Delete { fs, items } | Action::Trash { fs, items } => parents(fs, items),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Other jobs have to end first.
+    Queued,
+    /// Finding out how much there is to do.
+    Scanning,
+    Running,
+    /// Waiting until the drive has everything.
+    Finishing,
+    Finished,
+    Cancelled,
+}
+
+impl State {
+    pub fn is_over(self) -> bool {
+        matches!(self, State::Finished | State::Cancelled)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Progress {
+    /// Item being worked on.
+    pub current: Option<VPath>,
+    pub current_done: u64,
+    pub current_size: u64,
+    pub items_done: u64,
+    pub items_total: u64,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    /// Items left out because of an answer.
+    pub skipped: u64,
+    /// Recent speed in bytes per second.
+    pub speed: f64,
+}
+
+impl Progress {
+    /// Between 0 and 1.
+    pub fn fraction(&self) -> f32 {
+        let part = |done: u64, total: u64| (done as f64 / total.max(1) as f64).min(1.0);
+        if self.bytes_total > 0 {
+            part(self.bytes_done, self.bytes_total) as f32
+        } else {
+            part(self.items_done, self.items_total) as f32
+        }
+    }
+
+    pub fn time_left(&self) -> Option<Duration> {
+        let left = self.bytes_total.saturating_sub(self.bytes_done);
+        (self.speed >= 1.0 && left > 0)
+            .then(|| Duration::from_secs_f64((left as f64 / self.speed).min(1e8)))
+    }
+}
+
+/// Something only the user can decide.
+#[derive(Debug, Clone)]
+pub enum Question {
+    /// The target exists. Folders with the same name are merged without asking.
+    Exists {
+        source: Entry,
+        target: Entry,
+        path: VPath,
+        /// Whether [`Answer::Overwrite`] is possible. A folder never replaces a
+        /// file or the other way round.
+        replaceable: bool,
+        /// A free name, for [`Answer::Rename`].
+        suggestion: String,
+    },
+    Failed {
+        path: VPath,
+        error: VfsError,
+    },
+    /// A folder cannot be put into itself.
+    IntoItself {
+        path: VPath,
+    },
+    /// The target has less room than needed.
+    NoSpace {
+        needed: u64,
+        free: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Skip,
+    /// Skips this and everything that fails or conflicts for the same reason.
+    SkipAll,
+    /// Tries again after an error, or goes on despite too little space.
+    Retry,
+    Overwrite,
+    OverwriteAll,
+    /// Overwrites this and all others that are older than their source, and
+    /// skips the rest.
+    OverwriteOlder,
+    /// Keeps both, giving the new item this name.
+    Rename(String),
+    /// Keeps both here and in all other conflicts, choosing names.
+    RenameAll,
+}
+
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub state: State,
+    pub paused: bool,
+    pub progress: Progress,
+    pub question: Option<Question>,
+}
+
+struct Status {
+    state: State,
+    paused: bool,
+    cancelled: bool,
+    progress: Progress,
+    question: Option<Question>,
+    answer: Option<Answer>,
+}
+
+struct Shared {
+    status: Mutex<Status>,
+    changed: Condvar,
+    /// Called when the user should see something new right away.
+    notify: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Status> {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Status)) {
+        change(&mut self.lock());
+        self.changed.notify_all();
+        (self.notify)();
+    }
+}
+
+/// Limits how many jobs run at the same time.
+pub struct Queue {
+    free: Mutex<usize>,
+    released: Condvar,
+}
+
+impl Queue {
+    pub fn new(parallel: usize) -> Arc<Self> {
+        Arc::new(Self {
+            free: Mutex::new(parallel.max(1)),
+            released: Condvar::new(),
+        })
+    }
+
+    /// Waits for a turn. Gives up when `cancelled` says so.
+    fn enter(self: Arc<Self>, cancelled: impl Fn() -> bool) -> Option<Turn> {
+        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if cancelled() {
+                return None;
+            }
+            if *free > 0 {
+                *free -= 1;
+                drop(free);
+                return Some(Turn(self));
+            }
+            // Being cancelled is noticed after this time at the latest.
+            (free, _) = self
+                .released
+                .wait_timeout(free, Duration::from_millis(100))
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+struct Turn(Arc<Queue>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.0.released.notify_one();
+    }
+}
+
+pub struct Job {
+    pub action: Action,
+    pub started: Instant,
+    shared: Arc<Shared>,
+}
+
+impl Job {
+    /// Starts working as soon as the queue allows. `notify` is called from
+    /// another thread whenever the job has news that cannot wait.
+    pub fn start(
+        action: Action,
+        queue: &Arc<Queue>,
+        notify: impl Fn() + Send + Sync + 'static,
+    ) -> Job {
+        let shared = Arc::new(Shared {
+            status: Mutex::new(Status {
+                state: State::Queued,
+                paused: false,
+                cancelled: false,
+                progress: Progress::default(),
+                question: None,
+                answer: None,
+            }),
+            changed: Condvar::new(),
+            notify: Box::new(notify),
+        });
+        let job = Job {
+            action: action.clone(),
+            started: Instant::now(),
+            shared: shared.clone(),
+        };
+        let queue = queue.clone();
+        std::thread::Builder::new()
+            .name("job".into())
+            // Folders are walked recursively, and can be nested deeply.
+            .stack_size(16 << 20)
+            .spawn(move || {
+                let mut end = End {
+                    state: State::Cancelled,
+                    shared: &shared,
+                };
+                let turn = queue.enter(|| shared.lock().cancelled);
+                if turn.is_some() && run::run(&action, &shared).is_ok() {
+                    end.state = State::Finished;
+                }
+            })
+            .expect("the system can start threads");
+        job
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let status = self.shared.lock();
+        Snapshot {
+            state: status.state,
+            paused: status.paused,
+            progress: status.progress.clone(),
+            question: status.question.clone(),
+        }
+    }
+
+    pub fn answer(&self, answer: Answer) {
+        self.shared.update(|status| {
+            if status.question.take().is_some() {
+                status.answer = Some(answer);
+            }
+        });
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.update(|status| status.paused = paused);
+    }
+
+    /// Stops soon. What was finished stays, and no half-written file is left.
+    pub fn cancel(&self) {
+        self.shared.update(|status| {
+            status.cancelled = true;
+            status.question = None;
+        });
+    }
+}
+
+/// Announces the end of the job in every case, even if the thread panics.
+struct End<'a> {
+    state: State,
+    shared: &'a Shared,
+}
+
+impl Drop for End<'_> {
+    fn drop(&mut self) {
+        self.shared.update(|status| {
+            status.state = self.state;
+            status.question = None;
+        });
+    }
+}

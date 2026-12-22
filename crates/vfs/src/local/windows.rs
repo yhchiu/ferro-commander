@@ -4,7 +4,7 @@ use std::{
     fs::{self, Metadata, OpenOptions},
     io,
     os::windows::{
-        ffi::{OsStrExt, OsStringExt},
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
     },
     path::{Component, Path, PathBuf, Prefix},
@@ -223,6 +223,7 @@ pub fn sync(_path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::ffi::OsStringExt;
 
     #[test]
     fn native_paths_round_trip() {

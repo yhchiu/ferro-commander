@@ -1,0 +1,399 @@
+mod common;
+
+use common::{Remote, Tree};
+use ferro_core::{Location, jobs::*};
+use ferro_vfs::*;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+fn wait_until(job: &Job, condition: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    let start = Instant::now();
+    loop {
+        let snapshot = job.snapshot();
+        if condition(&snapshot) {
+            return snapshot;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "stuck: {snapshot:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Runs an action, answering its questions, and returns the end and what was
+/// asked.
+fn run(action: Action, answers: &[Answer]) -> (Snapshot, Vec<Question>) {
+    let job = Job::start(action, &Queue::new(1), || {});
+    let mut asked = Vec::new();
+    for answer in answers {
+        let snapshot = wait_until(&job, |s| s.question.is_some() || s.state.is_over());
+        asked.push(snapshot.question.expect("the job ended early"));
+        job.answer(answer.clone());
+    }
+    let end = wait_until(&job, |s| s.question.is_some() || s.state.is_over());
+    assert!(end.question.is_none(), "unexpected {:?}", end.question);
+    assert_eq!(end.state, State::Finished);
+    (end, asked)
+}
+
+fn transfer(from: Location, items: &[&str], to: Location) -> Transfer {
+    Transfer {
+        items: items.iter().map(|item| from.path.resolve(item)).collect(),
+        from: from.fs,
+        to,
+        new_name: None,
+    }
+}
+
+fn remote(tree: &Tree) -> Location {
+    Location::new(Remote::working(), tree.path(""))
+}
+
+fn conflicts(asked: &[Question]) -> Vec<String> {
+    let names = asked.iter().map(|question| match question {
+        Question::Exists { path, .. } => path.name().unwrap().to_owned(),
+        other => panic!("unexpected {other:?}"),
+    });
+    names.collect()
+}
+
+const PHOTOS: &str = "
+    photos/a.jpg=A
+    photos/trip/b.jpg=BB
+    photos/trip/empty/
+    note.txt=N";
+
+#[test]
+fn copies_folders_and_files() {
+    for to_remote in [false, true] {
+        let (source, target) = (Tree::new(PHOTOS), Tree::new(""));
+        source.set_time("photos/a.jpg", 1_000_000_000);
+        source.set_time("photos/trip", 1_100_000_000);
+        let to = if to_remote {
+            remote(&target)
+        } else {
+            target.local()
+        };
+        let (end, _) = run(
+            Action::Copy(transfer(source.local(), &["photos", "note.txt"], to)),
+            &[],
+        );
+        source.expect(PHOTOS);
+        target.expect(PHOTOS);
+        let progress = end.progress;
+        assert_eq!((progress.items_done, progress.items_total), (6, 6));
+        assert_eq!((progress.bytes_done, progress.bytes_total), (4, 4));
+        for (name, time) in [
+            ("photos/a.jpg", 1_000_000_000_000),
+            ("photos/trip", 1_100_000_000_000),
+        ] {
+            let copy = LocalFs.stat(&target.path(name)).unwrap();
+            assert_eq!(copy.modified, Some(time), "{name}");
+        }
+    }
+}
+
+#[test]
+fn copies_under_a_new_name() {
+    let tree = Tree::new("a.txt=A");
+    let mut transfer = transfer(tree.local(), &["a.txt"], tree.local());
+    transfer.new_name = Some("b.txt".into());
+    run(Action::Copy(transfer), &[]);
+    tree.expect("a.txt=A\nb.txt=A");
+}
+
+#[test]
+fn copying_to_the_same_place_duplicates() {
+    let tree = Tree::new("a.tar.gz=A\ndir.d/x=X");
+    let duplicate = Action::Copy(transfer(tree.local(), &["a.tar.gz", "dir.d"], tree.local()));
+    run(duplicate.clone(), &[]);
+    run(duplicate, &[]);
+    tree.expect(
+        "a.tar.gz=A\na.tar (2).gz=A\na.tar (3).gz=A
+         dir.d/x=X\ndir.d (2)/x=X\ndir.d (3)/x=X",
+    );
+}
+
+#[test]
+fn every_answer_to_a_conflict_works() {
+    let sources = "1=new\n2=new\n3=new\nfolder/4=new";
+    let targets = "1=old\n2=old\n3=old\nfolder/4=old\nfolder/5=stays";
+    let all = ["1", "2", "3", "folder"];
+    for (answers, asked, expected) in [
+        (
+            vec![
+                Answer::Skip,
+                Answer::Overwrite,
+                Answer::Rename("three".into()),
+                Answer::OverwriteAll,
+            ],
+            vec!["1", "2", "3", "4"],
+            "1=old\n2=new\n3=old\nthree=new\nfolder/4=new\nfolder/5=stays",
+        ),
+        (vec![Answer::SkipAll], vec!["1"], targets),
+        (
+            vec![Answer::Skip, Answer::OverwriteAll],
+            vec!["1", "2"],
+            "1=old\n2=new\n3=new\nfolder/4=new\nfolder/5=stays",
+        ),
+        (
+            vec![Answer::RenameAll],
+            vec!["1"],
+            "1=old\n1 (2)=new\n2=old\n2 (2)=new\n3=old\n3 (2)=new
+             folder/4=old\nfolder/4 (2)=new\nfolder/5=stays",
+        ),
+        (
+            vec![Answer::OverwriteOlder],
+            vec!["1"],
+            "1=old\n2=new\n3=new\nfolder/4=new\nfolder/5=stays",
+        ),
+        (
+            // The new name exists as well, so there is another question.
+            vec![Answer::Rename("2".into()), Answer::SkipAll],
+            vec!["1", "2"],
+            targets,
+        ),
+    ] {
+        for (kind, moving) in [("copy", false), ("rename", true), ("copy and delete", true)] {
+            let (source, target) = (Tree::new(sources), Tree::new(targets));
+            for name in ["2", "3", "folder/4"] {
+                target.set_time(name, 1_000_000_000);
+            }
+            source.set_time("1", 1_000_000_000);
+            let to = if kind == "rename" || !moving {
+                target.local()
+            } else {
+                remote(&target)
+            };
+            let transfer = transfer(source.local(), &all, to);
+            let action = if moving {
+                Action::Move(transfer)
+            } else {
+                Action::Copy(transfer)
+            };
+            let (end, questions) = run(action, &answers);
+            assert_eq!(conflicts(&questions), asked, "{kind} {answers:?}");
+            target.expect(expected);
+            if !moving {
+                source.expect(sources);
+            } else {
+                // Nothing got lost: what was not moved is still there.
+                let moved = target.text().matches("=new").count();
+                let left = source.text().matches("=new").count();
+                assert_eq!(moved + left, 4, "{kind} {answers:?}");
+            }
+            assert_eq!(
+                end.progress.skipped > 0,
+                expected.matches("=new").count() < 4
+            );
+        }
+    }
+}
+
+#[test]
+fn a_folder_never_replaces_a_file() {
+    let (source, target) = (Tree::new("a/x=X\nb=B"), Tree::new("a=A\nb/y=Y"));
+    let action = Action::Copy(transfer(source.local(), &["a", "b"], target.local()));
+    let (_, asked) = run(action, &[Answer::OverwriteAll, Answer::Overwrite]);
+    for question in asked {
+        assert!(matches!(
+            question,
+            Question::Exists {
+                replaceable: false,
+                ..
+            }
+        ));
+    }
+    target.expect("a=A\nb/y=Y");
+}
+
+#[test]
+fn moves_by_renaming_and_by_copying() {
+    for to_remote in [false, true] {
+        let (source, target) = (Tree::new(PHOTOS), Tree::new("photos/c=C"));
+        let to = if to_remote {
+            remote(&target)
+        } else {
+            target.local()
+        };
+        let items = ["photos", "note.txt"];
+        run(Action::Move(transfer(source.local(), &items, to)), &[]);
+        source.expect("");
+        target.expect(&format!("{PHOTOS}\nphotos/c=C"));
+    }
+}
+
+#[test]
+fn folders_do_not_go_into_themselves() {
+    let tree = Tree::new("a/b/\na/x=X");
+    let into = tree.local().child("a").child("b");
+    for action in [Action::Copy, Action::Move] {
+        let action = action(transfer(tree.local(), &["a"], into.clone()));
+        let (_, asked) = run(action, &[Answer::Skip]);
+        assert!(matches!(asked[0], Question::IntoItself { .. }));
+    }
+    tree.expect("a/b/\na/x=X");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_are_copied_as_links_or_as_files() {
+    let items = "real/x=X\nfile=F\nto-file->file\nto-dir->real\nbroken->nowhere\nin/loop->../in";
+    let source = Tree::new(items);
+    let all = ["real", "file", "to-file", "to-dir", "broken", "in"];
+
+    let target = Tree::new("");
+    run(
+        Action::Copy(transfer(source.local(), &all, target.local())),
+        &[],
+    );
+    target.expect(items);
+
+    let target = Tree::new("");
+    let action = Action::Copy(transfer(source.local(), &all, remote(&target)));
+    let (_, asked) = run(action, &[Answer::Skip, Answer::Skip]);
+    assert_eq!(asked.len(), 2, "the broken link and the loop: {asked:?}");
+    target.expect("real/x=X\nfile=F\nto-file=F\nto-dir/x=X\nin/");
+}
+
+#[cfg(unix)]
+#[test]
+fn moving_a_link_leaves_what_it_points_to_alone() {
+    let source = Tree::new("real/x=X\nto-dir->real\nto-file->real/x");
+    let target = Tree::new("");
+    let items = ["to-dir", "to-file"];
+    run(
+        Action::Move(transfer(source.local(), &items, remote(&target))),
+        &[],
+    );
+    source.expect("real/x=X");
+    target.expect("to-dir/x=X\nto-file=X");
+}
+
+#[cfg(unix)]
+#[test]
+fn deletes_everything_but_the_targets_of_links() {
+    let tree = Tree::new("keep/x=X\nd/sub/y=Y\nd/link->../keep\nz=Z");
+    let action = Action::Delete {
+        fs: Arc::new(LocalFs),
+        items: vec![tree.path("d"), tree.path("z")],
+    };
+    let (end, _) = run(action, &[]);
+    tree.expect("keep/x=X");
+    assert_eq!(end.progress.items_done, 5);
+}
+
+#[test]
+fn errors_can_be_retried_and_skipped() {
+    let refuse = |operation: &str, path: &VPath| {
+        (operation == "read" && path.name().unwrap().starts_with("bad"))
+            .then_some(ErrorKind::PermissionDenied)
+    };
+    let source = Tree::new("d/bad1=1\nd/bad2=2\nd/bad3=3\nd/good=4");
+    let from = Location::new(Remote::refusing(refuse), source.path(""));
+    let target = Tree::new("");
+    let action = Action::Move(transfer(from, &["d"], target.local()));
+    let (end, asked) = run(action, &[Answer::Retry, Answer::Skip, Answer::SkipAll]);
+    let paths: Vec<_> = asked
+        .iter()
+        .map(|question| match question {
+            Question::Failed { path, error } => {
+                assert_eq!(error.kind, ErrorKind::PermissionDenied);
+                path.name().unwrap()
+            }
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(paths[0], paths[1], "a retry concerns the same file");
+    assert_ne!(paths[1], paths[2]);
+    // Nothing is deleted that did not arrive, and no part files are left.
+    target.expect("d/good=4");
+    source.expect("d/bad1=1\nd/bad2=2\nd/bad3=3");
+    assert_eq!(end.progress.skipped, 3);
+}
+
+#[test]
+fn deleting_stops_at_what_cannot_be_deleted() {
+    let refuse = |operation: &str, path: &VPath| {
+        (operation == "remove" && path.name() == Some("busy")).then_some(ErrorKind::InUse)
+    };
+    let tree = Tree::new("d/sub/busy=1\nd/other=2");
+    let action = Action::Delete {
+        fs: Remote::refusing(refuse),
+        items: vec![tree.path("d")],
+    };
+    let (_, asked) = run(action, &[Answer::Skip]);
+    assert_eq!(asked.len(), 1, "no complaints about folders: {asked:?}");
+    tree.expect("d/sub/busy=1");
+}
+
+#[test]
+fn pausing_and_cancelling() {
+    let size = 300 << 20;
+    let source = Tree::new("");
+    std::fs::File::create(source.native("big"))
+        .unwrap()
+        .set_len(size)
+        .unwrap();
+    let target = Tree::new("");
+    let action = Action::Copy(transfer(source.local(), &["big"], remote(&target)));
+    let job = Job::start(action, &Queue::new(1), || {});
+    wait_until(&job, |s| s.progress.bytes_done > 0);
+    job.set_paused(true);
+    std::thread::sleep(Duration::from_millis(50));
+    let first = job.snapshot();
+    std::thread::sleep(Duration::from_millis(50));
+    let second = job.snapshot();
+    assert!(first.paused && first.state == State::Running);
+    assert_eq!(first.progress.bytes_done, second.progress.bytes_done);
+    assert!(first.progress.bytes_done < size);
+    job.cancel();
+    let end = wait_until(&job, |s| s.state.is_over());
+    assert_eq!(end.state, State::Cancelled);
+    target.expect("");
+}
+
+#[test]
+fn a_cancelled_question_ends_the_job() {
+    let (source, target) = (Tree::new("a=new"), Tree::new("a=old"));
+    let action = Action::Copy(transfer(source.local(), &["a"], target.local()));
+    let job = Job::start(action, &Queue::new(1), || {});
+    wait_until(&job, |s| s.question.is_some());
+    job.cancel();
+    let end = wait_until(&job, |s| s.state.is_over());
+    assert!(end.state == State::Cancelled && end.question.is_none());
+    target.expect("a=old");
+}
+
+#[test]
+fn jobs_wait_for_their_turn() {
+    let (source, target) = (Tree::new("a=new\nb=B"), Tree::new("a=old"));
+    let queue = Queue::new(1);
+    let copy = |name| Action::Copy(transfer(source.local(), &[name], target.local()));
+    let first = Job::start(copy("a"), &queue, || {});
+    wait_until(&first, |s| s.question.is_some());
+    let second = Job::start(copy("b"), &queue, || {});
+    let third = Job::start(copy("b"), &queue, || {});
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(second.snapshot().state, State::Queued);
+    third.cancel();
+    wait_until(&third, |s| s.state == State::Cancelled);
+    first.answer(Answer::Skip);
+    wait_until(&second, |s| s.state == State::Finished);
+    target.expect("a=old\nb=B");
+}
+
+#[test]
+fn touched_folders_are_known() {
+    let tree = Tree::new("");
+    let action = Action::Move(transfer(tree.local(), &["x/1", "x/2", "y/3"], tree.local()));
+    let folders: Vec<_> = action
+        .touched()
+        .iter()
+        .map(|place| place.path.relative_to(&tree.path("")).unwrap().to_owned())
+        .collect();
+    assert_eq!(folders, ["x", "y", ""]);
+}

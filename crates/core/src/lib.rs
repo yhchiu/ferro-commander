@@ -1,0 +1,16 @@
+//! What Ferro Commander does with files, independent of its user interface.
+//!
+//! Everything here works on [`ferro_vfs::Vfs`], so it makes no difference
+//! whether a folder is local or on a server.
+
+pub mod compare;
+pub mod jobs;
+mod location;
+pub mod pattern;
+pub mod rename;
+pub mod search;
+pub mod sort;
+mod trash;
+mod walk;
+
+pub use location::Location;
