@@ -1,0 +1,20 @@
+# Glossary
+
+| Term | Meaning |
+|------|---------|
+| **VFS** | A file system the program can work with through the `Vfs` trait: the local one, or a session opened by a plugin |
+| **VPath** | A normalised, absolute, `/`-separated path inside one VFS. See [ADR 0004](docs/adr/0004-lossless-path-strings.md) |
+| **Location** | A VFS together with a VPath: enough to address a file anywhere |
+| **Entry** | One item of a folder listing: name, kind, size, time, attributes |
+| **Plugin** | A shared library that provides one or more kinds of VFS. See [ADR 0003](docs/adr/0003-plugin-abi.md) |
+| **Manifest** | What a plugin declares about itself, including the fields of its connection form |
+| **Site** | A saved connection: a plugin plus the values of its form fields, without the password |
+| **Session** | An open connection to a site |
+| **Volume** | A partition or disc known to the operating system, mounted or not |
+| **Eject** | Unmount every volume of a drive and make the drive safe to remove |
+| **Pane** | One of the two halves of the main window |
+| **Tab** | One location with its history, cursor and marks, inside a pane |
+| **Cursor** | The highlighted entry, moved by the arrow keys |
+| **Marked** | Chosen for the next operation, independent of the cursor. Without marks, operations apply to the cursor |
+| **Job** | One background copy, move or delete with its progress |
+| **Conflict** | A job found that a target already exists and needs a decision |

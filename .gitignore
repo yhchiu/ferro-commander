@@ -1,0 +1,7 @@
+/target
+/target-*
+/dist
+*.swp
+.idea/
+.vscode/
+.env
