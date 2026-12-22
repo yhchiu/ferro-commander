@@ -1,0 +1,165 @@
+//! Loads the example plugin as a real shared library and uses it through the
+//! C ABI, the way the program does.
+
+use ferro_plugin::{ConnectRequest, host::LoadedPlugin};
+use ferro_vfs::*;
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    sync::Arc,
+};
+
+/// Cargo builds the library next to the test because it is a dev-dependency.
+fn library(name: &str) -> PathBuf {
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+    let folder = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    folder.join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}"))
+}
+
+fn plugin() -> Arc<LoadedPlugin> {
+    // SAFETY: the library was built from this repository.
+    unsafe { LoadedPlugin::load(&library("ferro_plugin_memory")) }.unwrap()
+}
+
+fn connect(name: &str) -> Result<Arc<dyn Vfs>> {
+    let mut request = ConnectRequest::default();
+    request.values.insert("name".into(), name.into());
+    plugin().connect(&request)
+}
+
+fn write(fs: &dyn Vfs, path: &str, mode: WriteMode, data: &[u8]) -> Result<()> {
+    let mut stream = fs.open_write(&VPath::new(path), &WriteOptions::new(mode))?;
+    stream.write_all(data)?;
+    stream.finish()
+}
+
+fn read(fs: &dyn Vfs, path: &str, offset: u64) -> Vec<u8> {
+    let mut data = Vec::new();
+    fs.open_read(&VPath::new(path), offset)
+        .unwrap()
+        .read_to_end(&mut data)
+        .unwrap();
+    data
+}
+
+#[test]
+fn manifest_is_readable() {
+    let plugin = plugin();
+    assert_eq!(plugin.manifest.id, "memory");
+    assert_eq!(plugin.manifest.name.get("zh-TW"), "記憶體");
+    assert_eq!(plugin.manifest.name.get("de"), "Memory");
+    assert!(plugin.manifest.fields[0].required);
+}
+
+#[test]
+fn whole_surface_works_through_the_abi() {
+    let fs = connect("work").unwrap();
+    assert_eq!(fs.label(), "mem://work");
+    assert!(fs.caps().has(Caps::WRITE) && !fs.caps().has(Caps::LOCAL));
+
+    fs.create_dir(&VPath::new("/文件")).unwrap();
+    write(&*fs, "/文件/a.txt", WriteMode::CreateNew, b"hello").unwrap();
+    write(&*fs, "/文件/a.txt", WriteMode::Append, b" world").unwrap();
+    assert_eq!(read(&*fs, "/文件/a.txt", 0), b"hello world");
+    assert_eq!(read(&*fs, "/文件/a.txt", 6), b"world");
+
+    let change = MetaChange {
+        modified: Some(42_000),
+        mode: None,
+    };
+    fs.set_meta(&VPath::new("/文件/a.txt"), &change).unwrap();
+    let entries = fs.list(&VPath::new("/文件")).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!((entries[0].size, entries[0].modified), (11, Some(42_000)));
+
+    fs.rename(&VPath::new("/文件"), &VPath::new("/docs"), false)
+        .unwrap();
+    assert_eq!(read(&*fs, "/docs/a.txt", 0), b"hello world");
+    fs.remove_file(&VPath::new("/docs/a.txt")).unwrap();
+    fs.remove_dir(&VPath::new("/docs")).unwrap();
+    assert!(fs.list(&VPath::root()).unwrap().is_empty());
+}
+
+#[test]
+fn errors_keep_their_kind_and_message() {
+    assert_eq!(connect("").err().unwrap().kind, ErrorKind::AuthFailed);
+    let fs = connect("errors").unwrap();
+    let error = fs.list(&VPath::new("/missing")).unwrap_err();
+    assert_eq!(
+        error,
+        VfsError::new(ErrorKind::NotFound, "no folder /missing")
+    );
+    write(&*fs, "/a", WriteMode::CreateNew, b"").unwrap();
+    let error = write(&*fs, "/a", WriteMode::CreateNew, b"").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::AlreadyExists);
+    assert_eq!(
+        fs.space(&VPath::root()).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn a_panic_in_the_plugin_is_an_error() {
+    let fs = connect("panic").unwrap();
+    let error = fs.open_read(&VPath::new("/panic"), 0).err().unwrap();
+    assert!(error.message.contains("asked to panic"), "{error}");
+    // The session survives.
+    write(&*fs, "/a", WriteMode::CreateNew, b"ok").unwrap();
+    assert_eq!(read(&*fs, "/a", 0), b"ok");
+}
+
+#[test]
+fn an_abandoned_write_leaves_nothing() {
+    let fs = connect("abandon").unwrap();
+    let options = WriteOptions::new(WriteMode::CreateNew);
+    let mut stream = fs.open_write(&VPath::new("/half"), &options).unwrap();
+    stream.write_all(b"partial").unwrap();
+    drop(stream);
+    assert_eq!(
+        fs.stat(&VPath::new("/half")).unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+}
+
+#[test]
+fn streams_outlive_the_session_handle_and_threads_share_it() {
+    let fs = connect("threads").unwrap();
+    let threads: Vec<_> = (0..8u8)
+        .map(|i| {
+            let fs = fs.clone();
+            std::thread::spawn(move || {
+                let data = vec![i; 300_000];
+                write(&*fs, &format!("/{i}"), WriteMode::CreateNew, &data).unwrap();
+                assert_eq!(read(&*fs, &format!("/{i}"), 0), data);
+            })
+        })
+        .collect();
+    threads
+        .into_iter()
+        .for_each(|thread| thread.join().unwrap());
+
+    let mut stream = fs.open_read(&VPath::new("/7"), 0).unwrap();
+    drop(fs);
+    let mut data = Vec::new();
+    stream.read_to_end(&mut data).unwrap();
+    assert_eq!(data, vec![7; 300_000]);
+}
+
+#[test]
+fn other_libraries_are_rejected() {
+    let folder = tempfile::tempdir().unwrap();
+    let fake = folder
+        .path()
+        .join(library("ferro_plugin_fake").file_name().unwrap());
+    std::fs::write(&fake, b"not a library").unwrap();
+    std::fs::write(folder.path().join("readme.txt"), b"ignored").unwrap();
+    // SAFETY: the folder holds no code.
+    let (loaded, failed) = unsafe { ferro_plugin::host::load_folder(folder.path()) };
+    assert!(loaded.is_empty());
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, fake);
+}

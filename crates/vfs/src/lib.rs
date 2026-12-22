@@ -38,6 +38,11 @@ pub trait Vfs: Send + Sync {
     /// `ftp://user@files.example`. Empty for the local one.
     fn label(&self) -> String;
 
+    /// The folder to open first.
+    fn home(&self) -> VPath {
+        VPath::root()
+    }
+
     /// What this file system can do.
     fn caps(&self) -> Caps;
 

@@ -1,0 +1,30 @@
+[package]
+name = "ferro-plugin"
+description = "Plugin interface of Ferro Commander: ABI, SDK for plugins, and loader for the host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The loader used by the program itself. Plugins do not need it.
+host = ["dep:libloading"]
+
+[dependencies]
+ferro-vfs.workspace = true
+log = { workspace = true, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+libloading = { version = "0.9", optional = true }
+
+[dev-dependencies]
+ferro-plugin = { path = ".", features = ["host"] }
+# Not referenced from code: being a dependency makes Cargo build its library.
+ferro-plugin-memory = { path = "../../plugins/memory" }
+tempfile.workspace = true

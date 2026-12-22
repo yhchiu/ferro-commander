@@ -115,6 +115,10 @@ impl Vfs for LocalFs {
         String::new()
     }
 
+    fn home(&self) -> VPath {
+        std::env::home_dir().map_or_else(VPath::root, |home| Self::from_native(&home))
+    }
+
     fn caps(&self) -> Caps {
         Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::SPACE | Caps::LOCAL | os::CAPS
     }
