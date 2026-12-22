@@ -1,0 +1,155 @@
+use serde::{Deserialize, Serialize};
+use std::{fmt, io};
+
+pub type Result<T, E = VfsError> = std::result::Result<T, E>;
+
+/// Why an operation failed, in terms the program can act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    NotFound,
+    PermissionDenied,
+    AlreadyExists,
+    NotEmpty,
+    NotADirectory,
+    IsADirectory,
+    CrossDevice,
+    NoSpace,
+    ReadOnly,
+    InUse,
+    InvalidName,
+    Unsupported,
+    AuthFailed,
+    /// The server's certificate is not trusted. `VfsError::detail` holds its
+    /// fingerprint, which the user can choose to accept.
+    UntrustedCertificate,
+    ConnectionFailed,
+    Timeout,
+    Cancelled,
+    /// A kind this version does not know, or none of the above.
+    #[serde(other)]
+    Other,
+}
+
+/// An error from a file system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VfsError {
+    pub kind: ErrorKind,
+    /// Explanation from the operating system or server. May be empty.
+    #[serde(default)]
+    pub message: String,
+    /// Machine-readable extra, documented on the kinds that use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl VfsError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            detail: None,
+        }
+    }
+
+    pub fn other(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Other, message)
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+}
+
+impl From<ErrorKind> for VfsError {
+    fn from(kind: ErrorKind) -> Self {
+        Self::new(kind, "")
+    }
+}
+
+impl fmt::Display for VfsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.message.is_empty() {
+            write!(f, "{:?}", self.kind)
+        } else {
+            f.write_str(&self.message)
+        }
+    }
+}
+
+impl std::error::Error for VfsError {}
+
+impl From<io::Error> for VfsError {
+    fn from(error: io::Error) -> Self {
+        use io::ErrorKind as Io;
+        // A VfsError that travelled through an `io::Read` or `io::Write` keeps
+        // its original kind.
+        if let Some(inner) = error.get_ref().and_then(|e| e.downcast_ref::<VfsError>()) {
+            return inner.clone();
+        }
+        let kind = match error.kind() {
+            Io::NotFound => ErrorKind::NotFound,
+            Io::PermissionDenied => ErrorKind::PermissionDenied,
+            Io::AlreadyExists => ErrorKind::AlreadyExists,
+            Io::DirectoryNotEmpty => ErrorKind::NotEmpty,
+            Io::NotADirectory => ErrorKind::NotADirectory,
+            Io::IsADirectory => ErrorKind::IsADirectory,
+            Io::CrossesDevices => ErrorKind::CrossDevice,
+            Io::StorageFull | Io::QuotaExceeded => ErrorKind::NoSpace,
+            Io::ReadOnlyFilesystem => ErrorKind::ReadOnly,
+            Io::ResourceBusy | Io::ExecutableFileBusy => ErrorKind::InUse,
+            Io::InvalidFilename => ErrorKind::InvalidName,
+            Io::Unsupported => ErrorKind::Unsupported,
+            Io::TimedOut | Io::WouldBlock => ErrorKind::Timeout,
+            Io::ConnectionRefused
+            | Io::ConnectionReset
+            | Io::ConnectionAborted
+            | Io::NotConnected
+            | Io::BrokenPipe
+            | Io::HostUnreachable
+            | Io::NetworkUnreachable
+            | Io::NetworkDown
+            | Io::UnexpectedEof => ErrorKind::ConnectionFailed,
+            _ => match error.raw_os_error() {
+                // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION have no
+                // counterpart in std.
+                #[cfg(windows)]
+                Some(32 | 33) => ErrorKind::InUse,
+                _ => ErrorKind::Other,
+            },
+        };
+        Self::new(kind, error.to_string())
+    }
+}
+
+impl From<VfsError> for io::Error {
+    fn from(error: VfsError) -> Self {
+        let kind = match error.kind {
+            ErrorKind::NotFound => io::ErrorKind::NotFound,
+            ErrorKind::PermissionDenied => io::ErrorKind::PermissionDenied,
+            ErrorKind::AlreadyExists => io::ErrorKind::AlreadyExists,
+            ErrorKind::Timeout => io::ErrorKind::TimedOut,
+            _ => io::ErrorKind::Other,
+        };
+        io::Error::new(kind, error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kind_survives_a_trip_through_io_error() {
+        let original = VfsError::new(ErrorKind::NoSpace, "disk full");
+        let io: io::Error = original.clone().into();
+        assert_eq!(VfsError::from(io), original);
+    }
+
+    #[test]
+    fn os_errors_are_classified() {
+        let missing = std::fs::read("/definitely/not/here").unwrap_err();
+        assert_eq!(VfsError::from(missing).kind, ErrorKind::NotFound);
+    }
+}

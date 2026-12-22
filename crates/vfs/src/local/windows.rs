@@ -1,0 +1,264 @@
+use crate::{Caps, Entry, ErrorKind, Kind, Result, Space, VPath, VfsError, names};
+use std::{
+    ffi::OsString,
+    fs::{self, Metadata, OpenOptions},
+    io,
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{MetadataExt, OpenOptionsExt},
+    },
+    path::{Component, Path, PathBuf, Prefix},
+    time::SystemTime,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_WRITE_ATTRIBUTES, GetDiskFreeSpaceExW, GetLogicalDrives, MoveFileExW,
+};
+
+/// Creating symbolic links needs a privilege that ordinary accounts lack, so
+/// links are copied as the files they point to.
+pub const CAPS: Caps = Caps(0);
+
+/// Folder of the virtual tree that holds network shares: `\\server\share`
+/// is `/UNC/server/share`.
+const UNC: &str = "UNC";
+
+pub fn from_native(path: &Path) -> VPath {
+    let mut result = VPath::root();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                result = match prefix.kind() {
+                    Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                        VPath::root().child(&format!("{}:", letter.to_ascii_uppercase() as char))
+                    }
+                    Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                        VPath::root()
+                            .child(UNC)
+                            .child(&names::from_os(server))
+                            .child(&names::from_os(share))
+                    }
+                    _ => VPath::root().child(&names::from_os(prefix.as_os_str()).replace('\\', "")),
+                }
+            }
+            Component::Normal(name) => result = result.child(&names::from_os(name)),
+            Component::ParentDir => result = result.parent().unwrap_or(result),
+            Component::RootDir | Component::CurDir => {}
+        }
+    }
+    result
+}
+
+fn is_drive(segment: &str) -> bool {
+    matches!(segment.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic())
+}
+
+pub fn to_native(path: &VPath) -> Option<PathBuf> {
+    let mut segments = path.segments();
+    let first = segments.next()?;
+    let mut native = OsString::new();
+    if is_drive(first) {
+        native.push(first);
+    } else if first.eq_ignore_ascii_case(UNC) {
+        native.push(r"\\");
+        native.push(names::to_os(segments.next()?));
+        native.push(r"\");
+        native.push(names::to_os(segments.next()?));
+    } else {
+        return None;
+    }
+    native.push(r"\");
+    let mut native = PathBuf::from(native);
+    native.extend(segments.map(names::to_os));
+    Some(native)
+}
+
+pub fn parse(text: &str, base: &VPath) -> VPath {
+    let slashed = text.replace('\\', "/");
+    if let Some(rest) = slashed.strip_prefix('~')
+        && (rest.is_empty() || rest.starts_with('/'))
+        && let Some(home) = std::env::var_os("USERPROFILE")
+    {
+        return from_native(Path::new(&home)).resolve(rest.trim_start_matches('/'));
+    }
+    if let Some(share) = slashed.strip_prefix("//") {
+        return VPath::new(&format!("/{UNC}/{share}"));
+    }
+    let first = slashed
+        .split('/')
+        .find(|segment| !segment.is_empty())
+        .unwrap_or("");
+    if is_drive(first) {
+        let path = VPath::new(&slashed);
+        let rest = &path.as_str()[first.len() + 1..];
+        return VPath::new(&format!("/{}{rest}", first.to_ascii_uppercase()));
+    }
+    if slashed.starts_with('/') && first != UNC && !first.is_empty() {
+        // `\folder` means a folder on the current drive.
+        let drive = base.segments().next().filter(|segment| is_drive(segment));
+        if let Some(drive) = drive {
+            return VPath::new(&format!("/{drive}{slashed}"));
+        }
+    }
+    base.resolve(&slashed)
+}
+
+pub fn show(path: &VPath) -> String {
+    match to_native(path) {
+        Some(native) => names::display(&names::from_os(native.as_os_str())).into_owned(),
+        None => path.to_string(),
+    }
+}
+
+pub fn list_virtual(path: &VPath) -> Result<Vec<Entry>> {
+    if !path.is_root() {
+        return Err(VfsError::new(ErrorKind::Unsupported, show(path)));
+    }
+    // SAFETY: takes no arguments.
+    let drives = unsafe { GetLogicalDrives() };
+    Ok((0..26u8)
+        .filter(|bit| drives & (1 << bit) != 0)
+        .map(|bit| Entry::new(format!("{}:", (b'A' + bit) as char), Kind::Dir))
+        .collect())
+}
+
+pub fn is_hidden(_name: &str, meta: &Metadata) -> bool {
+    meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
+}
+
+pub fn mode(_meta: &Metadata) -> Option<u32> {
+    None
+}
+
+pub fn remove_file(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        // A link to a folder is removed like a folder. A real folder with
+        // contents makes this fail, which is what the caller expects.
+        return fs::remove_dir(path);
+    }
+    if meta.permissions().readonly() {
+        let mut permissions = meta.permissions();
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "this is the Windows attribute"
+        )]
+        permissions.set_readonly(false);
+        fs::set_permissions(path, permissions)?;
+    }
+    fs::remove_file(path)
+}
+
+/// Encodes a path for the Windows API, using the `\\?\` form for paths beyond
+/// the traditional length limit. Windows 7 has no other way to reach those.
+fn wide(path: &Path) -> Vec<u16> {
+    let plain: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let mut wide = if plain.len() < 248 {
+        plain
+    } else {
+        let backslash = u16::from(b'\\');
+        let (prefix, rest) = if plain.starts_with(&[backslash, backslash]) {
+            (r"\\?\UNC\", &plain[2..])
+        } else {
+            (r"\\?\", &plain[..])
+        };
+        OsString::from(prefix)
+            .encode_wide()
+            .chain(rest.iter().copied())
+            .collect()
+    };
+    wide.push(0);
+    wide
+}
+
+fn check(success: i32) -> io::Result<()> {
+    if success != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+pub fn rename(from: &Path, to: &Path, overwrite: bool) -> io::Result<()> {
+    if overwrite {
+        return fs::rename(from, to);
+    }
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) })
+}
+
+pub fn set_modified(path: &Path, time: SystemTime) -> io::Result<()> {
+    OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?
+        .set_modified(time)
+}
+
+pub fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
+pub fn create_symlink(_path: &Path, _target: &Path) -> Result<()> {
+    Err(ErrorKind::Unsupported.into())
+}
+
+pub fn space(path: &Path) -> Result<Space> {
+    let path = wide(path);
+    let (mut free, mut total) = (0u64, 0u64);
+    // SAFETY: the string is NUL-terminated and the results outlive the call.
+    check(unsafe {
+        GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, std::ptr::null_mut())
+    })?;
+    Ok(Space { total, free })
+}
+
+/// Windows writes to removable drives without delay unless the user opted into
+/// caching, in which case ejecting the drive flushes it.
+pub fn sync(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_paths_round_trip() {
+        for (native, virtual_path) in [
+            (r"C:\", "/C:"),
+            (r"C:\Users\me", "/C:/Users/me"),
+            (r"\\nas\media\film", "/UNC/nas/media/film"),
+        ] {
+            assert_eq!(from_native(Path::new(native)).as_str(), virtual_path);
+            assert_eq!(
+                to_native(&VPath::new(virtual_path)).unwrap(),
+                Path::new(native)
+            );
+        }
+        assert_eq!(to_native(&VPath::root()), None);
+        assert_eq!(to_native(&VPath::new("/UNC/nas")), None);
+    }
+
+    #[test]
+    fn typed_paths_are_understood() {
+        let base = VPath::new("/C:/Users");
+        for (typed, expected) in [
+            (r"d:\music", "/D:/music"),
+            (r"..\Windows", "/C:/Windows"),
+            (r"\temp", "/C:/temp"),
+            (r"\\nas\media", "/UNC/nas/media"),
+            ("me/docs", "/C:/Users/me/docs"),
+        ] {
+            assert_eq!(parse(typed, &base).as_str(), expected, "{typed}");
+        }
+    }
+
+    #[test]
+    fn long_paths_get_the_verbatim_prefix() {
+        let long = format!(r"C:\{}", "a\\".repeat(200));
+        let encoded = OsString::from_wide(&wide(Path::new(&long)));
+        assert!(encoded.to_str().unwrap().starts_with(r"\\?\C:\"));
+    }
+}

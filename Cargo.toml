@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-only"
+authors = ["Arthur Chiu <me@artchiu.org>"]
+publish = false
+
+[workspace.dependencies]
+ferro-vfs = { path = "crates/vfs" }
+ferro-plugin = { path = "crates/plugin", default-features = false }
+ferro-core = { path = "crates/core" }
+ferro-volumes = { path = "crates/volumes" }
+
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Software rendering and SMB cryptography are unusably slow without optimisation.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"

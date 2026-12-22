@@ -1,0 +1,170 @@
+use ferro_vfs::*;
+use std::io::{Read, Write};
+
+fn setup() -> (tempfile::TempDir, VPath) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = LocalFs::from_native(dir.path());
+    (dir, path)
+}
+
+fn write(path: &VPath, mode: WriteMode, data: &[u8]) -> Result<()> {
+    let mut stream = LocalFs.open_write(path, &WriteOptions::new(mode))?;
+    stream.write_all(data)?;
+    stream.finish()
+}
+
+fn read(path: &VPath, offset: u64) -> Vec<u8> {
+    let mut data = Vec::new();
+    LocalFs
+        .open_read(path, offset)
+        .unwrap()
+        .read_to_end(&mut data)
+        .unwrap();
+    data
+}
+
+#[test]
+fn write_modes() {
+    let (_guard, dir) = setup();
+    let file = dir.child("報告.txt");
+    write(&file, WriteMode::CreateNew, b"one").unwrap();
+    assert_eq!(
+        write(&file, WriteMode::CreateNew, b"x").unwrap_err().kind,
+        ErrorKind::AlreadyExists
+    );
+    write(&file, WriteMode::Append, b"two").unwrap();
+    assert_eq!(read(&file, 0), b"onetwo");
+    assert_eq!(read(&file, 3), b"two");
+    write(&file, WriteMode::Overwrite, b"3").unwrap();
+    assert_eq!(read(&file, 0), b"3");
+}
+
+#[test]
+fn listing_describes_entries() {
+    let (_guard, dir) = setup();
+    LocalFs.create_dir(&dir.child("folder")).unwrap();
+    write(&dir.child("file.bin"), WriteMode::CreateNew, &[0; 1234]).unwrap();
+    let change = MetaChange {
+        modified: Some(1_500_000_000_000),
+        mode: None,
+    };
+    LocalFs.set_meta(&dir.child("file.bin"), &change).unwrap();
+    LocalFs.set_meta(&dir.child("folder"), &change).unwrap();
+
+    let mut entries = LocalFs.list(&dir).unwrap();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(entries.len(), 2);
+    assert_eq!(
+        (entries[0].name.as_str(), entries[0].kind),
+        ("file.bin", Kind::File)
+    );
+    assert_eq!(
+        (entries[0].size, entries[0].modified),
+        (1234, Some(1_500_000_000_000))
+    );
+    assert_eq!(
+        (entries[1].kind, entries[1].modified),
+        (Kind::Dir, Some(1_500_000_000_000))
+    );
+    assert_eq!(LocalFs.stat(&dir.child("file.bin")).unwrap(), entries[0]);
+}
+
+#[test]
+fn rename_refuses_to_overwrite_unless_asked() {
+    let (_guard, dir) = setup();
+    let (a, b) = (dir.child("a"), dir.child("b"));
+    write(&a, WriteMode::CreateNew, b"a").unwrap();
+    write(&b, WriteMode::CreateNew, b"b").unwrap();
+    assert_eq!(
+        LocalFs.rename(&a, &b, false).unwrap_err().kind,
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(read(&b, 0), b"b");
+    LocalFs.rename(&a, &b, true).unwrap();
+    assert_eq!(read(&b, 0), b"a");
+    assert_eq!(LocalFs.stat(&a).unwrap_err().kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn folders_are_not_files() {
+    let (_guard, dir) = setup();
+    assert_eq!(
+        LocalFs.remove_dir(&dir.child("missing")).unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+    LocalFs.create_dir(&dir.child("d")).unwrap();
+    write(&dir.child("d").child("f"), WriteMode::CreateNew, b"").unwrap();
+    assert_eq!(
+        LocalFs.remove_dir(&dir.child("d")).unwrap_err().kind,
+        ErrorKind::NotEmpty
+    );
+    assert!(LocalFs.open_read(&dir.child("d"), 0).is_err());
+}
+
+#[test]
+fn space_and_sync() {
+    let (_guard, dir) = setup();
+    let space = LocalFs.space(&dir).unwrap();
+    assert!(space.total >= space.free && space.total > 0);
+    LocalFs.sync(&dir).unwrap();
+}
+
+#[cfg(unix)]
+mod unix {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn undecodable_names_stay_usable() {
+        let (guard, dir) = setup();
+        // "中文" as an old Big5 system would have written it.
+        let raw = std::ffi::OsStr::from_bytes(b"\xA4\xA4\xA4\xE5.txt");
+        std::fs::write(guard.path().join(raw), b"data").unwrap();
+        let entries = LocalFs.list(&dir).unwrap();
+        let file = dir.child(&entries[0].name);
+        assert_eq!(read(&file, 0), b"data");
+        LocalFs
+            .rename(&file, &dir.child("中文.txt"), false)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(guard.path().join("中文.txt")).unwrap(),
+            b"data"
+        );
+    }
+
+    #[test]
+    fn links_are_told_apart_and_removed_themselves() {
+        let (guard, dir) = setup();
+        LocalFs.create_dir(&dir.child("real")).unwrap();
+        write(
+            &dir.child("real").child("inside"),
+            WriteMode::CreateNew,
+            b"x",
+        )
+        .unwrap();
+        LocalFs.create_symlink(&dir.child("link"), "real").unwrap();
+        LocalFs
+            .create_symlink(&dir.child("broken"), "nowhere")
+            .unwrap();
+        let link = LocalFs.stat(&dir.child("link")).unwrap();
+        assert_eq!(
+            (link.kind, link.link_target.as_deref()),
+            (Kind::LinkToDir, Some("real"))
+        );
+        assert_eq!(
+            LocalFs.stat(&dir.child("broken")).unwrap().kind,
+            Kind::LinkToFile
+        );
+        LocalFs.remove_file(&dir.child("link")).unwrap();
+        assert!(guard.path().join("real/inside").exists());
+    }
+
+    #[test]
+    fn typed_paths_are_understood() {
+        let base = VPath::new("/usr/lib");
+        assert_eq!(LocalFs::parse("../bin", &base).as_str(), "/usr/bin");
+        assert_eq!(LocalFs::parse("/etc/", &base).as_str(), "/etc");
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(LocalFs::parse("~/x", &base).as_str(), format!("{home}/x"));
+    }
+}
