@@ -1,0 +1,25 @@
+[package]
+name = "ferro-plugin-smb"
+description = "Samba and Windows shares (SMB 2 and 3) plugin for Ferro Commander"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ferro-plugin.workspace = true
+log.workspace = true
+smb2 = "0.44"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+ferro-plugin = { workspace = true, features = ["host"] }
+ferro-vfs = { workspace = true, features = ["conformance"] }
