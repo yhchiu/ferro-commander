@@ -24,6 +24,7 @@ serde_json.workspace = true
 libloading = { version = "0.9", optional = true }
 
 [dev-dependencies]
+ferro-vfs = { workspace = true, features = ["conformance"] }
 ferro-plugin = { path = ".", features = ["host"] }
 # Not referenced from code: being a dependency makes Cargo build its library.
 ferro-plugin-memory = { path = "../../plugins/memory" }

@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Checks for implementations of the `Vfs` trait, used by tests only.
+conformance = []
+
 [dependencies]
 serde.workspace = true
 
@@ -24,4 +28,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+ferro-vfs = { path = ".", features = ["conformance"] }
 tempfile.workspace = true

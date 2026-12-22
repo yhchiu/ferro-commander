@@ -1,0 +1,164 @@
+//! Uses the plugin like the program does, against real servers. Run with
+//! `scripts/integration-tests.sh`.
+
+use ferro_plugin::{ConnectRequest, host::LoadedPlugin};
+use ferro_vfs::*;
+use std::{
+    io::{Read, Write},
+    sync::Arc,
+};
+
+const VSFTPD: &str = "2121";
+const VSFTPD_IMPLICIT: &str = "2990";
+const MLSD: &str = "2122";
+const BIG5: &str = "2123";
+const TLS13: &str = "2124";
+
+fn try_connect(port: &str, extra: &[(&str, &str)]) -> Result<Arc<dyn Vfs>> {
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    let folder = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let library = folder.join(format!("{DLL_PREFIX}ferro_plugin_ftp{DLL_SUFFIX}"));
+    // SAFETY: the library was built from this repository.
+    let plugin = unsafe { LoadedPlugin::load(&library) }.unwrap();
+    let mut request = ConnectRequest::default();
+    let basic = [
+        ("port", port),
+        ("user", "tester"),
+        ("password", "not-a-secret"),
+    ];
+    for (key, value) in basic.iter().chain(extra) {
+        request.values.insert(key.to_string(), value.to_string());
+    }
+    request.values.insert("host".into(), host);
+    plugin.connect(&request)
+}
+
+/// Connects with TLS, confirming the certificate of the server like a user.
+fn connect_tls(port: &str, security: &str) -> Arc<dyn Vfs> {
+    let refusal = try_connect(port, &[("security", security)]).err().unwrap();
+    assert_eq!(refusal.kind, ErrorKind::UntrustedCertificate, "{refusal}");
+    let fingerprint = refusal.detail.unwrap();
+    assert_eq!(fingerprint.len(), 95, "{fingerprint}");
+    let extra = [
+        ("security", security),
+        ("trusted_certificate", &*fingerprint),
+    ];
+    try_connect(port, &extra).unwrap()
+}
+
+/// Makes an empty folder of its own for a test.
+fn with_folder(fs: &dyn Vfs, name: &str, test: impl FnOnce(&VPath)) {
+    let folder = fs.home().child(name);
+    fs.create_dir(&folder).unwrap();
+    test(&folder);
+    fs.remove_dir(&folder).unwrap();
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn unencrypted_with_list() {
+    let fs = try_connect(VSFTPD, &[("security", "none")]).unwrap();
+    assert_eq!(fs.label(), "ftp://tester@127.0.0.1:2121");
+    with_folder(&*fs, "plain", |folder| conformance::check(&*fs, folder));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn explicit_tls_with_session_reuse() {
+    let fs = connect_tls(VSFTPD, "explicit");
+    assert_eq!(fs.label(), "ftps://tester@127.0.0.1:2121");
+    with_folder(&*fs, "explicit", |folder| conformance::check(&*fs, folder));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn implicit_tls() {
+    let fs = connect_tls(VSFTPD_IMPLICIT, "implicit");
+    with_folder(&*fs, "implicit", |folder| conformance::check(&*fs, folder));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn servers_with_only_tls_1_3() {
+    let fs = connect_tls(TLS13, "auto");
+    assert!(fs.label().starts_with("ftps://"));
+    with_folder(&*fs, "tls13", |folder| conformance::check(&*fs, folder));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn machine_listings() {
+    let fs = try_connect(MLSD, &[]).unwrap();
+    // The server has no TLS and the default setting puts up with that.
+    assert!(fs.label().starts_with("ftp://"));
+    assert!(fs.caps().has(Caps::SET_MODIFIED));
+    with_folder(&*fs, "mlsd", |folder| conformance::check(&*fs, folder));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn active_mode() {
+    let fs = try_connect(VSFTPD, &[("security", "none"), ("active", "true")]).unwrap();
+    with_folder(&*fs, "active", |folder| conformance::check(&*fs, folder));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn big5_names() {
+    let fs = try_connect(BIG5, &[("encoding", "big5")]).unwrap();
+    with_folder(&*fs, "big5 測試", |folder| {
+        conformance::check(&*fs, folder);
+        // Without the right encoding the name is odd, but works.
+        let options = WriteOptions::new(WriteMode::CreateNew);
+        let mut stream = fs.open_write(&folder.child("許功蓋"), &options).unwrap();
+        stream.write_all(b"data").unwrap();
+        stream.finish().unwrap();
+
+        let wrong = try_connect(BIG5, &[]).unwrap();
+        let home = wrong.home();
+        let entries = wrong.list(&home).unwrap();
+        let odd = entries
+            .iter()
+            .find(|entry| entry.name.starts_with("big5 "))
+            .unwrap();
+        let folder = home.child(&odd.name);
+        let file = folder.child(&wrong.list(&folder).unwrap()[0].name);
+        let mut data = String::new();
+        wrong
+            .open_read(&file, 0)
+            .unwrap()
+            .read_to_string(&mut data)
+            .unwrap();
+        assert_eq!(data, "data");
+        wrong.remove_file(&file).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn wrong_password_and_missing_server() {
+    let refusal = try_connect(MLSD, &[("password", "wrong")]).err().unwrap();
+    assert_eq!(refusal.kind, ErrorKind::AuthFailed, "{refusal}");
+    let refusal = try_connect("1", &[]).err().unwrap();
+    assert_eq!(refusal.kind, ErrorKind::ConnectionFailed, "{refusal}");
+    let refusal = try_connect(MLSD, &[("security", "explicit")])
+        .err()
+        .unwrap();
+    assert_ne!(
+        refusal.kind,
+        ErrorKind::ConnectionFailed,
+        "TLS is required: {refusal}"
+    );
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn starts_in_the_given_folder() {
+    let fs = try_connect(VSFTPD, &[("security", "none"), ("path", "some/where")]).unwrap();
+    assert_eq!(fs.home().as_str(), "/some/where");
+}

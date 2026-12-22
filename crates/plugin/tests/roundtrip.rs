@@ -163,3 +163,8 @@ fn other_libraries_are_rejected() {
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].0, fake);
 }
+
+#[test]
+fn keeps_the_promises_of_the_trait() {
+    conformance::check(&*connect("conformance").unwrap(), &VPath::root());
+}

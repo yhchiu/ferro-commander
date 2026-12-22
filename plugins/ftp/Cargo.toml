@@ -1,0 +1,30 @@
+[package]
+name = "ferro-plugin-ftp"
+description = "FTP and FTPS plugin for Ferro Commander"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ferro-plugin.workspace = true
+log.workspace = true
+encoding_rs = "0.8"
+jiff = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+# `deprecated` adds implicit TLS, which old servers still use on port 990.
+suppaftp = { version = "13.1", features = ["rustls-ring", "deprecated"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+ferro-plugin = { workspace = true, features = ["host"] }
+ferro-vfs = { workspace = true, features = ["conformance"] }

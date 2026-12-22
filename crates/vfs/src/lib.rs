@@ -3,6 +3,8 @@
 //! Everything the program does with files goes through the [`Vfs`] trait, so a
 //! copy between two servers is the same code as a copy between two folders.
 
+#[cfg(feature = "conformance")]
+pub mod conformance;
 mod error;
 mod local;
 pub mod names;

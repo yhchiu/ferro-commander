@@ -168,3 +168,9 @@ mod unix {
         assert_eq!(LocalFs::parse("~/x", &base).as_str(), format!("{home}/x"));
     }
 }
+
+#[test]
+fn keeps_the_promises_of_the_trait() {
+    let (_guard, dir) = setup();
+    conformance::check(&LocalFs, &dir);
+}

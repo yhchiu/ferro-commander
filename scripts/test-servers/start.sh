@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs every server in one container until one of them stops.
+set -eu
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=ftp.example \
+    -keyout /servers/server.pem -out /servers/certificate.pem 2>/dev/null
+cat /servers/certificate.pem >>/servers/server.pem
+
+mkdir -p /var/run/vsftpd/empty /srv/files /srv/public /srv/ftp-mlsd /srv/ftp-big5 /srv/ftp-tls13
+chown tester /srv/files /srv/ftp-*
+echo hello >/srv/public/readme.txt
+sed 's/^listen_port=.*/listen_port=2990/; s/=21\(0..\)$/=22\1/' /servers/vsftpd.conf \
+    >/servers/implicit.conf
+echo implicit_ssl=YES >>/servers/implicit.conf
+printf 'not-a-secret\nnot-a-secret\n' | smbpasswd -s -a tester
+
+vsftpd /servers/vsftpd.conf &
+vsftpd /servers/implicit.conf &
+python3 /servers/pyftpd.py 2122 23000 mlsd &
+python3 /servers/pyftpd.py 2123 23100 big5 &
+python3 /servers/pyftpd.py 2124 23200 tls13 &
+smbd --foreground --no-process-group --configfile=/servers/smb.conf &
+echo ready
+wait
