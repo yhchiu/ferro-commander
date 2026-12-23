@@ -12,7 +12,10 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const TITLE: &str = "Ferro Commander";
@@ -81,6 +84,10 @@ struct Window(App);
 
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // The window appears after its first frame.
+        if ui.ctx().cumulative_frame_nr() > 0 {
+            IS_SHOWN.store(true, Ordering::Relaxed);
+        }
         self.0.show(ui);
     }
 
@@ -142,11 +149,17 @@ fn main() -> ExitCode {
     let create = Box::new(|creation: &eframe::CreationContext<'_>| {
         Ok(Box::new(Window(App::new(&creation.egui_ctx, options))) as Box<dyn eframe::App>)
     });
+    if arguments.renderer == Renderer::Auto {
+        restart_if_opening_panics();
+    }
     match eframe::run_native(TITLE, native, create) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if arguments.renderer == Renderer::Auto => {
-            log::warn!("OpenGL does not work, drawing with software: {error}");
-            restart_with_software()
+            if restart_with_software(&error) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         Err(error) => {
             log::error!("cannot open a window: {error}");
@@ -191,18 +204,45 @@ fn software(viewport: egui::ViewportBuilder, options: Options) -> ExitCode {
     }
 }
 
-/// The window library works only once per process.
-fn restart_with_software() -> ExitCode {
+/// Whether the window that OpenGL draws is on the screen.
+static IS_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// OpenGL can also fail in a way that the window library does not expect. The
+/// Mesa of Debian 10 does without a graphics card.
+fn restart_if_opening_panics() {
+    let main = std::thread::current().id();
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        if std::thread::current().id() != main || IS_SHOWN.load(Ordering::Relaxed) {
+            return usual(panic);
+        }
+        let is_success = restart_with_software(panic);
+        std::process::exit(i32::from(!is_success));
+    }));
+}
+
+/// Starts the program again, because the window library works only once per
+/// process. Returns whether it succeeded.
+fn restart_with_software(reason: &dyn std::fmt::Display) -> bool {
+    log::warn!("OpenGL does not work, drawing with software: {reason}");
     let mut arguments: Vec<OsString> = vec!["--renderer".into(), "software".into()];
     arguments.extend(std::env::args_os().skip(1));
-    let result = std::env::current_exe()
-        .and_then(|program| std::process::Command::new(program).args(arguments).status());
+    let result = std::env::current_exe().and_then(|program| {
+        let mut command = std::process::Command::new(program);
+        command.args(arguments);
+        // Takes the place of this process, so that nothing of it remains.
+        #[cfg(unix)]
+        return Err::<std::process::ExitStatus, _>(std::os::unix::process::CommandExt::exec(
+            &mut command,
+        ));
+        #[cfg(not(unix))]
+        command.status()
+    });
     match result {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
+        Ok(status) => status.success(),
         Err(error) => {
             log::error!("cannot start again: {error}");
-            ExitCode::FAILURE
+            false
         }
     }
 }
