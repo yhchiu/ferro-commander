@@ -6,6 +6,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
 use ferro_app::{
     App, Options,
+    drag_out::{DragOut, End},
     drives::Provider,
     programs::{self, Offer, Registered},
     secrets::Secrets,
@@ -134,6 +135,21 @@ impl programs::Provider for FakePrograms {
     }
 }
 
+/// Other programs that take files.
+#[derive(Clone)]
+pub struct FakeOthers {
+    /// Where dragging ends.
+    pub end: Arc<Mutex<End>>,
+    pub taken: Arc<Mutex<Vec<Vec<PathBuf>>>>,
+}
+
+impl DragOut for FakeOthers {
+    fn drag(&self, files: &[PathBuf]) -> End {
+        self.taken.lock().unwrap().push(files.to_vec());
+        *self.end.lock().unwrap()
+    }
+}
+
 /// A keyring that exists only here.
 #[derive(Default)]
 pub struct FakeSecrets(pub Mutex<BTreeMap<u64, String>>);
@@ -177,6 +193,7 @@ pub struct Window {
     pub drives: Arc<FakeDrives>,
     pub secrets: Arc<FakeSecrets>,
     pub programs: Arc<FakePrograms>,
+    pub others: FakeOthers,
 }
 
 impl Window {
@@ -233,6 +250,10 @@ impl Window {
         let drives = Arc::new(FakeDrives::default());
         let provider = drives.clone();
         let programs = Arc::new(FakePrograms::default());
+        let others = FakeOthers {
+            end: Arc::new(Mutex::new(End::Elsewhere)),
+            taken: Arc::default(),
+        };
         // Cargo puts the libraries of plugins next to the tests.
         let program = std::env::current_exe().unwrap();
         let mut plugins = program.parent().unwrap().to_owned();
@@ -253,6 +274,7 @@ impl Window {
             plugins: vec![plugins],
             secrets: secrets.clone(),
             programs: programs.clone(),
+            drag_out: Some(Box::new(others.clone())),
             desktop: picture.is_some(),
         });
         let harness = Harness::builder()
@@ -277,6 +299,7 @@ impl Window {
             drives,
             secrets,
             programs,
+            others,
         };
         window.settle();
         window
@@ -552,6 +575,22 @@ impl Window {
         self.harness.hover_at(at);
         self.step();
         self.harness.drop_at(at);
+        self.settle();
+    }
+
+    pub fn hover(&mut self, at: egui::Pos2) {
+        self.harness.hover_at(at);
+        self.step();
+    }
+
+    /// Files that another program drops.
+    pub fn drop_from_outside(&mut self, names: &[&str]) {
+        let files = names.iter().map(|name| egui::DroppedFile {
+            path: Some(self.path(name)),
+            ..Default::default()
+        });
+        let files: Vec<_> = files.collect();
+        self.harness.input_mut().dropped_files = files;
         self.settle();
     }
 

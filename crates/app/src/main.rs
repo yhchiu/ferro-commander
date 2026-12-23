@@ -2,7 +2,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use ferro_app::{
-    App, Options,
+    App, Options, drag_out,
     drives::Drives,
     programs::Installed,
     secrets::Keyring,
@@ -142,6 +142,7 @@ fn main() -> ExitCode {
         plugins,
         secrets: Arc::new(Keyring),
         programs: Arc::new(Installed),
+        drag_out: drag_out::of_the_system(),
         desktop: true,
     };
     if arguments.renderer == Renderer::Software {

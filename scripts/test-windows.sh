@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts the program of the Windows package in Wine that claims to be Windows 7,
-# and copies a file with it. Needs Wine (with 32-bit support for i686), Xvfb,
-# xdotool, ImageMagick and unzip.
+# copies a file with it, and drags one from one window to another. Needs Wine
+# (with 32-bit support for i686), Xvfb, xdotool, ImageMagick and unzip.
 #
 # Usage: test-windows.sh PACKAGE.zip [FOLDER FOR PICTURES]
 set -eu
@@ -52,4 +52,58 @@ press ctrl+h ctrl+q
 wait $program
 [ "$(cat "$drive/right/file.txt")" = content ]
 grep -q '"show_hidden": true' "$drive/config/settings.json"
+
+# Two small windows side by side. Only the first one has a file.
+mkdir "$drive/from" "$drive/to" "$drive/empty"
+echo dragged > "$drive/from/dragged.txt"
+programs=
+windows=
+for name_of_folder in from to; do
+    config=$drive/config-$name_of_folder
+    mkdir "$config"
+    echo '{"sidebar": false, "window": {"size": [620, 500]}}' > "$config/settings.json"
+    wine "$work/$name/ferrocmd.exe" --renderer software --config "C:\\config-$name_of_folder" \
+        "C:\\$name_of_folder" 'C:\empty' &
+    programs="$programs $!"
+    window=
+    for _ in $(seq 80); do
+        for found in $(xdotool search --onlyvisible --name 'Ferro Commander' || true); do
+            case " $windows " in *" $found "*) ;; *) window=$found ;; esac
+        done
+        [ -n "$window" ] && break
+        sleep 0.25
+    done
+    [ -n "$window" ] || { echo "there is no window for $name_of_folder"; exit 1; }
+    windows="$windows $window"
+done
+sleep 1
+# shellcheck disable=SC2086 # These are two numbers.
+set -- $windows
+xdotool windowmove "$1" 0 0
+xdotool windowmove "$2" 640 0
+sleep 1
+go() {
+    while [ $# -gt 0 ]; do
+        xdotool mousemove "$1" "$2"
+        sleep 0.2
+        shift 2
+    done
+}
+xdotool windowfocus "$1"
+go 50 180 60 185
+xdotool mousedown 1
+sleep 0.5
+go 70 190 80 200 110 220 300 300 600 300 660 300 700 300 720 300
+import -window root "$pictures/$name-dragging.png"
+xdotool mouseup 1
+sleep 1
+import -window root "$pictures/$name-dropped.png"
+# The button that copies, in the window that asks.
+go 1190 320 1191 326
+xdotool click 1
+sleep 1
+[ "$(cat "$drive/to/dragged.txt")" = dragged ]
+[ "$(cat "$drive/from/dragged.txt")" = dragged ]
+# shellcheck disable=SC2086
+kill $programs
 echo 'The package works.'

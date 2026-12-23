@@ -5,7 +5,7 @@
 mod common;
 
 use common::{CTRL, SHIFT, Window};
-use egui::Key;
+use egui::{Key, pos2};
 #[cfg(unix)]
 use ferro_app::settings::Settings;
 use ferro_app::toolbar::Item;
@@ -414,4 +414,29 @@ fn other_programs_do_not_see_files_of_servers() {
         "{}",
         window.text()
     );
+}
+
+#[test]
+fn files_of_servers_stay_in_the_window() {
+    let mut window = Window::new(&[("a.txt", "a"), ("sub/", "")]);
+    window.press(Key::Tab);
+    open_form(&mut window);
+    window.type_text("dragging");
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    window.select("a.txt");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["a.txt"], "{}", window.text());
+    window.press(Key::Tab);
+
+    // Only the pane with the server has the file now.
+    fs::remove_file(window.path("left/a.txt")).unwrap();
+    window.wait("only one file", |w| w.names(0) == ["sub"]);
+    let outside = pos2(-30.0, 300.0);
+    window.hold("a.txt", outside, 3);
+    assert!(window.others.taken.lock().unwrap().is_empty());
+    // It can still come back.
+    window.drop_at(window.place_of("sub").center());
+    assert!(window.has("Copy “a.txt”"), "{}", window.text());
 }

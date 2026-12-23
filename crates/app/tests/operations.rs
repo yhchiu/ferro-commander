@@ -3,7 +3,9 @@
 mod common;
 
 use common::{CTRL, SHIFT, Window};
-use egui::Key;
+use egui::{Key, pos2};
+use ferro_app::drag_out::End;
+use std::path::PathBuf;
 
 const FILES: &[(&str, &str)] = &[
     ("folder/deep/x.txt", "x"),
@@ -410,6 +412,47 @@ fn permissions_are_shown_and_changed() {
     window.answer("Apply");
     let mode = std::fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o744);
+}
+
+#[test]
+fn files_are_dragged_to_other_programs() {
+    let mut window = Window::new(&[("a.txt", "a"), ("b.txt", "b"), ("sub/", "")]);
+    let others = window.others.clone();
+    let taken = |window: &Window| -> Vec<String> {
+        let mut taken = window.others.taken.lock().unwrap();
+        let left = window.path("left");
+        let name = |file: &PathBuf| file.strip_prefix(&left).unwrap().display().to_string();
+        let names = |files: &Vec<PathBuf>| files.iter().map(name).collect::<Vec<_>>().join(" ");
+        let all = taken.iter().map(names).collect();
+        taken.clear();
+        all
+    };
+    window.select("a.txt");
+    window.press(Key::Insert);
+    window.press(Key::Insert);
+    let outside = pos2(-30.0, 300.0);
+    window.hold("b.txt", outside, 3);
+    assert_eq!(taken(&window), ["a.txt b.txt"], "only once");
+    window.settle();
+
+    // The button counts as released, so nothing is dragged anymore.
+    window.hover(window.place_of("sub").center());
+    window.settle();
+    assert!(!window.has("Copy to"), "{}", window.text());
+
+    // Whoever comes back drops the files here, and not as if they were strange.
+    let sub = window.place_of("sub").center();
+    *others.end.lock().unwrap() = End::Here {
+        place: sub.into(),
+        shift: true,
+    };
+    window.hold("b.txt", outside, 0);
+    window.drop_from_outside(&["left/a.txt", "left/b.txt"]);
+    assert_eq!(taken(&window), ["a.txt b.txt"]);
+    window.answer("Move");
+    assert_eq!(window.read("left/sub/a.txt"), "a");
+    assert_eq!(window.read("left/sub/b.txt"), "b");
+    assert!(!window.path("left/a.txt").exists());
 }
 
 #[test]

@@ -13,7 +13,8 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **Copies, moves and deletes in the background**, with progress, pausing and a
   question when a file already exists, between any two places: also from one
   server to another. Interrupted copies can go on where they stopped, and copies
-  can be verified by reading them again.
+  can be verified by reading them again. On Windows, files can also be dragged to
+  other programs.
 - **Removable drives** appear when they are plugged in, and can be mounted,
   unmounted and ejected at the side.
 - **Servers through plugins**: FTP (with and without TLS) and Samba or Windows

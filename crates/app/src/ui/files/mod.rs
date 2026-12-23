@@ -376,6 +376,10 @@ fn drag_hint(ui: &Ui, tab: &Tab) {
     let Some(position) = ui.ctx().pointer_latest_pos() else {
         return;
     };
+    if !ui.ctx().content_rect().contains(position) {
+        // Outside, the system shows what is going on.
+        return;
+    }
     let text = match tab.marked_count() {
         0 | 1 => match tab.chosen().first() {
             Some(entry) => format::name(entry),

@@ -5,6 +5,7 @@ use crate::{
     borrowed::Borrowed,
     clipboard::{self, Clipboard, Paste},
     crash,
+    drag_out::{DragOut, Ending},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
     format,
     i18n::{self, fill, t},
@@ -39,7 +40,8 @@ use crate::{
     watcher::Watcher,
 };
 use egui::{
-    CentralPanel, Context, Event, Frame, Key, Margin, Modifiers, Panel, Rect, Ui, ViewportCommand,
+    CentralPanel, Context, DragAndDrop, Event, Frame, Key, Margin, Modifiers, Panel, Rect, Ui,
+    ViewportCommand,
 };
 use ferro_core::{
     Location,
@@ -163,6 +165,8 @@ pub struct Options {
     pub plugins: Vec<PathBuf>,
     pub secrets: Arc<dyn Secrets>,
     pub programs: Arc<dyn programs::Provider>,
+    /// `None` if files cannot be dragged to other programs.
+    pub drag_out: Option<Box<dyn DragOut>>,
     /// Whether to use the fonts and the clipboard of the desktop.
     pub desktop: bool,
 }
@@ -201,6 +205,9 @@ pub struct App {
     /// What it was made of.
     keymap_changes: keys::Changes,
     programs: Arc<dyn programs::Provider>,
+    drag_out: Option<Box<dyn DragOut>>,
+    /// Whether something was dragged over the edge of the window.
+    is_leaving: bool,
     fonts: Option<Task<Vec<(String, egui::FontData)>>>,
     /// Whether the V key was seen going down, see [`App::paste_key`].
     v_is_down: bool,
@@ -217,6 +224,7 @@ impl App {
         let settings: Settings = options.storage.load(SETTINGS);
         i18n::set_language(settings.language);
         theme::install(context);
+        Ending::install(context);
         context.set_theme(egui::ThemePreference::from(settings.theme));
         context.set_zoom_factor(settings.zoom.clamp(0.5, 3.0));
 
@@ -264,6 +272,8 @@ impl App {
             keymap: Arc::default(),
             keymap_changes: keys::Changes::new(),
             programs: options.programs,
+            drag_out: options.drag_out,
+            is_leaving: false,
             fonts: options
                 .desktop
                 .then(|| Task::start(context, || Ok(system_fonts::find()))),
@@ -303,6 +313,7 @@ impl App {
             self.keys(ui, &mut acts);
             self.dropped_files(ui);
             self.draw(ui, &mut acts);
+            self.drag_to_others();
         }
 
         self.thumbnails.end_frame();
@@ -620,6 +631,37 @@ impl App {
                 is_swallowed
             }
             _ => false,
+        }
+    }
+
+    /// Goes on with dragging outside of the window.
+    fn drag_to_others(&mut self) {
+        let was_leaving = std::mem::take(&mut self.is_leaving);
+        let Some(system) = &self.drag_out else { return };
+        let context = &self.context;
+        let Some(dragged) = DragAndDrop::payload::<ui::files::Dragged>(context) else {
+            return;
+        };
+        let pointer = context.input(|input| {
+            let is_down = input.pointer.primary_down();
+            input.pointer.latest_pos().filter(|_| is_down)
+        });
+        if pointer.is_none_or(|pointer| context.content_rect().contains(pointer)) {
+            return;
+        }
+        if !was_leaving {
+            // The window stands still from then on, so it has to be drawn without
+            // what follows the pointer before.
+            self.is_leaving = true;
+            return context.request_repaint();
+        }
+        let tab = self.panes[dragged.side].tab();
+        let paths = tab.chosen_paths().into_iter();
+        let native = paths.map(|path| tab.location.fs.native_path(&path));
+        // Other programs cannot reach files on servers.
+        if let Some(files) = native.collect::<Option<Vec<_>>>() {
+            let end = system.drag(&files);
+            Ending::tell(context, end, files);
         }
     }
 

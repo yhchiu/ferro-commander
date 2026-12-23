@@ -128,6 +128,21 @@ mod os {
     }
 }
 
+/// Files in the form in which Windows programs give them to each other. Names are
+/// in UTF-16.
+#[cfg(any(windows, test))]
+pub fn drop_files<N: IntoIterator<Item = u16>>(names: impl IntoIterator<Item = N>) -> Vec<u8> {
+    // The structure DROPFILES: where the names begin, a place and a flag that do
+    // not matter here, and that the names are in UTF-16.
+    let header: [u32; 5] = [20, 0, 0, 0, 1];
+    let mut data: Vec<u8> = header.into_iter().flat_map(u32::to_le_bytes).collect();
+    for name in names {
+        data.extend(name.into_iter().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    data.extend([0, 0]);
+    data
+}
+
 #[cfg(windows)]
 mod os {
     //! `arboard` would need functions that Windows 7 does not have.
@@ -148,7 +163,7 @@ mod os {
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
             Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE},
         },
-        UI::Shell::{DROPFILES, DragQueryFileW},
+        UI::Shell::DragQueryFileW,
     };
 
     pub struct System;
@@ -208,21 +223,8 @@ mod os {
             if files.is_empty() {
                 return;
             }
-            // SAFETY: zero is valid for every field.
-            let mut header: DROPFILES = unsafe { std::mem::zeroed() };
-            header.pFiles = size_of::<DROPFILES>() as u32;
-            header.fWide = 1;
-            // SAFETY: any structure can be read as bytes, and this one has no
-            // padding.
-            let mut data = unsafe {
-                std::slice::from_raw_parts((&raw const header).cast::<u8>(), size_of_val(&header))
-            }
-            .to_vec();
-            for file in files {
-                let name = file.as_os_str().encode_wide().chain([0]);
-                data.extend(name.flat_map(u16::to_le_bytes));
-            }
-            data.extend([0, 0]);
+            let names = files.iter().map(|file| file.as_os_str().encode_wide());
+            let data = super::drop_files(names);
             session.put(CF_HDROP.into(), &data);
 
             let name: Vec<u16> = "Preferred DropEffect\0".encode_utf16().collect();
@@ -256,5 +258,28 @@ mod os {
                 Some(files.collect())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_are_listed_for_other_programs() {
+        let names = ["C:\\ä", "D:\\文"].map(|name| name.encode_utf16().collect::<Vec<_>>());
+        let data = drop_files(names);
+        let (header, names) = data.split_at(20);
+        // As large as the header, no place, and UTF-16
+        assert_eq!(header, [&[20][..], &[0; 15], &[1, 0, 0, 0]].concat());
+        let names: Vec<_> = names
+            .chunks_exact(2)
+            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+            .collect();
+        assert_eq!(
+            String::from_utf16(&names).unwrap(),
+            "C:\\ä\0D:\\文\0\0",
+            "one more zero at the end"
+        );
     }
 }
