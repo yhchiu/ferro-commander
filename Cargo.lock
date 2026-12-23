@@ -1562,7 +1562,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-commander"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "arboard",
  "chardetng",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-core"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "encoding_rs",
  "ferro-vfs",
@@ -1611,7 +1611,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "ferro-plugin",
  "ferro-plugin-memory",
@@ -1625,7 +1625,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-ftp"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "encoding_rs",
  "ferro-plugin",
@@ -1640,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-memory"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "ferro-plugin",
  "log",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-smb"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "ferro-plugin",
  "ferro-vfs",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-vfs"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "ferro-vfs",
  "libc",
@@ -1670,7 +1670,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-volumes"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "ferro-vfs",
  "libc",
