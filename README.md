@@ -32,6 +32,7 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 |--------|----------------|---------|
 | Debian, Ubuntu and relatives, 64 bit | Debian 10 | `ferro-commander_*_amd64.deb` |
 | Windows, 64 bit | Windows 7 | `ferro-commander-*-windows-x86_64.zip`, needs no installation |
+| Windows, 32 bit | Windows 7 | `ferro-commander-*-windows-i686.zip`, needs no installation |
 
 The Windows version was tested with Wine set to Windows 7, and each function it
 asks for is known to exist there, but nobody has tried it on a real Windows 7
@@ -62,11 +63,15 @@ scripts/build-deb.sh
 ```
 
 ```bash
-scripts/build-windows.sh
+scripts/build-windows.sh x86_64
 ```
 
-The first needs Docker, as it builds in Debian 10. The second runs on Linux and
-needs MinGW-w64, curl, zip, unzip and `pip install pefile`.
+```bash
+scripts/build-windows.sh i686
+```
+
+The first needs Docker, as it builds in Debian 10. The others run on Linux and
+need MinGW-w64, curl, zip, unzip and `pip install pefile`.
 [ADR 0002](docs/adr/0002-windows-7-through-win7-targets.md) tells how programs
 for Windows 7 are possible with a current Rust.
 
@@ -79,6 +84,7 @@ for Windows 7 are possible with a current Rust.
 | `scripts/volume-tests.sh` | Mounting with a real UDisks2 and disk images | root, udisks2 |
 | `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
 | `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, and copies a file with it | Docker |
+| `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7 and copies a file with it | Wine, Xvfb, xdotool, ImageMagick |
 
 ## How it is made
 

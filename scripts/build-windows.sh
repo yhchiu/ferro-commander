@@ -19,22 +19,17 @@ mkdir -p "$build" dist
 # leads back to ole32.dll, which has them on every version.
 shim=$PWD/$build/$arch-shim
 mkdir -p "$shim"
-if [ "$arch" = i686 ]; then
-    # 32-bit functions carry the size of their arguments in their name.
-    functions='CoCreateFreeThreadedMarshaler@8 CoTaskMemAlloc@4 CoTaskMemFree@4'
-    imported=__imp__
-else
-    functions='CoCreateFreeThreadedMarshaler CoTaskMemAlloc CoTaskMemFree'
-    imported=__imp_
-fi
+functions='CoCreateFreeThreadedMarshaler CoTaskMemAlloc CoTaskMemFree'
 {
     echo 'LIBRARY ole32.dll'
     echo EXPORTS
     printf '%s\n' $functions
 } > "$shim/ole32.def"
-$mingw-dlltool --kill-at --input-def "$shim/ole32.def" --output-lib "$shim/libole32shim.a"
+# Rust uses the plain names on 32-bit systems too.
+$mingw-dlltool --no-leading-underscore \
+    --input-def "$shim/ole32.def" --output-lib "$shim/libole32shim.a"
 # Asking for them right away makes the linker take them from here.
-wanted=$(printf ",-u,$imported%s" $functions)
+wanted=$(printf ',-u,__imp_%s' $functions)
 
 # The win7 targets have no compiled standard library, and building it needs an
 # option that stable compilers only accept with RUSTC_BOOTSTRAP.

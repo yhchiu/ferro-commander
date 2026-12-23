@@ -57,13 +57,21 @@ jobs:
 
   windows-package:
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arch: [x86_64, i686]
     steps:
       - uses: actions/checkout@v4
       - run: |
+          sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-x86-64 python3-pefile
-      - run: scripts/build-windows.sh
+          sudo apt-get install -y gcc-mingw-w64 python3-pefile \
+            wine wine32:i386 xvfb xdotool imagemagick
+      - run: scripts/build-windows.sh ${{ matrix.arch }}
+      - run: mkdir pictures && scripts/test-windows.sh dist/*.zip pictures
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-package
-          path: dist/*.zip
+          name: windows-package-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            pictures/*.png

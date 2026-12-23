@@ -28,6 +28,7 @@
 |------|----------|------|
 | Debian、Ubuntu 及其衍生版，64 位元 | Debian 10 | `ferro-commander_*_amd64.deb` |
 | Windows，64 位元 | Windows 7 | `ferro-commander-*-windows-x86_64.zip`，免安裝 |
+| Windows，32 位元 | Windows 7 | `ferro-commander-*-windows-i686.zip`，免安裝 |
 
 Windows 版以設定成 Windows 7 的 Wine 測試過，也逐一確認了它用到的系統函式在
 Windows 7 都存在，但還沒有人在真正的 Windows 7 上試過。
@@ -57,10 +58,14 @@ scripts/build-deb.sh
 ```
 
 ```bash
-scripts/build-windows.sh
+scripts/build-windows.sh x86_64
 ```
 
-前者在 Debian 10 容器中建置，需要 Docker。後者在 Linux 上執行，需要 MinGW-w64、
+```bash
+scripts/build-windows.sh i686
+```
+
+第一個在 Debian 10 容器中建置，需要 Docker。後兩個在 Linux 上執行，需要 MinGW-w64、
 curl、zip、unzip 與 `pip install pefile`。
 
 測試方式、程式架構與外掛的寫法請見[英文說明](README.md#checks)。NFS 與雲端硬碟
