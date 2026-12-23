@@ -278,8 +278,8 @@ impl Window {
             // Only those that are in the packages.
             let packaged = folder.path().join("plugins");
             fs::create_dir(&packaged).unwrap();
-            for name in ["ferro_plugin_ftp", "ferro_plugin_sftp", "ferro_plugin_smb"] {
-                let file = file_name_of_library(name);
+            for name in ["ftp", "nfs", "sftp", "smb"] {
+                let file = file_name_of_library(&format!("ferro_plugin_{name}"));
                 fs::copy(plugins.join(&file), packaged.join(&file)).unwrap();
             }
             plugins = packaged;

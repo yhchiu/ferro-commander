@@ -27,15 +27,19 @@ struct Relay {
     left: Arc<AtomicU64>,
     forwarded: Arc<AtomicU64>,
     is_ftp: bool,
+    /// How often the user is asked what to do when the connection breaks.
+    questions: u32,
 }
 
 impl Relay {
-    fn new(is_ftp: bool) -> Self {
+    fn new(protocol: &str) -> Self {
         Self {
             open: Arc::default(),
             left: Arc::new(u64::MAX.into()),
             forwarded: Arc::default(),
-            is_ftp,
+            is_ftp: protocol == "ftp",
+            // With NFS, open files survive this without anybody noticing.
+            questions: u32::from(protocol != "nfs"),
         }
     }
 
@@ -130,6 +134,7 @@ impl Relay {
             ("user", "tester"),
             ("password", "not-a-secret"),
             ("security", "none"),
+            ("version", "4.1"),
         ] {
             request.values.insert(key.into(), value.into());
         }
@@ -181,7 +186,8 @@ fn copy(relay: &Relay, from: Location, to: Location) {
         assert!(start.elapsed() < Duration::from_secs(60), "stuck");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(errors, 1);
+    assert_eq!(errors, relay.questions);
+    assert_eq!(relay.left.load(Ordering::Relaxed), u64::MAX, "it did break");
     // What was compared, and what was lost on its way, goes twice.
     let forwarded = relay.forwarded.load(Ordering::Relaxed) - before;
     let most = SIZE as u64 + (14 << 20);
@@ -192,7 +198,7 @@ fn copy(relay: &Relay, from: Location, to: Location) {
 }
 
 fn check(protocol: &str, port: u16, folder: &str) {
-    let relay = Relay::new(protocol == "ftp");
+    let relay = Relay::new(protocol);
     let fs = relay.connect(protocol, port);
     let mut state = u32::from(port);
     let data = std::iter::repeat_with(|| {
@@ -250,4 +256,10 @@ fn sftp() {
 #[ignore = "needs servers"]
 fn samba() {
     check("smb", 4455, "/files/resuming");
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn nfs() {
+    check("nfs", 20490, "/open/resuming");
 }

@@ -3,9 +3,9 @@
 FROM debian:12-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends vsftpd samba openssl python3-openssl python3-pyftpdlib \
-        openssh-server openssh-client putty-tools \
+        openssh-server openssh-client putty-tools nfs-ganesha nfs-ganesha-vfs rpcbind \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home tester \
     && echo tester:not-a-secret | chpasswd
-COPY start.sh ssh.sh vsftpd.conf smb.conf pyftpd.py /servers/
+COPY start.sh ssh.sh nfs.conf vsftpd.conf smb.conf pyftpd.py /servers/
 CMD ["/servers/start.sh"]

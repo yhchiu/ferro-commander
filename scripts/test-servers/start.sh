@@ -21,6 +21,11 @@ python3 /servers/pyftpd.py 2123 23100 big5 &
 python3 /servers/pyftpd.py 2124 23200 tls13 &
 python3 /servers/pyftpd.py 2125 23300 strict &
 smbd --foreground --no-process-group --configfile=/servers/smb.conf &
+# Starts only if there is a port mapper, although nobody asks that here.
+mkdir -p /srv/nfs/open /srv/nfs/strict /var/run/ganesha /var/lib/nfs/ganesha
+chmod 777 /srv/nfs/*
+rpcbind
+ganesha.nfsd -F -L STDOUT -f /servers/nfs.conf &
 /servers/ssh.sh
 echo ready
 wait

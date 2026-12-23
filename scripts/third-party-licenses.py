@@ -9,7 +9,8 @@ import pathlib
 import subprocess
 import sys
 
-OURS = ["ferro-commander", "ferro-plugin-ftp", "ferro-plugin-sftp", "ferro-plugin-smb"]
+PLUGINS = ["ftp", "nfs", "sftp", "smb"]
+OURS = ["ferro-commander", *(f"ferro-plugin-{name}" for name in PLUGINS)]
 NAMES = ("licen", "copying", "copyright", "notice", "unlicense")
 
 
