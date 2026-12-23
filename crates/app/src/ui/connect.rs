@@ -354,7 +354,9 @@ impl ConnectForm {
                 ui.vertical(|ui| submitted |= self.field(ui, id, number, false));
             });
         }
-        if !advanced.is_empty() {
+        let has_proxy = network.proxy.is_on() || self.site.without_proxy;
+        let has_proxy = has_proxy && manifest.uses_proxy;
+        if !advanced.is_empty() || has_proxy {
             let title = RichText::new(t().more_options).size(12.5);
             CollapsingHeader::new(title)
                 .id_salt(id.with("more"))
@@ -362,6 +364,9 @@ impl ConnectForm {
                     ui.spacing_mut().item_spacing.y = 10.0;
                     for field in advanced {
                         submitted |= self.field(ui, id, field, false);
+                    }
+                    if has_proxy {
+                        ui.checkbox(&mut self.site.without_proxy, t().without_proxy);
                     }
                 });
         }
@@ -399,6 +404,7 @@ impl ConnectForm {
             }
         }
         site.name = std::mem::take(&mut self.site.name);
+        site.without_proxy = self.site.without_proxy;
         self.site = site;
         self.error = None;
         self.wants_keyboard = true;

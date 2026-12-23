@@ -1,7 +1,12 @@
 //! Servers: plugins that know how to talk to them, saved addresses, and open
 //! connections.
 
-use crate::{background::Task, i18n::t, secrets::Secrets, settings::Storage};
+use crate::{
+    background::Task,
+    i18n::t,
+    secrets::Secrets,
+    settings::{Proxy, Storage},
+};
 use egui::Context;
 use ferro_core::Location;
 use ferro_plugin::{
@@ -20,6 +25,8 @@ use std::{
 };
 
 const SITES: &str = "sites.json";
+/// Stands for the proxy server where passwords are kept. No site has this number.
+const PROXY: u64 = u64::MAX;
 
 /// The filled-in form of a plugin.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -35,6 +42,9 @@ pub struct Site {
     pub values: BTreeMap<String, String>,
     /// Whether the system keeps the password.
     pub has_secret: bool,
+    /// Whether to connect directly although there is a proxy server.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub without_proxy: bool,
 }
 
 impl Site {
@@ -49,6 +59,7 @@ impl Site {
                 .map(|field| (field.key.clone(), field.default.clone()))
                 .collect(),
             has_secret: false,
+            without_proxy: false,
         }
     }
 
@@ -153,6 +164,11 @@ pub struct Network {
     pub failed: Vec<(PathBuf, VfsError)>,
     pub sites: Vec<Site>,
     pub sessions: Vec<Session>,
+    pub proxy: Proxy,
+    /// The password for it, if it was typed since the program was started.
+    pub proxy_password: Option<String>,
+    /// Whether the keyring does not know it yet.
+    is_password_new: bool,
     /// Changes of the keyring that go on.
     working: Vec<Task<()>>,
 }
@@ -162,6 +178,7 @@ impl Network {
         folders: Vec<PathBuf>,
         storage: Storage,
         secrets: Arc<dyn Secrets>,
+        proxy: Proxy,
         context: &Context,
     ) -> Self {
         Self {
@@ -173,6 +190,9 @@ impl Network {
             plugins: Vec::new(),
             failed: Vec::new(),
             sessions: Vec::new(),
+            proxy,
+            proxy_password: None,
+            is_password_new: false,
             working: Vec::new(),
         }
     }
@@ -222,6 +242,9 @@ impl Network {
         context: &Context,
     ) -> Option<Connecting> {
         let plugin = self.plugin(&site.plugin)?.clone();
+        let is_proxy_used = plugin.manifest.uses_proxy && !site.without_proxy;
+        let proxy = Some(&self.proxy).filter(|proxy| is_proxy_used && proxy.is_on());
+        let proxy = proxy.map(|proxy| (proxy.clone(), self.proxy_password.clone()));
         let (site, secrets) = (site.clone(), self.secrets.clone());
         let (sender, questions) = channel();
         let user = Window {
@@ -239,10 +262,40 @@ impl Network {
             };
             let mut values = site.values;
             values.extend(secret.clone());
+            if let Some((proxy, password)) = proxy {
+                let password = match password {
+                    None if proxy.has_password => secrets.load(PROXY)?,
+                    password => password,
+                };
+                let address = proxy.address(&password.unwrap_or_default());
+                values.insert(keys::PROXY.into(), address);
+            }
             let fs = plugin.connect(&ConnectRequest { values }, &user)?;
             Ok(Connected { fs, secret })
         });
         Some(Connecting { work, questions })
+    }
+
+    /// Uses another password for the proxy server from now on.
+    pub fn set_proxy_password(&mut self, password: String) {
+        self.proxy_password = Some(password);
+        self.is_password_new = true;
+    }
+
+    /// Lets the system keep the password for the proxy server, once it is complete.
+    pub fn keep_proxy_password(&mut self, context: &Context) {
+        if !std::mem::take(&mut self.is_password_new) {
+            return;
+        }
+        let secrets = self.secrets.clone();
+        let password = self.proxy_password.clone().unwrap_or_default();
+        self.working.push(Task::start(context, move || {
+            if password.is_empty() {
+                secrets.remove(PROXY)
+            } else {
+                secrets.save(PROXY, "Ferro Commander: proxy", &password)
+            }
+        }));
     }
 
     /// Adds a session, in place of an older one with the same site.
@@ -430,6 +483,7 @@ mod tests {
                 field(keys::PATH, FieldKind::Text),
             ],
             asks_for_password: false,
+            uses_proxy: false,
         }
     }
 

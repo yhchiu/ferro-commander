@@ -35,7 +35,7 @@ fn try_connect(port: &str, extra: &[(&str, &str)]) -> Result<Arc<dyn Vfs>> {
     for (key, value) in basic.iter().chain(extra) {
         request.values.insert(key.to_string(), value.to_string());
     }
-    request.values.insert("host".into(), host);
+    request.values.entry("host".into()).or_insert(host);
     plugin.connect(&request, &Nobody)
 }
 
@@ -182,4 +182,37 @@ fn wrong_password_and_missing_server() {
 fn starts_in_the_given_folder() {
     let fs = try_connect(VSFTPD, &[("security", "none"), ("path", "some/where")]).unwrap();
     assert_eq!(fs.home().as_str(), "/some/where");
+}
+
+/// `scripts/test-servers/hidden.sh` starts them.
+#[test]
+#[ignore = "needs servers"]
+fn through_proxy_servers() {
+    // Not even its name is known outside.
+    let hidden = ("host", "hidden.example");
+    let refusal = try_connect(MLSD, &[hidden]).err().unwrap();
+    assert_eq!(refusal.kind, ErrorKind::ConnectionFailed, "{refusal}");
+
+    let host = std::env::var("FERRO_TEST_SERVER").unwrap();
+    for (scheme, port) in [("http", 3128), ("socks5h", 1080)] {
+        let proxy = |password: &str| format!("{scheme}://tester:{password}@{host}:{port}");
+        let refusal = try_connect(MLSD, &[hidden, ("proxy", &proxy("wrong"))]);
+        let refusal = refusal.err().unwrap();
+        assert_eq!(refusal.kind, ErrorKind::ConnectionFailed);
+        let expected = "the user or the password is wrong";
+        assert!(refusal.message.ends_with(expected), "{refusal}");
+
+        let proxy = ("proxy", &*proxy("proxy-secret"));
+        let refusal = try_connect(VSFTPD, &[hidden, proxy]).err().unwrap();
+        assert_eq!(refusal.kind, ErrorKind::UntrustedCertificate, "{refusal}");
+        let trusted = ("trusted_certificate", &*refusal.detail.unwrap());
+        // Only one of them knows the command `EPSV`.
+        for (port, extra) in [
+            (VSFTPD, vec![hidden, proxy, trusted]),
+            (STRICT, vec![hidden, proxy, ("active", "true")]),
+        ] {
+            let fs = try_connect(port, &extra).unwrap();
+            with_folder(&*fs, "proxy", |folder| conformance::check(&*fs, folder));
+        }
+    }
 }

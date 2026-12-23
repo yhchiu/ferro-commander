@@ -326,7 +326,7 @@ fn settings_are_sorted_into_categories() {
     window.press(Key::ArrowDown);
     assert!(window.has("Memory"), "the last one stays");
     window.press(Key::ArrowUp);
-    assert!(window.has("Terminal program"));
+    assert!(window.has("Proxy server"));
     window.press(Key::Home);
     window.press(Key::ArrowUp);
     assert!(window.has("Language"));

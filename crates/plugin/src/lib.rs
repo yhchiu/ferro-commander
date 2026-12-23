@@ -19,6 +19,7 @@
 //!             schemes: vec!["my".into()],
 //!             fields: vec![],
 //!             asks_for_password: false,
+//!             uses_proxy: false,
 //!         }
 //!     }
 //!

@@ -244,3 +244,41 @@ fn reading_can_start_anywhere() {
     }
     open(BASIC).remove_file(&file).unwrap();
 }
+
+/// `scripts/test-servers/hidden.sh` starts them.
+#[test]
+#[ignore = "needs servers"]
+fn through_proxy_servers() {
+    // Not even its name is known outside.
+    let hidden = [BASIC, DIGEST].map(|address| address.replace("127.0.0.1", "hidden.example"));
+    let host = std::env::var("FERRO_TEST_SERVER").unwrap();
+    let open = |address: &str, proxy: &str, trusted: &str| {
+        let more = [("proxy", proxy), ("trusted_certificate", trusted)];
+        connect(address, &[&LOGIN[..], &more].concat(), &Nobody)
+    };
+    let refused = |address: &str, proxy: &str| open(address, proxy, "").err().unwrap();
+    for address in &hidden {
+        let refusal = refused(address, "");
+        assert_eq!(refusal.kind, ErrorKind::ConnectionFailed, "{refusal}");
+        for (scheme, port) in [("http", 3128), ("socks5h", 1080)] {
+            let proxy = |password: &str| format!("{scheme}://tester:{password}@{host}:{port}");
+            let refusal = refused(address, &proxy("wrong"));
+            assert_eq!(refusal.kind, ErrorKind::ConnectionFailed, "{refusal}");
+            println!("{address} {scheme}: {refusal}");
+
+            let proxy = proxy("proxy-secret");
+            let trusted = if address.starts_with("https") {
+                let refusal = refused(address, &proxy);
+                assert_eq!(refusal.kind, ErrorKind::UntrustedCertificate, "{refusal}");
+                refusal.detail.unwrap()
+            } else {
+                String::new()
+            };
+            let fs = open(address, &proxy, &trusted).unwrap();
+            let folder = VPath::new("/proxy");
+            fs.create_dir(&folder).unwrap();
+            conformance::check(&*fs, &folder);
+            fs.remove_dir(&folder).unwrap();
+        }
+    }
+}

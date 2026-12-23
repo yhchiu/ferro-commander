@@ -442,6 +442,15 @@ texts! {
     editor_program: "Editor", "編輯器";
     programs_note: "Empty fields mean the built-in viewer and editor, and the terminal of the system.", "留空時使用內建的檢視器與編輯器，以及系統預設的終端機。";
     program_file_note: "The viewer and the editor get the file as the last argument, or where {file} stands. Paths with spaces need quotation marks.", "檔案會加在檢視器與編輯器指令的最後，或放在 {file} 的位置。含有空白的路徑請加引號。";
+    proxy: "Proxy server", "代理伺服器";
+    no_proxy: "None", "不使用";
+    address: "Address", "位址";
+    port: "Port", "連接埠";
+    user: "User, or empty if everybody may pass", "使用者，不需登入時留空";
+    password: "Password", "密碼";
+    proxy_note: "New connections with these plugins go through the proxy server: {0}. The options of a server can turn that off.", "這些外掛的新連線會經過代理伺服器：{0}。可在個別伺服器的選項中關閉。";
+    proxy_password_note: "The system keeps the password in its keyring.", "密碼由系統的密碼管理員保存。";
+    without_proxy: "Connect without the proxy server", "不經過代理伺服器連線";
     plugins: "Plugins", "外掛";
     no_plugins: "There are no plugins.", "沒有外掛。";
     plugin_folder: "More plugins are loaded from here at the start:", "啟動時也會從此資料夾載入外掛：";

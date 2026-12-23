@@ -10,6 +10,7 @@ mod tls;
 
 use connection::{Security, Settings};
 use encoding::NameEncoding;
+use ferro_net::proxy;
 use ferro_plugin::{
     Choice, ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, User, keys,
     vfs::{Result, Vfs, VfsError},
@@ -97,6 +98,7 @@ impl Plugin for FtpPlugin {
                     .advanced(),
             ],
             asks_for_password: false,
+            uses_proxy: true,
         }
     }
 
@@ -125,6 +127,7 @@ impl Plugin for FtpPlugin {
             encoding: NameEncoding::from_id(request.get("encoding"))?,
             active: request.is_on("active"),
             trusted_certificate: request.get(keys::TRUSTED_CERTIFICATE).to_owned(),
+            proxy: proxy::parse(request.get(keys::PROXY))?,
         };
         Ok(Box::new(fs::FtpFs::connect(
             settings,

@@ -2,7 +2,7 @@
 
 use crate::xml::{self, Item};
 use digest_auth::{AuthContext, HttpMethod, WwwAuthenticateHeader};
-use ferro_net::certificates::Certificates;
+use ferro_net::{base64, certificates::Certificates, proxy};
 use ferro_plugin::{
     Field, FieldKind, Question, Text, User, keys,
     vfs::{ErrorKind, Result, VPath, VfsError, names},
@@ -39,6 +39,8 @@ pub struct Settings {
     pub password: String,
     /// Fingerprint of a certificate the user has confirmed.
     pub trusted_certificate: String,
+    /// Address of the proxy server, if there is one.
+    pub proxy: String,
 }
 
 pub struct Session {
@@ -148,26 +150,6 @@ impl Cookies {
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for part in bytes.chunks(3) {
-        let bits = part
-            .iter()
-            .chain(&[0, 0])
-            .take(3)
-            .fold(0, |bits, &byte| bits << 8 | usize::from(byte));
-        for index in 0..4 {
-            if index <= part.len() {
-                text.push(DIGITS[bits >> (18 - 6 * index) & 63].into());
-            } else {
-                text.push('=');
-            }
-        }
-    }
-    text
-}
-
 /// Writes a path the way it stands in an address.
 pub fn encode(path: &str) -> String {
     let mut text = String::with_capacity(path.len());
@@ -199,10 +181,16 @@ impl Session {
             .enable_all()
             .build()?;
         let certificates = Certificates::new(&settings.trusted_certificate)?;
-        let client = Client::builder()
+        let proxy = proxy::parse(&settings.proxy)?;
+        // Nothing but the settings of this program counts.
+        let mut client = Client::builder().no_proxy();
+        if proxy.is_some() {
+            let proxy = reqwest::Proxy::all(&settings.proxy);
+            client = client.proxy(proxy.map_err(|error| VfsError::other(error.to_string()))?);
+        }
+        let client = client
             .tls_backend_preconfigured(certificates.config(rustls::DEFAULT_VERSIONS)?)
             .redirect(Policy::none())
-            .no_proxy()
             .connect_timeout(CONNECT)
             // Notices when the other side is gone, however long an upload takes.
             .tcp_keepalive(Duration::from_secs(30))
@@ -223,8 +211,19 @@ impl Session {
             certificates,
             runtime,
         };
-        let abilities = session.greet(user)?;
-        Ok((session, abilities))
+        let greeting = session.greet(user);
+        if let (Err(failure), Some(proxy)) = (&greeting, proxy)
+            && matches!(
+                failure.kind,
+                ErrorKind::ConnectionFailed | ErrorKind::Timeout
+            )
+        {
+            // The library does not tell what the proxy server has against it.
+            let port = session.base.port_or_known_default().unwrap_or(443);
+            let host = session.base.host_str().unwrap_or_default();
+            proxy::connect(host, port, Some(&proxy))?;
+        }
+        Ok((session, greeting?))
     }
 
     fn greet(&mut self, user: &dyn User) -> Result<Item> {
@@ -445,7 +444,8 @@ pub async fn refusal(response: Response) -> VfsError {
 
 pub fn kind_of(status: u16) -> ErrorKind {
     match status {
-        401 | 407 => ErrorKind::AuthFailed,
+        401 => ErrorKind::AuthFailed,
+        407 => ErrorKind::ConnectionFailed,
         403 => ErrorKind::PermissionDenied,
         404 | 410 => ErrorKind::NotFound,
         // The folder above is missing.
@@ -463,18 +463,6 @@ pub fn kind_of(status: u16) -> ErrorKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn passwords_are_wrapped_up() {
-        for (text, expected) in [
-            ("", ""),
-            ("a", "YQ=="),
-            ("ab", "YWI="),
-            ("a:密", "YTrlr4Y="),
-        ] {
-            assert_eq!(base64(text.as_bytes()), expected);
-        }
-    }
 
     #[test]
     fn the_better_way_is_chosen() {

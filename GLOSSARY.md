@@ -11,6 +11,7 @@
 | **Question** | What a plugin asks the user while it connects. No answer ends the attempt |
 | **Site** | A saved connection: a plugin plus the values of its form fields, without the password |
 | **Session** | An open connection to a site |
+| **Proxy server** | A server that connects to others on behalf of the program. Set once for all plugins that support it |
 | **Volume** | A partition or disc known to the operating system, mounted or not |
 | **Eject** | Unmount every volume of a drive and make the drive safe to remove |
 | **Pane** | One of the two halves of the main window |

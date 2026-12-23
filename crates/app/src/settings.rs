@@ -9,6 +9,7 @@ use ferro_core::jobs::CopyOptions;
 use ferro_vfs::VPath;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
+    fmt::Write,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -79,6 +80,80 @@ impl ThumbnailSize {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyKind {
+    #[default]
+    None,
+    Http,
+    Socks5,
+}
+
+/// The server that connections go through.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Proxy {
+    pub kind: ProxyKind,
+    pub host: String,
+    /// `None` for the usual one.
+    pub port: Option<u16>,
+    /// Empty if the server lets everybody pass.
+    pub user: String,
+    /// Whether the system keeps a password.
+    pub has_password: bool,
+}
+
+impl Proxy {
+    pub fn is_on(&self) -> bool {
+        self.kind != ProxyKind::None && !self.host.trim().is_empty()
+    }
+
+    pub fn usual_port(&self) -> u16 {
+        match self.kind {
+            ProxyKind::Socks5 => 1080,
+            _ => 8080,
+        }
+    }
+
+    /// The address for plugins, see [`ferro_plugin::keys::PROXY`].
+    pub fn address(&self, password: &str) -> String {
+        let scheme = match self.kind {
+            ProxyKind::Socks5 => "socks5h",
+            _ => "http",
+        };
+        // Whole addresses may have been pasted.
+        let host = self.host.trim().trim_end_matches('/');
+        let host = host.split_once("://").map_or(host, |(_, host)| host);
+        let (host, port) = match host.rsplit_once(':') {
+            Some((name, port)) if !name.contains(':') || name.ends_with(']') => (name, Some(port)),
+            _ => (host, None),
+        };
+        let port = self.port.or(port.and_then(|port| port.parse().ok()));
+        let port = port.unwrap_or(self.usual_port());
+        let host = match host.contains(':') && !host.starts_with('[') {
+            true => format!("[{host}]"),
+            false => host.to_owned(),
+        };
+        let login = match self.user.trim() {
+            "" => String::new(),
+            user => format!("{}:{}@", escape(user), escape(password)),
+        };
+        format!("{scheme}://{login}{host}:{port}")
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut escaped = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            escaped.push(byte.into());
+        } else {
+            let _ = write!(escaped, "%{byte:02X}");
+        }
+    }
+    escaped
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -115,6 +190,7 @@ pub struct Settings {
     pub editor: String,
     /// Command line of the terminal program. Empty for the usual one.
     pub terminal: String,
+    pub proxy: Proxy,
     pub favorites: Vec<VPath>,
     pub window: Window,
 }
@@ -142,6 +218,7 @@ impl Default for Settings {
             viewer: String::new(),
             editor: String::new(),
             terminal: String::new(),
+            proxy: Proxy::default(),
             favorites: Vec::new(),
             window: Window::default(),
         }
@@ -279,6 +356,52 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_servers_have_an_address() {
+        let address = |kind, host: &str, port, user: &str| {
+            let proxy = Proxy {
+                kind,
+                host: host.into(),
+                port,
+                user: user.into(),
+                has_password: false,
+            };
+            assert!(proxy.is_on());
+            proxy.address("s@e:c%r/et 中")
+        };
+        use ProxyKind::{Http, Socks5};
+        let cases = [
+            (Http, "proxy.example", None, "http://proxy.example:8080"),
+            (Http, "proxy.example:81", None, "http://proxy.example:81"),
+            (
+                Http,
+                "proxy.example:81",
+                Some(82),
+                "http://proxy.example:82",
+            ),
+            (
+                Http,
+                " http://proxy.example:81/ ",
+                None,
+                "http://proxy.example:81",
+            ),
+            (
+                Socks5,
+                "proxy.example",
+                None,
+                "socks5h://proxy.example:1080",
+            ),
+            (Socks5, "2001:db8::1", Some(9), "socks5h://[2001:db8::1]:9"),
+            (Socks5, "[2001:db8::1]:9", None, "socks5h://[2001:db8::1]:9"),
+        ];
+        for (kind, host, port, expected) in cases {
+            assert_eq!(address(kind, host, port, ""), expected);
+        }
+        let expected = "http://a%20b:s%40e%3Ac%25r%2Fet%20%E4%B8%AD@proxy.example:8080";
+        assert_eq!(address(Http, "proxy.example", None, "a b"), expected);
+        assert!(!Proxy::default().is_on());
+    }
 
     #[test]
     fn large_files_have_a_limit() {

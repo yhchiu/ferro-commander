@@ -123,6 +123,7 @@ pub enum Act {
     Changed(Location),
     Complain(String, String),
     Set(Box<Settings>),
+    SetProxyPassword(String),
     OpenSettings(Category),
     ChangeKeys(keys::Changes),
     SetThumbnailSize(ThumbnailSize),
@@ -245,6 +246,7 @@ impl App {
                 options.plugins,
                 options.storage.clone(),
                 options.secrets,
+                settings.proxy.clone(),
                 context,
             ),
             places: ui::sidebar::places(),
@@ -702,6 +704,10 @@ impl App {
             self.drive_done(outcome);
         }
         self.leave_lost_drives();
+        let is_changing = |open: &Open| matches!(open.dialog, Dialog::Settings(_));
+        if !self.dialogs.iter().any(is_changing) {
+            self.network.keep_proxy_password(&context);
+        }
         for error in self.network.poll() {
             let title = t().password_problem.to_owned();
             self.toasts.bad(title, format::error(&error));
@@ -1035,6 +1041,7 @@ impl App {
             }
             Act::Complain(title, text) => self.toasts.bad(title, text),
             Act::Set(settings) => self.set(*settings),
+            Act::SetProxyPassword(password) => self.network.set_proxy_password(password),
             Act::ChangeKeys(changes) => self.settings.keys = changes,
             Act::OpenSettings(category) => self.open_dialog(Dialog::Settings(category)),
             Act::SetThumbnailSize(size) => self.settings.thumbnail_size = size,
@@ -1070,6 +1077,7 @@ impl App {
             .set_theme(egui::ThemePreference::from(new.theme));
         self.context.set_zoom_factor(new.zoom);
         self.jobs.set_parallel(new.parallel_jobs);
+        self.network.proxy = new.proxy.clone();
         for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
             tab.set_show_hidden(new.show_hidden);
         }

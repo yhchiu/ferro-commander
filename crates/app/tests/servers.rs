@@ -595,3 +595,90 @@ fn files_of_servers_stay_in_the_window() {
     window.drop_at(window.place_of("sub").center());
     assert!(window.has("Copy “a.txt”"), "{}", window.text());
 }
+
+/// Opens the settings for the network and fills in the form, but for the password.
+fn set_proxy(window: &mut Window, kind: &str, fields: &[(&str, &str)]) {
+    window.press_with(CTRL, Key::Comma);
+    window.click_last("Network");
+    window.click_combo("Proxy server");
+    window.click(kind);
+    for (label, text) in fields {
+        window.click_field(label);
+        window.type_text(text);
+    }
+}
+
+const PROXY_USER: &str = "User, or empty if everybody may pass";
+
+#[test]
+fn the_password_of_a_proxy_server_is_kept_by_the_system() {
+    let mut window = Window::new(&[]);
+    let fields = [
+        ("Address", "proxy.example"),
+        ("Port", "31x28"),
+        (PROXY_USER, "me"),
+        ("Password", "sesame"),
+    ];
+    set_proxy(&mut window, "HTTP", &fields);
+    window.picture("proxy");
+    let saved = |window: &Window| window.secrets.0.lock().unwrap().values().cloned().collect();
+    let secrets: Vec<String> = saved(&window);
+    assert!(secrets.is_empty(), "it may not be complete yet");
+    window.press(Key::Escape);
+    let secrets: Vec<String> = saved(&window);
+    assert_eq!(secrets, ["sesame"]);
+    let proxy = &window.app().settings.proxy;
+    assert_eq!(proxy.address("x"), "http://me:x@proxy.example:3128");
+    assert!(proxy.has_password);
+    assert!(!window.read("config/settings.json").contains("sesame"));
+
+    set_proxy(&mut window, "SOCKS5", &[("Password", "")]);
+    window.press_with(CTRL, Key::A);
+    window.press(Key::Delete);
+    window.press(Key::Escape);
+    let secrets: Vec<String> = saved(&window);
+    assert!(secrets.is_empty(), "an empty password is none");
+    assert!(!window.app().settings.proxy.has_password);
+}
+
+/// The name of the server is not known here, only on the other side of the proxy
+/// server. `scripts/test-servers/hidden.sh` starts both.
+#[test]
+#[ignore = "needs servers"]
+fn a_server_behind_a_proxy_server() {
+    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    let mut window = Window::new(&[]);
+    let fields = [
+        ("Address", &*host),
+        ("Port", "1080"),
+        (PROXY_USER, "tester"),
+        ("Password", "proxy-secret"),
+    ];
+    set_proxy(&mut window, "SOCKS5", &fields);
+    window.picture("proxy-plugins");
+    window.press(Key::Escape);
+    // The password comes from the keyring from now on.
+    let mut window = window.restart();
+
+    let title = "tester@hidden.example";
+    let button = format!("Disconnect {title}");
+    window.press_with(CTRL, Key::L);
+    window.type_text(&format!("sftp://{title}:2242/"));
+    window.press(Key::Enter);
+    window.press(Key::Enter);
+    assert!(window.has("Unknown server"), "{}", window.text());
+    window.answer("Trust and connect");
+    window.type_text("not-a-secret");
+    window.press(Key::Enter);
+    window.wait("the connection", |w| w.has(&button));
+    window.click(&button);
+
+    window.right_click_last(title);
+    window.click("Edit…");
+    window.click("More options");
+    window.click_check_box("Connect without the proxy server");
+    window.picture("without-proxy");
+    window.answer("Connect");
+    assert!(window.has("Connect to a server"), "{}", window.text());
+    assert!(!window.has(&button));
+}

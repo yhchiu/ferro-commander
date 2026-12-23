@@ -43,6 +43,7 @@ impl Plugin for WebDavPlugin {
                 Field::new(keys::PORT, text("Port", "連接埠"), FieldKind::Number).advanced(),
             ],
             asks_for_password: true,
+            uses_proxy: true,
         }
     }
 
@@ -52,6 +53,7 @@ impl Plugin for WebDavPlugin {
             user: request.get(keys::USER).to_owned(),
             password: request.raw(keys::PASSWORD).to_owned(),
             trusted_certificate: request.get(keys::TRUSTED_CERTIFICATE).to_owned(),
+            proxy: request.get(keys::PROXY).to_owned(),
         };
         let (session, root) = Session::connect(base, settings, user)?;
         Ok(Box::new(fs::WebDavFs::new(session, &root)))

@@ -24,7 +24,7 @@ httpdate = "1"
 log.workspace = true
 # HTTP/2 is left out: every server still speaks the older version, which is as fast for
 # files.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks", "stream"] }
 roxmltree = "0.21"
 rustls = { version = "0.23", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }

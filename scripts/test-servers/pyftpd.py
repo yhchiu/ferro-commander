@@ -5,7 +5,7 @@ Usage: pyftpd.py PORT FIRST_PASSIVE_PORT KIND, where KIND is
   mlsd    machine-readable listings, no TLS
   big5    file names in Big5
   tls13   TLS 1.3 and nothing older
-  strict  renaming never replaces a file
+  strict  renaming never replaces a file, and there is no EPSV
 """
 
 import os
@@ -45,6 +45,7 @@ class StrictFS(AbstractedFS):
 
 class StrictHandler(FTPHandler):
     abstracted_fs = StrictFS
+    proto_cmds = {name: about for name, about in FTPHandler.proto_cmds.items() if name != "EPSV"}
 
 
 handler = {

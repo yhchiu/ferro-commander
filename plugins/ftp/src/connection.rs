@@ -1,17 +1,13 @@
 //! One logged-in connection to a server.
 
 use crate::{encoding::NameEncoding, tls::Tls};
+use ferro_net::proxy::{self, Proxy};
 use ferro_plugin::vfs::{ErrorKind, Result, VfsError};
-use std::{
-    collections::HashSet,
-    net::{SocketAddr, TcpStream, ToSocketAddrs},
-    time::Duration,
-};
+use std::{collections::HashSet, net::TcpStream, time::Duration};
 use suppaftp::{
     FtpError, FtpResult, Mode, RustlsConnector, RustlsFtpStream, Status, types::FileType,
 };
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Generous, because servers go quiet while they finish storing a large file.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -34,6 +30,7 @@ pub struct Settings {
     pub encoding: NameEncoding,
     pub active: bool,
     pub trusted_certificate: String,
+    pub proxy: Option<Proxy>,
 }
 
 pub struct Connection {
@@ -94,7 +91,11 @@ impl Connection {
     fn log_in(mut ftp: RustlsFtpStream, encrypted: bool, settings: &Settings) -> Result<Self> {
         ftp.set_encoding(settings.encoding);
         let peer = ftp.get_ref().peer_addr()?;
+        if settings.active && settings.proxy.is_some() {
+            log::warn!("servers cannot connect to this computer through a proxy server");
+        }
         ftp.set_mode(match (settings.active, peer.is_ipv6()) {
+            _ if settings.proxy.is_some() => Mode::Passive,
             (true, _) => Mode::Active,
             (false, true) => Mode::ExtendedPassive,
             (false, false) => Mode::Passive,
@@ -102,8 +103,12 @@ impl Connection {
         // Use the address we already talk to instead of the one the server
         // claims, which is wrong behind many routers.
         ftp.set_passive_nat_workaround(true);
-        let mut ftp = ftp
-            .passive_stream_builder(|address| connect(address).map_err(FtpError::ConnectionError));
+        let (host, proxy) = (settings.host.clone(), settings.proxy.clone());
+        let mut ftp = ftp.passive_stream_builder(move |address| match &proxy {
+            // The address is that of the proxy server, the port that of the server.
+            Some(proxy) => connect(&host, address.port(), Some(proxy)),
+            None => connect(&address.ip().to_string(), address.port(), None),
+        });
 
         ftp.login(settings.user.as_str(), settings.password.as_str())
             .map_err(|failure| match failure {
@@ -112,6 +117,11 @@ impl Connection {
                 }
                 other => error(other),
             })?;
+        // Works with all addresses, but which kind the server has remains unknown.
+        let extended = &[Status::ExtendedPassiveMode];
+        if settings.proxy.is_some() && ftp.custom_command("EPSV", extended).is_ok() {
+            ftp.set_mode(Mode::ExtendedPassive);
+        }
         ftp.transfer_type(FileType::Binary).map_err(error)?;
         let features = ftp.feat().unwrap_or_default();
         let features: HashSet<String> = features
@@ -145,25 +155,15 @@ impl Connection {
 }
 
 fn dial(settings: &Settings) -> FtpResult<TcpStream> {
-    let failed = FtpError::ConnectionError;
-    let addresses = (settings.host.as_str(), settings.port)
-        .to_socket_addrs()
-        .map_err(failed)?;
-    let mut last = std::io::Error::other("the server name has no address");
-    for address in addresses {
-        match connect(address) {
-            Ok(stream) => return Ok(stream),
-            Err(error) => last = error,
-        }
-    }
-    Err(failed(last))
+    connect(&settings.host, settings.port, settings.proxy.as_ref())
 }
 
-fn connect(address: SocketAddr) -> std::io::Result<TcpStream> {
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)?;
-    stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
-    stream.set_write_timeout(Some(REPLY_TIMEOUT))?;
-    stream.set_nodelay(true)?;
+fn connect(host: &str, port: u16, proxy: Option<&Proxy>) -> FtpResult<TcpStream> {
+    let failed = FtpError::ConnectionError;
+    let stream = proxy::connect(host, port, proxy).map_err(|error| failed(error.into()))?;
+    let time = Some(REPLY_TIMEOUT);
+    stream.set_read_timeout(time).map_err(failed)?;
+    stream.set_write_timeout(time).map_err(failed)?;
     Ok(stream)
 }
 

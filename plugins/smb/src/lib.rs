@@ -48,6 +48,7 @@ impl Plugin for SmbPlugin {
                 .advanced(),
             ],
             asks_for_password: false,
+            uses_proxy: false,
         }
     }
 

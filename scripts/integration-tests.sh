@@ -1,21 +1,29 @@
 #!/bin/sh
 # Runs the tests that need real FTP, Samba, SSH, NFS and WebDAV servers, which it
-# starts in a container. Needs Docker. Arguments are passed on to `cargo test`.
+# starts in a container, and again in one that only proxy servers lead into. Needs
+# Docker. Arguments are passed on to `cargo test`.
 set -eu
 cd "$(dirname "$0")/.."
 
 name=ferro-test-servers
 docker build --quiet --network host --tag "$name" scripts/test-servers
 keys=$(mktemp -d)
-container=$(docker run --detach --rm --network host --env OWNER="$(id -u)" \
-    --volume "$keys:/keys" --tmpfs /srv/small:size=4m \
-    --tmpfs /srv/nfs --tmpfs /srv/nfs/small:size=4m --cap-add DAC_READ_SEARCH \
-    --tmpfs /srv/webdav/small:size=4m "$name")
-trap 'docker stop --time 1 "$container" >/dev/null; rm -rf "$keys"' EXIT
+run() {
+    docker run --detach --rm --tmpfs /srv/small:size=4m \
+        --tmpfs /srv/nfs --tmpfs /srv/nfs/small:size=4m --cap-add DAC_READ_SEARCH \
+        --tmpfs /srv/webdav/small:size=4m "$@"
+}
+hidden=
+container=$(run --network host --env OWNER="$(id -u)" --volume "$keys:/keys" "$name")
+trap 'docker stop --time 1 "$container" $hidden >/dev/null; rm -rf "$keys"' EXIT
+hidden=$(run --add-host hidden.example:127.0.0.1 --publish 127.0.0.1:3128:3128 \
+    --publish 127.0.0.1:1080:1080 "$name" /servers/hidden.sh)
 
-for _ in $(seq 20); do
-    docker logs "$container" 2>&1 | grep -q '^ready$' && break
-    sleep 1
+for one in "$container" "$hidden"; do
+    for _ in $(seq 20); do
+        docker logs "$one" 2>&1 | grep -q '^ready$' && break
+        sleep 1
+    done
 done
 sleep 1
 

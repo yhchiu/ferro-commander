@@ -1,15 +1,15 @@
 //! The window with the settings. They take effect right away.
 
 use super::{
-    dialogs::{Choice, buttons, field, window},
+    dialogs::{Choice, buttons, field, field_with, window},
     dropdown, line, note, toolbar_editor,
 };
 use crate::{
     app::Act,
     format,
-    i18n::{Language, t},
+    i18n::{Language, fill, t},
     network::Network,
-    settings::{Settings, Theme, ThumbnailSize},
+    settings::{ProxyKind, Settings, Theme, ThumbnailSize},
     theme::{self, palette},
 };
 use egui::{
@@ -36,16 +36,18 @@ pub enum Category {
     Toolbar,
     Operations,
     Programs,
+    Network,
     Plugins,
 }
 
 impl Category {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Appearance,
         Self::List,
         Self::Toolbar,
         Self::Operations,
         Self::Programs,
+        Self::Network,
         Self::Plugins,
     ];
 
@@ -56,6 +58,7 @@ impl Category {
             Self::Toolbar => t().cmd_toolbar,
             Self::Operations => t().file_operations,
             Self::Programs => t().external_programs,
+            Self::Network => t().network,
             Self::Plugins => t().plugins,
         }
     }
@@ -67,6 +70,7 @@ impl Category {
             Self::Toolbar => icon::SQUARE_SPLIT_VERTICAL,
             Self::Operations => icon::COPY,
             Self::Programs => icon::TERMINAL_WINDOW,
+            Self::Network => icon::GLOBE,
             Self::Plugins => icon::PLUGS,
         }
     }
@@ -99,7 +103,7 @@ pub fn show(
             dropdown(ui, id.with("category"), t().category, category, options);
             let area = place(ui, height - 60.0);
             let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
-            content(&mut ui, id, *category, &mut settings, sources);
+            content(&mut ui, id, *category, &mut settings, sources, acts);
         } else {
             let area = place(ui, height);
             let (side, rest) = area.split_left_right_at_x(area.left() + SIDE);
@@ -109,7 +113,7 @@ pub fn show(
             ui.painter().vline(rest.left() + 12.0, area.y_range(), edge);
             let rest = rest.with_min_x(rest.left() + 32.0);
             let mut right = ui.new_child(UiBuilder::new().max_rect(rest));
-            content(&mut right, id, *category, &mut settings, sources);
+            content(&mut right, id, *category, &mut settings, sources, acts);
         }
         let close = buttons(ui, |ui| ui.button(t().close).clicked());
         close.then_some(Choice::Leave)
@@ -199,7 +203,14 @@ fn categories(ui: &mut Ui, id: Id, chosen: &mut Category, is_new: bool) {
     }
 }
 
-fn content(ui: &mut Ui, id: Id, category: Category, settings: &mut Settings, sources: Sources) {
+fn content(
+    ui: &mut Ui,
+    id: Id,
+    category: Category,
+    settings: &mut Settings,
+    sources: Sources,
+    acts: &mut Vec<Act>,
+) {
     // Has a list that scrolls below its buttons.
     if category == Category::Toolbar {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
@@ -216,6 +227,7 @@ fn content(ui: &mut Ui, id: Id, category: Category, settings: &mut Settings, sou
                 Category::Toolbar => {}
                 Category::Operations => operations(ui, id, settings),
                 Category::Programs => programs(ui, id, settings),
+                Category::Network => connections(ui, id, settings, sources.network, acts),
                 Category::Plugins => plugins(ui, sources.network),
             }
         });
@@ -320,6 +332,66 @@ fn programs(ui: &mut Ui, id: Id, settings: &mut Settings) {
     });
     note(ui, t().programs_note);
     note(ui, t().program_file_note);
+}
+
+fn connections(
+    ui: &mut Ui,
+    id: Id,
+    settings: &mut Settings,
+    network: &Network,
+    acts: &mut Vec<Act>,
+) {
+    let proxy = &mut settings.proxy;
+    fields(ui, |ui| {
+        let kinds = [
+            (ProxyKind::None, t().no_proxy),
+            (ProxyKind::Http, "HTTP"),
+            (ProxyKind::Socks5, "SOCKS5"),
+        ];
+        dropdown(ui, id.with("proxy"), t().proxy, &mut proxy.kind, kinds);
+        if proxy.kind == ProxyKind::None {
+            return;
+        }
+        let key = |name| id.with(("proxy", name));
+        field(ui, key("host"), t().address, &mut proxy.host, false, None);
+        let mut port = proxy.port.map_or(String::new(), |port| port.to_string());
+        let usual = proxy.usual_port().to_string();
+        field_with(ui, key("port"), t().port, &mut port, false, None, |edit| {
+            edit.hint_text(usual)
+        });
+        port.retain(|character| character.is_ascii_digit());
+        // What is too large does not get in.
+        proxy.port = port
+            .parse()
+            .ok()
+            .or(proxy.port.filter(|_| !port.is_empty()));
+        field(ui, key("user"), t().user, &mut proxy.user, false, None);
+        let typed = network.proxy_password.as_ref();
+        let hint = match typed {
+            None if proxy.has_password => t().kept_password,
+            _ => "",
+        };
+        let mut password = typed.cloned().unwrap_or_default();
+        let id = key("password");
+        field_with(ui, id, t().password, &mut password, false, None, |edit| {
+            edit.password(true).hint_text(hint)
+        });
+        if password != typed.map_or("", String::as_str) {
+            proxy.has_password = !password.is_empty();
+            acts.push(Act::SetProxyPassword(password));
+        }
+    });
+    let manifests = network.plugins.iter().map(|plugin| &plugin.manifest);
+    let names = manifests
+        .filter(|manifest| manifest.uses_proxy)
+        .map(|manifest| manifest.name.get(t().code));
+    let names: Vec<_> = names.collect();
+    if !names.is_empty() {
+        note(ui, fill(t().proxy_note, &[&names.join(", ")]));
+    }
+    if proxy.kind != ProxyKind::None {
+        note(ui, t().proxy_password_note);
+    }
 }
 
 fn plugins(ui: &mut Ui, network: &Network) {

@@ -50,6 +50,7 @@ impl Plugin for MemoryPlugin {
                 .advanced(),
             ],
             asks_for_password: true,
+            uses_proxy: false,
         }
     }
 

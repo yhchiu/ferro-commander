@@ -13,6 +13,12 @@ pub mod keys {
     /// Fingerprint of a certificate the user decided to trust. The host sets it
     /// after [`ferro_vfs::ErrorKind::UntrustedCertificate`]; it is not a field.
     pub const TRUSTED_CERTIFICATE: &str = "trusted_certificate";
+    /// The proxy server to connect through, such as
+    /// `http://user:password@proxy.example:3128`, or `socks5h://…` for SOCKS version
+    /// 5, where the proxy server looks up the names. There is always a port, and
+    /// special characters are written as `%xx`. The host sets it if [`super::Manifest::uses_proxy`] is true; it is not a
+    /// field.
+    pub const PROXY: &str = "proxy";
 }
 
 /// Text in one or more languages, keyed by a tag such as `en` or `zh-TW`.
@@ -55,6 +61,9 @@ pub struct Manifest {
     /// all. Otherwise the form insists on it before connecting.
     #[serde(default)]
     pub asks_for_password: bool,
+    /// Whether the plugin heeds [`keys::PROXY`].
+    #[serde(default)]
+    pub uses_proxy: bool,
 }
 
 /// One input of the connection form.

@@ -1987,6 +1987,7 @@ dependencies = [
 name = "ferro-plugin-sftp"
 version = "1.1.0"
 dependencies = [
+ "ferro-net",
  "ferro-plugin",
  "ferro-vfs",
  "log",

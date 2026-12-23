@@ -15,6 +15,7 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+ferro-net.workspace = true
 ferro-plugin.workspace = true
 log.workspace = true
 # Everything a server could still insist on, but not the second library for

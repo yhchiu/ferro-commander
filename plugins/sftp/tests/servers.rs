@@ -24,19 +24,24 @@ impl User for Trusting {
 }
 
 fn connect(port: u16, start: &str) -> Result<Arc<dyn Vfs>> {
-    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
     let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    connect_to(&host, port, start, "")
+}
+
+fn connect_to(host: &str, port: u16, start: &str, proxy: &str) -> Result<Arc<dyn Vfs>> {
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
     let program = std::env::current_exe().unwrap();
     let library = format!("{DLL_PREFIX}ferro_plugin_sftp{DLL_SUFFIX}");
     // SAFETY: the library was built from this repository.
     let plugin = unsafe { LoadedPlugin::load(&program.parent().unwrap().join(library)) }.unwrap();
     let mut request = ConnectRequest::default();
     for (key, value) in [
-        ("host", &*host),
+        ("host", host),
         ("port", &port.to_string()),
         ("user", "tester"),
         ("password", "not-a-secret"),
         ("path", start),
+        ("proxy", proxy),
     ] {
         request.values.insert(key.into(), value.into());
     }
@@ -226,4 +231,30 @@ fn unusual_names_survive() {
         fs.rename(&file, &new, false).unwrap();
         fs.remove_file(&new).unwrap();
     });
+}
+
+/// `scripts/test-servers/hidden.sh` starts them.
+#[test]
+#[ignore = "needs servers"]
+fn through_proxy_servers() {
+    // Not even its name is known outside.
+    let hidden = "hidden.example";
+    let refusal = connect_to(hidden, USUAL, "", "").err().unwrap();
+    assert_eq!(refusal.kind, ErrorKind::ConnectionFailed, "{refusal}");
+
+    let host = std::env::var("FERRO_TEST_SERVER").unwrap();
+    for (scheme, port) in [("http", 3128), ("socks5h", 1080)] {
+        let proxy = |password: &str| format!("{scheme}://tester:{password}@{host}:{port}");
+        let refusal = connect_to(hidden, USUAL, "", &proxy("wrong")).err();
+        let refusal = refusal.unwrap();
+        assert_eq!(refusal.kind, ErrorKind::ConnectionFailed);
+        let expected = "the user or the password is wrong";
+        assert!(refusal.message.ends_with(expected), "{refusal}");
+
+        let fs = connect_to(hidden, USUAL, "", &proxy("proxy-secret")).unwrap();
+        let folder = fs.home().child("proxy-sftp");
+        fs.create_dir(&folder).unwrap();
+        conformance::check(&*fs, &folder);
+        fs.remove_dir(&folder).unwrap();
+    }
 }

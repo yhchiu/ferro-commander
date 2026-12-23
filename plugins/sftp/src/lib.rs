@@ -8,6 +8,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
+use ferro_net::proxy::{self, Proxy};
 use ferro_plugin::{
     ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, User, keys,
     vfs::{Result, Vfs, VfsError},
@@ -30,6 +31,7 @@ struct Settings {
     ssh_folder: Option<PathBuf>,
     /// Where the agent can be reached that keeps unlocked keys.
     agent: Option<OsString>,
+    proxy: Option<Proxy>,
 }
 
 impl Settings {
@@ -102,6 +104,7 @@ impl Plugin for SftpPlugin {
                 .advanced(),
             ],
             asks_for_password: true,
+            uses_proxy: true,
         }
     }
 
@@ -130,6 +133,7 @@ impl Plugin for SftpPlugin {
             key_file,
             ssh_folder: home.map(|home| home.join(".ssh")),
             agent: env::var_os("SSH_AUTH_SOCK"),
+            proxy: proxy::parse(request.get(keys::PROXY))?,
             ..Settings::new(host, request.port(22)?)
         };
         let secret = |key: &str| Some(request.raw(key).to_owned()).filter(|text| !text.is_empty());

@@ -5,6 +5,7 @@ use crate::{
     host_key::{self, Known, Verdict, Watch},
     login::{Login, Secrets},
 };
+use ferro_net::proxy;
 use ferro_plugin::{
     Answer, Nobody, Question, User,
     vfs::{ErrorKind, Result, VfsError},
@@ -249,7 +250,7 @@ async fn greet(settings: &Settings, known: &Known) -> Result<Result<Handle<Watch
     config.preferred.kex.to_mut().extend(old_kex);
     let old_macs = [mac::HMAC_SHA1_ETM, mac::HMAC_SHA1];
     config.preferred.mac.to_mut().extend(old_macs);
-    let stream = dial(&settings.host, settings.port).await?;
+    let stream = dial(settings).await?;
     let refusal = Arc::new(Mutex::new(None));
     let watch = Watch {
         known: known.clone(),
@@ -266,23 +267,15 @@ async fn greet(settings: &Settings, known: &Known) -> Result<Result<Handle<Watch
     }
 }
 
-/// Opens a connection to the first address that answers.
-async fn dial(host: &str, port: u16) -> Result<TcpStream> {
-    let mut failure = VfsError::new(ErrorKind::ConnectionFailed, "the server has no address");
-    let addresses = tokio::net::lookup_host((host, port)).await;
-    let addresses =
-        addresses.map_err(|error| VfsError::new(ErrorKind::ConnectionFailed, error.to_string()))?;
-    for address in addresses {
-        match timeout(PATIENCE, TcpStream::connect(address)).await {
-            Ok(Ok(stream)) => {
-                stream.set_nodelay(true)?;
-                return Ok(stream);
-            }
-            Ok(Err(error)) => failure = error.into(),
-            Err(_) => failure = ErrorKind::Timeout.into(),
-        }
-    }
-    Err(failure)
+/// Opens a connection, through the proxy server if there is one.
+async fn dial(settings: &Settings) -> Result<TcpStream> {
+    let (host, port) = (settings.host.clone(), settings.port);
+    let proxy = settings.proxy.clone();
+    let connect = move || proxy::connect(&host, port, proxy.as_ref());
+    let stream = tokio::task::spawn_blocking(connect).await;
+    let stream = stream.map_err(|error| VfsError::other(error.to_string()))??;
+    stream.set_nonblocking(true)?;
+    Ok(TcpStream::from_std(stream)?)
 }
 
 async fn start_sftp(server: &Handle<Watch>) -> Result<SftpSession> {
