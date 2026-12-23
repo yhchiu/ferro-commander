@@ -4,7 +4,7 @@ use crate::{
     background::Task,
     grid::Grid,
     settings::View,
-    source::{Item, Source, follow},
+    source::{Item, Progress, Source, follow},
 };
 use egui::Context;
 use ferro_core::{
@@ -35,12 +35,19 @@ enum Step {
 
 struct Loading {
     task: Task<Listing>,
+    progress: Arc<Progress>,
     to: Location,
     source: Source,
     /// Key of the item for the cursor.
     select: Option<String>,
     step: Step,
     started: Instant,
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        self.progress.stop();
+    }
 }
 
 struct Visited {
@@ -70,6 +77,8 @@ pub struct Tab {
     /// Indices of the entries that pass the filters.
     visible: Vec<usize>,
     pub space: Option<Space>,
+    /// Folders that are missing in a mixed list.
+    pub unreadable: usize,
     /// Index of a row.
     cursor: usize,
     /// Keys of items, see [`Item::key`].
@@ -106,6 +115,7 @@ impl Tab {
             entries: Vec::new(),
             visible: Vec::new(),
             space: None,
+            unreadable: 0,
             cursor: 0,
             marked: HashSet::new(),
             marked_size: OnceCell::new(),
@@ -229,8 +239,11 @@ impl Tab {
     }
 
     pub fn go_up(&mut self, context: &Context) {
-        if self.source.is_mixed() {
-            self.go(self.location.clone(), None, context);
+        if self.is_mixed() {
+            // The cursor goes to where the item is.
+            let key = self.current_key().unwrap_or_default();
+            let first = key.split('/').next().map(str::to_owned);
+            self.go(self.location.clone(), first, context);
         } else if let Some(parent) = self.location.path.parent() {
             let name = self.location.path.name().map(str::to_owned);
             self.go(
@@ -250,8 +263,12 @@ impl Tab {
         context: &Context,
     ) {
         let (place, from) = (to.clone(), source.clone());
+        let progress = Arc::new(Progress::default());
+        let (told, sort) = (progress.clone(), self.sort);
         let task = Task::start(context, move || {
-            let items = from.list(&place)?;
+            let mut items = from.list(&place, &told)?;
+            // This takes long for many items, and hardly any time once more.
+            sort::sort(&mut items, sort.0, sort.1);
             let space = if place.fs.caps().has(Caps::SPACE) {
                 place.fs.space(&place.path).ok()
             } else {
@@ -267,6 +284,7 @@ impl Tab {
         }
         self.loading = Some(Loading {
             task,
+            progress,
             to,
             source,
             select,
@@ -287,6 +305,12 @@ impl Tab {
             .map(|loading| (&loading.to, loading.started.elapsed()))
     }
 
+    /// Items that have been read so far.
+    pub fn arrived(&self) -> usize {
+        let loading = self.loading.as_ref();
+        loading.map_or(0, |loading| loading.progress.items())
+    }
+
     pub fn stop_loading(&mut self) {
         self.loading = None;
     }
@@ -299,17 +323,18 @@ impl Tab {
 
     pub fn poll(&mut self) -> Option<Arrival> {
         let result = self.loading.as_ref()?.task.poll()?;
-        let loading = self.loading.take()?;
+        let mut loading = self.loading.take()?;
         self.read = (Instant::now(), loading.started.elapsed());
         let listing = match result {
             Ok(listing) => listing,
-            Err(error) => return Some(Arrival::Failed(loading.to, error)),
+            Err(error) => return Some(Arrival::Failed(loading.to.clone(), error)),
         };
         self.is_loaded = true;
         self.space = listing.space;
+        self.unreadable = loading.progress.unreadable();
         self.marked_size.take();
         let before = self.current_key();
-        let select = loading.select;
+        let select = loading.select.take();
         match loading.step {
             Step::Stay => {
                 let exists: HashSet<_> = listing.items.iter().map(Item::key).collect();
@@ -346,8 +371,8 @@ impl Tab {
                     });
                     self.now = self.history.len() - 1;
                 }
-                self.location = loading.to;
-                self.source = loading.source;
+                self.location = loading.to.clone();
+                self.source = loading.source.clone();
                 if !self.is_mixed() && self.sort.0 == Column::Folder {
                     self.sort = (Column::Name, false);
                 }
@@ -400,7 +425,7 @@ impl Tab {
         self.visible = (0..self.entries.len())
             .filter(|&index| {
                 let entry = &self.entries[index];
-                (self.show_hidden || !entry.hidden)
+                (self.show_hidden || !entry.is_hidden())
                     && (self.filter.is_empty() || pattern.matches(&entry.name))
             })
             .collect();
@@ -487,6 +512,11 @@ impl Tab {
 
     pub fn source(&self) -> &Source {
         &self.source
+    }
+
+    /// Whether the files of all subfolders are shown.
+    pub fn is_flat(&self) -> bool {
+        self.source == Source::Below
     }
 
     /// Whether the items can be in different folders.

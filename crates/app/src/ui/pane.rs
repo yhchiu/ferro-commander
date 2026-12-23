@@ -81,7 +81,7 @@ pub fn show(
     if let Some((to, elapsed)) = tab.destination()
         && elapsed > Duration::from_millis(300)
     {
-        loading_note(ui, rest, to);
+        loading_note(ui, rest, to, tab.arrived());
     }
 
     // On top of everything, so that nothing covers the line.
@@ -91,7 +91,7 @@ pub fn show(
         .rect_stroke(area, radius, stroke, StrokeKind::Inside);
 }
 
-fn loading_note(ui: &mut Ui, area: Rect, to: &Location) {
+fn loading_note(ui: &mut Ui, area: Rect, to: &Location, items: usize) {
     let p = palette(ui);
     let text = format!("{}  {}", t().loading, format::location(to));
     let width = (area.width() - 32.0).min(420.0);
@@ -107,14 +107,13 @@ fn loading_note(ui: &mut Ui, area: Rect, to: &Location) {
     let first = first.with_min_x(first.left() + 24.0);
     line(ui, first, &text, theme::medium(13.0), p.text, Align::Min);
     let second = second.with_min_x(second.left() + 24.0);
-    line(
-        ui,
-        second,
-        t().stop_loading,
-        FontId::proportional(12.0),
-        p.dim,
-        Align::Min,
-    );
+    let mut text = t().stop_loading.to_owned();
+    if items > 0 {
+        let items = fill(t().items_so_far, &[&format::exact(items as u64)]);
+        text = format!("{items}  ·  {text}");
+    }
+    let small = FontId::proportional(12.0);
+    line(ui, second, &text, small, p.dim, Align::Min);
 }
 
 fn tabs(
@@ -225,18 +224,19 @@ fn tabs(
     }
 }
 
-/// Icon and name of a list that is not just a folder.
+/// Icon and explanation of a list that is not just a folder.
 fn source(tab: &Tab) -> Option<(&'static str, &'static str)> {
     match tab.source() {
         Source::Folder => None,
         Source::Places(_) => Some((icon::MAGNIFYING_GLASS, t().results)),
+        Source::Below => Some((Command::Flat.icon(), Command::Flat.title())),
     }
 }
 
 /// Name of the folder, or of the server at its top.
 pub fn title(tab: &Tab) -> String {
-    if let Some((_, name)) = source(tab) {
-        return name.to_owned();
+    if let Source::Places(_) = tab.source() {
+        return t().results.to_owned();
     }
     match tab.location.path.name() {
         Some(name) => ferro_vfs::names::display(name).into_owned(),
@@ -422,7 +422,7 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
         ));
     }
     let source = source(pane.tab());
-    // The name is in the tab. The room here is for the path.
+    // The room here is for the path.
     if let Some((symbol, _)) = source {
         parts.push((symbol.to_owned(), path.clone()));
     }
@@ -484,8 +484,13 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
         let spot = place(left, width);
         left += width;
         let is_last = index + 1 == parts.len();
-        let response = ui.interact(spot, Id::new(("crumb", side, index)), Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, text));
+        let mut response = ui.interact(spot, Id::new(("crumb", side, index)), Sense::click());
+        let source = source.filter(|_| is_last).map(|(_, name)| name);
+        let label = source.unwrap_or(text);
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, label));
+        if let Some(name) = source {
+            response = response.on_hover_text(name);
+        }
         if response.hovered() {
             ui.painter().rect_filled(spot, radius, p.hover);
         }
@@ -502,7 +507,7 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
             color,
             Align::Min,
         );
-        if response.clicked() && !(is_last && source.is_some()) {
+        if response.clicked() && source.is_none() {
             acts.push(Act::GoToPath(side, path.clone()));
         }
         if let Some(dragged) = response.dnd_release_payload::<files::Dragged>() {
@@ -582,7 +587,12 @@ fn status(ui: &mut Ui, tab: &Tab) {
     } else {
         (fill(t().items, &[&count]), p.dim)
     };
-    line(ui, area, &text, font, color, Align::Min);
+    let place = line(ui, area, &text, font.clone(), color, Align::Min);
+    if tab.unreadable > 0 {
+        let rest = area.with_min_x(place.right() + 14.0);
+        let text = fill(t().folders_missing, &[&tab.unreadable]);
+        line(ui, rest, &text, font, p.danger, Align::Min);
+    }
 }
 
 /// A bar that shows how full something is.

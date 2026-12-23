@@ -119,6 +119,8 @@ pub struct Shared<'a> {
     pub here: &'a Location,
     /// How that is shown.
     pub view: View,
+    /// Whether it shows the files of all subfolders.
+    pub is_flat: bool,
     /// The pane whose filter has been opened.
     pub filtering: Option<usize>,
 }
@@ -310,6 +312,7 @@ impl App {
             active: self.active,
             here: &self.panes[self.active].tab().location,
             view: self.panes[self.active].tab().view(),
+            is_flat: self.panes[self.active].tab().is_flat(),
             filtering: self.filtering,
         }
     }
@@ -393,6 +396,7 @@ impl App {
         let areas = [area.with_max_x(middle), area.with_min_x(middle + GAP)];
         let here = self.panes[self.active].tab().location.clone();
         let view = self.panes[self.active].tab().view();
+        let is_flat = self.panes[self.active].tab().is_flat();
         let shared = Shared {
             settings: &self.settings,
             drives: &self.drives,
@@ -401,6 +405,7 @@ impl App {
             active: self.active,
             here: &here,
             view,
+            is_flat,
             filtering: self.filtering,
         };
         for (side, area) in areas.into_iter().enumerate() {
@@ -742,7 +747,11 @@ impl App {
             Act::SelectTab(side, index) => {
                 self.panes[side].select(index);
                 self.activate(side);
-                self.panes[side].tab_mut().reload(&context);
+                let tab = self.panes[side].tab_mut();
+                // Reading all subfolders again could take very long.
+                if !tab.is_flat() {
+                    tab.reload(&context);
+                }
             }
             Act::CloseTab(side, index) => self.panes[side].close(index),
             Act::Sort(side, column) => {
@@ -1344,6 +1353,15 @@ impl App {
             Command::Details => self.tab().set_view(View::Details),
             Command::Brief => self.tab().set_view(View::Brief),
             Command::Thumbnails => self.tab().set_view(View::Thumbnails),
+            Command::Flat => {
+                let tab = self.tab();
+                if tab.is_flat() {
+                    tab.go_up(&context);
+                } else {
+                    let here = tab.location.clone();
+                    tab.show(here, Source::Below, None, &context);
+                }
+            }
             Command::Hidden => {
                 self.settings.show_hidden ^= true;
                 for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {

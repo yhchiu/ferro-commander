@@ -8,6 +8,7 @@ use ferro_app::settings::{Settings, ThumbnailSize, View};
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, ErrorKind, Kind, ReadStream, Result, VPath, Vfs, WriteOptions};
 use std::{
+    fs,
     io::{self, Read},
     sync::{
         Arc,
@@ -440,4 +441,46 @@ fn only_visible_files_are_read() {
         let opened = opened.load(Ordering::Relaxed);
         assert_eq!(opened, closed.load(Ordering::Relaxed));
     }
+}
+
+#[test]
+fn files_of_all_subfolders_are_listed() {
+    let mut window = Window::new(&[
+        ("a.txt", "1"),
+        ("one/b.txt", "22"),
+        ("one/deep/c.txt", "333"),
+        ("two/.git/d.txt", "4444"),
+        ("empty/", ""),
+    ]);
+    window.select("one");
+    window.press_with(CTRL_SHIFT, Key::B);
+    assert_eq!(window.names(0), ["a.txt", "b.txt", "c.txt"]);
+    assert!(
+        window.has("left"),
+        "the tab still has the name of the folder"
+    );
+    window.picture("flat");
+    window.press_with(CTRL, Key::H);
+    assert_eq!(window.names(0), ["a.txt", "b.txt", "c.txt", "d.txt"]);
+    window.press_with(CTRL, Key::H);
+
+    // The list is read again after files were changed from here.
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F6);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["a.txt", "b.txt", "c.txt"]);
+    assert!(window.names(0).is_empty());
+    assert!(window.has("Left pane"), "nothing covers the list");
+    fs::write(window.path("left/one/deep/e.txt"), "").unwrap();
+    window.press_with(CTRL, Key::R);
+    assert_eq!(window.names(0), ["e.txt"]);
+
+    // The command turns it off too, and the cursor stays near the file.
+    window.select("one/deep/e.txt");
+    window.press_with(CTRL_SHIFT, Key::B);
+    assert_eq!(window.names(0), ["empty", "one", "two"]);
+    assert_eq!(window.cursor(), "one");
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.names(0), ["e.txt"]);
+    assert_eq!(window.cursor(), "e.txt");
 }

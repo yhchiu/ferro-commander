@@ -61,6 +61,7 @@ texts! {
     cmd_details: "Details", "詳細資料";
     cmd_brief: "Brief", "簡潔";
     cmd_thumbnails: "Thumbnails", "縮圖";
+    cmd_flat: "All files in subfolders", "列出所有子資料夾的檔案";
     cmd_sidebar: "Sidebar", "側邊欄";
     cmd_toolbar: "Toolbar", "工具列";
     cmd_theme: "Light or dark", "切換深淺色";
@@ -92,6 +93,8 @@ texts! {
     nothing_matches: "Nothing matches the filter", "沒有符合篩選的項目";
     loading: "Loading…", "載入中…";
     stop_loading: "Esc to stop", "按 Esc 停止";
+    items_so_far: "{0} items so far", "目前 {0} 個項目";
+    folders_missing: "{0} folders could not be read", "{0} 個資料夾無法讀取";
     items: "{0} items", "{0} 個項目";
     one_item: "1 item", "1 個項目";
     marked: "{0} of {1} marked · {2}", "已選 {0} / {1} · {2}";

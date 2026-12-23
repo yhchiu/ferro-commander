@@ -86,6 +86,7 @@ commands! {
     Details: cmd_details, icon::ROWS;
     Brief: cmd_brief, icon::COLUMNS;
     Thumbnails: cmd_thumbnails, icon::SQUARES_FOUR;
+    Flat: cmd_flat, icon::STACK;
     Hidden: cmd_hidden, icon::EYE_SLASH;
     Sidebar: cmd_sidebar, icon::SIDEBAR_SIMPLE;
     Toolbar: cmd_toolbar, icon::SQUARE_SPLIT_VERTICAL;
@@ -159,6 +160,7 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::F2, Command::Details),
     (CTRL, Key::F1, Command::Brief),
     (CTRL_SHIFT, Key::F1, Command::Thumbnails),
+    (CTRL_SHIFT, Key::B, Command::Flat),
     (CTRL, Key::H, Command::Hidden),
     (CTRL, Key::E, Command::Sidebar),
     (CTRL, Key::Comma, Command::Settings),

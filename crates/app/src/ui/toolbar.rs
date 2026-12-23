@@ -172,6 +172,7 @@ fn is_on(command: Command, shared: &Shared) -> bool {
         Command::Details => shared.view == View::Details,
         Command::Brief => shared.view == View::Brief,
         Command::Thumbnails => shared.view == View::Thumbnails,
+        Command::Flat => shared.is_flat,
         _ => false,
     }
 }

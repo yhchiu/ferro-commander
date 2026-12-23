@@ -14,3 +14,4 @@ mod trash;
 mod walk;
 
 pub use location::Location;
+pub use walk::walk;
