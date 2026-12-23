@@ -256,6 +256,62 @@ fn unsaved_changes_are_asked_about() {
 }
 
 #[test]
+fn a_program_is_chosen_for_a_file() {
+    let mut window = Window::new(&[("a.txt", "text"), ("b", "more"), ("folder/c", "")]);
+    let started = |window: &Window| -> Vec<String> {
+        let mut started = window.programs.started.lock().unwrap();
+        let name = |path: &std::path::Path| path.file_name().unwrap().display().to_string();
+        let started = started.drain(..);
+        started
+            .map(|(program, file)| format!("{program} {}", name(&file)))
+            .collect()
+    };
+    window.select("a.txt");
+    window.press_with(SHIFT, Key::Enter);
+    assert!(window.has("Open “a.txt” with"), "{}", window.text());
+    assert!(window.has("Other programs"));
+    window.picture("open-with");
+    window.press(Key::ArrowDown);
+    window.press(Key::Enter);
+    assert_eq!(started(&window), ["Painter a.txt"]);
+    assert!(!window.has("Open “a.txt” with"));
+
+    // Another one from now on.
+    window.press_with(SHIFT, Key::Enter);
+    window.type_text("paint");
+    assert!(!window.has("Writer"));
+    window.click_check_box("Always open files of this type with it");
+    window.answer("Open");
+    assert_eq!(started(&window), ["Painter a.txt"]);
+    assert_eq!(window.programs.names.lock().unwrap()[0], "Painter");
+
+    // Names without an ending need a look at the file.
+    window.select("b");
+    window.press_with(SHIFT, Key::Enter);
+    assert!(window.has("Always open files of this type with it"));
+    window.double_click("Writer");
+    assert_eq!(started(&window), ["Writer b"]);
+
+    // Those that are gone, and command lines.
+    window.press_with(SHIFT, Key::Enter);
+    window.type_text("play");
+    window.press(Key::Enter);
+    assert!(window.has("Cannot start Player"), "{}", window.text());
+    window.press_with(SHIFT, Key::Enter);
+    window.type_text("no-such-program --flag");
+    window.press(Key::Enter);
+    assert!(
+        window.has("Cannot start no-such-program"),
+        "{}",
+        window.text()
+    );
+
+    window.select("folder");
+    window.press_with(SHIFT, Key::Enter);
+    assert!(!window.text().contains("with"), "{}", window.text());
+}
+
+#[test]
 #[cfg(unix)]
 fn other_programs_look_at_files_and_change_them() {
     let settings = Settings {

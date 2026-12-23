@@ -8,6 +8,7 @@ pub mod editor;
 pub mod files;
 pub mod find;
 pub mod jobs;
+pub mod open_with;
 pub mod pane;
 pub mod rename;
 pub mod search;

@@ -35,6 +35,7 @@ macro_rules! commands {
 
 commands! {
     Open: cmd_open, icon::ARROW_SQUARE_OUT;
+    OpenWith: cmd_open_with, icon::SQUARES_FOUR;
     View: cmd_view, icon::EYE;
     Edit: cmd_edit, icon::PENCIL_SIMPLE;
     QuickView: cmd_quick_view, icon::APP_WINDOW;
@@ -108,6 +109,7 @@ const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 /// The first key of a command is the one that menus show.
 const KEYS: &[(Modifiers, Key, Command)] = &[
     (NONE, Key::Enter, Command::Open),
+    (SHIFT, Key::Enter, Command::OpenWith),
     (NONE, Key::F3, Command::View),
     (NONE, Key::F4, Command::Edit),
     (NONE, Key::F5, Command::Copy),

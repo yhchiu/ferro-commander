@@ -24,6 +24,7 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   files with a preview; comparing two folders; a viewer for text, pictures and
   bytes, also in the place of the other pane; a text editor. Other programs can
   take their places, and what they change in files of servers is uploaded again.
+  Files open with the usual program or with another one that the system knows.
 - **Views**: with details, names only in several columns, or with thumbnails.
   Every tab remembers its own. The files of all subfolders can be shown in one
   list.

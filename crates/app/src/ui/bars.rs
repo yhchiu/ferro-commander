@@ -35,6 +35,7 @@ pub type Items = &'static [Option<Command>];
 
 const ITEM: Items = &[
     Some(Command::Open),
+    Some(Command::OpenWith),
     Some(Command::OpenOther),
     Some(Command::View),
     Some(Command::Edit),
@@ -90,6 +91,7 @@ fn items(ui: &mut Ui, items: Items, acts: &mut Vec<Act>) {
 
 const FILES: Items = &[
     Some(Command::Open),
+    Some(Command::OpenWith),
     Some(Command::View),
     Some(Command::Edit),
     Some(Command::Copy),

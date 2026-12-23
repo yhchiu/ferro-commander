@@ -1,6 +1,6 @@
 //! Copying, moving and deleting that is under way.
 
-use crate::{format, tab::Tab};
+use crate::{format, programs::Registered, tab::Tab};
 use egui::Context;
 use ferro_core::{
     Location,
@@ -13,8 +13,12 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 pub enum Program {
     /// The one that the desktop has for it.
     Usual,
-    /// A command line from the settings.
+    /// A command line, such as those in the settings.
     Line(String),
+    /// One that the user chose from the list of the system.
+    Registered(Registered),
+    /// Whatever the user chooses in the dialog of the system, if it has one.
+    Ask,
 }
 
 /// What happens when a job is done.

@@ -83,6 +83,48 @@ pub fn start(words: &[OsString], folder: Option<&Path>) -> io::Result<()> {
     launch(command.args(arguments))
 }
 
+/// Starts a program whose arguments are already one line, in the way that this
+/// program expects.
+#[cfg(windows)]
+pub fn start_raw(program: &OsString, line: &OsString, folder: Option<&Path>) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new(program);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    launch(command.raw_arg(line))
+}
+
+/// Shows the dialog of the system with which the user chooses a program.
+#[cfg(windows)]
+pub fn choose_program(path: &Path) {
+    use std::{os::windows::ffi::OsStrExt, ptr::null_mut};
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        UI::Shell::{
+            OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO, SHOpenWithDialog,
+        },
+    };
+    let file: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // The dialog holds up the thread that it is on.
+    std::thread::spawn(move || {
+        let about = OPENASINFO {
+            pcszFile: file.as_ptr(),
+            pcszClass: std::ptr::null(),
+            oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC,
+        };
+        // SAFETY: the path is NUL-terminated and outlives the call, and the thread
+        // is prepared for the parts of the system that the dialog consists of.
+        unsafe {
+            let result = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+            SHOpenWithDialog(null_mut(), &about);
+            if result >= 0 {
+                CoUninitialize();
+            }
+        }
+    });
+}
+
 /// Opens the terminal of the system in a folder. Returns the name of the program
 /// if it could not be started.
 #[cfg(windows)]

@@ -4,6 +4,7 @@
 use ferro_app::{
     App, Options,
     drives::Drives,
+    programs::Installed,
     secrets::Keyring,
     settings::{Settings, Storage},
 };
@@ -140,6 +141,7 @@ fn main() -> ExitCode {
         drives: Box::new(Drives::of_this_computer),
         plugins,
         secrets: Arc::new(Keyring),
+        programs: Arc::new(Installed),
         desktop: true,
     };
     if arguments.renderer == Renderer::Software {

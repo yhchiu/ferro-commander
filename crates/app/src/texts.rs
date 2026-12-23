@@ -12,6 +12,7 @@ texts! {
 
     // Commands
     cmd_open: "Open", "開啟";
+    cmd_open_with: "Open with…", "開啟方式…";
     cmd_view: "View", "檢視";
     cmd_edit: "Edit", "編輯";
     cmd_quick_view: "Quick view", "快速檢視";
@@ -253,6 +254,14 @@ texts! {
     no_program: "There is no program in this command line.", "這行指令沒有指定程式。";
     quote_missing: "A quotation mark is missing.", "缺少一個引號。";
     only_local_files: "Programs can only work with files on this computer, not on servers.", "外部程式只能處理這台電腦上的檔案，無法處理伺服器上的檔案。";
+    open_with_title: "Open “{0}” with", "選擇開啟「{0}」的程式";
+    program_or_line: "Name of a program, or a command line", "程式名稱，或一行指令";
+    usual_program: "usual", "預設";
+    other_programs: "Other programs", "其他程式";
+    no_programs: "No programs are known. Type a command line above.", "找不到程式，請在上方輸入指令。";
+    runs_this_line: "Opens the file with this command line.", "將以這行指令開啟檔案。";
+    always_open_with: "Always open files of this type with it", "一律用它開啟這類檔案";
+    dialog_of_windows: "More programs…", "更多程式…";
     upload_title: "Upload the changes to “{0}”?", "要上傳「{0}」的變更嗎？";
     upload_note: "Another program changed the copy of this file on this computer. The original is still unchanged:", "其他程式修改了這個檔案在本機的複本，伺服器上的原檔尚未更新：";
     upload: "Upload", "上傳";

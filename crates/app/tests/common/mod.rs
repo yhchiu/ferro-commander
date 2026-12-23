@@ -7,6 +7,7 @@ use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
 use ferro_app::{
     App, Options,
     drives::Provider,
+    programs::{self, Offer, Registered},
     secrets::Secrets,
     settings::{Settings, Storage},
 };
@@ -15,7 +16,7 @@ use ferro_volumes::{Kind, Volume};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -80,6 +81,59 @@ impl Provider for FakeDrives {
     }
 }
 
+/// Programs that exist only here, and what became of them.
+pub struct FakePrograms {
+    pub names: Mutex<Vec<&'static str>>,
+    /// Name of the program and the file.
+    pub started: Mutex<Vec<(String, PathBuf)>>,
+}
+
+impl Default for FakePrograms {
+    fn default() -> Self {
+        Self {
+            names: Mutex::new(vec!["Writer", "Painter", "Player"]),
+            started: Mutex::default(),
+        }
+    }
+}
+
+impl programs::Provider for FakePrograms {
+    /// The first one is the usual one, and the last one is for something else.
+    fn offer(&self, name: &str, is_text: &dyn Fn() -> bool) -> Offer {
+        let names = self.names.lock().unwrap();
+        let is_known = name.ends_with(".txt") || is_text();
+        let program = |(index, name): (usize, &&str)| Registered {
+            name: (*name).to_owned(),
+            is_usual: is_known && index == 0,
+            fits: is_known && index + 1 < names.len(),
+            line: String::new(),
+            in_terminal: false,
+            id: (*name).to_owned(),
+        };
+        Offer {
+            programs: names.iter().enumerate().map(program).collect(),
+            kind: is_known.then(|| "text".to_owned()),
+        }
+    }
+    fn start(&self, program: &Registered, file: &Path) -> io::Result<()> {
+        if program.name == "Player" {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let started = (program.name.clone(), file.to_owned());
+        self.started.lock().unwrap().push(started);
+        Ok(())
+    }
+    fn can_change_usual(&self) -> bool {
+        true
+    }
+    fn make_usual(&self, _: &str, program: &Registered) -> io::Result<()> {
+        let mut names = self.names.lock().unwrap();
+        let index = names.iter().position(|name| *name == program.name);
+        names[..=index.unwrap()].rotate_right(1);
+        Ok(())
+    }
+}
+
 /// A keyring that exists only here.
 #[derive(Default)]
 pub struct FakeSecrets(pub Mutex<BTreeMap<u64, String>>);
@@ -122,6 +176,7 @@ pub struct Window {
     pub folder: TempDir,
     pub drives: Arc<FakeDrives>,
     pub secrets: Arc<FakeSecrets>,
+    pub programs: Arc<FakePrograms>,
 }
 
 impl Window {
@@ -177,6 +232,7 @@ impl Window {
     ) -> Self {
         let drives = Arc::new(FakeDrives::default());
         let provider = drives.clone();
+        let programs = Arc::new(FakePrograms::default());
         // Cargo puts the libraries of plugins next to the tests.
         let program = std::env::current_exe().unwrap();
         let mut plugins = program.parent().unwrap().to_owned();
@@ -196,6 +252,7 @@ impl Window {
             drives: Box::new(move |_| provider),
             plugins: vec![plugins],
             secrets: secrets.clone(),
+            programs: programs.clone(),
             desktop: picture.is_some(),
         });
         let harness = Harness::builder()
@@ -219,6 +276,7 @@ impl Window {
             folder,
             drives,
             secrets,
+            programs,
         };
         window.settle();
         window

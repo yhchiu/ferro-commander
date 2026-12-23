@@ -12,6 +12,7 @@ use crate::{
     keys::Command,
     network::{Network, Secret, Session, Site},
     pane::{self, Pane},
+    programs,
     secrets::Secrets,
     settings::{Settings, Storage, Theme, ThumbnailSize, View},
     source::{Item, Source},
@@ -27,6 +28,7 @@ use crate::{
         dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
         editor::Editor,
         files::naming::Naming,
+        open_with::OpenWith,
         rename::RenamePage,
         search::SearchPage,
         settings::{Category, Sources},
@@ -93,6 +95,7 @@ pub enum Act {
     /// Items of a folder or below it have new paths, see [`Tab::follow`].
     Renamed(Location, Vec<(VPath, VPath)>),
     View(Series),
+    OpenWith(Location, Program),
     /// Whether the changes of another program should go to the server.
     Upload(u64, bool),
     /// The user went to this file in the viewer.
@@ -147,6 +150,7 @@ pub struct Options {
     /// Folders with plugins. The first plugin of a kind counts.
     pub plugins: Vec<PathBuf>,
     pub secrets: Arc<dyn Secrets>,
+    pub programs: Arc<dyn programs::Provider>,
     /// Whether to use the fonts and the clipboard of the desktop.
     pub desktop: bool,
 }
@@ -181,6 +185,7 @@ pub struct App {
     /// Folders whose size is being counted: pane, folder of the tab, key.
     measures: Vec<(usize, Location, String, Measure)>,
     borrowed: Borrowed,
+    programs: Arc<dyn programs::Provider>,
     fonts: Option<Task<Vec<(String, egui::FontData)>>>,
     /// Whether the V key was seen going down, see [`App::paste_key`].
     v_is_down: bool,
@@ -239,6 +244,7 @@ impl App {
             quick_view: None,
             measures: Vec::new(),
             borrowed: Borrowed::default(),
+            programs: options.programs,
             fonts: options
                 .desktop
                 .then(|| Task::start(context, || Ok(system_fonts::find()))),
@@ -889,6 +895,7 @@ impl App {
                     self.open_with(series.place().clone(), program);
                 }
             },
+            Act::OpenWith(place, program) => self.open_with(place, program),
             Act::Upload(loan, true) => self.borrowed.give_back(loan, &context),
             Act::Upload(loan, false) => self.borrowed.keep_original(loan),
             Act::Seen(place) => {
@@ -1138,6 +1145,16 @@ impl App {
                     self.toasts.bad(title, format::error(&error.into()));
                 }
             }
+            Program::Ask => {
+                #[cfg(windows)]
+                system::choose_program(path);
+            }
+            Program::Registered(program) => {
+                if let Err(error) = self.programs.start(program, path) {
+                    let title = fill(t().cannot_run, &[&program.name]);
+                    self.toasts.bad(title, format::error(&error.into()));
+                }
+            }
             Program::Line(line) => {
                 let other = &self.panes[1 - self.active].tab().location;
                 let folder = path.parent().map(PathBuf::from);
@@ -1268,6 +1285,14 @@ impl App {
                     self.act(Act::View(self.panes[side].tab().series()));
                 } else {
                     self.act(Act::OpenEditor(place, entry.into()));
+                }
+            }
+            Command::OpenWith => {
+                let tab = self.tab();
+                if let Some(item) = tab.current().filter(|item| !item.kind.is_dir_like()) {
+                    let place = tab.place(item);
+                    let form = OpenWith::new(place, self.programs.clone(), &context);
+                    self.open_dialog(Dialog::OpenWith(Box::new(form)));
                 }
             }
             Command::Copy | Command::Move => {

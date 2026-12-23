@@ -15,7 +15,7 @@ use crate::{
     i18n::{fill, t},
     network::Site,
     theme::{self, palette},
-    ui::viewer::Series,
+    ui::{open_with::OpenWith, viewer::Series},
 };
 use egui::{
     Align, Context, Frame, Grid, Id, Key, Layout, Margin, Modal, RichText, Stroke, TextEdit, Ui,
@@ -40,6 +40,7 @@ pub enum Dialog {
         set: bool,
     },
     Properties(Properties),
+    OpenWith(Box<OpenWith>),
     Connect(Box<ConnectForm>),
     /// Asks before a saved server is removed.
     Forget(Site),
@@ -75,6 +76,7 @@ impl Open {
             Dialog::Name(form) => form.work.is_none(),
             Dialog::Properties(form) => form.work.is_none(),
             Dialog::Connect(form) => form.is_idle(),
+            Dialog::OpenWith(form) => form.is_idle(),
             _ => true,
         }
     }
@@ -88,6 +90,7 @@ impl Open {
             Dialog::Remove(form) => form.show(context, id, is_new, acts),
             Dialog::Name(form) => form.show(context, id, is_new, acts),
             Dialog::Properties(form) => form.show(context, id, is_new, acts),
+            Dialog::OpenWith(form) => form.show(context, id, is_new, acts),
             Dialog::Pattern { text, set } => {
                 let title = if *set {
                     t().mark_title
