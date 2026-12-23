@@ -4,6 +4,7 @@
 use ferro_app::{
     App, Options, dragging,
     drives::Drives,
+    plugins,
     programs::Installed,
     secrets::Keyring,
     settings::{Settings, Storage},
@@ -185,13 +186,14 @@ fn main() -> ExitCode {
     }
 }
 
-/// Where plugins are, that of the user first.
-fn plugin_folders(storage: &Storage) -> Vec<PathBuf> {
+fn plugin_folders(storage: &Storage) -> plugins::Folders {
     if let Some(folder) = std::env::var_os("FERRO_PLUGINS") {
-        return vec![folder.into()];
+        return plugins::Folders {
+            own: None,
+            shipped: vec![folder.into()],
+        };
     }
     let mut folders = Vec::new();
-    folders.extend(storage.folder().map(|folder| folder.join("plugins")));
     let program = std::env::current_exe().ok();
     if let Some(folder) = program.as_deref().and_then(Path::parent) {
         folders.push(folder.join("plugins"));
@@ -199,7 +201,10 @@ fn plugin_folders(storage: &Storage) -> Vec<PathBuf> {
             folders.push(folder.join("../lib/ferro-commander/plugins"));
         }
     }
-    folders
+    plugins::Folders {
+        own: storage.folder().map(|folder| folder.join("plugins")),
+        shipped: folders,
+    }
 }
 
 fn software(viewport: egui::ViewportBuilder, options: Options) -> ExitCode {

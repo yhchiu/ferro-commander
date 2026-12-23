@@ -25,8 +25,8 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Id, Rect, Response, RichText,
-    Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
+    Align, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Id, Label, Rect, Response,
+    RichText, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
     text::{LayoutJob, TextWrapping},
 };
 
@@ -178,6 +178,6 @@ pub fn complaint(ui: &mut Ui, text: &str) {
                 .color(color)
                 .size(16.0),
         );
-        ui.label(RichText::new(text).color(color));
+        ui.add(Label::new(RichText::new(text).color(color)).wrap());
     });
 }

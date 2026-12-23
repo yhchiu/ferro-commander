@@ -1,7 +1,8 @@
 //! Sizes, times and errors as people like to read them.
 
-use crate::i18n::t;
+use crate::i18n::{fill, t};
 use ferro_core::Location;
+use ferro_plugin::{abi::ABI_VERSION, host::LoadError};
 use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VfsError};
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -94,6 +95,28 @@ pub fn name(entry: &Entry) -> String {
 
 /// What went wrong in the language of the user, plus the words of the system if
 /// they say more.
+/// Why a plugin cannot be used.
+pub fn load_error(reason: &LoadError) -> String {
+    let t = t();
+    match reason {
+        LoadError::Unreadable(failure) => error(failure),
+        LoadError::NotALibrary => t.load_no_library.to_owned(),
+        LoadError::Incomplete => t.load_incomplete.to_owned(),
+        LoadError::Foreign(target) => fill(t.load_foreign, &[target]),
+        LoadError::NotAPlugin => t.load_no_plugin.to_owned(),
+        LoadError::OtherVersion(Some(version)) => {
+            let text = if *version > ABI_VERSION {
+                t.load_newer
+            } else {
+                t.load_older
+            };
+            fill(text, &[version, &ABI_VERSION])
+        }
+        LoadError::OtherVersion(None) => t.load_other_version.to_owned(),
+        LoadError::Failed(message) => fill(t.load_failed, &[message]),
+    }
+}
+
 pub fn error(error: &VfsError) -> String {
     let t = t();
     let text = match error.kind {

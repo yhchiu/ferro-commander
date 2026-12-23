@@ -1,14 +1,19 @@
 //! Loads plugins and presents their sessions as ordinary [`Vfs`] objects.
 
+pub use crate::inspect::{LoadError, check as check_file};
 use crate::{
     ConnectRequest, Info, Manifest, OpenRequest, Request, User, abi,
     ffi::{self, check, take_result, to_json},
+    inspect,
 };
 use abi::{Buffer, HostTable, PluginTable, Slice, Status, UserTable};
 use ferro_vfs::*;
 use serde::de::DeserializeOwned;
 use std::{
+    env::consts::{DLL_PREFIX, DLL_SUFFIX},
+    error::Error,
     ffi::c_void,
+    fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -59,35 +64,28 @@ impl LoadedPlugin {
     /// # Safety
     /// This runs code from the file with the rights of the program. The file
     /// must be a well-behaved plugin.
-    pub unsafe fn load(path: &Path) -> Result<Arc<Self>> {
-        let failed = |error: libloading::Error| {
-            VfsError::other(format!("cannot load {}: {error}", path.display()))
-        };
+    pub unsafe fn load(path: &Path) -> Result<Arc<Self>, LoadError> {
+        let file = File::open(path);
+        let mut file = file.map_err(|error| LoadError::Unreadable(error.into()))?;
+        inspect::check(&mut file)?;
+        drop(file);
         // SAFETY: promised by the caller.
         let table = unsafe {
-            let library = libloading::Library::new(path).map_err(failed)?;
-            let entry = *library
-                .get::<abi::Entry>(abi::ENTRY_SYMBOL)
-                .map_err(failed)?;
+            let library = libloading::Library::new(path);
+            let library = library.map_err(|error| LoadError::Failed(reason(&error)))?;
+            let entry = library.get::<abi::Entry>(abi::ENTRY_SYMBOL);
+            let entry = *entry.map_err(|_| LoadError::NotAPlugin)?;
             let table = entry(&HOST);
             // Rust plugins may have thread-local data with destructors, so
             // unloading them could crash the program later.
             std::mem::forget(library);
-            PluginTable::read(table)
+            PluginTable::read(table).map_err(LoadError::OtherVersion)?
         };
-        let table = table.ok_or_else(|| {
-            VfsError::new(
-                ErrorKind::Unsupported,
-                format!(
-                    "{} was made for another version of this program",
-                    path.display()
-                ),
-            )
-        })?;
         let mut result = Buffer::EMPTY;
         // SAFETY: the result pointer is valid.
         let status = unsafe { (table.manifest)(&mut result) };
-        let manifest = take_result(table.free, status, result)?;
+        let manifest = take_result(table.free, status, result)
+            .map_err(|error| LoadError::Failed(error.to_string()))?;
         Ok(Arc::new(Self {
             manifest,
             path: path.to_owned(),
@@ -126,40 +124,41 @@ impl LoadedPlugin {
     }
 }
 
-/// Loads every plugin in a folder. Files that fail are returned with the reason.
-///
-/// # Safety
-/// As for [`LoadedPlugin::load`], for every library in the folder.
-pub unsafe fn load_folder(folder: &Path) -> (Vec<Arc<LoadedPlugin>>, Vec<(PathBuf, VfsError)>) {
-    let (mut loaded, mut failed) = (Vec::new(), Vec::new());
+/// What the system says about a library that it does not load.
+fn reason(error: &libloading::Error) -> String {
+    let mut cause: &dyn Error = error;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    cause.to_string()
+}
+
+/// The files in a folder that are called like plugins.
+pub fn plugin_files(folder: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(|item| Some(item.ok()?.path()))
-        .filter(|path| is_plugin_file(path))
+        .filter(|path| short_name(path).is_some())
         .collect();
     files.sort();
-    for path in files {
-        // SAFETY: promised by the caller.
-        match unsafe { LoadedPlugin::load(&path) } {
-            Ok(plugin) => loaded.push(plugin),
-            Err(error) => failed.push((path, error)),
-        }
-    }
-    (loaded, failed)
+    files
 }
 
-/// Plugins are named `ferro_plugin_*`, so that libraries a plugin depends on
+const PREFIX: &str = "ferro_plugin_";
+
+/// The part of a file name that tells plugins apart, which is the same on all
+/// systems. Plugins are named `ferro_plugin_*`, so that libraries a plugin depends on
 /// can live next to it.
-fn is_plugin_file(path: &Path) -> bool {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    let stem = name
-        .strip_prefix(std::env::consts::DLL_PREFIX)
-        .unwrap_or(name);
-    stem.starts_with("ferro_plugin_") && name.ends_with(std::env::consts::DLL_SUFFIX)
+pub fn short_name(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let name = name.strip_prefix(DLL_PREFIX).unwrap_or(name);
+    name.strip_prefix(PREFIX)?.strip_suffix(DLL_SUFFIX)
+}
+
+/// The name of the file for a plugin, see [`short_name`].
+pub fn file_name(short_name: &str) -> String {
+    format!("{DLL_PREFIX}{PREFIX}{short_name}{DLL_SUFFIX}")
 }
 
 struct Session {

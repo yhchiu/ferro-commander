@@ -330,7 +330,7 @@ texts! {
     edit_connection: "Edit…", "編輯…";
     remove: "Remove", "移除";
     forget_title: "Remove {0} from the list?", "要從清單移除 {0} 嗎？";
-    no_plugin: "The plugin “{0}” is not installed.", "未安裝外掛「{0}」。";
+    no_plugin: "The plugin “{0}” is not installed or is turned off.", "外掛「{0}」未安裝或已停用。";
     password_problem: "The password could not be kept", "無法保存密碼";
 
     // Search
@@ -453,5 +453,20 @@ texts! {
     without_proxy: "Connect without the proxy server", "不經過代理伺服器連線";
     plugins: "Plugins", "外掛";
     no_plugins: "There are no plugins.", "沒有外掛。";
-    plugin_folder: "More plugins are loaded from here at the start:", "啟動時也會從此資料夾載入外掛：";
+    plugin_file: "File of a plugin", "外掛檔案";
+    install: "Install", "安裝";
+    plugin_installed: "Installed: {0} {1}", "已安裝：{0} {1}";
+    plugins_note: "Plugins can do everything that you can do. Install only those from people you trust. If the cursor is on the file when the settings are opened, its path is filled in.", "外掛能做到您能做的所有事，請只安裝來源可信的外掛。開啟設定時若游標在外掛檔案上，會自動填入路徑。";
+    plugin_folder: "Your own plugins are in {0}", "自行安裝的外掛放在 {0}";
+    remove_plugin: "Remove plugin {0}", "移除外掛 {0}";
+    remove_plugin_title: "Remove the plugin “{0}”?", "要移除外掛「{0}」嗎？";
+    plugin_not_removed: "The plugin could not be removed", "無法移除外掛";
+    load_no_library: "This is not a library, or it is damaged.", "這不是程式庫檔案，或檔案已損壞。";
+    load_incomplete: "The file is damaged. Its end is missing.", "檔案已損壞，結尾缺少一部分。";
+    load_foreign: "It was made for {0}, not for this computer.", "這是給 {0} 使用的版本，不適用於這台電腦。";
+    load_no_plugin: "This library is not a plugin of Ferro Commander.", "這個程式庫不是 Ferro Commander 的外掛。";
+    load_newer: "It needs a newer version of Ferro Commander: it uses version {0} of the plugin interface, and this program has version {1}.", "需要較新版本的 Ferro Commander：外掛使用第 {0} 版外掛介面，本程式為第 {1} 版。";
+    load_older: "It is too old for this version of Ferro Commander: it uses version {0} of the plugin interface, and this program has version {1}.", "對這個版本的 Ferro Commander 來說太舊：外掛使用第 {0} 版外掛介面，本程式為第 {1} 版。";
+    load_other_version: "It was made for another version of Ferro Commander.", "這是給其他版本的 Ferro Commander 使用的外掛。";
+    load_failed: "It cannot be loaded: {0}", "無法載入：{0}";
 }

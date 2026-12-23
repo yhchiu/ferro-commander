@@ -1,22 +1,26 @@
 //! The window with the settings. They take effect right away.
 
 use super::{
+    complaint,
     dialogs::{Choice, buttons, field, field_with, window},
-    dropdown, line, note, toolbar_editor,
+    dropdown, icon_button, line, note, toolbar_editor,
 };
 use crate::{
     app::Act,
     format,
     i18n::{Language, fill, t},
     network::Network,
+    plugins::{Found, State},
     settings::{ProxyKind, Settings, Theme, ThumbnailSize},
     theme::{self, palette},
 };
 use egui::{
-    Align, Context, CornerRadius, DragValue, EventFilter, FontId, Id, Key, Rect, RichText,
+    Align, Context, CornerRadius, DragValue, EventFilter, FontId, Id, Key, Layout, Rect,
     ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
+use ferro_plugin::Text;
+use std::{collections::BTreeMap, path::PathBuf};
 
 /// What is needed to draw the dialog.
 #[derive(Clone, Copy)]
@@ -76,6 +80,14 @@ impl Category {
     }
 }
 
+/// The state of the dialog.
+#[derive(Default)]
+pub struct SettingsPage {
+    pub category: Category,
+    /// The file of a plugin to install.
+    pub plugin: String,
+}
+
 const WIDTH: f32 = 720.0;
 const HEIGHT: f32 = 400.0;
 /// Width of the categories next to the settings.
@@ -89,7 +101,7 @@ const FIELD: f32 = 300.0;
 pub fn show(
     context: &Context,
     id: Id,
-    category: &mut Category,
+    page: &mut SettingsPage,
     is_new: bool,
     sources: Sources,
     acts: &mut Vec<Act>,
@@ -100,20 +112,21 @@ pub fn show(
         let height = (ui.ctx().content_rect().height() - 170.0).clamp(60.0, HEIGHT);
         if ui.available_width() < NARROW {
             let options = Category::ALL.map(|category| (category, category.title()));
+            let category = &mut page.category;
             dropdown(ui, id.with("category"), t().category, category, options);
             let area = place(ui, height - 60.0);
             let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
-            content(&mut ui, id, *category, &mut settings, sources, acts);
+            content(&mut ui, id, page, &mut settings, sources, acts);
         } else {
             let area = place(ui, height);
             let (side, rest) = area.split_left_right_at_x(area.left() + SIDE);
             let mut left = ui.new_child(UiBuilder::new().max_rect(side));
-            categories(&mut left, id, category, is_new);
+            categories(&mut left, id, &mut page.category, is_new);
             let edge = Stroke::new(1.0_f32, palette(ui).border);
             ui.painter().vline(rest.left() + 12.0, area.y_range(), edge);
             let rest = rest.with_min_x(rest.left() + 32.0);
             let mut right = ui.new_child(UiBuilder::new().max_rect(rest));
-            content(&mut right, id, *category, &mut settings, sources, acts);
+            content(&mut right, id, page, &mut settings, sources, acts);
         }
         let close = buttons(ui, |ui| ui.button(t().close).clicked());
         close.then_some(Choice::Leave)
@@ -206,11 +219,12 @@ fn categories(ui: &mut Ui, id: Id, chosen: &mut Category, is_new: bool) {
 fn content(
     ui: &mut Ui,
     id: Id,
-    category: Category,
+    page: &mut SettingsPage,
     settings: &mut Settings,
     sources: Sources,
     acts: &mut Vec<Act>,
 ) {
+    let category = page.category;
     // Has a list that scrolls below its buttons.
     if category == Category::Toolbar {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
@@ -228,7 +242,7 @@ fn content(
                 Category::Operations => operations(ui, id, settings),
                 Category::Programs => programs(ui, id, settings),
                 Category::Network => connections(ui, id, settings, sources.network, acts),
-                Category::Plugins => plugins(ui, sources.network),
+                Category::Plugins => plugins(ui, id, &mut page.plugin, settings, sources, acts),
             }
         });
 }
@@ -394,30 +408,121 @@ fn connections(
     }
 }
 
-fn plugins(ui: &mut Ui, network: &Network) {
-    ui.spacing_mut().item_spacing.y = 4.0;
-    for plugin in &network.plugins {
-        let manifest = &plugin.manifest;
-        ui.horizontal(|ui| {
-            let color = palette(ui).success;
-            ui.label(RichText::new(icon::CHECK_CIRCLE).size(16.0).color(color));
-            ui.label(manifest.name.get(t().code));
-            note(
-                ui,
-                format!("{} · {}", manifest.version, manifest.schemes.join(", ")),
-            );
-        })
-        .response
-        .on_hover_text(plugin.path.display().to_string());
-    }
-    for (path, error) in &network.failed {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        super::complaint(ui, &format!("{name}: {}", format::error(error)));
-    }
-    if network.plugins.is_empty() && network.failed.is_empty() {
+fn plugins(
+    ui: &mut Ui,
+    id: Id,
+    path: &mut String,
+    settings: &mut Settings,
+    sources: Sources,
+    acts: &mut Vec<Act>,
+) {
+    let files = &sources.network.files;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for file in &files.found {
+            plugin(ui, file, files.is_busy(), &mut settings.plugins_off, acts);
+        }
+    });
+    if files.found.is_empty() && !files.is_busy() {
         note(ui, t().no_plugins);
     }
-    if let Some(folder) = &network.plugin_folder {
-        note(ui, format!("{} {}", t().plugin_folder, folder.display()));
+    let Some(folder) = files.own_folder() else {
+        return;
+    };
+    ui.separator();
+    let mut submitted = false;
+    ui.add_enabled_ui(!files.is_busy(), |ui| {
+        ui.horizontal_top(|ui| {
+            let button = 110.0;
+            let width = ui.available_width() - button;
+            ui.allocate_ui(vec2(width, 48.0), |ui| {
+                let id = id.with("plugin");
+                ui.vertical(|ui| {
+                    submitted |= field(ui, id, t().plugin_file, path, false, None);
+                });
+            });
+            ui.vertical(|ui| {
+                // As high as the title of the field.
+                ui.add_space(19.0);
+                submitted |= ui.button(t().install).clicked();
+            });
+        });
+    });
+    if files.is_installing() {
+        ui.spinner();
+    } else if let Some((path, error)) = &files.refused {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name = name.to_string_lossy();
+        complaint(ui, &format!("{name}: {}", format::load_error(error)));
     }
+    // Paths are often copied together with the quotation marks around them.
+    let file = path.trim().trim_matches('"');
+    if submitted && !file.is_empty() {
+        let here = sources.here.map(PathBuf::from).unwrap_or_default();
+        acts.push(Act::InstallPlugin(here.join(file)));
+    }
+    note(ui, t().plugins_note);
+    note(ui, fill(t().plugin_folder, &[&folder.display()]));
+}
+
+/// One line of the list, with everything that can be done with the plugin.
+fn plugin(
+    ui: &mut Ui,
+    file: &Found,
+    is_busy: bool,
+    off: &mut BTreeMap<String, Text>,
+    acts: &mut Vec<Act>,
+) {
+    let kept = off
+        .get(&file.name)
+        .map(|name| name.get(t().code).to_owned());
+    let (name, about) = match &file.state {
+        State::Loaded(plugin) => {
+            let manifest = &plugin.manifest;
+            let about = format!("{} · {}", manifest.version, manifest.schemes.join(", "));
+            (manifest.name.get(t().code).to_owned(), about)
+        }
+        State::Off => (kept.unwrap_or(file.name.clone()), String::new()),
+        State::Failed(_) => {
+            let name = file.path.file_name().unwrap_or_default();
+            (name.to_string_lossy().into_owned(), String::new())
+        }
+    };
+    let row = ui.horizontal(|ui| {
+        ui.set_min_height(28.0);
+        match &file.state {
+            State::Failed(error) => {
+                let text = format!("{name}: {}", format::load_error(error));
+                let room = vec2(ui.available_width() - 40.0, 0.0);
+                let layout = Layout::top_down(Align::Min);
+                ui.allocate_ui_with_layout(room, layout, |ui| complaint(ui, &text));
+            }
+            state => {
+                let mut is_on = !off.contains_key(&file.name);
+                let was_on = is_on;
+                ui.checkbox(&mut is_on, &name);
+                note(ui, about);
+                match state {
+                    State::Loaded(plugin) if was_on && !is_on => {
+                        off.insert(file.name.clone(), plugin.manifest.name.clone());
+                    }
+                    _ if is_on && !was_on => {
+                        off.remove(&file.name);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if file.is_own {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = fill(t().remove_plugin, &[&name]);
+                ui.add_enabled_ui(!is_busy, |ui| {
+                    if icon_button(ui, icon::TRASH, &label, 28.0).clicked() {
+                        acts.push(Act::AskRemovePlugin(file.path.clone(), name.clone()));
+                    }
+                });
+            });
+        }
+    });
+    row.response.on_hover_text(file.path.display().to_string());
 }

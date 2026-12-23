@@ -36,6 +36,8 @@ pub mod abi;
 mod ffi;
 #[cfg(feature = "host")]
 pub mod host;
+#[cfg(feature = "host")]
+mod inspect;
 mod manifest;
 mod protocol;
 mod question;

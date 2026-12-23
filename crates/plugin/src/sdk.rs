@@ -51,10 +51,10 @@ pub unsafe fn entry<P: Plugin>(host: *const HostTable) -> *const PluginTable {
     let Some(host) = (unsafe { host.as_ref() }) else {
         return std::ptr::null();
     };
-    if host.abi_version != abi::ABI_VERSION {
-        return std::ptr::null();
+    // Another host does not use the table, but tells the user which version it has.
+    if host.abi_version == abi::ABI_VERSION {
+        HostLogger::install(host);
     }
-    HostLogger::install(host);
     &Exports::<P>::TABLE
 }
 

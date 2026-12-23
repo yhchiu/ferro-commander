@@ -37,6 +37,11 @@ texts and fields, so the host still knows nothing about protocols. Plugins witho
 the member are connected with `connect`, and a new plugin in an old host finds
 nobody to ask, which it must treat like an answer of "no".
 
+The table also names the version of the interface. It only changes if older members
+change their meaning, and then a host refuses the plugin and says which side is too
+old. Before a library is loaded, which runs code, the host reads its headers: it must be
+complete and made for this system and processor.
+
 A plugin declares the fields of its connection form in its manifest. The host
 has no knowledge of any specific protocol.
 

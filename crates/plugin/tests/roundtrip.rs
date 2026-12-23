@@ -1,11 +1,16 @@
 //! Loads the example plugin as a real shared library and uses it through the
 //! C ABI, the way the program does.
 
-use ferro_plugin::{Answer, ConnectRequest, Nobody, Question, User, host::LoadedPlugin, keys};
+use ferro_plugin::{
+    Answer, ConnectRequest, Nobody, Question, User,
+    abi::{self, PluginTable},
+    host::{self, LoadError, LoadedPlugin},
+    keys,
+};
 use ferro_vfs::*;
 use std::{
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -233,19 +238,75 @@ fn streams_outlive_the_session_handle_and_threads_share_it() {
     assert_eq!(data, vec![7; 300_000]);
 }
 
-#[test]
-fn other_libraries_are_rejected() {
+/// Loads the example plugin after changes to its file.
+fn load_changed(change: impl FnOnce(&mut Vec<u8>)) -> Result<Arc<LoadedPlugin>, LoadError> {
+    let mut data = std::fs::read(library("ferro_plugin_memory")).unwrap();
+    change(&mut data);
     let folder = tempfile::tempdir().unwrap();
-    let fake = folder
-        .path()
-        .join(library("ferro_plugin_fake").file_name().unwrap());
-    std::fs::write(&fake, b"not a library").unwrap();
-    std::fs::write(folder.path().join("readme.txt"), b"ignored").unwrap();
-    // SAFETY: the folder holds no code.
-    let (loaded, failed) = unsafe { ferro_plugin::host::load_folder(folder.path()) };
-    assert!(loaded.is_empty());
-    assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0].0, fake);
+    let file = folder.path().join(host::file_name("changed"));
+    std::fs::write(&file, data).unwrap();
+    // SAFETY: whatever is changed, code stays as it is.
+    let result = unsafe { LoadedPlugin::load(&file) };
+    // It cannot be removed on Windows as long as it is in use.
+    let _ = folder.close();
+    result
+}
+
+#[test]
+fn other_files_are_rejected_with_a_reason() {
+    let error = |change: fn(&mut Vec<u8>)| load_changed(change).err().unwrap();
+    assert!(load_changed(|_| {}).is_ok());
+    assert_eq!(
+        error(|data| *data = b"not a library".into()),
+        LoadError::NotALibrary
+    );
+    assert_eq!(
+        error(|data| data.truncate(data.len() / 2)),
+        LoadError::Incomplete
+    );
+    // As if the plugin came from the future. The first two members of its table are
+    // not found anywhere else.
+    let newer = |data: &mut Vec<u8>| {
+        let table = [size_of::<PluginTable>() as u32, abi::ABI_VERSION];
+        let table = table.map(u32::to_le_bytes).concat();
+        let places = data.windows(8).enumerate();
+        let places = places.filter(|(place, found)| place % 8 == 0 && *found == table);
+        let places: Vec<_> = places.map(|(place, _)| place).collect();
+        for place in places {
+            data[place + 4] = 7;
+        }
+    };
+    assert_eq!(error(newer), LoadError::OtherVersion(Some(7)));
+    let without_entry = |data: &mut Vec<u8>| {
+        let name = abi::ENTRY_SYMBOL.as_bytes();
+        while let Some(place) = data.windows(name.len()).position(|found| found == name) {
+            data[place] = b'x';
+        }
+    };
+    assert_eq!(error(without_entry), LoadError::NotAPlugin);
+    // SAFETY: there is nothing to load.
+    let missing = unsafe { LoadedPlugin::load(Path::new("missing")) };
+    let missing = VfsError::from(missing.err().unwrap());
+    assert_eq!(missing.kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn only_files_with_the_right_name_are_plugins() {
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = folder.path().join(host::file_name("b"));
+    for file in [
+        &plugin,
+        &folder.path().join(host::file_name("a")),
+        &folder.path().join("readme.txt"),
+        &library("other"),
+    ] {
+        let file = folder.path().join(file.file_name().unwrap());
+        std::fs::write(file, b"").unwrap();
+    }
+    let files = host::plugin_files(folder.path());
+    let names = files.iter().map(|file| host::short_name(file));
+    assert_eq!(names.collect::<Vec<_>>(), [Some("a"), Some("b")]);
+    assert_eq!(host::plugin_files(&folder.path().join("missing")).len(), 0);
 }
 
 #[test]

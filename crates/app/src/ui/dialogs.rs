@@ -6,7 +6,7 @@ use super::{
     note,
     pane::select,
     primary_button,
-    settings::{self, Category, Sources},
+    settings::{self, SettingsPage, Sources},
 };
 use crate::{
     app::Act,
@@ -50,7 +50,9 @@ pub enum Dialog {
     Connect(Box<ConnectForm>),
     /// Asks before a saved server is removed.
     Forget(Site),
-    Settings(Category),
+    Settings(SettingsPage),
+    /// The file, and the name of the plugin.
+    RemovePlugin(PathBuf, String),
     Keys(Box<KeyList>),
     About,
     /// Tells where the report about a crash is.
@@ -126,8 +128,17 @@ impl Open {
             }
             Dialog::Connect(form) => form.show(context, id, is_new, sources.network, acts),
             Dialog::Forget(site) => connect::forget(context, id, site, acts),
-            Dialog::Settings(category) => {
-                settings::show(context, id, category, is_new, sources, acts)
+            Dialog::Settings(page) => settings::show(context, id, page, is_new, sources, acts),
+            Dialog::RemovePlugin(path, name) => {
+                let title = fill(t().remove_plugin_title, &[name]);
+                let choice = window(context, id, 420.0, &title, |ui| {
+                    note(ui, path.display().to_string());
+                    footer(ui, t().remove, true, true, is_new, false)
+                });
+                if choice == Some(Choice::Go) {
+                    acts.push(Act::RemovePlugin(std::mem::take(path)));
+                }
+                choice.is_none()
             }
             Dialog::Keys(list) => list.show(context, id, is_new, &sources.settings.keys, acts),
             Dialog::About => {

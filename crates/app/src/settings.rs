@@ -6,9 +6,11 @@ use crate::{
     toolbar::{self, Item},
 };
 use ferro_core::jobs::CopyOptions;
+use ferro_plugin::Text;
 use ferro_vfs::VPath;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
+    collections::BTreeMap,
     fmt::Write,
     fs, io,
     path::{Path, PathBuf},
@@ -191,6 +193,10 @@ pub struct Settings {
     /// Command line of the terminal program. Empty for the usual one.
     pub terminal: String,
     pub proxy: Proxy,
+    /// Plugins that are turned off, by the short names of their files, with the names
+    /// they had.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins_off: BTreeMap<String, Text>,
     pub favorites: Vec<VPath>,
     pub window: Window,
 }
@@ -219,6 +225,7 @@ impl Default for Settings {
             editor: String::new(),
             terminal: String::new(),
             proxy: Proxy::default(),
+            plugins_off: BTreeMap::new(),
             favorites: Vec::new(),
             window: Window::default(),
         }

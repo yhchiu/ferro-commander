@@ -13,6 +13,7 @@ use crate::{
     keys::{self, Command, Keymap, Keys},
     network::{Network, Secret, Session, Site},
     pane::{self, Pane},
+    plugins::{self, Done},
     programs,
     secrets::Secrets,
     settings::{Settings, Storage, Theme, ThumbnailSize, View},
@@ -32,7 +33,7 @@ use crate::{
         open_with::OpenWith,
         rename::RenamePage,
         search::SearchPage,
-        settings::{Category, Sources},
+        settings::{Category, SettingsPage, Sources},
         sidebar::Place,
         toasts::Toasts,
         viewer::{QuickView, Series, Viewer},
@@ -51,9 +52,11 @@ use ferro_core::{
     search::Measure,
     sort::Column,
 };
+use ferro_plugin::host;
 use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath};
 use std::{
     collections::HashSet,
+    env::consts::DLL_SUFFIX,
     ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
@@ -124,6 +127,10 @@ pub enum Act {
     Complain(String, String),
     Set(Box<Settings>),
     SetProxyPassword(String),
+    InstallPlugin(PathBuf),
+    /// With the name of the plugin.
+    AskRemovePlugin(PathBuf, String),
+    RemovePlugin(PathBuf),
     OpenSettings(Category),
     ChangeKeys(keys::Changes),
     SetThumbnailSize(ThumbnailSize),
@@ -162,8 +169,7 @@ pub struct Options {
     /// Folders for the panes instead of those of the last run.
     pub folders: Vec<PathBuf>,
     pub drives: Box<dyn FnOnce(Notify) -> Arc<dyn Provider>>,
-    /// Folders with plugins. The first plugin of a kind counts.
-    pub plugins: Vec<PathBuf>,
+    pub plugins: plugins::Folders,
     pub secrets: Arc<dyn Secrets>,
     pub programs: Arc<dyn programs::Provider>,
     /// `None` if files cannot be dragged to other programs.
@@ -243,11 +249,14 @@ impl App {
             active: window.active_pane.min(1),
             drives: Drives::new(context, options.drives),
             network: Network::new(
-                options.plugins,
+                plugins::Files::new(
+                    options.plugins,
+                    settings.plugins_off.keys().cloned().collect(),
+                    context,
+                ),
                 options.storage.clone(),
                 options.secrets,
                 settings.proxy.clone(),
-                context,
             ),
             places: ui::sidebar::places(),
             seen_drives: HashSet::new(),
@@ -712,6 +721,25 @@ impl App {
             let title = t().password_problem.to_owned();
             self.toasts.bad(title, format::error(&error));
         }
+        match self.network.poll_plugins(&context) {
+            Some(Done::Installed((path, plugin))) => {
+                let manifest = &plugin.manifest;
+                let name = manifest.name.get(t().code);
+                let title = fill(t().plugin_installed, &[&name, &manifest.version]);
+                self.toasts.good(title);
+                // Whoever installs it wants to use it.
+                let name = host::short_name(&path).unwrap_or_default();
+                if self.settings.plugins_off.remove(name).is_some() {
+                    let off = self.settings.plugins_off.keys().cloned().collect();
+                    self.network.files.set_off(off, &context);
+                }
+            }
+            Some(Done::NotRemoved(error)) => {
+                let title = t().plugin_not_removed.to_owned();
+                self.toasts.bad(title, format::error(&error));
+            }
+            Some(Done::Found) | None => {}
+        }
         for finished in self.jobs.poll(&context) {
             let touched = finished.action.touched();
             self.reload_where(|tab| jobs::is_touched(&touched, tab));
@@ -1042,8 +1070,13 @@ impl App {
             Act::Complain(title, text) => self.toasts.bad(title, text),
             Act::Set(settings) => self.set(*settings),
             Act::SetProxyPassword(password) => self.network.set_proxy_password(password),
+            Act::InstallPlugin(file) => self.network.files.install(file, &context),
+            Act::AskRemovePlugin(file, title) => {
+                self.open_dialog(Dialog::RemovePlugin(file, title));
+            }
+            Act::RemovePlugin(file) => self.network.files.remove(file, &context),
             Act::ChangeKeys(changes) => self.settings.keys = changes,
-            Act::OpenSettings(category) => self.open_dialog(Dialog::Settings(category)),
+            Act::OpenSettings(category) => self.open_settings(category),
             Act::SetThumbnailSize(size) => self.settings.thumbnail_size = size,
             Act::QuitNow => {
                 self.may_quit = true;
@@ -1078,6 +1111,8 @@ impl App {
         self.context.set_zoom_factor(new.zoom);
         self.jobs.set_parallel(new.parallel_jobs);
         self.network.proxy = new.proxy.clone();
+        let off = new.plugins_off.keys().cloned().collect();
+        self.network.files.set_off(off, &self.context);
         for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
             tab.set_show_hidden(new.show_hidden);
         }
@@ -1134,6 +1169,22 @@ impl App {
             id: self.last_dialog,
             is_new: true,
         });
+    }
+
+    fn open_settings(&mut self, category: Category) {
+        self.network.files.refused = None;
+        // A plugin that shall be installed is likely under the cursor.
+        let tab = self.panes[self.active].tab();
+        let is_local = tab.location.fs.caps().has(Caps::LOCAL);
+        let path = match &*tab.chosen_paths() {
+            [path] if is_local => LocalFs::show(path),
+            _ => String::new(),
+        };
+        let plugin = Some(path).filter(|path| path.ends_with(DLL_SUFFIX));
+        self.open_dialog(Dialog::Settings(SettingsPage {
+            category,
+            plugin: plugin.unwrap_or_default(),
+        }));
     }
 
     fn open_connect(&mut self, form: ConnectForm) {
@@ -1680,7 +1731,7 @@ impl App {
                 };
                 context.set_theme(egui::ThemePreference::from(self.settings.theme));
             }
-            Command::Settings => self.open_dialog(Dialog::Settings(Category::default())),
+            Command::Settings => self.open_settings(Category::default()),
             Command::Keys => self.open_dialog(Dialog::Keys(Box::default())),
             Command::About => self.open_dialog(Dialog::About),
             Command::Quit => context.send_viewport_cmd(ViewportCommand::Close),

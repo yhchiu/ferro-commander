@@ -16,6 +16,7 @@ pub mod keys;
 pub mod network;
 pub mod pane;
 mod picture;
+pub mod plugins;
 pub mod programs;
 pub mod secrets;
 pub mod settings;

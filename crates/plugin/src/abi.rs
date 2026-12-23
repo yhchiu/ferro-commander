@@ -2,7 +2,8 @@
 //!
 //! A plugin exports one function named [`ENTRY_SYMBOL`] of type [`Entry`]. It
 //! receives the services of the host and returns a table of functions, or null
-//! if it cannot work with that host.
+//! if it cannot work with that host. The first two members of both tables are the
+//! same in all versions.
 //!
 //! Rules that apply to every function:
 //!
@@ -175,13 +176,13 @@ impl PluginTable {
     pub const MIN_SIZE: usize = offset_of!(PluginTable, connect_asking);
 
     /// Copies the table of a plugin, which can be an older or newer one.
-    /// Returns `None` if it cannot be used.
+    /// Fails with its version, if it has any, if it cannot be used.
     ///
     /// # Safety
     /// `table` must be null or point to a table with the size it claims.
-    pub unsafe fn read(table: *const PluginTable) -> Option<PluginTable> {
+    pub unsafe fn read(table: *const PluginTable) -> Result<PluginTable, Option<u32>> {
         if table.is_null() {
-            return None;
+            return Err(None);
         }
         // SAFETY: these two members exist in every version.
         let (size, version) = unsafe {
@@ -190,8 +191,11 @@ impl PluginTable {
                 (&raw const (*table).abi_version).read(),
             )
         };
-        if version != ABI_VERSION || (size as usize) < Self::MIN_SIZE {
-            return None;
+        if version != ABI_VERSION {
+            return Err(Some(version));
+        }
+        if (size as usize) < Self::MIN_SIZE {
+            return Err(None);
         }
         let mut copy = std::mem::MaybeUninit::<PluginTable>::zeroed();
         let known = size_of::<PluginTable>().min(size as usize);
@@ -199,7 +203,7 @@ impl PluginTable {
         // optional function, for which that means `None`.
         unsafe {
             std::ptr::copy_nonoverlapping(table.cast::<u8>(), copy.as_mut_ptr().cast(), known);
-            Some(copy.assume_init())
+            Ok(copy.assume_init())
         }
     }
 }
@@ -258,7 +262,11 @@ mod tests {
     unsafe extern "C" fn free(_: Buffer) {}
 
     /// Reads a table of which only the first `size` bytes exist.
-    fn read_part(size: usize, claimed: usize, abi_version: u32) -> Option<PluginTable> {
+    fn read_part(
+        size: usize,
+        claimed: usize,
+        abi_version: u32,
+    ) -> Result<PluginTable, Option<u32>> {
         let table = PluginTable {
             size: claimed as u32,
             abi_version,
@@ -297,9 +305,10 @@ mod tests {
             let plugin = read_part(size, size, ABI_VERSION).unwrap();
             assert!(plugin.connect_asking.is_some());
         }
-        assert!(read_part(now, now, ABI_VERSION + 1).is_none());
-        assert!(read_part(now, old - 8, ABI_VERSION).is_none());
+        let refusal = |size, version| read_part(now, size, version).err().unwrap();
+        assert_eq!(refusal(now, ABI_VERSION + 1), Some(ABI_VERSION + 1));
+        assert_eq!(refusal(old - 8, ABI_VERSION), None);
         // SAFETY: null is allowed.
-        assert!(unsafe { PluginTable::read(std::ptr::null()) }.is_none());
+        assert!(unsafe { PluginTable::read(std::ptr::null()) }.is_err());
     }
 }

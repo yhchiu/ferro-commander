@@ -8,6 +8,7 @@ use ferro_app::{
     App, Options,
     dragging::{DragOut, Dragging, End},
     drives::Provider,
+    plugins::Folders,
     programs::{self, Offer, Registered},
     secrets::Secrets,
     settings::{Settings, Storage},
@@ -274,6 +275,7 @@ impl Window {
         // Cargo puts the libraries of plugins next to the tests.
         let program = std::env::current_exe().unwrap();
         let mut plugins = program.parent().unwrap().to_owned();
+        let own = folder.path().join("config/plugins");
         if picture.is_some() {
             // Only those that are in the packages.
             let packaged = folder.path().join("plugins");
@@ -288,7 +290,10 @@ impl Window {
             storage: Storage::new(folder.path().join("config")),
             folders: sides.iter().map(|side| folder.path().join(side)).collect(),
             drives: Box::new(move |_| provider),
-            plugins: vec![plugins],
+            plugins: Folders {
+                own: Some(own),
+                shipped: vec![plugins],
+            },
             secrets: secrets.clone(),
             programs: programs.clone(),
             drag_out: Some(Box::new(others.clone())),

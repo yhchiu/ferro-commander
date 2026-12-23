@@ -4,6 +4,7 @@
 use crate::{
     background::Task,
     i18n::t,
+    plugins::{Done, Files, State},
     secrets::Secrets,
     settings::{Proxy, Storage},
 };
@@ -16,7 +17,6 @@ use ferro_vfs::{ErrorKind, Result, VPath, Vfs, VfsError};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         mpsc::{Receiver, Sender, channel},
@@ -151,17 +151,12 @@ impl User for Window {
     }
 }
 
-type Loaded = (Vec<Arc<LoadedPlugin>>, Vec<(PathBuf, VfsError)>);
-
 pub struct Network {
     storage: Storage,
     secrets: Arc<dyn Secrets>,
-    loading: Option<Task<Loaded>>,
+    /// Those that can be used.
     pub plugins: Vec<Arc<LoadedPlugin>>,
-    /// Where the user can put more plugins.
-    pub plugin_folder: Option<PathBuf>,
-    /// Files that are no usable plugins, and why.
-    pub failed: Vec<(PathBuf, VfsError)>,
+    pub files: Files,
     pub sites: Vec<Site>,
     pub sessions: Vec<Session>,
     pub proxy: Proxy,
@@ -174,21 +169,13 @@ pub struct Network {
 }
 
 impl Network {
-    pub fn new(
-        folders: Vec<PathBuf>,
-        storage: Storage,
-        secrets: Arc<dyn Secrets>,
-        proxy: Proxy,
-        context: &Context,
-    ) -> Self {
+    pub fn new(files: Files, storage: Storage, secrets: Arc<dyn Secrets>, proxy: Proxy) -> Self {
         Self {
             sites: storage.load(SITES),
-            plugin_folder: folders.first().cloned(),
             storage,
             secrets,
-            loading: Some(Task::start(context, move || Ok(load(&folders)))),
             plugins: Vec::new(),
-            failed: Vec::new(),
+            files,
             sessions: Vec::new(),
             proxy,
             proxy_password: None,
@@ -199,13 +186,6 @@ impl Network {
 
     /// Returns what went wrong with passwords.
     pub fn poll(&mut self) -> Vec<VfsError> {
-        if let Some(result) = self.loading.as_ref().and_then(Task::poll) {
-            self.loading = None;
-            (self.plugins, self.failed) = result.unwrap_or_default();
-            for (path, error) in &self.failed {
-                log::warn!("{}: {error}", path.display());
-            }
-        }
         let mut errors = Vec::new();
         self.working.retain(|task| match task.poll() {
             Some(Err(error)) => {
@@ -217,8 +197,27 @@ impl Network {
         errors
     }
 
+    /// What has been done with plugins.
+    pub fn poll_plugins(&mut self, context: &Context) -> Option<Done> {
+        let done = self.files.poll(context)?;
+        if matches!(done, Done::Found) {
+            let loaded = self
+                .files
+                .found
+                .iter()
+                .filter_map(|file| match &file.state {
+                    State::Loaded(plugin) => Some(plugin.clone()),
+                    _ => None,
+                });
+            self.plugins = loaded.collect();
+            self.plugins
+                .sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+        }
+        Some(done)
+    }
+
     pub fn is_idle(&self) -> bool {
-        self.loading.is_none() && self.working.is_empty()
+        !self.files.is_busy() && self.working.is_empty()
     }
 
     pub fn plugin(&self, id: &str) -> Option<&Arc<LoadedPlugin>> {
@@ -366,25 +365,6 @@ impl Network {
             .iter()
             .find_map(|plugin| parse(&plugin.manifest, address.trim()))
     }
-}
-
-fn load(folders: &[PathBuf]) -> Loaded {
-    let (mut plugins, mut failed) = Loaded::default();
-    for folder in folders {
-        // SAFETY: the folders belong to the program or to the user, who could
-        // as well replace the program itself.
-        let (loaded, not_loaded) = unsafe { ferro_plugin::host::load_folder(folder) };
-        for plugin in loaded {
-            let is_same = |old: &Arc<LoadedPlugin>| old.manifest.id == plugin.manifest.id;
-            // The first folder is that of the user.
-            if !plugins.iter().any(is_same) {
-                plugins.push(plugin);
-            }
-        }
-        failed.extend(not_loaded);
-    }
-    plugins.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
-    (plugins, failed)
 }
 
 fn parse(manifest: &Manifest, address: &str) -> Option<(Site, Secret)> {
