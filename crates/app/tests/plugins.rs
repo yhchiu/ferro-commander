@@ -176,6 +176,7 @@ fn unusable_plugins_are_refused_with_a_reason() {
         window.text()
     );
     window.picture("plugin-broken");
+    window.scroll("Memory", 500.0);
     window.click(&format!("Remove plugin {}", host::file_name("broken")));
     window.answer("Remove");
     assert!(!broken.exists());

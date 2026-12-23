@@ -230,3 +230,84 @@ fn parallel_use(fs: &dyn Vfs, root: &VPath) {
         }
     });
 }
+
+/// Files and folders for [`check_reading`]: their paths, and the data of the files.
+/// Whatever makes the file system to be tested has to put them into it.
+pub fn sample() -> Vec<(&'static str, Option<Vec<u8>>)> {
+    vec![
+        ("empty folder", None),
+        ("folder", None),
+        ("folder/deep", None),
+        ("folder/deep/large.bin", Some(pattern(3_000_001))),
+        ("folder/ with  spaces", Some(b"spaces".to_vec())),
+        ("folder/empty", Some(Vec::new())),
+        ("zeros", Some(vec![0; 1_000_000])),
+        ("資料夾", None),
+        ("資料夾/許功蓋.txt", Some("繁體中文".into())),
+        ("block", Some(pattern(512))),
+    ]
+}
+
+/// Like [`check`], for file systems that cannot be changed. The [`sample`] and nothing
+/// else has to be in the folder `root`.
+///
+/// # Panics
+/// Panics at the first broken promise.
+pub fn check_reading(fs: &dyn Vfs, root: &VPath) {
+    let sample = sample();
+    let path = |inside: &str| root.resolve(inside);
+    let mut found = Vec::new();
+    let mut folders = vec![root.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs.list(&folder).unwrap() {
+            let path = folder.child(&entry.name);
+            assert_eq!(fs.stat(&path).unwrap(), entry, "{path}");
+            if entry.kind == Kind::Dir {
+                folders.push(path.clone());
+            }
+            found.push((path, entry));
+        }
+    }
+    assert_eq!(found.len(), sample.len(), "{found:?}");
+    for (inside, data) in &sample {
+        let path = path(inside);
+        let entry = found.iter().find(|(found, _)| *found == path);
+        let (_, entry) = entry.unwrap_or_else(|| panic!("{path} is missing"));
+        let Some(data) = data else {
+            assert_eq!(entry.kind, Kind::Dir, "{path}");
+            let error = fs.open_read(&path, 0).map(drop);
+            assert_eq!(kind(error), ErrorKind::IsADirectory, "{path}");
+            continue;
+        };
+        assert_eq!((entry.kind, entry.size), (Kind::File, data.len() as u64));
+        assert_eq!(kind(fs.list(&path)), ErrorKind::NotADirectory, "{path}");
+        for offset in [0, 1, 100, 512, 65_536, 2_000_000, data.len()] {
+            let expected = data.get(offset..).unwrap_or_default();
+            let found = read(fs, &path, offset as u64).unwrap();
+            assert!(found == expected, "wrong data in {path} after {offset}");
+        }
+    }
+    let missing = path("folder/missing");
+    assert_eq!(kind(fs.stat(&missing)), ErrorKind::NotFound);
+    assert_eq!(kind(fs.list(&missing)), ErrorKind::NotFound);
+    assert_eq!(kind(fs.open_read(&missing, 0)), ErrorKind::NotFound);
+
+    // Several files at the same time, and some that nobody reads to the end.
+    std::thread::scope(|scope| {
+        for turn in 0..4 {
+            let (sample, path) = (&sample, &path);
+            scope.spawn(move || {
+                for (inside, data) in sample.iter().cycle().skip(turn).take(sample.len()) {
+                    if let Some(data) = data {
+                        let mut stream = fs.open_read(&path(inside), 0).unwrap();
+                        let mut start = vec![0; data.len() / 2];
+                        stream.read_exact(&mut start).unwrap();
+                        assert!(start == data[..start.len()], "threads got mixed up");
+                        drop(stream);
+                        assert!(read(fs, &path(inside), 0).unwrap() == *data);
+                    }
+                }
+            });
+        }
+    });
+}

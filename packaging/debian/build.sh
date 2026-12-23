@@ -7,13 +7,13 @@ cd "$(dirname "$0")/../.."
 : "${CARGO_TARGET_DIR:=target/debian}"
 export CARGO_TARGET_DIR
 cargo build --release --locked \
-    -p ferro-commander -p ferro-plugin-ftp -p ferro-plugin-nfs \
+    -p ferro-commander -p ferro-plugin-archive -p ferro-plugin-ftp -p ferro-plugin-nfs \
     -p ferro-plugin-sftp -p ferro-plugin-smb -p ferro-plugin-webdav
 
 root=$CARGO_TARGET_DIR/package
 rm -rf "$root"
 install -D -m 755 "$CARGO_TARGET_DIR/release/ferrocmd" "$root/usr/bin/ferrocmd"
-for plugin in ftp nfs sftp smb webdav; do
+for plugin in archive ftp nfs sftp smb webdav; do
     install -D -m 644 "$CARGO_TARGET_DIR/release/libferro_plugin_$plugin.so" \
         "$root/usr/lib/ferro-commander/plugins/libferro_plugin_$plugin.so"
 done

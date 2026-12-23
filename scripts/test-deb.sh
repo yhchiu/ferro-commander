@@ -32,7 +32,7 @@ desktop-file-validate /usr/share/applications/ferro-commander.desktop
 ferrocmd --version
 ferrocmd --plugins | tee /tmp/plugins
 version=$(ferrocmd --version | grep -o '[0-9.]*$')
-for plugin in ftp nfs sftp smb webdav; do
+for plugin in archive ftp nfs sftp smb webdav; do
     grep -q "^$plugin: $version " /tmp/plugins || { echo "$plugin does not work"; exit 1; }
 done
 mkdir -p /tmp/left /tmp/right

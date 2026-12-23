@@ -479,7 +479,9 @@ fn plugin(
     let (name, about) = match &file.state {
         State::Loaded(plugin) => {
             let manifest = &plugin.manifest;
-            let about = format!("{} · {}", manifest.version, manifest.schemes.join(", "));
+            let endings = manifest.files.iter().filter_map(|file| file.endings.first());
+            let subjects: Vec<_> = manifest.schemes.iter().chain(endings).cloned().collect();
+            let about = format!("{} · {}", manifest.version, subjects.join(", "));
             (manifest.name.get(t().code).to_owned(), about)
         }
         State::Off => (kept.unwrap_or(file.name.clone()), String::new()),

@@ -84,6 +84,9 @@ pub struct FileRequest {
     /// The fields of the file type, and answers to earlier questions.
     #[serde(default)]
     pub values: BTreeMap<String, String>,
+    /// The language of the user, such as `zh-TW`. A hint for how names are encoded.
+    #[serde(default)]
+    pub language: String,
 }
 
 impl FileRequest {

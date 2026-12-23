@@ -1,0 +1,301 @@
+//! Zip archives.
+
+use crate::{
+    Contents, Listing,
+    error::{explain, unpacking_failed},
+    names::Names,
+    password,
+    source::{File, Source},
+    tree::{Content, Item, Tree},
+};
+use ferro_plugin::{FileRequest, User, vfs::*};
+use jiff::{civil, tz::TimeZone};
+use std::{
+    io::{self, Read, Seek, SeekFrom},
+    mem::ManuallyDrop,
+    sync::Arc,
+};
+use zip::{
+    CompressionMethod, System, ZipArchive, ZipReadOptions,
+    read::{OwnedZipFileEntry, ZipFile},
+    result::ZipError,
+};
+
+/// Links are not longer than this.
+const LINK: u64 = 4096;
+/// A file up to this size is read completely to find out whether a password is right.
+const TRIED: u64 = 1 << 20;
+
+pub fn is_zip(start: &[u8]) -> bool {
+    // The second is the beginning of an empty archive, the last of a part.
+    [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"]
+        .iter()
+        .any(|magic| start.starts_with(*magic))
+}
+
+fn explain_zip(error: ZipError) -> VfsError {
+    match error {
+        ZipError::Io(error) => explain(error),
+        ZipError::InvalidArchive(text) => VfsError::new(ErrorKind::Damaged, text),
+        ZipError::InvalidPassword => {
+            VfsError::new(ErrorKind::AuthFailed, "the password is not right")
+        }
+        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => VfsError::new(
+            ErrorKind::AuthFailed,
+            "this file can only be read with the password",
+        ),
+        ZipError::CompressionMethodNotSupported(method) => VfsError::new(
+            ErrorKind::Unsupported,
+            format!("this is compressed with an unknown method, number {method}"),
+        ),
+        error => VfsError::new(ErrorKind::Unsupported, error.to_string()),
+    }
+}
+
+pub fn open(file: File, request: &FileRequest, user: &dyn User) -> Result<Listing> {
+    let archive = ZipArchive::new(file.read_at(0)).map_err(explain_zip)?;
+    let mut entries = Vec::with_capacity(archive.len());
+    for index in 0..archive.len() {
+        let entry = archive.by_index_data(index).map_err(explain_zip)?;
+        entries.push(OwnedZipFileEntry::from(entry));
+    }
+    let mut zip = Zip {
+        file: file.clone(),
+        entries: Arc::new(entries),
+        password: None,
+    };
+    if zip.entries.iter().any(|entry| entry.encrypted()) {
+        zip.password = password::find(request, user, |password| zip.is_right(password))?;
+    }
+
+    let old = zip.entries.iter().map(|entry| entry.name_raw());
+    let is_dos = |entry: &OwnedZipFileEntry| entry.system() != System::Unix;
+    let names = Names::new(
+        request.get("names"),
+        old,
+        &request.language,
+        zip.entries.first().is_some_and(is_dos),
+    );
+    let mut headers = file.read_at(0);
+    let mut tree = Tree::new();
+    for (index, entry) in zip.entries.iter().enumerate() {
+        let mut path = names.decode(entry.name_raw());
+        if is_dos(entry) && !path.contains('/') {
+            // Some programs for Windows do it wrong.
+            path = path.replace('\\', "/");
+        }
+        let content = if entry.is_dir() || path.ends_with('/') {
+            Content::Folder
+        } else if entry.is_symlink() {
+            match zip.link(index) {
+                Ok(target) => Content::Link(names.decode(&target)),
+                Err(error) => {
+                    log::info!("a link cannot be read: {error}");
+                    Content::Other
+                }
+            }
+        } else {
+            Content::File(index)
+        };
+        let attributes = entry.external_attributes();
+        let mode = (attributes >> 16) & 0o7777;
+        let item = Item {
+            size: if matches!(content, Content::File(_)) {
+                entry.size()
+            } else {
+                0
+            },
+            content,
+            modified: modified(entry, &mut headers),
+            mode: Some(mode).filter(|mode| *mode != 0 && !is_dos(entry)),
+            is_readonly: is_dos(entry) && attributes & 1 != 0,
+            is_hidden: is_dos(entry) && attributes & 2 != 0,
+        };
+        tree.add(&path, item)?;
+    }
+    headers.rest();
+    Ok(Listing {
+        tree,
+        contents: Arc::new(zip),
+        damage: None,
+    })
+}
+
+/// The time in the archive proper is local time in some place, so another one is used
+/// if there is any.
+fn modified(entry: &OwnedZipFileEntry, headers: &mut Source) -> Option<i64> {
+    precise_time(entry, headers).ok().flatten().or_else(|| {
+        let time = entry.last_modified()?;
+        let date = civil::Date::new(
+            time.year().try_into().ok()?,
+            time.month().try_into().ok()?,
+            time.day().try_into().ok()?,
+        );
+        let clock = civil::Time::new(
+            time.hour().try_into().ok()?,
+            time.minute().try_into().ok()?,
+            time.second().try_into().ok()?,
+            0,
+        );
+        let time = date.ok()?.to_datetime(clock.ok()?);
+        let time = time.to_zoned(TimeZone::system()).ok()?;
+        Some(time.timestamp().as_millisecond())
+    })
+}
+
+fn precise_time(entry: &OwnedZipFileEntry, headers: &mut Source) -> io::Result<Option<i64>> {
+    let number = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .rev()
+            .fold(0, |sum, &byte| sum << 8 | u64::from(byte))
+    };
+    headers.seek(SeekFrom::Start(entry.central_header_start()))?;
+    let mut header = [0; 46];
+    headers.read_exact(&mut header)?;
+    headers.seek_relative(number(&header[28..30]) as i64)?;
+    let mut extra = vec![0; number(&header[30..32]) as usize];
+    headers.read_exact(&mut extra)?;
+    let mut rest = extra.as_slice();
+    let mut found = None;
+    while let Some((head, tail)) = rest.split_at_checked(4) {
+        let Some((data, tail)) = tail.split_at_checked(number(&head[2..]) as usize) else {
+            break;
+        };
+        rest = tail;
+        match (number(&head[..2]), data) {
+            // Seconds since 1970, if the first bit says so.
+            (0x5455, [flags, time @ ..]) if flags & 1 != 0 && time.len() >= 4 => {
+                let seconds = number(&time[..4]) as u32 as i32;
+                found = found.or(Some(i64::from(seconds) * 1000));
+            }
+            // 100 nanoseconds since 1601.
+            (0x000A, [_, _, _, _, 1, 0, 24, 0, time @ ..]) if time.len() >= 8 => {
+                let time = number(&time[..8]) / 10_000;
+                found = time.checked_signed_diff(11_644_473_600_000);
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+struct Zip {
+    file: File,
+    entries: Arc<Vec<OwnedZipFileEntry>>,
+    password: Option<String>,
+}
+
+impl Zip {
+    fn unzip(&self, index: usize, password: Option<&str>) -> Result<Unzipping> {
+        Unzipping::new(&self.entries, index, self.file.read_at(0), password)
+    }
+
+    fn link(&self, index: usize) -> Result<Vec<u8>> {
+        let mut target = Vec::new();
+        let unzipping = self.unzip(index, self.password.as_deref())?;
+        let result = unzipping.take(LINK).read_to_end(&mut target);
+        result.map_err(explain)?;
+        Ok(target)
+    }
+
+    /// Tries a password with the smallest file.
+    fn is_right(&self, password: &str) -> Result<bool> {
+        let encrypted = self.entries.iter().enumerate();
+        let encrypted = encrypted.filter(|(_, entry)| entry.encrypted());
+        let smallest = encrypted.min_by_key(|(_, entry)| entry.compressed_size());
+        let Some((index, entry)) = smallest else {
+            return Ok(true);
+        };
+        let mut unzipping = match self.unzip(index, Some(password)) {
+            Err(error) if error.kind == ErrorKind::AuthFailed => return Ok(false),
+            unzipping => unzipping?,
+        };
+        // The old way of encrypting notices only most of the wrong ones at once.
+        if entry.size() > TRIED {
+            return Ok(true);
+        }
+        match io::copy(&mut unzipping, &mut io::sink()).map_err(explain) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind == ErrorKind::Damaged => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Contents for Zip {
+    fn open(&self, number: usize, offset: u64) -> Result<ReadStream> {
+        let mut unzipping = self.unzip(number, self.password.as_deref())?;
+        if offset > 0 {
+            let file = &*unzipping.file;
+            let is_plain = file.compression() == CompressionMethod::Stored && !file.encrypted();
+            if let Some(start) = file.data_start().filter(|_| is_plain) {
+                let end = start + file.size();
+                drop(unzipping);
+                return Ok(Box::new(self.file.slice((start + offset).min(end), end)));
+            }
+            io::copy(&mut unzipping.by_ref().take(offset), &mut io::sink()).map_err(explain)?;
+        }
+        Ok(Box::new(unzipping))
+    }
+}
+
+/// A file that is being unpacked, together with everything it needs for that.
+struct Unzipping {
+    /// Refers to the other two.
+    file: ManuallyDrop<ZipFile<'static, Source>>,
+    source: *mut Source,
+    _entries: Arc<Vec<OwnedZipFileEntry>>,
+}
+
+// SAFETY: the pointer owns a `Source`, which can be sent.
+unsafe impl Send for Unzipping {}
+
+impl Unzipping {
+    fn new(
+        entries: &Arc<Vec<OwnedZipFileEntry>>,
+        index: usize,
+        source: Source,
+        password: Option<&str>,
+    ) -> Result<Self> {
+        let entries = entries.clone();
+        let source = Box::into_raw(Box::new(source));
+        // SAFETY: the list is not changed, and stays where it is as long as `entries`
+        // exists, which is longer than `file` does.
+        let all: &'static Vec<OwnedZipFileEntry> = unsafe { &*Arc::as_ptr(&entries) };
+        let entry = all[index].as_ref();
+        // SAFETY: nobody else has the pointer, and it is used again only after `file` is
+        // gone.
+        let reader = unsafe { &mut *source };
+        let options = ZipReadOptions::new().password(password.map(str::as_bytes));
+        match entry.with_reader(reader, options) {
+            Ok(file) => Ok(Self {
+                file: ManuallyDrop::new(file),
+                source,
+                _entries: entries,
+            }),
+            Err(error) => {
+                // SAFETY: it was made above, and nothing refers to it anymore.
+                drop(unsafe { Box::from_raw(source) });
+                Err(explain_zip(error))
+            }
+        }
+    }
+}
+
+impl Read for Unzipping {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        self.file.read(data).map_err(unpacking_failed)
+    }
+}
+
+impl Drop for Unzipping {
+    fn drop(&mut self) {
+        // SAFETY: neither is used again, and `file`, which refers to `source`, goes first.
+        let source = unsafe {
+            ManuallyDrop::drop(&mut self.file);
+            Box::from_raw(self.source)
+        };
+        source.rest();
+    }
+}

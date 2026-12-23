@@ -154,7 +154,7 @@ impl User for Window {
 pub struct Network {
     storage: Storage,
     secrets: Arc<dyn Secrets>,
-    /// Those that can be used.
+    /// Those that connect to servers, and can be used.
     pub plugins: Vec<Arc<LoadedPlugin>>,
     pub files: Files,
     pub sites: Vec<Site>,
@@ -209,7 +209,9 @@ impl Network {
                     State::Loaded(plugin) => Some(plugin.clone()),
                     _ => None,
                 });
-            self.plugins = loaded.collect();
+            self.plugins = loaded
+                .filter(|plugin| !plugin.manifest.schemes.is_empty())
+                .collect();
             self.plugins
                 .sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
         }

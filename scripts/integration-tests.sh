@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs the tests that need real FTP, Samba, SSH, NFS and WebDAV servers, which it
 # starts in a container, and again in one that only proxy servers lead into. Needs
-# Docker. Arguments are passed on to `cargo test`.
+# Docker, and tar, zip, 7z, bsdtar, zstd and lzip for the archives. Arguments are passed
+# on to `cargo test`.
 set -eu
 cd "$(dirname "$0")/.."
 

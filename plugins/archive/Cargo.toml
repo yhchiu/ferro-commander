@@ -1,0 +1,44 @@
+[package]
+name = "ferro-plugin-archive"
+description = "Archives for Ferro Commander: zip, tar and compressed files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ferro-plugin.workspace = true
+bzip2 = "0.6"
+chardetng = "1"
+encoding_rs = "0.8"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+indexmap = "2"
+jiff = "0.2"
+log.workspace = true
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "optimization", "xz", "lzip"] }
+tar = { version = "0.4", default-features = false }
+tempfile.workspace = true
+zip = { version = "9", default-features = false, features = [
+    "aes-crypto",
+    "bzip2",
+    "deflate-flate2-zlib-rs",
+    "deflate64",
+    "lzma",
+    "ppmd",
+    "xz",
+    "zstd",
+] }
+zstd = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+ferro-plugin = { workspace = true, features = ["host"] }
+ferro-vfs = { workspace = true, features = ["conformance"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["encoder"] }

@@ -167,6 +167,7 @@ impl SessionFs {
     }
 
     /// Only the built-in file system may claim to be the local one.
+    #[cfg(any(feature = "host", test))]
     pub fn without_local(mut self) -> Self {
         self.info.caps = Caps(self.info.caps.0 & !Caps::LOCAL.0);
         self
