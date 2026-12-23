@@ -4,6 +4,8 @@ mod common;
 
 use common::{CTRL, CTRL_SHIFT, SHIFT, Window};
 use egui::Key;
+#[cfg(unix)]
+use ferro_app::settings::Settings;
 use std::fs;
 
 fn open(files: &[(&str, &[u8])], key: Key) -> Window {
@@ -251,6 +253,32 @@ fn unsaved_changes_are_asked_about() {
     window.answer("Save");
     assert_eq!(window.read("left/a.txt"), "more text");
     assert!(window.has("Left pane"));
+}
+
+#[test]
+#[cfg(unix)]
+fn other_programs_look_at_files_and_change_them() {
+    let settings = Settings {
+        viewer: r#"sh -c 'cp "$1" "$1.seen"' sh"#.into(),
+        editor: r#"sh -c 'cp "$1" "$2.new"' sh {file} {file}"#.into(),
+        ..Settings::default()
+    };
+    let mut window = Window::with_settings(&[("my file.txt", "text")], settings);
+    window.select("my file.txt");
+    window.press(Key::F3);
+    assert!(window.has("Left pane"));
+    window.wait("the viewer", |w| w.path("left/my file.txt.seen").exists());
+    window.press(Key::F4);
+    window.wait("the editor", |w| w.path("left/my file.txt.new").exists());
+
+    // Mistakes in the settings are told.
+    window.app().settings.viewer = "\"sh".into();
+    window.press(Key::F3);
+    assert!(
+        window.has("A quotation mark is missing."),
+        "{}",
+        window.text()
+    );
 }
 
 #[test]

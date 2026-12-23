@@ -253,6 +253,10 @@ texts! {
     no_program: "There is no program in this command line.", "這行指令沒有指定程式。";
     quote_missing: "A quotation mark is missing.", "缺少一個引號。";
     only_local_files: "Programs can only work with files on this computer, not on servers.", "外部程式只能處理這台電腦上的檔案，無法處理伺服器上的檔案。";
+    upload_title: "Upload the changes to “{0}”?", "要上傳「{0}」的變更嗎？";
+    upload_note: "Another program changed the copy of this file on this computer. The original is still unchanged:", "其他程式修改了這個檔案在本機的複本，伺服器上的原檔尚未更新：";
+    upload: "Upload", "上傳";
+    keep_original: "Don't upload", "不要上傳";
     nothing_to_paste: "There are no files in the clipboard", "剪貼簿裡沒有檔案";
     lost_place: "{0} is not available anymore", "{0} 已無法使用";
 
@@ -399,7 +403,10 @@ texts! {
     verify_copies: "Verify copies", "複製後驗證";
     verify_note: "Every copy is read again from the drive or the server and compared with the original. This takes about twice as long.", "每個複本寫完後，會從磁碟或伺服器重新讀取，與原檔比對。大約需要兩倍時間。";
     terminal_program: "Terminal program", "終端機程式";
-    terminal_note: "Leave the terminal empty to use the one of the system.", "終端機留空時使用系統預設的程式。";
+    viewer_program: "Viewer", "檢視器";
+    editor_program: "Editor", "編輯器";
+    programs_note: "Empty fields mean the built-in viewer and editor, and the terminal of the system.", "留空時使用內建的檢視器與編輯器，以及系統預設的終端機。";
+    program_file_note: "The viewer and the editor get the file as the last argument, or where {file} stands. Paths with spaces need quotation marks.", "檔案會加在檢視器與編輯器指令的最後，或放在 {file} 的位置。含有空白的路徑請加引號。";
     plugins: "Plugins", "外掛";
     no_plugins: "There are no plugins.", "沒有外掛。";
     plugin_folder: "More plugins are loaded from here at the start:", "啟動時也會從此資料夾載入外掛：";

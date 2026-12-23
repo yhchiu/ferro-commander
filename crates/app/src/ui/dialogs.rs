@@ -48,6 +48,8 @@ pub enum Dialog {
     About,
     /// Tells where the report about a crash is.
     Crash(PathBuf),
+    /// Another program changed the copy of this file of a server.
+    Upload(u64, Location),
     Quit,
 }
 
@@ -124,6 +126,30 @@ impl Open {
                     note(ui, t().license_note);
                     close_footer(ui, is_new)
                 });
+                choice.is_none()
+            }
+            Dialog::Upload(loan, place) => {
+                let name = ferro_vfs::names::display(place.path.name().unwrap_or_default());
+                let title = fill(t().upload_title, &[&name]);
+                let choice = window(context, id, 500.0, &title, |ui| {
+                    ui.label(t().upload_note);
+                    note(ui, format::location(place));
+                    let mut choice = None;
+                    buttons(ui, |ui| {
+                        let go = primary_button(ui, t().upload, false);
+                        if is_new {
+                            go.request_focus();
+                        }
+                        if go.clicked() || is_confirmed(ui) {
+                            choice = Some(Choice::Go);
+                        }
+                        if ui.button(t().keep_original).clicked() {
+                            choice = Some(Choice::Leave);
+                        }
+                    });
+                    choice
+                });
+                acts.extend(choice.map(|choice| Act::Upload(*loan, choice == Choice::Go)));
                 choice.is_none()
             }
             Dialog::Crash(path) => {

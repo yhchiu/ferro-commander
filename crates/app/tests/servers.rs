@@ -6,8 +6,14 @@ mod common;
 
 use common::{CTRL, SHIFT, Window};
 use egui::Key;
+#[cfg(unix)]
+use ferro_app::settings::Settings;
 use ferro_app::toolbar::Item;
+#[cfg(unix)]
+use ferro_vfs::{WriteMode, WriteOptions};
 use std::fs;
+#[cfg(unix)]
+use std::io::Write;
 
 /// Copies the file under the cursor to a server with room for 20 bytes, on which
 /// there is another file with this name.
@@ -138,6 +144,64 @@ fn a_server_is_used_like_a_folder() {
     window.click("Disconnect Network");
     assert!(!window.has("Disconnect Network"));
     assert_ne!(window.names(1), ["new"], "the pane goes home");
+}
+
+#[test]
+#[cfg(unix)]
+fn changes_of_other_programs_go_back_to_the_server() {
+    let settings = Settings {
+        editor: r#"sh -c 'printf " more" >> "$1"' sh"#.into(),
+        ..Settings::default()
+    };
+    let mut window = Window::with_settings(&[("a.txt", "text")], settings);
+    window.press(Key::Tab);
+    open_form(&mut window);
+    window.type_text("editing");
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    window.select("a.txt");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    window.select("a.txt");
+    assert_eq!(size_on_the_server(&mut window), 4);
+
+    // The program gets a copy and changes it.
+    const QUESTION: &str = "Upload the changes to “a.txt”?";
+    window.press(Key::F4);
+    window.wait("a question", |w| w.has(QUESTION));
+    window.picture("upload");
+    window.click("Don't upload");
+    assert_eq!(size_on_the_server(&mut window), 4);
+    assert!(!window.has(QUESTION));
+
+    // It is still at work.
+    let folder = std::env::temp_dir().join(format!("ferro-commander-{}", std::process::id()));
+    let copy = folder.join("0/a.txt");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "text more");
+    fs::write(&copy, "text more and more").unwrap();
+    window.wait("a question", |w| w.has(QUESTION));
+    window.click("Upload");
+    assert_eq!(size_on_the_server(&mut window), 18);
+    fs::write(&copy, "text more and more again").unwrap();
+    window.wait("a question", |w| w.has(QUESTION));
+    window.click("Upload");
+    assert_eq!(size_on_the_server(&mut window), 24);
+
+    // Somebody else changes the original.
+    fs::write(&copy, "mine").unwrap();
+    window.wait("a question", |w| w.has(QUESTION));
+    let place = window.app().panes[1].tab().location.clone();
+    let options = WriteOptions::new(WriteMode::Overwrite);
+    let path = place.path.child("a.txt");
+    let mut stream = place.fs.open_write(&path, &options).unwrap();
+    stream.write_all(b"of somebody").unwrap();
+    stream.finish().unwrap();
+    window.harness_answer("Upload");
+    window.wait("a conflict", |w| w.has("“a.txt” exists already"));
+    window.harness_answer("Overwrite");
+    window.settle();
+    assert_eq!(size_on_the_server(&mut window), 4);
 }
 
 #[test]

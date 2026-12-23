@@ -8,11 +8,26 @@ use ferro_core::{
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+/// What opens a file.
+#[derive(Clone)]
+pub enum Program {
+    /// The one that the desktop has for it.
+    Usual,
+    /// A command line from the settings.
+    Line(String),
+}
+
 /// What happens when a job is done.
 pub enum Then {
     Nothing,
     /// Opens a file that was fetched from a server.
-    Open(PathBuf),
+    Open {
+        copy: PathBuf,
+        place: Location,
+        program: Program,
+    },
+    /// Changes went back to the server, see [`crate::borrowed`].
+    Returned(u64),
 }
 
 pub struct Running {

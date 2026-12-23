@@ -106,6 +106,10 @@ pub struct Settings {
     pub thumbnail_cache: u64,
     /// Files have to be fetched for that.
     pub server_thumbnails: bool,
+    /// Command lines of programs to look at files and to change them. Empty for
+    /// what this program can do itself.
+    pub viewer: String,
+    pub editor: String,
     /// Command line of the terminal program. Empty for the usual one.
     pub terminal: String,
     pub favorites: Vec<VPath>,
@@ -131,6 +135,8 @@ impl Default for Settings {
             thumbnail_size: ThumbnailSize::default(),
             thumbnail_cache: 200,
             server_thumbnails: false,
+            viewer: String::new(),
+            editor: String::new(),
             terminal: String::new(),
             favorites: Vec::new(),
             window: Window::default(),
@@ -145,6 +151,7 @@ impl Settings {
                 .ask_for_large_files
                 .then(|| self.large_file.saturating_mul(1 << 20)),
             verify: self.verify_copies,
+            overwrite: false,
         }
     }
 

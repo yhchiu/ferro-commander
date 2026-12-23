@@ -2,12 +2,13 @@
 
 use crate::{
     background::Task,
+    borrowed::Borrowed,
     clipboard::{self, Clipboard, Paste},
     crash,
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
     format,
     i18n::{self, fill, t},
-    jobs::{self, Jobs, Then},
+    jobs::{self, Jobs, Program, Then},
     keys::Command,
     network::{Network, Secret, Session, Site},
     pane::{self, Pane},
@@ -45,7 +46,13 @@ use ferro_core::{
     sort::Column,
 };
 use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath};
-use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 const SETTINGS: &str = "settings.json";
 
@@ -86,6 +93,8 @@ pub enum Act {
     /// Items of a folder or below it have new paths, see [`Tab::follow`].
     Renamed(Location, Vec<(VPath, VPath)>),
     View(Series),
+    /// Whether the changes of another program should go to the server.
+    Upload(u64, bool),
     /// The user went to this file in the viewer.
     Seen(Location),
     OpenEditor(Location, Entry),
@@ -171,6 +180,7 @@ pub struct App {
     quick_view: Option<QuickView>,
     /// Folders whose size is being counted: pane, folder of the tab, key.
     measures: Vec<(usize, Location, String, Measure)>,
+    borrowed: Borrowed,
     fonts: Option<Task<Vec<(String, egui::FontData)>>>,
     /// Whether the V key was seen going down, see [`App::paste_key`].
     v_is_down: bool,
@@ -228,6 +238,7 @@ impl App {
             filtering: None,
             quick_view: None,
             measures: Vec::new(),
+            borrowed: Borrowed::default(),
             fonts: options
                 .desktop
                 .then(|| Task::start(context, || Ok(system_fonts::find()))),
@@ -602,9 +613,20 @@ impl App {
             self.reload_where(|tab| jobs::is_touched(&touched, tab));
             self.drives.refresh();
             match finished.then {
-                Then::Open(path) if finished.success => self.open_native(&path),
+                Then::Open {
+                    copy,
+                    place,
+                    program,
+                } if finished.success => {
+                    self.borrowed.add(place, copy.clone(), &context);
+                    self.start_with(&copy, &program);
+                }
+                Then::Returned(loan) => self.borrowed.returned(loan, finished.success, &context),
                 _ => {}
             }
+        }
+        for (loan, upload) in self.borrowed.poll() {
+            self.jobs.start(upload, Then::Returned(loan), &context);
         }
         self.poll_measures();
         self.watch();
@@ -656,10 +678,31 @@ impl App {
             }
             watched.insert(folder);
         }
+        // Not every system tells about changes.
+        let is_back = |event: &Event| *event == Event::WindowFocused(true);
+        let mut has_changes = context.input(|input| input.events.iter().any(is_back));
+        for folder in self.borrowed.folders().map(PathBuf::from) {
+            has_changes |= self.watcher.take_change(&folder);
+            watched.insert(folder);
+        }
         self.watcher.watch(watched);
+        if self.borrowed.take_unsure() || has_changes {
+            self.ask_for_uploads();
+        }
         if self.watcher.has_changes() {
             self.watcher.forget_others();
         }
+    }
+
+    /// Asks what should happen with files that other programs changed. Returns
+    /// whether there are any.
+    fn ask_for_uploads(&mut self) -> bool {
+        let changed = self.borrowed.take_changed();
+        let has_changes = !changed.is_empty();
+        for (loan, place) in changed {
+            self.open_dialog(Dialog::Upload(loan, place));
+        }
+        has_changes
     }
 
     fn reload_where(&mut self, condition: impl Fn(&Tab) -> bool) {
@@ -839,11 +882,23 @@ impl App {
                     }
                 }
             }
-            Act::View(series) => self.pages.push(Box::new(Viewer::new(series))),
+            Act::View(series) => match self.settings.viewer.trim() {
+                "" => self.pages.push(Box::new(Viewer::new(series))),
+                line => {
+                    let program = Program::Line(line.to_owned());
+                    self.open_with(series.place().clone(), program);
+                }
+            },
+            Act::Upload(loan, true) => self.borrowed.give_back(loan, &context),
+            Act::Upload(loan, false) => self.borrowed.keep_original(loan),
             Act::Seen(place) => {
                 if self.pages.is_empty() {
                     self.tab().select_place(&place);
                 }
+            }
+            Act::OpenEditor(place, _) if !self.settings.editor.trim().is_empty() => {
+                let program = Program::Line(self.settings.editor.clone());
+                self.open_with(place, program);
             }
             Act::OpenEditor(place, entry) => {
                 let editor = Editor::new(place, entry, &context);
@@ -1021,10 +1076,8 @@ impl App {
         let place = tab.place(&entry);
         if entry.kind.is_dir_like() {
             tab.go(place, None, &context);
-        } else if let Some(path) = place.fs.native_path(&place.path) {
-            self.open_native(&path);
         } else {
-            self.fetch_and_open(place, entry.name.clone());
+            self.open_with(place, Program::Usual);
         }
     }
 
@@ -1039,7 +1092,17 @@ impl App {
             file: tab.current().and_then(file),
             files: tab.chosen().into_iter().filter_map(file).collect(),
         };
-        let words = match toolbar::arguments(line, &places) {
+        self.start_words(line, toolbar::arguments(line, &places), places.folder);
+    }
+
+    /// Starts what became of a command line.
+    fn start_words(
+        &mut self,
+        line: &str,
+        words: Result<Vec<OsString>, Problem>,
+        folder: Option<PathBuf>,
+    ) {
+        let words = match words {
             Ok(words) => words,
             Err(problem) => {
                 let text = match problem {
@@ -1051,22 +1114,47 @@ impl App {
                 return self.toasts.bad(title, text.to_owned());
             }
         };
-        if let Err(error) = system::start(&words, places.folder.as_deref()) {
+        if let Err(error) = system::start(&words, folder.as_deref()) {
             let title = fill(t().cannot_run, &[&words[0].to_string_lossy()]);
             self.toasts.bad(title, format::error(&error.into()));
         }
     }
 
-    fn open_native(&mut self, path: &std::path::Path) {
-        if let Err(error) = system::open(path) {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let title = fill(t().cannot_open, &[&name]);
-            self.toasts.bad(title, format::error(&error.into()));
+    /// Opens a file of any file system with another program.
+    fn open_with(&mut self, place: Location, program: Program) {
+        match place.fs.native_path(&place.path) {
+            Some(path) => self.start_with(&path, &program),
+            None => self.fetch_and_open(place, program),
+        }
+    }
+
+    /// Opens a file of this computer with another program.
+    fn start_with(&mut self, path: &Path, program: &Program) {
+        match program {
+            Program::Usual => {
+                if let Err(error) = system::open(path) {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    let title = fill(t().cannot_open, &[&name]);
+                    self.toasts.bad(title, format::error(&error.into()));
+                }
+            }
+            Program::Line(line) => {
+                let other = &self.panes[1 - self.active].tab().location;
+                let folder = path.parent().map(PathBuf::from);
+                let places = Places {
+                    folder: folder.clone(),
+                    other: other.fs.native_path(&other.path),
+                    file: Some(path.to_owned()),
+                    files: vec![path.to_owned()],
+                };
+                self.start_words(line, toolbar::with_file(line, &places), folder);
+            }
         }
     }
 
     /// Other programs cannot read from servers, so they get a copy.
-    fn fetch_and_open(&mut self, place: Location, name: String) {
+    fn fetch_and_open(&mut self, place: Location, program: Program) {
+        let name = place.path.name().unwrap_or_default().to_owned();
         let folder = match self.scratch_folder() {
             Ok(folder) => folder,
             Err(error) => {
@@ -1077,13 +1165,17 @@ impl App {
         let to = pane::local(LocalFs::from_native(&folder));
         let target = LocalFs::to_native(&to.path.child(&name));
         let action = Action::Copy(Transfer {
-            from: place.fs,
-            items: vec![place.path],
+            from: place.fs.clone(),
+            items: vec![place.path.clone()],
             to,
             new_name: None,
             options: CopyOptions::default(),
         });
-        let then = target.map_or(Then::Nothing, Then::Open);
+        let then = target.map_or(Then::Nothing, |copy| Then::Open {
+            copy,
+            place,
+            program,
+        });
         self.jobs.start(action, then, &self.context);
     }
 
@@ -1428,7 +1520,13 @@ impl App {
             page.want_to_leave(&mut Vec::new());
             return;
         }
-        if !self.jobs.is_busy() {
+        let is_upload = |open: &Open| matches!(open.dialog, Dialog::Upload(..));
+        if self.ask_for_uploads() || self.dialogs.iter().any(is_upload) {
+            // The copies are deleted at the end.
+            self.context.send_viewport_cmd(ViewportCommand::CancelClose);
+            return;
+        }
+        if !self.jobs.is_busy() && self.borrowed.is_idle() {
             return;
         }
         self.context.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -1477,6 +1575,7 @@ impl App {
                 .iter()
                 .any(|pane| pane.tabs.iter().any(is_loading))
             && self.measures.is_empty()
+            && self.borrowed.is_idle()
             && self.dialogs.iter().all(Open::is_idle)
             && self.network.is_idle()
             && self.thumbnails.is_idle()

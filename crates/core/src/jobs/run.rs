@@ -191,6 +191,9 @@ struct Runner<'a> {
 
 impl Runner<'_> {
     fn use_options(&mut self, options: CopyOptions) {
+        if options.overwrite {
+            self.rule = Some(Rule::Overwrite);
+        }
         self.options = options;
         self.shared.lock().progress.verifies = options.verify;
     }

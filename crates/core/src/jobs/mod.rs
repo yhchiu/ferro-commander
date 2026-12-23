@@ -33,6 +33,8 @@ pub struct CopyOptions {
     pub ask_above: Option<u64>,
     /// Reads every copy again and compares it with the original.
     pub verify: bool,
+    /// Replaces files that exist without asking.
+    pub overwrite: bool,
 }
 
 #[derive(Clone)]

@@ -2,6 +2,7 @@
 
 pub mod app;
 mod background;
+mod borrowed;
 mod clipboard;
 mod content;
 pub mod crash;

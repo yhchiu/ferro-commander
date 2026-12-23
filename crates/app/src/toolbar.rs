@@ -221,13 +221,30 @@ pub enum Problem {
     NotLocal,
 }
 
+/// The command line of a program that gets one file, at the end if the line does
+/// not say where.
+pub fn with_file(line: &str, places: &Places) -> Result<Vec<OsString>, Problem> {
+    let mut words = words(line).ok_or(Problem::Quote)?;
+    if words.is_empty() {
+        return Err(Problem::Empty);
+    }
+    let has_place = |word: &String| word.contains("{file}") || word.contains("{files}");
+    if !words.iter().any(has_place) {
+        words.push("{file}".to_owned());
+    }
+    fill_words(&words, places)
+}
+
 /// Turns the command line of a program into the program and its arguments.
 ///
 /// `{folder}` and `{other}` are the folders of the panes, `{file}` is the item
 /// under the cursor. A word with `{files}` is repeated for each chosen item. Words
 /// for files are left out if there is none.
 pub fn arguments(line: &str, places: &Places) -> Result<Vec<OsString>, Problem> {
-    let words = words(line).ok_or(Problem::Quote)?;
+    fill_words(&words(line).ok_or(Problem::Quote)?, places)
+}
+
+fn fill_words(words: &[String], places: &Places) -> Result<Vec<OsString>, Problem> {
     let mut all = Vec::new();
     for word in words {
         let has = |name: &str| word.contains(name);
@@ -241,9 +258,9 @@ pub fn arguments(line: &str, places: &Places) -> Result<Vec<OsString>, Problem> 
         }
         if has("{files}") {
             let files = places.files.iter();
-            all.extend(files.map(|file| fill(&word, places, Some(file))));
+            all.extend(files.map(|file| fill(word, places, Some(file))));
         } else {
-            all.push(fill(&word, places, None));
+            all.push(fill(word, places, None));
         }
     }
     match all.first() {
@@ -335,6 +352,30 @@ mod tests {
         assert_eq!(arguments("", &places), Err(Problem::Empty));
         assert_eq!(arguments("x 'a", &places).is_err(), !cfg!(windows));
         assert_eq!(arguments("x \"a", &places), Err(Problem::Quote));
+    }
+
+    #[test]
+    fn files_go_to_the_end_unless_a_line_says_where() {
+        let places = Places {
+            folder: Some("/a b".into()),
+            other: None,
+            file: Some("/a b/c d.txt".into()),
+            files: vec!["/a b/c d.txt".into()],
+        };
+        let filled = |line: &str| with_file(line, &places);
+        let words = |words: &[&str]| Ok(words.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(filled("gedit"), words(&["gedit", "/a b/c d.txt"]));
+        assert_eq!(
+            filled(r#" "/opt/my editor/run"  --wait "#),
+            words(&["/opt/my editor/run", "--wait", "/a b/c d.txt"])
+        );
+        assert_eq!(
+            filled("vi --file={file} -R"),
+            words(&["vi", "--file=/a b/c d.txt", "-R"])
+        );
+        assert_eq!(filled("vi {files}"), words(&["vi", "/a b/c d.txt"]));
+        assert_eq!(filled("  "), Err(Problem::Empty));
+        assert_eq!(filled(r#""vi"#), Err(Problem::Quote));
     }
 
     #[test]

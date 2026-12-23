@@ -42,6 +42,11 @@ impl Series {
         Self::new(vec![(place, entry)], 0)
     }
 
+    /// Where the first file to look at is.
+    pub fn place(&self) -> &Location {
+        &self.files[self.at].0
+    }
+
     /// The index of the file that is so many steps away.
     fn away(&self, step: isize) -> Option<usize> {
         let index = self.at.checked_add_signed(step)?;

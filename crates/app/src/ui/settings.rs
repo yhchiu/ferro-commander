@@ -309,11 +309,17 @@ fn operations(ui: &mut Ui, id: Id, settings: &mut Settings) {
 
 fn programs(ui: &mut Ui, id: Id, settings: &mut Settings) {
     fields(ui, |ui| {
-        let terminal = &mut settings.terminal;
-        let label = t().terminal_program;
-        field(ui, id.with("terminal"), label, terminal, false, None);
+        let programs = [
+            (t().viewer_program, &mut settings.viewer),
+            (t().editor_program, &mut settings.editor),
+            (t().terminal_program, &mut settings.terminal),
+        ];
+        for (label, line) in programs {
+            field(ui, id.with(label), label, line, false, None);
+        }
     });
-    note(ui, t().terminal_note);
+    note(ui, t().programs_note);
+    note(ui, t().program_file_note);
 }
 
 fn plugins(ui: &mut Ui, network: &Network) {
