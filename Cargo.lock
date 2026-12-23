@@ -1871,7 +1871,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-commander"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "arboard",
  "dirs",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1923,7 +1923,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-net"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ferro-vfs",
  "log",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ferro-plugin",
  "ferro-plugin-memory",
@@ -1948,7 +1948,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-ftp"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "encoding_rs",
  "ferro-net",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-memory"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ferro-plugin",
  "log",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-nfs"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "async-trait",
  "bytes 1.12.2",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-sftp"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ferro-net",
  "ferro-plugin",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-smb"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ferro-plugin",
  "ferro-vfs",
@@ -2010,7 +2010,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-webdav"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bytes 1.12.2",
  "digest_auth",
@@ -2028,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-vfs"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ferro-vfs",
  "libc",
@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-volumes"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ferro-vfs",
  "libc",
