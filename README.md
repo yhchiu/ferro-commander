@@ -44,6 +44,11 @@ program draws without it. `ferrocmd --renderer software` asks for that.
 On Linux, UDisks2 does the mounting, and a Secret Service such as GNOME Keyring
 keeps passwords. Neither is required for the rest.
 
+If something goes wrong inside the program, it writes a report to `crash.txt` in
+the folder of its settings, `~/.config/ferro-commander` or
+`%APPDATA%\Ferro Commander`, and says so at the next start. The report contains
+no names of files, folders or servers, and is not sent anywhere.
+
 ## Building
 
 Install [Rust](https://rustup.rs); the right version is chosen by itself.

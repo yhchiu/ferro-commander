@@ -40,6 +40,10 @@ Windows 7 上試過。
 在 Linux 上，掛載由 UDisks2 負責，密碼由 GNOME Keyring 等 Secret Service 保管；
 沒有它們時，其他功能仍可使用。
 
+程式內部發生錯誤時，會把報告寫到設定資料夾（`~/.config/ferro-commander` 或
+`%APPDATA%\Ferro Commander`）的 `crash.txt`，下次啟動時會告知。報告不含檔案、
+資料夾或伺服器的名稱，也不會傳送到任何地方。
+
 ## 建置
 
 安裝 [Rust](https://rustup.rs) 後（會自動選用正確版本）：

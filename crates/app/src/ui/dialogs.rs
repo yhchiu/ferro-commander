@@ -27,7 +27,8 @@ use ferro_core::{
     rename,
     search::Measure,
 };
-use ferro_vfs::{Caps, Entry, Kind, MetaChange, VPath, VfsError, WriteMode, WriteOptions};
+use ferro_vfs::{Caps, Entry, Kind, LocalFs, MetaChange, VPath, VfsError, WriteMode, WriteOptions};
+use std::path::PathBuf;
 
 pub enum Dialog {
     Transfer(TransferForm),
@@ -44,6 +45,8 @@ pub enum Dialog {
     Settings,
     Keys,
     About,
+    /// Tells where the report about a crash is.
+    Crash(PathBuf),
     Quit,
 }
 
@@ -118,6 +121,32 @@ impl Open {
                     note(ui, t().license_note);
                     close_footer(ui, is_new)
                 });
+                choice.is_none()
+            }
+            Dialog::Crash(path) => {
+                let choice = window(context, id, 500.0, t().crash_title, |ui| {
+                    note(ui, t().crash_note);
+                    ui.label(path.display().to_string());
+                    let mut choice = None;
+                    buttons(ui, |ui| {
+                        if primary_button(ui, t().show_report, false).clicked() {
+                            choice = Some(Choice::Go);
+                        }
+                        if ui.button(t().close).clicked() {
+                            choice = Some(Choice::Leave);
+                        }
+                    });
+                    choice
+                });
+                if choice == Some(Choice::Go) {
+                    let report = crate::pane::local(LocalFs::from_native(path));
+                    acts.push(match report.fs.stat(&report.path) {
+                        Ok(entry) => Act::View(report, entry),
+                        Err(error) => {
+                            Act::Complain(t().crash_title.to_owned(), format::error(&error))
+                        }
+                    });
+                }
                 choice.is_none()
             }
             Dialog::Quit => {

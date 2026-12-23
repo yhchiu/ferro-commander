@@ -130,6 +130,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    ferro_app::crash::install(&arguments.storage);
     let settings: Settings = arguments.storage.load("settings.json");
     let viewport = viewport(&settings);
     let plugins = plugin_folders(&arguments.storage);

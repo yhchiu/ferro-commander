@@ -158,6 +158,9 @@ texts! {
     quit_title: "Quit while files are being processed?", "仍在處理檔案，確定要結束嗎？";
     quit_note: "Unfinished work stops. Files that are complete stay.", "未完成的工作會停止，已完成的檔案會保留。";
     keep_running: "Keep running", "繼續執行";
+    crash_title: "Something went wrong last time", "上次執行時發生了程式錯誤";
+    crash_note: "Ferro Commander has written a report about it. The report stays on this computer, and contains no names of files, folders or servers. Please attach it if you tell the developers about the problem.", "Ferro Commander 已將原因寫成報告。報告只存在這台電腦上，不含檔案、資料夾或伺服器的名稱。向開發者回報問題時，請附上這份報告。";
+    show_report: "Show the report", "檢視報告";
     about_note: "A modern dual-pane file manager", "現代化的雙面板檔案管理員";
     license_note: "Free software under the GNU General Public License, version 3. It comes without any warranty.", "依 GNU 通用公共授權條款第 3 版發布的自由軟體，不提供任何擔保。";
     version: "Version {0}", "版本 {0}";

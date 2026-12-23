@@ -3,6 +3,7 @@
 use crate::{
     background::Task,
     clipboard::{self, Clipboard, Paste},
+    crash,
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
     format,
     i18n::{self, fill, t},
@@ -150,6 +151,8 @@ pub struct App {
     v_is_down: bool,
     pasted: bool,
     may_quit: bool,
+    /// Whether the user knows about crashes of the last run.
+    has_told_of_crash: bool,
     /// For files that are fetched to be opened. Removed at the end.
     scratch: Option<PathBuf>,
 }
@@ -197,6 +200,7 @@ impl App {
             v_is_down: false,
             pasted: false,
             may_quit: false,
+            has_told_of_crash: false,
             scratch: None,
             context: context.clone(),
             storage: options.storage,
@@ -210,6 +214,13 @@ impl App {
         let context = self.context.clone();
         // The keys for this belong to the library for windows.
         self.settings.zoom = context.zoom_factor();
+        // Not in the first frame, since the window may fail to appear.
+        if !self.has_told_of_crash && context.cumulative_frame_nr() > 0 {
+            self.has_told_of_crash = true;
+            if let Some(report) = crash::take(&self.storage) {
+                self.open_dialog(Dialog::Crash(report));
+            }
+        }
         self.poll();
         let mut acts = Vec::new();
         if let Some(page) = self.pages.last_mut() {
