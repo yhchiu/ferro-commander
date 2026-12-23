@@ -380,6 +380,22 @@ impl Window {
         self.settle();
     }
 
+    /// Clicks into a field for a number.
+    pub fn click_number(&mut self, label: &str) {
+        self.harness
+            .get_by_role_and_label(Role::SpinButton, label)
+            .click();
+        self.settle();
+    }
+
+    /// The same for the box to check in front of a field.
+    pub fn click_check_box(&mut self, label: &str) {
+        self.harness
+            .get_by_role_and_label(Role::CheckBox, label)
+            .click();
+        self.settle();
+    }
+
     pub fn right_click_last(&mut self, label: &str) {
         let node = self.harness.query_all_by_label(label).last().unwrap();
         node.click_secondary();

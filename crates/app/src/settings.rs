@@ -39,6 +39,9 @@ pub struct Settings {
     pub function_keys: bool,
     /// Jobs that run at the same time.
     pub parallel_jobs: usize,
+    /// Asks how to overwrite files with more than `large_file` megabytes.
+    pub ask_for_large_files: bool,
+    pub large_file: u64,
     /// Command line of the terminal program. Empty for the usual one.
     pub terminal: String,
     pub favorites: Vec<VPath>,
@@ -56,10 +59,20 @@ impl Default for Settings {
             sidebar: true,
             function_keys: true,
             parallel_jobs: 2,
+            ask_for_large_files: true,
+            large_file: 100,
             terminal: String::new(),
             favorites: Vec::new(),
             window: Window::default(),
         }
+    }
+}
+
+impl Settings {
+    /// Files with more bytes than this are overwritten the way the user says.
+    pub fn ask_above(&self) -> Option<u64> {
+        self.ask_for_large_files
+            .then(|| self.large_file.saturating_mul(1 << 20))
     }
 }
 
@@ -157,6 +170,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn large_files_have_a_limit() {
+        let settings = |ask_for_large_files, large_file| Settings {
+            ask_for_large_files,
+            large_file,
+            ..Default::default()
+        };
+        assert_eq!(Settings::default().ask_above(), Some(104_857_600));
+        assert_eq!(settings(true, 0).ask_above(), Some(0));
+        assert_eq!(settings(true, u64::MAX).ask_above(), Some(u64::MAX));
+        assert_eq!(settings(false, 1).ask_above(), None);
+        // Files of older versions do not mention it.
+        let old: Settings = serde_json::from_str(r#"{"zoom": 1.0}"#).unwrap();
+        assert_eq!(old, Settings::default());
+    }
+
+    #[test]
     fn settings_survive_a_round_trip() {
         let folder = tempfile::tempdir().unwrap();
         let storage = Storage::new(folder.path().join("new"));
@@ -164,6 +193,8 @@ mod tests {
         let settings = Settings {
             language: Language::TraditionalChinese,
             theme: Theme::Dark,
+            ask_for_large_files: false,
+            large_file: 5000,
             favorites: vec![VPath::new("/a b")],
             ..Default::default()
         };

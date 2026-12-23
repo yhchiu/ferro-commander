@@ -35,6 +35,11 @@ impl Plugin for MemoryPlugin {
                     Text::new("Password").with("zh-TW", "密碼"),
                     FieldKind::Password,
                 ),
+                Field::new(
+                    "size",
+                    Text::new("Size in bytes, or empty").with("zh-TW", "容量（位元組），可留空"),
+                    FieldKind::Number,
+                ),
             ],
         }
     }
@@ -44,6 +49,13 @@ impl Plugin for MemoryPlugin {
         if name.is_empty() {
             return Err(VfsError::new(ErrorKind::AuthFailed, "a name is required"));
         }
+        let size = match request.get("size") {
+            "" => None,
+            text => {
+                let size = text.parse::<u64>();
+                Some(size.map_err(|error| VfsError::other(format!("size: {error}")))?)
+            }
+        };
         let password = request.raw(keys::PASSWORD);
         let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
         let (expected, nodes) = known.entry(name.to_owned()).or_insert_with(|| {
@@ -56,6 +68,7 @@ impl Plugin for MemoryPlugin {
         Ok(Box::new(MemoryFs {
             name: name.to_owned(),
             nodes: nodes.clone(),
+            size,
         }))
     }
 }
@@ -77,6 +90,8 @@ type Nodes = Arc<Mutex<BTreeMap<VPath, Node>>>;
 struct MemoryFs {
     name: String,
     nodes: Nodes,
+    /// Bytes that all files can have together, if there is a limit.
+    size: Option<u64>,
 }
 
 fn lock(nodes: &Nodes) -> MutexGuard<'_, BTreeMap<VPath, Node>> {
@@ -93,6 +108,16 @@ fn entry(path: &VPath, node: &Node) -> Entry {
             ..Entry::new(name, Kind::File)
         },
     }
+}
+
+/// Bytes that all files have together, except for one.
+fn used(nodes: &Nodes, except: Option<&VPath>) -> u64 {
+    let nodes = lock(nodes);
+    let sizes = nodes.iter().map(|(path, node)| match node {
+        Node::File { data, .. } if Some(path) != except => data.len() as u64,
+        _ => 0,
+    });
+    sizes.sum()
 }
 
 /// Checks that `path` can be created.
@@ -114,7 +139,11 @@ impl Vfs for MemoryFs {
     }
 
     fn caps(&self) -> Caps {
-        Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED
+        let caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED;
+        match self.size {
+            Some(_) => caps | Caps::SPACE,
+            None => caps,
+        }
     }
 
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
@@ -176,6 +205,7 @@ impl Vfs for MemoryFs {
         Ok(Box::new(Writer {
             nodes: self.nodes.clone(),
             path: path.clone(),
+            size: self.size,
             data,
         }))
     }
@@ -253,6 +283,14 @@ impl Vfs for MemoryFs {
             None => Err(ErrorKind::NotFound.into()),
         }
     }
+
+    fn space(&self, _: &VPath) -> Result<Space> {
+        let total = self.size.ok_or(ErrorKind::Unsupported)?;
+        Ok(Space {
+            total,
+            free: total.saturating_sub(used(&self.nodes, None)),
+        })
+    }
 }
 
 struct SharedBytes(Arc<Vec<u8>>);
@@ -268,11 +306,16 @@ impl AsRef<[u8]> for SharedBytes {
 struct Writer {
     nodes: Nodes,
     path: VPath,
+    size: Option<u64>,
     data: Vec<u8>,
 }
 
 impl Write for Writer {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let needed = used(&self.nodes, Some(&self.path)) + (self.data.len() + data.len()) as u64;
+        if self.size.is_some_and(|size| size < needed) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         self.data.write(data)
     }
 

@@ -8,6 +8,72 @@ use common::{CTRL, SHIFT, Window};
 use egui::Key;
 use std::fs;
 
+/// Copies the file under the cursor to a server with room for 20 bytes, on which
+/// there is another file with this name.
+fn overwrite_on_a_full_server(name: &str) -> Window {
+    let files = [("a.txt", "12 new bytes"), ("old/a.txt", "10 old ones")];
+    let mut window = Window::new(&files);
+    window.press(Key::Tab);
+    open_form(&mut window);
+    window.type_text(name);
+    window.click_field("Size in bytes, or empty");
+    window.type_text("20");
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    window.double_click("old");
+    window.select("a.txt");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["a.txt"], "{}", window.text());
+
+    window.press(Key::Backspace);
+    window.select("a.txt");
+    window.press(Key::F5);
+    window.harness_press(Key::Enter);
+    window.wait("a conflict", |w| w.has("“a.txt” exists already"));
+    window.harness_answer("Overwrite");
+    window.wait("a question", |w| {
+        w.has("How should “a.txt” be overwritten?")
+    });
+    assert!(
+        window.has("12 B are needed, 9 B are free."),
+        "{}",
+        window.text()
+    );
+    window
+}
+
+/// Size of the file on the server, as the right pane shows it.
+fn size_on_the_server(window: &mut Window) -> u64 {
+    let entries = window.app().panes[1].tab().entries();
+    entries.iter().map(|entry| entry.size).sum()
+}
+
+#[test]
+fn too_little_space_is_noticed_before_overwriting() {
+    let mut window = overwrite_on_a_full_server("full-directly");
+    window.picture("overwrite-full");
+    window.harness_answer("Check again");
+    window.wait("the same question", |w| {
+        w.has("How should “a.txt” be overwritten?")
+    });
+    window.harness_answer("Overwrite directly");
+    window.settle();
+    assert_eq!(size_on_the_server(&mut window), 12);
+
+    let mut window = overwrite_on_a_full_server("full-safely");
+    window.harness_answer("Overwrite safely");
+    window.wait("a complaint", |w| w.has("“a.txt” failed"));
+    assert!(
+        window.text().contains("The disk is full."),
+        "{}",
+        window.text()
+    );
+    window.harness_answer("Skip");
+    window.settle();
+    assert_eq!(size_on_the_server(&mut window), 11);
+}
+
 /// Opens the form for a new server of the example plugin.
 fn open_form(window: &mut Window) {
     window.press_with(CTRL, Key::N);

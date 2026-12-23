@@ -18,3 +18,5 @@
 | **Marked** | Chosen for the next operation, independent of the cursor. Without marks, operations apply to the cursor |
 | **Job** | One background copy, move or delete with its progress |
 | **Conflict** | A job found that a target already exists and needs a decision |
+| **Overwrite safely** | Write the new file next to the old one, and replace the old one once the new one is complete. For a while there must be room for both |
+| **Overwrite directly** | Write the new data right over the old file, which is lost if something interrupts it |

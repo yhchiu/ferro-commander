@@ -133,6 +133,11 @@ fn settings_take_effect_and_are_kept() {
     window.click_combo("配色");
     window.click("淺色");
     window.click("顯示隱藏檔");
+    window.click_number("覆寫大檔案前先詢問方式，門檻為");
+    window.press_with(CTRL, Key::A);
+    window.type_text("250");
+    window.press(Key::Enter);
+    window.click_check_box("覆寫大檔案前先詢問方式，門檻為");
     window.click_combo("縮放");
     window.click("125 %");
     window.picture("settings-zoomed");
@@ -146,6 +151,8 @@ fn settings_take_effect_and_are_kept() {
         theme: Theme::Light,
         zoom: 1.25,
         show_hidden: true,
+        ask_for_large_files: false,
+        large_file: 250,
         window: settings.window.clone(),
         ..Default::default()
     };

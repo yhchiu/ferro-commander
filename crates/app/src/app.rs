@@ -495,7 +495,7 @@ impl App {
         let items = clipboard::from_native(&files);
         let from = pane::local(items[0].parent().unwrap_or_else(VPath::root));
         let to = self.panes[self.active].tab().location.clone();
-        let form = TransferForm::new(false, from, items, to);
+        let form = TransferForm::new(false, from, items, to, self.settings.ask_above());
         self.open_dialog(Dialog::Transfer(form));
     }
 
@@ -861,7 +861,8 @@ impl App {
         let tab = self.panes[side].tab();
         let items = tab.chosen_paths();
         if !items.is_empty() {
-            let form = TransferForm::new(moves, tab.location.clone(), items, to);
+            let from = tab.location.clone();
+            let form = TransferForm::new(moves, from, items, to, self.settings.ask_above());
             self.open_dialog(Dialog::Transfer(form));
         }
     }
@@ -981,7 +982,7 @@ impl App {
                     items: clip.items,
                     to,
                     new_name: None,
-                    ask_above: None,
+                    ask_above: self.settings.ask_above(),
                 };
                 let action = if cut {
                     Action::Move(transfer)

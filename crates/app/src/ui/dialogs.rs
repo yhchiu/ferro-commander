@@ -287,10 +287,17 @@ pub struct TransferForm {
     to: Location,
     folder: String,
     name: String,
+    ask_above: Option<u64>,
 }
 
 impl TransferForm {
-    pub fn new(moves: bool, from: Location, items: Vec<VPath>, to: Location) -> Self {
+    pub fn new(
+        moves: bool,
+        from: Location,
+        items: Vec<VPath>,
+        to: Location,
+        ask_above: Option<u64>,
+    ) -> Self {
         let name = match &items[..] {
             [item] => item.name().unwrap_or_default().to_owned(),
             _ => String::new(),
@@ -302,6 +309,7 @@ impl TransferForm {
             folder: format::location(&to),
             to,
             name,
+            ask_above,
         }
     }
 
@@ -341,7 +349,7 @@ impl TransferForm {
                 items: self.items.clone(),
                 to,
                 new_name: (is_single && self.name != old_name).then(|| self.name.clone()),
-                ask_above: None,
+                ask_above: self.ask_above,
             };
             acts.push(Act::Start(if self.moves {
                 Action::Move(transfer)

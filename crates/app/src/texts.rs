@@ -208,9 +208,9 @@ texts! {
     keep_both: "Keep both", "兩者都保留";
     replace_title: "How should “{0}” be overwritten?", "要如何覆寫「{0}」？";
     safely: "Overwrite safely", "安全覆寫";
-    safely_note: "Safely: the old file stays until the new one is complete. Meanwhile there must be room for both.", "安全覆寫：新檔案完整寫好後才取代舊檔案，過程中需要能同時放下兩者的空間。";
+    safely_note: "Safely: the old file stays until the new one is complete. Until then there must be room for both.", "安全覆寫：新檔案完整寫好後才取代舊檔案，過程中需要能同時放下兩者的空間。";
     directly: "Overwrite directly", "直接覆寫";
-    directly_note: "Directly: this needs no additional room, but the old file is lost right away. If something interrupts it, neither of them is there.", "直接覆寫：不需要額外空間，但舊檔案的內容會立刻消失。中途若中斷，新舊檔案都不會留下。";
+    directly_note: "Directly: the new file takes the room of the old one, which is lost right away. If something interrupts it, neither of them is left there.", "直接覆寫：沿用舊檔案占用的空間，但舊檔案的內容會立刻消失。中途若中斷，這個位置不會留下新檔案，也不會留下舊檔案。";
     directly_no_space: "Directly is not possible: the new file does not fit even without the old one.", "無法直接覆寫：即使移除舊檔案，空間仍放不下新檔案。";
     directly_unsafe: "Directly is not possible: the old file is a link, or both may be the same file.", "無法直接覆寫：舊檔案是連結，或兩者可能是同一個檔案。";
     check_again: "Check again", "重新檢查";
@@ -334,6 +334,7 @@ texts! {
     compact: "Narrow rows", "緊湊的列高";
     show_function_keys: "Buttons of the function keys", "顯示功能鍵按鈕列";
     parallel_jobs: "Jobs at the same time", "同時執行的工作數";
+    ask_for_large_files: "Ask how to overwrite files larger than", "覆寫大檔案前先詢問方式，門檻為";
     terminal_program: "Terminal program", "終端機程式";
     terminal_note: "Leave the terminal empty to use the one of the system.", "終端機留空時使用系統預設的程式。";
     plugins: "Plugins", "外掛";

@@ -117,6 +117,21 @@ fn errors_keep_their_kind_and_message() {
 }
 
 #[test]
+fn space_is_reported_and_runs_out() {
+    let mut request = ConnectRequest::default();
+    request.values.insert("name".into(), "small".into());
+    request.values.insert("size".into(), "5".into());
+    let fs = plugin().connect(&request).unwrap();
+    assert!(fs.caps().has(Caps::SPACE));
+    write(&*fs, "/a", WriteMode::CreateNew, b"123").unwrap();
+    let space = fs.space(&VPath::root()).unwrap();
+    assert_eq!((space.total, space.free), (5, 2));
+    let error = write(&*fs, "/b", WriteMode::CreateNew, b"456").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::NoSpace);
+    write(&*fs, "/a", WriteMode::Overwrite, b"12345").unwrap();
+}
+
+#[test]
 fn a_panic_in_the_plugin_is_an_error() {
     let fs = connect("panic").unwrap();
     let error = fs.open_read(&VPath::new("/panic"), 0).err().unwrap();

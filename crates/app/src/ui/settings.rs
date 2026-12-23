@@ -12,7 +12,7 @@ use crate::{
     settings::{Settings, Theme},
     theme::{self, palette},
 };
-use egui::{Context, Id, RichText, ScrollArea, Ui};
+use egui::{Context, DragValue, Id, RichText, ScrollArea, Ui};
 use egui_phosphor::regular as icon;
 
 /// What is needed to draw the dialog.
@@ -100,6 +100,14 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings) {
 fn files(ui: &mut Ui, id: Id, settings: &mut Settings) {
     title(ui, t().menu_files);
     ui.checkbox(&mut settings.show_hidden, t().cmd_hidden);
+    ui.horizontal(|ui| {
+        let ask = ui.checkbox(&mut settings.ask_for_large_files, t().ask_for_large_files);
+        let limit = DragValue::new(&mut settings.large_file)
+            .range(0..=100_000_000)
+            .suffix(" MB");
+        ui.add_enabled(settings.ask_for_large_files, limit)
+            .labelled_by(ask.id);
+    });
     ui.columns(2, |columns| {
         let numbers = [(1, "1"), (2, "2"), (3, "3"), (4, "4"), (8, "8")];
         dropdown(

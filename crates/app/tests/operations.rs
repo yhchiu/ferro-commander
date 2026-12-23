@@ -80,6 +80,92 @@ fn one_answer_counts_for_all() {
     }
 }
 
+/// Three files that exist on both sides. The user decides how to overwrite those
+/// above `limit` megabytes, and has chosen to overwrite all.
+fn overwriting(limit: u64) -> Window {
+    let settings = ferro_app::settings::Settings {
+        large_file: limit,
+        ..Default::default()
+    };
+    let mut window = Window::with_settings(FILES, settings);
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(window.path("right").join(name), "old").unwrap();
+    }
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.harness_press(Key::Enter);
+    window.wait("a question", |w| w.has("“a.txt” exists already"));
+    window.harness_click("Do this for all conflicts");
+    window.wait("more choices", |w| w.has("Overwrite if older"));
+    window.harness_answer("Overwrite");
+    window
+}
+
+#[test]
+fn the_way_to_overwrite_large_files_is_asked() {
+    let mut window = overwriting(0);
+    let question = |name| format!("How should “{name}.txt” be overwritten?");
+    window.wait("a question", |w| w.has(&question("a")));
+    window.picture("overwrite-large");
+    window.harness_answer("Overwrite safely");
+    window.wait("the next one", |w| w.has(&question("b")));
+    window.harness_answer("Overwrite directly");
+    window.wait("the last one", |w| w.has(&question("c")));
+    window.harness_answer("Skip");
+    window.settle();
+    assert_eq!(window.read("right/a.txt"), "new a");
+    assert_eq!(window.read("right/b.txt"), "new b");
+    assert_eq!(window.read("right/c.txt"), "old");
+    assert_eq!(window.names(1), ["folder", "a.txt", "b.txt", "c.txt"]);
+}
+
+#[test]
+fn one_way_to_overwrite_counts_for_all() {
+    for (answer, expected) in [
+        ("Overwrite safely", "new"),
+        ("Overwrite directly", "new"),
+        ("Skip", "old"),
+    ] {
+        let mut window = overwriting(0);
+        window.wait("a question", |w| {
+            w.has("How should “a.txt” be overwritten?")
+        });
+        window.harness_click("Do this for all such files");
+        window.harness_answer(answer);
+        window.settle();
+        for name in ["a", "b", "c"] {
+            let content = window.read(&format!("right/{name}.txt"));
+            assert!(content.starts_with(expected), "{answer}: {content}");
+        }
+    }
+}
+
+#[test]
+fn small_files_are_just_overwritten() {
+    let mut window = overwriting(1);
+    window.settle();
+    assert_eq!(window.read("right/a.txt"), "new a");
+
+    // One byte more than a megabyte is large.
+    let source = window.path("left/b.txt");
+    for (size, is_large) in [(1 << 20, false), ((1 << 20) + 1, true)] {
+        std::fs::write(&source, vec![b'x'; size]).unwrap();
+        std::fs::write(window.path("right/b.txt"), "old").unwrap();
+        window.press_with(CTRL, Key::R);
+        window.select("b.txt");
+        window.press(Key::F5);
+        window.harness_press(Key::Enter);
+        window.wait("a question", |w| w.has("“b.txt” exists already"));
+        window.harness_answer("Overwrite");
+        if is_large {
+            window.wait("the way", |w| w.has("How should “b.txt” be overwritten?"));
+            window.harness_answer("Overwrite directly");
+        }
+        window.settle();
+        assert_eq!(window.read("right/b.txt").len(), size);
+    }
+}
+
 #[test]
 fn folders_and_files_are_created() {
     let mut window = Window::new(FILES);
