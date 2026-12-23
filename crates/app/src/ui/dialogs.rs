@@ -453,7 +453,11 @@ impl NameForm {
                     acts.push(Act::Created(self.dir.clone(), self.text.clone()));
                     return false;
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => {
+                    self.error = Some(error);
+                    // The field lost it while it could not be used.
+                    context.memory_mut(|memory| memory.request_focus(id.with("name")));
+                }
             }
         }
         let (title, label, verb) = match &self.kind {

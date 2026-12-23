@@ -126,7 +126,7 @@ fn settings_take_effect_and_are_kept() {
     let mut window = Window::new(&[(".hidden", "")]);
     window.press_with(CTRL, Key::Comma);
     window.picture("settings");
-    assert!(window.has("FTP") && window.has("Samba / Windows share"));
+    assert!(window.has("Memory"), "the plugins are listed");
     window.click_combo("Language");
     window.click("繁體中文");
     assert!(window.has("設定"), "{}", window.text());

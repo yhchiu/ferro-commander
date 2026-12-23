@@ -15,6 +15,7 @@ use ferro_volumes::{Kind, Volume};
 use std::{
     collections::BTreeMap,
     fs,
+    io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -96,6 +97,19 @@ impl Secrets for FakeSecrets {
     }
 }
 
+/// Writes a file. It is hidden if its name starts with a dot, on Windows too.
+fn write(path: &Path, content: &str) {
+    let mut options = fs::File::options();
+    options.write(true).create(true);
+    #[cfg(windows)]
+    if path.file_name().unwrap().to_string_lossy().starts_with('.') {
+        const HIDDEN: u32 = 2;
+        std::os::windows::fs::OpenOptionsExt::attributes(&mut options, HIDDEN);
+    }
+    let mut file = options.open(path).unwrap();
+    file.write_all(content.as_bytes()).unwrap();
+}
+
 pub struct Window {
     harness: Harness<'static, Option<App>>,
     /// Contains `left` and `right`, which the panes show.
@@ -122,7 +136,7 @@ impl Window {
                 fs::create_dir_all(path).unwrap();
             } else {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, content).unwrap();
+                write(&path, content);
             }
         }
         if settings.language == Default::default() {
@@ -189,7 +203,8 @@ impl Window {
     }
 
     pub fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.path(name)).unwrap()
+        let text = fs::read_to_string(self.path(name));
+        text.unwrap_or_else(|error| panic!("{name}: {error}\n{}", self.text()))
     }
 
     pub fn step(&mut self) {

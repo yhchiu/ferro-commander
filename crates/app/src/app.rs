@@ -130,6 +130,8 @@ pub struct App {
     pub drives: Drives,
     pub network: Network,
     places: Vec<Place>,
+    /// Letters of all drives that were there at some time. Only for Windows.
+    seen_drives: HashSet<String>,
     watcher: Watcher,
     clipboard: Clipboard,
     pub jobs: Jobs,
@@ -178,6 +180,7 @@ impl App {
                 context,
             ),
             places: ui::sidebar::places(),
+            seen_drives: HashSet::new(),
             watcher: Watcher::new(context),
             clipboard: Clipboard::new(options.desktop),
             jobs: Jobs::new(settings.parallel_jobs),
@@ -630,16 +633,15 @@ impl App {
         if !cfg!(windows) {
             return;
         }
+        let letters = self.drives.list.iter();
+        let letters = letters.map(|drive| drive.volume.device.to_ascii_uppercase());
+        let present: HashSet<_> = letters.collect();
+        // Some drives cannot be described, so missing in the list says nothing.
         let exists = |location: &Location| {
             let letter = location.path.segments().next();
             letter.is_none_or(|letter| {
-                !letter.ends_with(':')
-                    || self.drives.list.is_empty()
-                    || self
-                        .drives
-                        .list
-                        .iter()
-                        .any(|drive| drive.volume.device.eq_ignore_ascii_case(letter))
+                let letter = letter.to_ascii_uppercase();
+                present.contains(&letter) || !self.seen_drives.contains(&letter)
             })
         };
         let lost: Vec<_> = (0..2)
@@ -655,6 +657,7 @@ impl App {
             let tab = &mut self.panes[side].tabs[index];
             tab.go(pane::local(pane::home()), None, &self.context);
         }
+        self.seen_drives.extend(present);
     }
 
     // Wishes

@@ -129,6 +129,7 @@ impl RenamePage {
             let back = new_names.into_iter().map(|(old, new)| (new, old));
             self.done = Some((rule, back.collect()));
         }
+        self.is_new = true;
         self.preview();
         acts.push(Act::Changed(self.folder.child("any")));
     }

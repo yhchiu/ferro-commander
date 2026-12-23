@@ -308,10 +308,12 @@ impl Tab {
     /// Where to go instead of a folder that cannot be shown: the next one above
     /// that might still exist.
     pub fn refuge(&self, failed: &Location, error: &VfsError) -> Option<Location> {
-        let is_gone = matches!(
-            error.kind,
-            ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::Other
-        );
+        let is_gone = match error.kind {
+            ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::Other => true,
+            // What Windows says about a folder that is just being deleted.
+            ErrorKind::PermissionDenied => self.is_loaded,
+            _ => false,
+        };
         (is_gone && *failed == self.location)
             .then(|| failed.path.parent())
             .flatten()
@@ -609,9 +611,14 @@ mod tests {
     fn sample() -> (tempfile::TempDir, Tab) {
         let folder = tempfile::tempdir().unwrap();
         fs::create_dir_all(folder.path().join("sub/inner")).unwrap();
-        for name in ["a.txt", "b.jpg", "c.txt", ".hidden"] {
+        for name in ["a.txt", "b.jpg", "c.txt"] {
             fs::write(folder.path().join(name), name).unwrap();
         }
+        let mut hidden = fs::File::options();
+        hidden.write(true).create(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::attributes(&mut hidden, 2);
+        hidden.open(folder.path().join(".hidden")).unwrap();
         let tab = open(folder.path());
         (folder, tab)
     }

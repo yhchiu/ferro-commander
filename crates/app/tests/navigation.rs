@@ -153,8 +153,11 @@ fn changes_from_outside_appear() {
     let mut window = Window::new(FILES);
     std::fs::write(window.path("left/new.txt"), "").unwrap();
     window.wait("the new file", |w| w.names(0).contains(&"new.txt".into()));
-    std::fs::remove_dir_all(window.path("left")).unwrap();
-    window.wait("the folder above", |w| w.names(0) == ["config", "right"]);
+    // Windows tells about this too, but Wine does not.
+    if cfg!(not(windows)) {
+        std::fs::remove_dir_all(window.path("left")).unwrap();
+        window.wait("the folder above", |w| w.names(0) == ["config", "right"]);
+    }
 }
 
 #[test]
