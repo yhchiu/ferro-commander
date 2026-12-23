@@ -31,7 +31,7 @@ use crate::{
         settings::{Category, Sources},
         sidebar::Place,
         toasts::Toasts,
-        viewer::{Series, Viewer},
+        viewer::{QuickView, Series, Viewer},
     },
     watcher::Watcher,
 };
@@ -124,6 +124,7 @@ pub struct Shared<'a> {
     pub view: View,
     /// Whether it shows the files of all subfolders.
     pub is_flat: bool,
+    pub has_quick_view: bool,
     /// The pane whose filter has been opened.
     pub filtering: Option<usize>,
 }
@@ -166,6 +167,8 @@ pub struct App {
     /// The last search, to look at its results again.
     search: Option<Box<SearchPage>>,
     filtering: Option<usize>,
+    /// In the place of the pane that is not active.
+    quick_view: Option<QuickView>,
     /// Folders whose size is being counted: pane, folder of the tab, key.
     measures: Vec<(usize, Location, String, Measure)>,
     fonts: Option<Task<Vec<(String, egui::FontData)>>>,
@@ -223,6 +226,7 @@ impl App {
             pages: Vec::new(),
             search: None,
             filtering: None,
+            quick_view: None,
             measures: Vec::new(),
             fonts: options
                 .desktop
@@ -316,6 +320,7 @@ impl App {
             here: &self.panes[self.active].tab().location,
             view: self.panes[self.active].tab().view(),
             is_flat: self.panes[self.active].tab().is_flat(),
+            has_quick_view: self.quick_view.is_some(),
             filtering: self.filtering,
         }
     }
@@ -409,9 +414,17 @@ impl App {
             here: &here,
             view,
             is_flat,
+            has_quick_view: self.quick_view.is_some(),
             filtering: self.filtering,
         };
+        if let Some(quick_view) = &mut self.quick_view {
+            let tab = self.panes[self.active].tab();
+            quick_view.show(ui, areas[1 - self.active], tab, acts);
+        }
         for (side, area) in areas.into_iter().enumerate() {
+            if side != self.active && self.quick_view.is_some() {
+                continue;
+            }
             let pane = &mut self.panes[side];
             let thumbnails = &mut self.thumbnails;
             ui::pane::show(ui, area, side, pane, &shared, thumbnails, acts);
@@ -1143,7 +1156,7 @@ impl App {
         }
     }
 
-    fn run(&mut self, command: Command) {
+    pub fn run(&mut self, command: Command) {
         let context = self.context.clone();
         let side = self.active;
         let other = 1 - side;
@@ -1360,6 +1373,12 @@ impl App {
             Command::Details => self.tab().set_view(View::Details),
             Command::Brief => self.tab().set_view(View::Brief),
             Command::Thumbnails => self.tab().set_view(View::Thumbnails),
+            Command::QuickView => {
+                self.quick_view = match self.quick_view {
+                    Some(_) => None,
+                    None => Some(QuickView::default()),
+                };
+            }
             Command::Flat => {
                 let tab = self.tab();
                 if tab.is_flat() {
@@ -1462,6 +1481,7 @@ impl App {
             && self.network.is_idle()
             && self.thumbnails.is_idle()
             && self.pages.iter().all(|page| page.is_idle())
+            && !self.quick_view.as_ref().is_some_and(QuickView::is_loading)
     }
 }
 

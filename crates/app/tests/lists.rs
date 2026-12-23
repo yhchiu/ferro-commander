@@ -4,7 +4,10 @@ mod common;
 
 use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window};
 use egui::Key;
-use ferro_app::settings::{Settings, ThumbnailSize, View};
+use ferro_app::{
+    keys::Command,
+    settings::{Settings, ThumbnailSize, View},
+};
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, ErrorKind, Kind, ReadStream, Result, VPath, Vfs, WriteOptions};
 use std::{
@@ -440,6 +443,43 @@ fn only_visible_files_are_read() {
         window.settle();
         let opened = opened.load(Ordering::Relaxed);
         assert_eq!(opened, closed.load(Ordering::Relaxed));
+    }
+}
+
+#[test]
+fn quick_view_reads_only_where_the_cursor_stays() {
+    let mut window = Window::new(&[]);
+    let (opened, closed) = (Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default());
+    for extension in ["dat", "jpg"] {
+        let crowd = Crowd {
+            count: 200,
+            extension,
+            size: 20_000_000,
+            opened: opened.clone(),
+            closed: closed.clone(),
+        };
+        go(&mut window, crowd);
+        window.press(Key::Home);
+        opened.store(0, Ordering::Relaxed);
+        closed.store(0, Ordering::Relaxed);
+        window.app().run(Command::QuickView);
+        for _ in 0..100 {
+            window.queue(Key::ArrowDown);
+            window.step();
+        }
+        // More than none if the computer is busy with something else.
+        let count = opened.load(Ordering::Relaxed);
+        assert!(count < 20, "{count} files were read on the way");
+        window.wait("reading", |_| opened.load(Ordering::Relaxed) > count);
+        assert!(window.has(&format!("file 100.{extension}")));
+
+        // The pictures have no end, but nobody waits for them later.
+        window.press_with(CTRL_SHIFT, Key::Q);
+        let start = Instant::now();
+        while opened.load(Ordering::Relaxed) != closed.load(Ordering::Relaxed) {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 

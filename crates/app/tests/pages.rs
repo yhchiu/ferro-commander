@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{CTRL, SHIFT, Window};
+use common::{CTRL, CTRL_SHIFT, SHIFT, Window};
 use egui::Key;
 use std::fs;
 
@@ -139,6 +139,56 @@ fn files_are_looked_at_one_after_the_other() {
     window.press(Key::Escape);
     window.press(Key::Escape);
     assert_eq!(window.cursor(), "c.txt", "the list went along");
+}
+
+#[test]
+fn the_other_pane_shows_the_file_under_the_cursor() {
+    let mut window = open(
+        &[
+            ("a.txt", b"some words"),
+            ("b.png", &png([0, 90, 200])),
+            ("c.bin", b"\0\x01\x02ELF"),
+        ],
+        Key::Home,
+    );
+    fs::create_dir(window.path("left/folder")).unwrap();
+    fs::write(window.path("right/other.txt"), "on the other side").unwrap();
+    window.press_with(CTRL, Key::R);
+    window.press_with(CTRL_SHIFT, Key::Q);
+    assert!(window.has("Quick view") && !window.has("Right pane"));
+    window.select("a.txt");
+    window.settle();
+    assert!(window.has("some words"), "{}", window.text());
+    // Changes are noticed.
+    fs::write(window.path("left/a.txt"), "other words now").unwrap();
+    window.press_with(CTRL, Key::R);
+    assert!(window.has("other words now"), "{}", window.text());
+
+    window.select("b.png");
+    window.settle();
+    assert!(window.text().contains("40 × 30"), "{}", window.text());
+    window.picture("quick-view");
+    window.select("folder");
+    window.settle();
+    assert!(!window.text().contains("40 × 30"));
+    window.picture("quick-view-folder");
+
+    // The list has the keyboard also after a click in the view.
+    window.select("a.txt");
+    window.settle();
+    window.click("Hex");
+    assert!(!window.has("other words now"));
+    window.press(Key::ArrowDown);
+    assert_eq!(window.cursor(), "b.png");
+
+    // The view goes to the side that is not used.
+    window.press(Key::Tab);
+    assert!(window.has("Right pane") && !window.has("Left pane"));
+    window.select("other.txt");
+    window.settle();
+    assert!(window.has("on the other side"));
+    window.click("Close");
+    assert!(window.has("Left pane") && !window.has("Quick view"));
 }
 
 #[test]

@@ -14,6 +14,7 @@ texts! {
     cmd_open: "Open", "開啟";
     cmd_view: "View", "檢視";
     cmd_edit: "Edit", "編輯";
+    cmd_quick_view: "Quick view", "快速檢視";
     cmd_copy: "Copy", "複製";
     cmd_move: "Move", "移動";
     cmd_rename: "Rename", "重新命名";

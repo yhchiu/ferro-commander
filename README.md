@@ -22,7 +22,7 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **Tools**: search by name, content, size and date, also with regular
   expressions, with results that can be worked with like a folder; renaming many
   files with a preview; comparing two folders; a viewer for text, pictures and
-  bytes; a text editor.
+  bytes, also in the place of the other pane; a text editor.
 - **Views**: with details, names only in several columns, or with thumbnails.
   Every tab remembers its own. The files of all subfolders can be shown in one
   list.

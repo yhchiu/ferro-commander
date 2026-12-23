@@ -1,6 +1,6 @@
 //! Contents of files: encodings, lines and reading in blocks.
 
-use crate::background::{Task, Wish};
+use crate::background::Task;
 use egui::Context;
 use encoding_rs::{
     BIG5, EUC_KR, Encoding, GB18030, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1251,
@@ -26,16 +26,20 @@ pub static ENCODINGS: &[&Encoding] = &[
     WINDOWS_1251,
 ];
 
-/// How much is read between two looks at whether it is still needed.
-const PIECE: u64 = 1 << 20;
+/// How much is read between two questions whether to go on.
+const PIECE: u64 = 256 << 10;
 
 /// Reads a file from the start, but not more than `limit` bytes. Also returns
-/// whether that was everything. Stops when nobody waits for it anymore.
-pub fn read_start(place: &Location, limit: u64, wish: &Wish) -> Result<(Vec<u8>, bool)> {
+/// whether that was everything. Fails if `go_on` says no to what is there so far.
+pub fn read_start(
+    place: &Location,
+    limit: u64,
+    mut go_on: impl FnMut(&[u8]) -> bool,
+) -> Result<(Vec<u8>, bool)> {
     let mut data = Vec::new();
     let mut stream = place.fs.open_read(&place.path, 0)?.take(limit + 1);
     while stream.by_ref().take(PIECE).read_to_end(&mut data)? > 0 {
-        if wish.is_gone() {
+        if !go_on(&data) {
             return Err(ErrorKind::Cancelled.into());
         }
     }
@@ -187,6 +191,10 @@ impl Blocks {
             }
         }
         Some(data)
+    }
+
+    pub fn is_loading(&self) -> bool {
+        !self.loading.is_empty()
     }
 
     fn fetch(&mut self, index: u64, context: &Context) {

@@ -13,7 +13,7 @@ use egui::{
     Align, Color32, ColorImage, ComboBox, FontId, Id, Label, Rect, RichText, ScrollArea, Sense,
     TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
 };
-use ferro_core::Location;
+use ferro_core::{Location, encoding::is_binary};
 use ferro_vfs::{Entry, VfsError};
 use std::time::{Duration, Instant};
 
@@ -62,6 +62,8 @@ pub struct Sheet {
     entry: Entry,
     /// `None` until the start of the file is known.
     mode: Option<Mode>,
+    /// Finds out what the file is. `None` means that it is no text.
+    look: Option<Task<Option<Text>>>,
     text: Part<Text>,
     blocks: Blocks,
     picture: Part<Picture>,
@@ -86,6 +88,7 @@ impl Sheet {
             mode: is_picture(&entry).then_some(Mode::Picture),
             place,
             entry,
+            look: None,
             text: Part::Unknown,
             picture: Part::Unknown,
             texture: None,
@@ -126,16 +129,36 @@ impl Sheet {
     fn load_text(&mut self, ui: &Ui, encoding: Option<&'static encoding_rs::Encoding>) {
         let place = self.place.clone();
         self.text = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
-            let (data, is_complete) = content::read_start(&place, TEXT_LIMIT, wish)?;
+            let go_on = |_: &[u8]| !wish.is_gone();
+            let (data, is_complete) = content::read_start(&place, TEXT_LIMIT, go_on)?;
             Ok(Text::new(data, is_complete, encoding))
         }));
+    }
+
+    /// Reads the file as text, but only its start if it is none.
+    fn look(&self, ui: &Ui) -> Task<Option<Text>> {
+        let place = self.place.clone();
+        Task::start_with(ui.ctx(), move |wish| {
+            let mut is_text = true;
+            let go_on = |data: &[u8]| {
+                is_text = !is_binary(data);
+                is_text && !wish.is_gone()
+            };
+            let result = content::read_start(&place, TEXT_LIMIT, go_on);
+            if !is_text {
+                return Ok(None);
+            }
+            let (data, is_complete) = result?;
+            Ok(Some(Text::new(data, is_complete, None)))
+        })
     }
 
     pub fn load_picture(&mut self, ui: &Ui) {
         let place = self.place.clone();
         let largest = ui.input(|input| input.max_texture_side).min(8192) as u32;
         self.picture = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
-            let (data, _) = content::read_start(&place, PICTURE_LIMIT, wish)?;
+            let go_on = |_: &[u8]| !wish.is_gone();
+            let (data, _) = content::read_start(&place, PICTURE_LIMIT, go_on)?;
             let picture = picture::decode(&data, largest, PICTURE_MEMORY);
             let picture = picture.map_err(|error| VfsError::other(error.to_string()))?;
             Ok(Picture {
@@ -146,8 +169,10 @@ impl Sheet {
     }
 
     pub fn is_loading(&self) -> bool {
-        matches!(self.text, Part::Loading(_))
+        self.look.is_some()
+            || matches!(self.text, Part::Loading(_))
             || matches!(self.picture, Part::Loading(_))
+            || self.blocks.is_loading()
             || Instant::now() < self.start
     }
 
@@ -164,16 +189,26 @@ impl Sheet {
         self.text.poll();
         self.blocks.poll();
         self.picture.poll();
-        if self.mode.is_none() {
-            match &self.text {
-                Part::Ready(text) => {
-                    let is_binary = ferro_core::encoding::is_binary(&text.data);
-                    self.mode = Some(if is_binary { Mode::Bytes } else { Mode::Text });
-                }
-                Part::Failed(_) => self.mode = Some(Mode::Text),
-                Part::Unknown => self.load_text(ui, None),
-                Part::Loading(_) => {}
+        if self.mode.is_some() {
+            // The user did not wait for the answer.
+            self.look = None;
+        } else if let Some(look) = &self.look {
+            if let Some(result) = look.poll() {
+                self.look = None;
+                self.mode = Some(match result {
+                    Ok(None) => Mode::Bytes,
+                    Ok(Some(text)) => {
+                        self.text = Part::Ready(text);
+                        Mode::Text
+                    }
+                    Err(error) => {
+                        self.text = Part::Failed(error);
+                        Mode::Text
+                    }
+                });
             }
+        } else {
+            self.look = Some(self.look(ui));
         }
         match self.mode {
             Some(Mode::Text) if matches!(self.text, Part::Unknown) => self.load_text(ui, None),

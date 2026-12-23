@@ -147,6 +147,7 @@ const VIEW: Items = &[
     Some(Command::Brief),
     Some(Command::Thumbnails),
     Some(Command::Flat),
+    Some(Command::QuickView),
     None,
     Some(Command::Refresh),
     Some(Command::Filter),

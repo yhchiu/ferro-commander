@@ -37,6 +37,7 @@ commands! {
     Open: cmd_open, icon::ARROW_SQUARE_OUT;
     View: cmd_view, icon::EYE;
     Edit: cmd_edit, icon::PENCIL_SIMPLE;
+    QuickView: cmd_quick_view, icon::APP_WINDOW;
     Copy: cmd_copy, icon::COPY;
     Move: cmd_move, icon::ARROW_FAT_RIGHT;
     Rename: cmd_rename, icon::TEXTBOX;
@@ -161,6 +162,7 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::F1, Command::Brief),
     (CTRL_SHIFT, Key::F1, Command::Thumbnails),
     (CTRL_SHIFT, Key::B, Command::Flat),
+    (CTRL_SHIFT, Key::Q, Command::QuickView),
     (CTRL, Key::H, Command::Hidden),
     (CTRL, Key::E, Command::Sidebar),
     (CTRL, Key::Comma, Command::Settings),

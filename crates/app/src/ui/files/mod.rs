@@ -9,7 +9,7 @@ mod gallery;
 mod icons;
 pub mod naming;
 
-pub use icons::file_icon;
+pub use icons::{file_icon, large_icon};
 
 use super::{line, line_or_cut, text_width};
 use crate::{

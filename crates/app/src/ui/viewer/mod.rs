@@ -1,7 +1,9 @@
 //! Shows files, one after the other.
 
+mod quick;
 mod sheet;
 
+pub use quick::QuickView;
 pub use sheet::{Mode, Sheet};
 
 use super::{Page, find::FindBar, icon_button};
