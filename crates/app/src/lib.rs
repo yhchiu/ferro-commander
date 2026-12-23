@@ -7,6 +7,7 @@ mod content;
 pub mod crash;
 pub mod drives;
 mod format;
+pub mod grid;
 pub mod i18n;
 pub mod jobs;
 pub mod keys;

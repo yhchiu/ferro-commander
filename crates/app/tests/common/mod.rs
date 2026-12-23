@@ -294,6 +294,11 @@ impl Window {
         self.step();
     }
 
+    /// Presses a key for the next step.
+    pub fn queue(&mut self, key: Key) {
+        self.harness.key_press(key);
+    }
+
     pub fn harness_click(&mut self, label: &str) {
         self.harness.get_by_label(label).click();
         self.step();
@@ -399,6 +404,29 @@ impl Window {
             .get_by_role_and_label(Role::CheckBox, label)
             .click();
         self.settle();
+    }
+
+    /// Clicks while keys such as Shift are held.
+    pub fn click_with(&mut self, modifiers: Modifiers, label: &str) {
+        self.harness.get_by_label(label).click_modifiers(modifiers);
+        self.settle();
+    }
+
+    /// Turns the wheel over something. Positive distances lead to the end.
+    pub fn scroll(&mut self, label: &str, distance: f32) {
+        let place = self.harness.get_by_label(label).rect().center();
+        self.harness.hover_at(place);
+        self.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -distance),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+    }
+
+    /// Where something is on the screen.
+    pub fn place_of(&self, label: &str) -> egui::Rect {
+        self.harness.get_by_label(label).rect()
     }
 
     pub fn right_click_last(&mut self, label: &str) {

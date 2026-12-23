@@ -483,7 +483,7 @@ fn status(ui: &mut Ui, tab: &Tab) {
             area.max.x = bar.left() - 12.0;
         }
     }
-    let count = tab.shown().count();
+    let count = tab.shown_count();
     let (text, color) = if tab.marked_count() > 0 {
         let size = format::size(tab.marked_size());
         let text = fill(t().marked, &[&tab.marked_count(), &count, &size]);

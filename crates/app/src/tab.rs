@@ -1,6 +1,6 @@
 //! One folder with its cursor, marks and history.
 
-use crate::background::Task;
+use crate::{background::Task, grid::Grid};
 use egui::Context;
 use ferro_core::{
     Location,
@@ -9,6 +9,7 @@ use ferro_core::{
 };
 use ferro_vfs::{Caps, Entry, ErrorKind, Space, VPath, Vfs, VfsError};
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
@@ -64,8 +65,10 @@ pub struct Tab {
     /// Index of a row.
     cursor: usize,
     marked: HashSet<String>,
+    /// Kept because adding up many sizes takes too long for every frame.
+    marked_size: OnceCell<u64>,
     /// What folders hold, as far as it was asked for.
-    pub folder_sizes: HashMap<String, u64>,
+    folder_sizes: HashMap<String, u64>,
     pub sort: (Column, bool),
     filter: String,
     show_hidden: bool,
@@ -77,8 +80,8 @@ pub struct Tab {
     pub is_loaded: bool,
     /// The cursor moved and must be visible.
     pub reveal: bool,
-    /// Rows that fit on the screen.
-    pub page: usize,
+    /// How the list was drawn last, which tells where keys lead to.
+    pub grid: Grid,
     /// When the folder was read and how long that took.
     read: (Instant, Duration),
 }
@@ -92,6 +95,7 @@ impl Tab {
             space: None,
             cursor: 0,
             marked: HashSet::new(),
+            marked_size: OnceCell::new(),
             folder_sizes: HashMap::new(),
             sort: (Column::Name, false),
             filter: String::new(),
@@ -101,7 +105,7 @@ impl Tab {
             loading: None,
             is_loaded: false,
             reveal: true,
-            page: 20,
+            grid: Grid::default(),
             read: (Instant::now(), Duration::ZERO),
         };
         tab.go(location, None, context);
@@ -156,6 +160,8 @@ impl Tab {
         if is_on_it(&self.location) {
             self.location = home.clone();
             self.entries.clear();
+            self.folder_sizes.clear();
+            self.unmark_all();
             self.arrange();
             self.clamp();
             self.history.truncate(kept);
@@ -256,6 +262,7 @@ impl Tab {
         };
         self.is_loaded = true;
         self.space = listing.space;
+        self.marked_size.take();
         let before = self.current().map(|entry| entry.name.clone());
         let select = loading.select;
         match loading.step {
@@ -383,6 +390,7 @@ impl Tab {
 
     pub fn set_folder_size(&mut self, name: String, size: u64) {
         self.folder_sizes.insert(name, size);
+        self.marked_size.take();
         if self.sort.0 == Column::Size {
             self.rearrange();
         }
@@ -419,6 +427,10 @@ impl Tab {
     /// Everything in the folder, shown or not.
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    pub fn shown_count(&self) -> usize {
+        self.visible.len()
     }
 
     pub fn shown(&self) -> impl Iterator<Item = &Entry> {
@@ -498,6 +510,7 @@ impl Tab {
     }
 
     fn set_marked(&mut self, name: String, set: bool) {
+        self.marked_size.take();
         if set {
             self.marked.insert(name);
         } else {
@@ -513,19 +526,18 @@ impl Tab {
     }
 
     pub fn mark_all(&mut self) {
-        self.marked = self.shown().map(|entry| entry.name.clone()).collect();
+        let names = self.shown().map(|entry| entry.name.clone()).collect();
+        self.set_marks(names);
     }
 
     pub fn unmark_all(&mut self) {
-        self.marked.clear();
+        self.set_marks(HashSet::new());
     }
 
     pub fn invert_marks(&mut self) {
-        let marked = self.shown().map(|entry| &entry.name);
-        self.marked = marked
-            .filter(|name| !self.marked.contains(*name))
-            .cloned()
-            .collect();
+        let names = self.shown().map(|entry| &entry.name);
+        let names = names.filter(|name| !self.marked.contains(*name));
+        self.set_marks(names.cloned().collect());
     }
 
     pub fn mark_pattern(&mut self, pattern: &Pattern, set: bool) {
@@ -541,6 +553,7 @@ impl Tab {
 
     pub fn set_marks(&mut self, names: HashSet<String>) {
         self.marked = names;
+        self.marked_size.take();
     }
 
     /// What the next operation is about: the marked items or else the one under
@@ -573,11 +586,13 @@ impl Tab {
     }
 
     pub fn marked_size(&self) -> u64 {
-        self.entries
-            .iter()
-            .filter(|entry| self.marked.contains(&entry.name))
-            .filter_map(|entry| self.size_of(entry))
-            .sum()
+        *self.marked_size.get_or_init(|| {
+            self.entries
+                .iter()
+                .filter(|entry| self.marked.contains(&entry.name))
+                .filter_map(|entry| self.size_of(entry))
+                .sum()
+        })
     }
 }
 
@@ -729,6 +744,40 @@ mod tests {
         tab.unmark_all();
         tab.move_cursor(usize::MAX, false);
         assert_eq!(tab.chosen()[0].name, "c.txt");
+    }
+
+    #[test]
+    fn marks_do_not_move_to_another_file_system() {
+        let (_folder, mut tab) = sample();
+        tab.mark_all();
+        assert_eq!(tab.marked_count(), 4);
+        // The home folder has files with the same names.
+        let server = tab.location.fs.clone();
+        let home = crate::pane::local(tab.location.path.clone());
+        tab.forget(&server, home, &Context::default());
+        arrive(&mut tab);
+        assert_eq!(names(&tab).len(), 4);
+        assert_eq!(tab.marked_count(), 0);
+    }
+
+    #[test]
+    fn the_size_of_marked_items_is_always_right() {
+        let (folder, mut tab) = sample();
+        assert_eq!(tab.marked_size(), 0);
+        tab.mark_all();
+        assert_eq!(tab.marked_size(), 15);
+        tab.set_folder_size("sub".into(), 100);
+        assert_eq!(tab.marked_size(), 115);
+        tab.toggle_mark(tab.find("a.txt").unwrap());
+        assert_eq!(tab.marked_size(), 110);
+        tab.invert_marks();
+        assert_eq!(tab.marked_size(), 5);
+        fs::write(folder.path().join("a.txt"), "longer than before").unwrap();
+        tab.reload(&Context::default());
+        arrive(&mut tab);
+        assert_eq!(tab.marked_size(), 18);
+        tab.unmark_all();
+        assert_eq!(tab.marked_size(), 0);
     }
 
     #[test]
