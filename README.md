@@ -78,7 +78,7 @@ for Windows 7 are possible with a current Rust.
 | `scripts/integration-tests.sh` | FTP and Samba with real servers | Docker |
 | `scripts/volume-tests.sh` | Mounting with a real UDisks2 and disk images | root, udisks2 |
 | `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
-| `scripts/test-deb.sh PACKAGE` | Installs the package in a clean Debian 10 and copies a file with it | Docker |
+| `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, and copies a file with it | Docker |
 
 ## How it is made
 

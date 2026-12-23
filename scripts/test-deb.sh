@@ -1,17 +1,24 @@
 #!/bin/sh
-# Installs the Debian package in a clean Debian 10, starts the program there
-# without a graphics card, and copies a file with it. Needs Docker.
+# Installs the Debian package in a clean system, starts the program there without
+# a graphics card, and copies a file with it. Needs Docker.
 #
-# Usage: test-deb.sh PACKAGE.deb [FOLDER FOR PICTURES]
+# Usage: test-deb.sh PACKAGE.deb [IMAGE] [FOLDER FOR PICTURES]
+#
+# IMAGE is a Docker image of Debian or Ubuntu, usually debian:10.
 set -eu
 package=$(realpath "$1")
-pictures=$(realpath "${2:-$(mktemp -d)}")
+image=${2:-debian:10}
+pictures=$(realpath "${3:-$(mktemp -d)}")
 
 docker run --rm --interactive --network host \
     --volume "$package:/package.deb:ro" --volume "$pictures:/pictures" \
-    debian:10 sh -eu <<'INSIDE'
-printf 'deb http://archive.debian.org/%s main\n' \
-    'debian buster' 'debian-security buster/updates' > /etc/apt/sources.list
+    "$image" sh -eu <<'INSIDE'
+. /etc/os-release
+echo "$PRETTY_NAME"
+if [ "$ID $VERSION_ID" = 'debian 10' ]; then
+    printf 'deb http://archive.debian.org/%s main\n' \
+        'debian buster' 'debian-security buster/updates' > /etc/apt/sources.list
+fi
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 {
     apt-get -o Acquire::Check-Valid-Until=false update
@@ -45,10 +52,10 @@ press() {
 sleep 1
 xdotool windowfocus "$window"
 press ctrl+comma
-import -window root /pictures/debian-10-settings.png
+import -window root "/pictures/$ID-$VERSION_ID-settings.png"
 press Escape ctrl+a F5 Return
 sleep 1
-import -window root /pictures/debian-10.png
+import -window root "/pictures/$ID-$VERSION_ID.png"
 press ctrl+h ctrl+q
 wait $program
 cat /tmp/log

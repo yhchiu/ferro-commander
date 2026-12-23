@@ -46,7 +46,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: scripts/build-deb.sh
-      - run: mkdir pictures && scripts/test-deb.sh dist/*.deb pictures
+      - run: mkdir pictures && scripts/test-deb.sh dist/*.deb debian:10 pictures
+      - run: scripts/test-deb.sh dist/*.deb ubuntu:24.04 pictures
       - uses: actions/upload-artifact@v4
         with:
           name: debian-package
