@@ -175,7 +175,10 @@ fn folders_can_be_left_out() {
     ];
     assert_eq!(found, expected);
     let found = search(&tree, query("targ*", true));
-    assert_eq!(found, ["src/a"], "nothing from hidden folders");
+    // Windows does not hide them because of their name.
+    if cfg!(unix) {
+        assert_eq!(found, ["src/a"], "nothing from hidden folders");
+    }
 }
 
 #[test]
@@ -238,14 +241,14 @@ fn items_of_many_folders_are_renamed() {
         let changes = pairs.map(|(path, name)| (tree.path(&path), name));
         changes.collect::<Vec<_>>()
     };
-    let changes_there = changes("a>A a/b>B a/b/c>d a/b/d>c a/e>E f>g");
+    let changes_there = changes("a>x a/b>y a/b/c>d a/b/d>c a/e>z f>g");
     let results = rename::apply_anywhere(&LocalFs, &changes_there);
     let failed: Vec<_> = (0..results.len())
         .filter(|&i| results[i].is_err())
         .collect();
     assert_eq!(failed, [5], "{results:?}");
-    tree.expect("A/B/d=1\nA/B/c=2\nA/E=3\nf=4\ng=5");
-    let changes_back = changes("A>a A/B>b A/B/d>c A/B/c>d A/E>e");
+    tree.expect("x/y/d=1\nx/y/c=2\nx/z=3\nf=4\ng=5");
+    let changes_back = changes("x>a x/y>b x/y/d>c x/y/c>d x/z>e");
     let results = rename::apply_anywhere(&LocalFs, &changes_back);
     assert!(results.iter().all(|result| result.is_ok()), "{results:?}");
     tree.expect("a/b/c=1\na/b/d=2\na/e=3\nf=4\ng=5");

@@ -1,5 +1,6 @@
 use crate::{Caps, Entry, ErrorKind, Kind, ReadStream, Result, Space, VPath, VfsError, names};
 use std::{
+    borrow::Cow,
     ffi::OsString,
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read},
@@ -70,8 +71,35 @@ pub fn to_native(path: &VPath) -> Option<PathBuf> {
     }
     native.push(r"\");
     let mut native = PathBuf::from(native);
-    native.extend(segments.map(names::to_os));
+    native.extend(segments.map(|name| names::to_os(&possible(name))));
     Some(native)
+}
+
+/// Servers and archives have names that Windows does not allow. The worst are those with
+/// a backslash, which would lead to another folder. Such characters are replaced by ones
+/// that look alike.
+fn possible(name: &str) -> Cow<'_, str> {
+    let is_dots = name.trim_end_matches(['.', ' ']).is_empty();
+    let look_alike = |c: char| match c {
+        // Windows removes these at the end, and may then see `..`.
+        '.' if is_dots => Some('．'),
+        ' ' if is_dots => Some('␣'),
+        '\\' => Some('＼'),
+        ':' => Some('：'),
+        '*' => Some('＊'),
+        '?' => Some('？'),
+        '"' => Some('＂'),
+        '<' => Some('＜'),
+        '>' => Some('＞'),
+        '|' => Some('｜'),
+        '\0'..='\x1F' => char::from_u32(0x2400 + u32::from(c)),
+        _ => None,
+    };
+    if name.chars().any(|c| look_alike(c).is_some()) {
+        Cow::Owned(name.chars().map(|c| look_alike(c).unwrap_or(c)).collect())
+    } else {
+        Cow::Borrowed(name)
+    }
 }
 
 pub fn parse(text: &str, base: &VPath) -> VPath {
@@ -301,6 +329,22 @@ mod tests {
         }
         assert_eq!(to_native(&VPath::root()), None);
         assert_eq!(to_native(&VPath::new("/UNC/nas")), None);
+    }
+
+    #[test]
+    fn names_stay_in_their_folder() {
+        for (name, expected) in [
+            (r"..\..\evil.exe", r"C:\in\..＼..＼evil.exe"),
+            (r"D:\evil.exe", r"C:\in\D：＼evil.exe"),
+            (r"\\nas\evil", r"C:\in\＼＼nas＼evil"),
+            ("notes.txt:hidden", r"C:\in\notes.txt：hidden"),
+            ("what?\n", r"C:\in\what？␊"),
+            (".. ", r"C:\in\．．␣"),
+            ("a..b .txt", r"C:\in\a..b .txt"),
+        ] {
+            let path = VPath::new("/C:/in").child(name);
+            assert_eq!(to_native(&path).unwrap(), Path::new(expected));
+        }
     }
 
     #[test]
