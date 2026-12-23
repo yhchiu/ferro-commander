@@ -418,6 +418,67 @@ fn without_an_answer_to_an_archive_nothing_happens() {
 }
 
 #[test]
+fn archives_are_unpacked_next_to_each_other_or_into_folders() {
+    let first = Tree::new("a=1\nsame=1\ndir/b=1");
+    let second = Tree::new("c=2\nsame=2\ndir/d=2");
+    let target = Tree::new("a=0\nsecond/c=0");
+    let packages = |has_folders: bool| {
+        let package = |(tree, name): (&Tree, &str)| Package {
+            top: packed(tree, false).1,
+            folder: has_folders.then(|| name.to_owned()),
+        };
+        [(&first, "first"), (&second, "second")]
+            .map(package)
+            .to_vec()
+    };
+    let extract = |has_folders| Action::Extract {
+        packages: packages(has_folders),
+        to: target.local(),
+        options: CopyOptions::default(),
+    };
+    let (_, asked) = run(extract(false), &[Answer::Skip, Answer::Overwrite]);
+    assert_eq!(conflicts(&asked), ["a", "same"]);
+    target.expect("a=0\nc=2\ndir/b=1\ndir/d=2\nsame=2\nsecond/c=0");
+
+    let action = extract(true);
+    let touched = action.touched();
+    assert!(touched.contains(&target.local()) && touched.contains(&target.local().child("first")));
+    let (end, asked) = run(action, &[Answer::Skip]);
+    assert_eq!(conflicts(&asked), ["c"]);
+    assert_eq!(end.progress.items_done + end.progress.skipped, 8);
+    let folders = "first/a=1\nfirst/dir/b=1\nfirst/same=1\n\
+        second/c=0\nsecond/dir/d=2\nsecond/same=2";
+    target.expect(&format!("a=0\nc=2\ndir/b=1\ndir/d=2\nsame=2\n{folders}"));
+}
+
+#[test]
+fn other_archives_are_unpacked_if_one_cannot_be_opened() {
+    let (source, target) = (Tree::new("a=A"), Tree::new(""));
+    let refused = Packed {
+        file: Location::new(Remote::working(), VPath::new("/files.zip")),
+        order: &[],
+        read: Mutex::default(),
+        is_slow: false,
+        is_refused: true,
+    };
+    let package = |fs: Arc<dyn Vfs>| Package {
+        top: Location::new(fs, source.local().path),
+        folder: None,
+    };
+    let action = Action::Extract {
+        packages: vec![
+            package(Arc::new(refused)),
+            package(packed(&source, false).0),
+        ],
+        to: target.local(),
+        options: CopyOptions::default(),
+    };
+    let (end, _) = run(action, &[]);
+    assert_eq!(end.progress.skipped, 1);
+    target.expect("a=A");
+}
+
+#[test]
 fn above_an_archive_is_the_folder_that_it_is_in() {
     let tree = Tree::new("");
     let (packed, _) = packed(&tree, false);

@@ -17,7 +17,7 @@ use egui::{
 use egui_phosphor::regular as icon;
 use ferro_core::{
     Location,
-    jobs::{Action, Answer, Direct, Question, Snapshot, State},
+    jobs::{Action, Answer, Direct, Job, Question, Snapshot, State},
 };
 use ferro_vfs::{Entry, VPath};
 use std::time::Duration;
@@ -52,21 +52,34 @@ pub fn show(ui: &mut Ui, jobs: &mut Jobs) {
     }
 }
 
-fn items(action: &Action) -> (&[VPath], &'static str, &'static str) {
+/// The text for a job, and its picture.
+fn kind(action: &Action) -> (&'static str, &'static str) {
     match action {
-        Action::Copy(transfer) => (&transfer.items, t().copying, icon::COPY),
-        Action::Move(transfer) => (&transfer.items, t().moving, icon::ARROW_FAT_RIGHT),
-        Action::Trash { items, .. } => (items, t().trashing, icon::TRASH),
-        Action::Delete { items, .. } => (items, t().deleting, icon::TRASH),
+        Action::Copy(_) => (t().copying, icon::COPY),
+        Action::Move(_) => (t().moving, icon::ARROW_FAT_RIGHT),
+        Action::Extract { .. } => (t().extracting, icon::BOX_ARROW_UP),
+        Action::Trash { .. } => (t().trashing, icon::TRASH),
+        Action::Delete { .. } => (t().deleting, icon::TRASH),
+    }
+}
+
+/// What a job works on.
+fn items(action: &Action) -> Vec<VPath> {
+    match action {
+        Action::Copy(transfer) | Action::Move(transfer) => transfer.items.clone(),
+        Action::Trash { items, .. } | Action::Delete { items, .. } => items.clone(),
+        Action::Extract { packages, .. } => {
+            let files = packages.iter().filter_map(|package| package.top.file());
+            files.map(|file| file.path).collect()
+        }
     }
 }
 
 fn title(action: &Action) -> String {
-    let (items, text, _) = items(action);
     let name = |path: &VPath| ferro_vfs::names::display(path.name().unwrap_or("/")).into_owned();
-    let names: Vec<_> = items.iter().map(name).collect();
+    let names: Vec<_> = items(action).iter().map(name).collect();
     fill(
-        text,
+        kind(action).0,
         &[&describe(&names), &target(action).unwrap_or_default()],
     )
 }
@@ -86,7 +99,7 @@ fn job(ui: &mut Ui, running: &Running) -> bool {
     let inner = area.shrink2(vec2(14.0, 6.0));
 
     let glyph = Rect::from_min_size(inner.min, vec2(20.0, inner.height()));
-    let symbol = items(&running.job.action).2;
+    let symbol = kind(&running.job.action).1;
     line(
         ui,
         glyph,
@@ -196,7 +209,7 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
         return false;
     };
     let id = Id::new(("question", running.id));
-    let action = &running.job.action;
+    let job = &running.job;
     let reply = match &question {
         Question::Exists {
             source,
@@ -212,7 +225,7 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
             let name = running.rename.get_or_insert_with(|| suggestion.clone());
             let for_all = &mut running.for_all;
             window(context, id, 560.0, &title, |ui| {
-                versions(ui, action, (original, source), (path, target));
+                versions(ui, job, (original, source), (path, target));
                 if !replaceable {
                     note(ui, t().not_replaceable);
                 }
@@ -288,7 +301,7 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
             let title = fill(t().replace_title, &[&format::name(target)]);
             let for_all = &mut running.for_all;
             window(context, id, 560.0, &title, |ui| {
-                versions(ui, action, (original, source), (path, target));
+                versions(ui, job, (original, source), (path, target));
                 if let Some(free) = free.filter(|_| !fits) {
                     let sizes = [format::size(source.size), format::size(free)];
                     let text = fill(t().no_space_note, &[&sizes[0], &sizes[1]]);
@@ -405,13 +418,18 @@ fn buttons(ui: &mut Ui, answers: impl FnOnce(&mut Ui) -> Option<Answer>) -> Opti
 }
 
 /// Shows what is there and what would replace it side by side.
-fn versions(ui: &mut Ui, action: &Action, source: (&VPath, &Entry), target: (&VPath, &Entry)) {
-    let (Action::Copy(transfer) | Action::Move(transfer)) = action else {
-        return;
+fn versions(ui: &mut Ui, job: &Job, source: (&VPath, &Entry), target: (&VPath, &Entry)) {
+    let (from, to) = match &job.action {
+        Action::Copy(transfer) | Action::Move(transfer) => (&transfer.from, &transfer.to),
+        Action::Extract { packages, to, .. } => {
+            let package = job.snapshot().progress.package;
+            (&packages[package].top.fs, to)
+        }
+        Action::Trash { .. } | Action::Delete { .. } => return,
     };
     let sides = [
-        (t().existing, &transfer.to.fs, target, source.1),
-        (t().replacement, &transfer.from, source, target.1),
+        (t().existing, &to.fs, target, source.1),
+        (t().replacement, from, source, target.1),
     ];
     ui.columns(2, |columns| {
         for (ui, (label, fs, (path, entry), other)) in columns.iter_mut().zip(sides) {

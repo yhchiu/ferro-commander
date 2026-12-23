@@ -1,9 +1,10 @@
 //! The work of a job.
 
 use super::{
-    Action, Answer, CopyOptions, Direct, Names, Progress, Question, Shared, State, Transfer,
+    Action, Answer, CopyOptions, Direct, Names, Package, Progress, Question, Shared, State,
+    Transfer,
 };
-use crate::{location::same_fs, trash::trash};
+use crate::{Location, location::same_fs, trash::trash};
 use ferro_vfs::*;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -43,10 +44,19 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
     match action {
         Action::Copy(transfer) => {
             runner.use_options(transfer.options);
-            if !runner.prepare(&transfer.from, &transfer.items)? {
-                return Ok(());
+            match runner.prepare(&transfer.from, &transfer.items)? {
+                Readiness::Ready => runner.copy(transfer),
+                Readiness::Skipped => Ok(()),
+                Readiness::Refused => Err(Stop),
             }
-            runner.copy(transfer)
+        }
+        Action::Extract {
+            packages,
+            to,
+            options,
+        } => {
+            runner.use_options(*options);
+            runner.extract(packages, to, *options)
         }
         Action::Move(transfer) => {
             runner.use_options(transfer.options);
@@ -55,6 +65,16 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         Action::Delete { fs, items } => runner.delete(fs.as_ref(), items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
     }
+}
+
+/// What became of an archive that has to be opened.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Readiness {
+    Ready,
+    /// It cannot be read, and the user goes on without it.
+    Skipped,
+    /// The user did not want to answer a question, such as for the password.
+    Refused,
 }
 
 /// An item together with everything in it.
@@ -338,24 +358,21 @@ impl Runner<'_> {
 
     // --- Finding out what there is to do ---
 
-    /// Gets a file system ready that `items` are in. Returns whether it can be used.
-    fn prepare(&mut self, fs: &Arc<dyn Vfs>, items: &[VPath]) -> Step<bool> {
+    /// Gets a file system ready that `items` are in.
+    fn prepare(&mut self, fs: &Arc<dyn Vfs>, items: &[VPath]) -> Step<Readiness> {
         self.enter(State::Scanning);
         let place = items.first().cloned().unwrap_or_else(VPath::root);
-        let is_ready = self.attempt(&place, |runner| {
+        let readiness = self.attempt(&place, |runner| {
             match fs.prepare(Need::Contents, &runner.shared.stop) {
-                // The user did not want to answer a question, such as for the password.
-                Err(error) if error.kind == ErrorKind::Cancelled => Ok(false),
-                result => result.map(|()| true),
+                Err(error) if error.kind == ErrorKind::Cancelled => Ok(Readiness::Refused),
+                result => result.map(|()| Readiness::Ready),
             }
         })?;
-        if is_ready == Some(false) {
-            return Err(Stop);
-        }
-        if is_ready.is_none() {
+        let readiness = readiness.unwrap_or(Readiness::Skipped);
+        if readiness != Readiness::Ready {
             self.shared.lock().progress.skipped += items.len() as u64;
         }
-        Ok(is_ready.is_some())
+        Ok(readiness)
     }
 
     /// Reads an item and everything in it.
@@ -417,6 +434,44 @@ impl Runner<'_> {
         let items = in_stored_order(&*transfer.from, &transfer.items);
         let nodes = self.scan_items(transfer, &items)?;
         self.transfer_nodes(transfer, nodes, false)
+    }
+
+    /// Unpacks archives. All questions about opening them come first.
+    fn extract(&mut self, packages: &[Package], to: &Location, options: CopyOptions) -> Step<()> {
+        let mut scanned = Vec::new();
+        for (index, package) in packages.iter().enumerate() {
+            self.shared.lock().progress.package = index;
+            let Location { fs, path } = &package.top;
+            match self.prepare(fs, std::slice::from_ref(path))? {
+                Readiness::Ready => {}
+                Readiness::Refused if packages.len() == 1 => return Err(Stop),
+                _ => continue,
+            }
+            let Some(entries) = self.attempt(path, |_| fs.list(path))? else {
+                self.shared.lock().progress.skipped += 1;
+                continue;
+            };
+            let transfer = Transfer {
+                from: fs.clone(),
+                items: entries
+                    .iter()
+                    .map(|entry| path.child(&entry.name))
+                    .collect(),
+                to: match &package.folder {
+                    Some(folder) => to.child(folder),
+                    None => to.clone(),
+                },
+                new_name: None,
+                options,
+            };
+            let nodes = self.scan_items(&transfer, &transfer.items)?;
+            scanned.push((index, transfer, nodes));
+        }
+        for (index, transfer, nodes) in scanned {
+            self.shared.lock().progress.package = index;
+            self.transfer_nodes(&transfer, nodes, false)?;
+        }
+        Ok(())
     }
 
     fn scan_items<'t>(
@@ -507,8 +562,9 @@ impl Runner<'_> {
             (node.entry.kind == Kind::File && old.kind == Kind::File).then_some(old.size)
         });
         let replaced: u64 = replaced.sum();
-        let total = self.shared.lock().progress.bytes_total;
-        let needed = total.saturating_sub(replaced);
+        let progress = self.shared.lock().progress.clone();
+        let left = progress.bytes_total.saturating_sub(progress.bytes_done);
+        let needed = left.saturating_sub(replaced);
         if free < needed {
             self.ask(Question::NoSpace { needed, free })?;
         }

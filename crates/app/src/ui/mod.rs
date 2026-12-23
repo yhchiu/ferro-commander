@@ -6,6 +6,7 @@ pub mod bars;
 pub mod connect;
 pub mod dialogs;
 pub mod editor;
+pub mod extract;
 pub mod files;
 pub mod find;
 pub mod jobs;

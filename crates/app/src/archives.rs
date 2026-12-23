@@ -70,6 +70,14 @@ impl Archives {
         types.into_iter().any(|kind| kind.ending_of(name).is_some())
     }
 
+    /// The name of a file without the ending that makes it an archive.
+    pub fn stem<'a>(&self, name: &'a str) -> &'a str {
+        let types = self.plugins.iter().flat_map(|p| &p.manifest.files);
+        let length = types.filter_map(|kind| kind.ending_of(name)).max();
+        // The dot goes away as well.
+        length.map_or(name, |length| &name[..name.len() - length - 1])
+    }
+
     /// The top folder in a file, whatever it is. The file is opened when somebody looks
     /// into the folder.
     pub fn contents(&mut self, file: Location) -> Location {

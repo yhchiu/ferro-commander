@@ -40,6 +40,8 @@ const ITEM: Items = &[
     Some(Command::View),
     Some(Command::Edit),
     None,
+    Some(Command::Extract),
+    None,
     Some(Command::Copy),
     Some(Command::Move),
     Some(Command::Rename),
@@ -163,7 +165,12 @@ const VIEW: Items = &[
     Some(Command::Theme),
 ];
 
-const ARCHIVES: Items = &[Some(Command::OpenArchive), Some(Command::ArchiveOptions)];
+const ARCHIVES: Items = &[
+    Some(Command::Extract),
+    None,
+    Some(Command::OpenArchive),
+    Some(Command::ArchiveOptions),
+];
 
 const TOOLS: Items = &[
     Some(Command::Search),

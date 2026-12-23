@@ -362,3 +362,84 @@ fn archives_on_servers_are_opened_as_well() {
     let place = window.app().panes[1].tab().location.clone();
     assert!(place.file().is_none(), "{}", window.text());
 }
+
+#[test]
+fn several_archives_are_unpacked_at_once() {
+    let first = zip(FILES);
+    let options = SimpleFileOptions::default().with_aes_encryption(AesMode::Aes256, "geheim");
+    let second = zip_with(&[("a.txt", b"other"), ("d.txt", b"fourth")], options);
+    let files = [
+        ("first.tar.zip", &*first),
+        ("second.zip", &second),
+        ("x", b""),
+    ];
+    let mut window = window(&files);
+    window.press_with(CTRL, Key::A);
+    window.select("x");
+    window.press(Key::Space);
+    window.press_with(ALT, Key::F9);
+    assert!(window.has("Extract 2 items"), "{}", window.text());
+    window.picture("extract");
+    window.press(Key::Enter);
+    window.type_text("geheim");
+    window.press(Key::Enter);
+    assert_eq!(
+        window.names(1),
+        ["first.tar", "second"],
+        "{}",
+        window.text()
+    );
+    assert_eq!(window.read("right/first.tar/a.txt"), "first");
+    assert_eq!(window.read("right/first.tar/docs/deep/c.txt"), "third");
+    assert_eq!(window.read("right/second/a.txt"), "other");
+
+    // The other way, everything goes to the same place.
+    window.press_with(CTRL, Key::A);
+    window.press(Key::Space);
+    window.press_with(ALT, Key::F9);
+    window.click("Each archive into its own folder");
+    window.harness_answer("Extract");
+    window.wait("a conflict", |w| w.has("“a.txt” exists already"));
+    // Which of the archives has the new one can be seen.
+    let inside = window.path("left").join("second.zip");
+    let inside = inside.display().to_string();
+    assert!(window.text().contains(&inside), "{}", window.text());
+    window.picture("extract-conflict");
+    window.answer("Overwrite");
+    assert_eq!(window.read("right/a.txt"), "other");
+    assert_eq!(window.read("right/d.txt"), "fourth");
+}
+
+#[test]
+fn an_archive_is_unpacked_from_outside_and_inside() {
+    let mut window = window(&[("files.zip", &zip(FILES))]);
+    window.press_with(ALT, Key::F9);
+    window.click("Into a folder “files”");
+    window.answer("Extract");
+    assert_eq!(window.names(1), ["files"], "{}", window.text());
+    assert_eq!(window.read("right/files/docs/b.txt"), "second");
+
+    // Without a selection, everything is meant.
+    window.press(Key::Enter);
+    window.press_with(ALT, Key::F9);
+    assert!(window.has("Extract “files.zip”"), "{}", window.text());
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["docs", "files", "a.txt"]);
+    fs::remove_dir_all(window.path("right/docs")).unwrap();
+
+    window.select("docs");
+    window.press_with(ALT, Key::F9);
+    assert!(window.has("Copy “docs”"), "{}", window.text());
+    window.press(Key::Enter);
+    assert_eq!(window.read("right/docs/deep/c.txt"), "third");
+
+    // Folders cannot be unpacked.
+    window.press(Key::Tab);
+    window.select("files");
+    window.press_with(ALT, Key::F9);
+    assert!(
+        window.has("There is no archive to extract"),
+        "{}",
+        window.text()
+    );
+}

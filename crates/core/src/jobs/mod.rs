@@ -40,10 +40,25 @@ pub struct CopyOptions {
     pub overwrite: bool,
 }
 
+/// An archive to unpack.
+#[derive(Clone)]
+pub struct Package {
+    /// The top folder in it.
+    pub top: Location,
+    /// The folder that is created for it, or none to put everything next to what is there.
+    pub folder: Option<String>,
+}
+
 #[derive(Clone)]
 pub enum Action {
     Copy(Transfer),
     Move(Transfer),
+    /// Copies everything out of archives.
+    Extract {
+        packages: Vec<Package>,
+        to: Location,
+        options: CopyOptions,
+    },
     Delete {
         fs: Arc<dyn Vfs>,
         items: Vec<VPath>,
@@ -69,6 +84,13 @@ impl Action {
         };
         match self {
             Action::Copy(transfer) => vec![transfer.to.clone()],
+            Action::Extract { packages, to, .. } => {
+                let folders = packages
+                    .iter()
+                    .filter_map(|package| package.folder.as_ref());
+                let folders = folders.map(|folder| to.child(folder));
+                folders.chain([to.clone()]).collect()
+            }
             Action::Move(transfer) => {
                 let mut folders = parents(&transfer.from, &transfer.items);
                 folders.push(transfer.to.clone());
@@ -114,6 +136,8 @@ pub struct Progress {
     pub bytes_checked: u64,
     /// Whether this is what happens to the current item right now.
     pub is_checking: bool,
+    /// Which of several archives this is about.
+    pub package: usize,
     /// Items left out because of an answer.
     pub skipped: u64,
     /// Recent speed in bytes per second.

@@ -13,6 +13,7 @@ texts! {
     // Commands
     cmd_open: "Open", "開啟";
     cmd_open_with: "Open with…", "開啟方式…";
+    cmd_extract: "Extract…", "解壓縮…";
     cmd_open_archive: "Open as archive", "當成壓縮檔開啟";
     cmd_archive_options: "Archive options…", "壓縮檔選項…";
     cmd_view: "View", "檢視";
@@ -169,6 +170,11 @@ texts! {
     to_folder: "To folder", "目的資料夾";
     name: "Name", "名稱";
     new_name: "New name", "新名稱";
+    extract_title: "Extract {0}", "解壓縮{0}";
+    extract: "Extract", "解壓縮";
+    into_folder: "Into a folder “{0}”", "放進資料夾「{0}」";
+    into_folders: "Each archive into its own folder", "每個壓縮檔各自放進一個資料夾";
+    not_a_file: "There is no archive to extract", "沒有要解壓縮的檔案";
     copy_title: "Copy {0}", "複製{0}";
     move_title: "Move {0}", "移動{0}";
     this_item: "“{0}”", "「{0}」";
@@ -215,6 +221,7 @@ texts! {
     at_least: "at least {0}", "至少 {0}";
 
     // Jobs
+    extracting: "Extracting {0} to {1}", "正在解壓縮{0}到 {1}";
     copying: "Copying {0} to {1}", "正在複製{0}到 {1}";
     moving: "Moving {0} to {1}", "正在移動{0}到 {1}";
     trashing: "Moving {0} to the trash", "正在將{0}移到資源回收筒";

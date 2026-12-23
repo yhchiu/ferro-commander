@@ -38,6 +38,7 @@ macro_rules! commands {
 commands! {
     Open: cmd_open, icon::ARROW_SQUARE_OUT;
     OpenWith: cmd_open_with, icon::SQUARES_FOUR;
+    Extract: cmd_extract, icon::BOX_ARROW_UP;
     OpenArchive: cmd_open_archive, icon::FILE_ZIP;
     ArchiveOptions: cmd_archive_options, icon::TRANSLATE;
     View: cmd_view, icon::EYE;
@@ -171,6 +172,7 @@ const USUAL: &[(Modifiers, Key, Command)] = &[
     (CTRL_SHIFT, Key::PageUp, Command::MoveTabLeft),
     (CTRL_SHIFT, Key::PageDown, Command::MoveTabRight),
     (ALT, Key::F7, Command::Search),
+    (ALT, Key::F9, Command::Extract),
     (CTRL, Key::F, Command::Search),
     (CTRL, Key::N, Command::Connect),
     (NONE, Key::F9, Command::Terminal),

@@ -127,6 +127,7 @@ impl Jobs {
 pub fn target(action: &Action) -> Option<String> {
     match action {
         Action::Copy(transfer) | Action::Move(transfer) => Some(format::location(&transfer.to)),
+        Action::Extract { to, .. } => Some(format::location(to)),
         Action::Delete { .. } | Action::Trash { .. } => None,
     }
 }

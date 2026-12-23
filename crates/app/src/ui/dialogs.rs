@@ -4,6 +4,7 @@ use super::{
     archive_options::ArchiveOptions,
     complaint,
     connect::{self, ConnectForm},
+    extract::ExtractForm,
     note,
     pane::select,
     primary_button,
@@ -49,6 +50,7 @@ pub enum Dialog {
     },
     Properties(Properties),
     OpenWith(Box<OpenWith>),
+    Extract(ExtractForm),
     ArchiveOptions(ArchiveOptions),
     /// A plugin wants to know something about an archive.
     Question(QuestionForm),
@@ -104,6 +106,7 @@ impl Open {
             Dialog::Name(form) => form.show(context, id, is_new, acts),
             Dialog::Properties(form) => form.show(context, id, is_new, acts),
             Dialog::OpenWith(form) => form.show(context, id, is_new, acts),
+            Dialog::Extract(form) => form.show(context, id, is_new, acts),
             Dialog::ArchiveOptions(form) => form.show(context, id, is_new, acts),
             Dialog::Question(form) => match form.show(context, id) {
                 None => true,

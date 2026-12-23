@@ -31,6 +31,7 @@ use crate::{
         connect::ConnectForm,
         dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
         editor::Editor,
+        extract::{Chosen, ExtractForm},
         files::naming::Naming,
         open_with::OpenWith,
         question::QuestionForm,
@@ -1331,6 +1332,42 @@ impl App {
         }
     }
 
+    /// Unpacks the chosen archives, or what is chosen in the archive that is shown.
+    fn extract(&mut self, side: usize) {
+        let to = self.panes[1 - side].tab().location.clone();
+        let tab = self.panes[side].tab();
+        let shown = tab.location.file();
+        let chosen = tab.chosen();
+        let files = chosen.iter().filter(|item| !item.kind.is_dir_like());
+        let mut files: Vec<_> = files.map(|item| tab.place(item)).collect();
+        if let Some(shown) = shown {
+            let has_archive = |file: &Location| {
+                let name = file.path.name().unwrap_or_default();
+                self.archives.is_archive(name)
+            };
+            if !chosen.is_empty() && !files.iter().any(has_archive) {
+                return self.transfer(side, to, false);
+            }
+            if chosen.is_empty() {
+                files.push(shown);
+            }
+        }
+        if files.is_empty() {
+            let title = t().not_a_file.to_owned();
+            return self.toasts.bad(title, String::new());
+        }
+        let archives = files.into_iter().map(|file| {
+            let name = file.path.name().unwrap_or_default().to_owned();
+            Chosen {
+                folder: self.archives.stem(&name).to_owned(),
+                name: ferro_vfs::names::display(&name).into_owned(),
+                top: self.archives.contents(file),
+            }
+        });
+        let form = ExtractForm::new(archives.collect(), to, self.settings.copying());
+        self.open_dialog(Dialog::Extract(form));
+    }
+
     fn remove(&mut self, permanent: bool) {
         if self.is_fixed(self.active) {
             return;
@@ -1595,6 +1632,7 @@ impl App {
                 }
                 pane.go(place, None, &context);
             }
+            Command::Extract => self.extract(side),
             Command::ArchiveOptions => {
                 let at = self.tab().location.clone();
                 if let Some(archive) = self.archives.with_options(&at.fs) {
