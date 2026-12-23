@@ -15,6 +15,7 @@ use crate::{
     i18n::{fill, t},
     network::Site,
     theme::{self, palette},
+    ui::viewer::Series,
 };
 use egui::{
     Align, Context, Frame, Grid, Id, Key, Layout, Margin, Modal, RichText, Stroke, TextEdit, Ui,
@@ -143,7 +144,7 @@ impl Open {
                 if choice == Some(Choice::Go) {
                     let report = crate::pane::local(LocalFs::from_native(path));
                     acts.push(match report.fs.stat(&report.path) {
-                        Ok(entry) => Act::View(report, entry),
+                        Ok(entry) => Act::View(Series::one(report, entry)),
                         Err(error) => {
                             Act::Complain(t().crash_title.to_owned(), format::error(&error))
                         }

@@ -13,6 +13,7 @@ use crate::{
     format,
     i18n::{fill, t},
     theme::{self, palette},
+    ui::viewer::Series,
 };
 use egui::{
     Align, CentralPanel, Color32, Context, CornerRadius, EventFilter, FontId, Frame, Id, Key,
@@ -201,7 +202,7 @@ impl SearchPage {
             }
             if !found.entry.kind.is_dir_like() {
                 if press(Modifiers::NONE, Key::F3) {
-                    acts.push(Act::View(place.clone(), found.entry.clone()));
+                    acts.push(Act::View(self.series()));
                 }
                 if press(Modifiers::NONE, Key::F4) {
                     acts.push(Act::OpenEditor(place, found.entry.clone()));
@@ -234,6 +235,18 @@ impl SearchPage {
         if press(Modifiers::NONE, Key::Enter) {
             self.go_to(self.cursor, acts);
         }
+    }
+
+    /// The files that were found, beginning with the one under the cursor.
+    fn series(&self) -> Series {
+        let is_file = |found: &&Found| !found.entry.kind.is_dir_like();
+        let before = self.found[..self.cursor].iter().filter(is_file).count();
+        let files = self.found.iter().filter(is_file);
+        let files = files.map(|found| {
+            let place = self.folder(found).child(&found.entry.name);
+            (place, found.entry.clone())
+        });
+        Series::new(files.collect(), before)
     }
 
     fn go_to(&self, index: usize, acts: &mut Vec<Act>) {

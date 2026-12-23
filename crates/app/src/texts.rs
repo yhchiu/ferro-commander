@@ -256,6 +256,8 @@ texts! {
     lost_place: "{0} is not available anymore", "{0} 已無法使用";
 
     // Viewer and editor
+    previous_file: "Previous file", "上一個檔案";
+    next_file: "Next file", "下一個檔案";
     mode_text: "Text", "文字";
     mode_bytes: "Hex", "十六進位";
     mode_picture: "Picture", "圖片";

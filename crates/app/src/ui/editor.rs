@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     app::Act,
-    background::Task,
+    background::{Task, Wish},
     content::{self, Document, LineEnd},
     format,
     i18n::{fill, t},
@@ -63,8 +63,8 @@ fn text_id() -> Id {
 impl Editor {
     pub fn new(place: Location, entry: Entry, context: &egui::Context) -> Self {
         let from = place.clone();
-        let load = move || {
-            let (data, is_complete) = content::read_start(&from, LIMIT)?;
+        let load = move |wish: &Wish| {
+            let (data, is_complete) = content::read_start(&from, LIMIT, wish)?;
             if is_complete {
                 Document::read(&data)
             } else {
@@ -72,7 +72,7 @@ impl Editor {
             }
         };
         Self {
-            loading: Some(Task::start(context, load)),
+            loading: Some(Task::start_with(context, load)),
             place,
             entry,
             document: None,

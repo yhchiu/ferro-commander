@@ -1,23 +1,21 @@
-//! Shows a file as text, bytes or picture.
+//! A file as text, bytes or picture.
 
-use super::{Page, complaint, find::FindBar, icon_button, line};
 use crate::{
-    app::Act,
     background::Task,
     content::{self, Blocks, ENCODINGS, Text},
     format,
     i18n::{fill, t},
     picture::{self, is_picture},
-    theme::{self, palette},
+    theme::palette,
+    ui::{complaint, line, text_width},
 };
 use egui::{
-    Align, Color32, ColorImage, ComboBox, Event, FontId, Frame, Id, Key, Label, Layout, Margin,
-    Panel, Rect, RichText, ScrollArea, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2,
-    WidgetInfo, WidgetType, vec2,
+    Align, Color32, ColorImage, ComboBox, FontId, Id, Label, Rect, RichText, ScrollArea, Sense,
+    TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
 };
-use egui_phosphor::regular as icon;
 use ferro_core::Location;
 use ferro_vfs::{Entry, VfsError};
+use std::time::{Duration, Instant};
 
 /// More than anybody reads. Bytes can be seen up to the end.
 const TEXT_LIMIT: u64 = 32 << 20;
@@ -25,7 +23,7 @@ const PICTURE_LIMIT: u64 = 256 << 20;
 const PICTURE_MEMORY: u64 = 1 << 30;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mode {
+pub enum Mode {
     Text,
     Bytes,
     Picture,
@@ -58,7 +56,8 @@ struct Picture {
     size: [u32; 2],
 }
 
-pub struct Viewer {
+/// One file with what was read of it so far.
+pub struct Sheet {
     place: Location,
     entry: Entry,
     /// `None` until the start of the file is known.
@@ -69,18 +68,19 @@ pub struct Viewer {
     texture: Option<(TextureHandle, [u32; 2])>,
     /// Factor from pixels to points. `None` fits the picture into the window.
     zoom: Option<f32>,
-    wrap: bool,
     /// Row at the top, for text and bytes.
     text_top: u64,
     bytes_top: u64,
     /// Scrolling less than a row.
     rest: f32,
-    find: FindBar,
     found: Option<usize>,
+    /// Nothing is read before this, as the user may only pass by.
+    start: Instant,
 }
 
-impl Viewer {
-    pub fn new(place: Location, entry: Entry) -> Self {
+impl Sheet {
+    /// Waits for a moment before the file is read.
+    pub fn new(place: Location, entry: Entry, wait: Duration) -> Self {
         Self {
             blocks: Blocks::new(place.clone()),
             mode: is_picture(&entry).then_some(Mode::Picture),
@@ -90,44 +90,77 @@ impl Viewer {
             picture: Part::Unknown,
             texture: None,
             zoom: None,
-            wrap: true,
             text_top: 0,
             bytes_top: 0,
             rest: 0.0,
-            find: FindBar::new("viewer-find"),
             found: None,
+            start: Instant::now() + wait,
         }
+    }
+
+    pub fn place(&self) -> &Location {
+        &self.place
+    }
+
+    pub fn entry(&self) -> &Entry {
+        &self.entry
+    }
+
+    /// The ways to look at the file, with their names.
+    pub fn modes(&self) -> Vec<(Mode, &'static str)> {
+        let mut modes = vec![(Mode::Text, t().mode_text), (Mode::Bytes, t().mode_bytes)];
+        if is_picture(&self.entry) {
+            modes.insert(0, (Mode::Picture, t().mode_picture));
+        }
+        modes
+    }
+
+    pub fn mode(&self) -> Option<Mode> {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = Some(mode);
     }
 
     fn load_text(&mut self, ui: &Ui, encoding: Option<&'static encoding_rs::Encoding>) {
         let place = self.place.clone();
-        let load = move || {
-            let (data, is_complete) = content::read_start(&place, TEXT_LIMIT)?;
+        self.text = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
+            let (data, is_complete) = content::read_start(&place, TEXT_LIMIT, wish)?;
             Ok(Text::new(data, is_complete, encoding))
-        };
-        self.text = Part::Loading(Task::start(ui.ctx(), load));
+        }));
     }
 
-    fn load_picture(&mut self, ui: &Ui) {
+    pub fn load_picture(&mut self, ui: &Ui) {
         let place = self.place.clone();
         let largest = ui.input(|input| input.max_texture_side).min(8192) as u32;
-        let load = move || {
-            let (data, _) = content::read_start(&place, PICTURE_LIMIT)?;
+        self.picture = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
+            let (data, _) = content::read_start(&place, PICTURE_LIMIT, wish)?;
             let picture = picture::decode(&data, largest, PICTURE_MEMORY);
             let picture = picture.map_err(|error| VfsError::other(error.to_string()))?;
             Ok(Picture {
                 image: picture::to_egui(&picture.pixels),
                 size: picture.size,
             })
-        };
-        self.picture = Part::Loading(Task::start(ui.ctx(), load));
+        }));
     }
 
     pub fn is_loading(&self) -> bool {
-        matches!(self.text, Part::Loading(_)) || matches!(self.picture, Part::Loading(_))
+        matches!(self.text, Part::Loading(_))
+            || matches!(self.picture, Part::Loading(_))
+            || Instant::now() < self.start
     }
 
-    fn poll(&mut self, ui: &Ui) {
+    pub fn has_picture(&self) -> bool {
+        matches!(self.picture, Part::Ready(_))
+    }
+
+    pub fn poll(&mut self, ui: &Ui) {
+        let wait = self.start.saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            ui.ctx().request_repaint_after(wait);
+            return;
+        }
         self.text.poll();
         self.blocks.poll();
         self.picture.poll();
@@ -149,43 +182,7 @@ impl Viewer {
         }
     }
 
-    fn keys(&mut self, ui: &Ui, acts: &mut Vec<Act>) {
-        let is_typing = self.find.has_keyboard(ui);
-        let events = ui.input(|input| input.events.clone());
-        for event in events {
-            let Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } = event
-            else {
-                continue;
-            };
-            let page = 20;
-            match key {
-                Key::Escape if self.find.close() => {}
-                Key::Escape | Key::F10 => acts.push(Act::ClosePage),
-                Key::F4 => self.edit(acts),
-                Key::F if modifiers.command => self.open_find(),
-                Key::F3 => self.find_next(modifiers.shift),
-                _ if is_typing => {}
-                Key::Num1 => self.mode = Some(Mode::Text),
-                Key::Num2 => self.mode = Some(Mode::Bytes),
-                Key::Num3 if is_picture(&self.entry) => self.mode = Some(Mode::Picture),
-                Key::W => self.wrap ^= true,
-                Key::ArrowUp => self.scroll(-1),
-                Key::ArrowDown => self.scroll(1),
-                Key::PageUp => self.scroll(-page),
-                Key::PageDown | Key::Space => self.scroll(page),
-                Key::Home => self.scroll(i64::MIN),
-                Key::End => self.scroll(i64::MAX),
-                _ => {}
-            }
-        }
-    }
-
-    fn scroll(&mut self, rows: i64) {
+    pub fn scroll(&mut self, rows: i64) {
         let top = match self.mode {
             Some(Mode::Bytes) => &mut self.bytes_top,
             _ => &mut self.text_top,
@@ -194,76 +191,22 @@ impl Viewer {
         *top = top.saturating_add_signed(rows);
     }
 
-    fn open_find(&mut self) {
-        self.mode = Some(Mode::Text);
-        self.find.open();
-    }
-
-    fn find_next(&mut self, backwards: bool) {
-        if !self.find.is_open() {
-            return self.open_find();
-        }
+    /// Goes to the next row with these words. Returns `None` if there is no
+    /// text to look into.
+    pub fn find(&mut self, words: &str, backwards: bool) -> Option<bool> {
         let Part::Ready(text) = &self.text else {
-            return;
+            return None;
         };
-        self.found = text.find(&self.find.words, self.found, backwards);
-        self.find.not_found = self.found.is_none();
+        self.found = text.find(words, self.found, backwards);
         if let Some(row) = self.found {
             // Some lines above it help to understand it.
             self.text_top = row.saturating_sub(4) as u64;
         }
+        Some(self.found.is_some())
     }
 
-    fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let p = palette(ui);
-            ui.label(RichText::new(icon::EYE).size(18.0).color(p.accent_text));
-            let name = RichText::new(format::name(&self.entry)).font(theme::semibold(14.0));
-            ui.add(Label::new(name).truncate())
-                .on_hover_text(format::location(&self.place));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if super::bars::close_button(ui) {
-                    acts.push(Act::ClosePage);
-                }
-                if icon_button(ui, icon::PENCIL_SIMPLE, t().cmd_edit, 28.0).clicked() {
-                    self.edit(acts);
-                }
-                if icon_button(ui, icon::MAGNIFYING_GLASS, t().find, 28.0).clicked() {
-                    self.open_find();
-                }
-                ui.add_space(6.0);
-                if self.mode == Some(Mode::Text) {
-                    self.text_options(ui);
-                }
-                if self.mode == Some(Mode::Picture) {
-                    self.picture_options(ui);
-                }
-                ui.add_space(6.0);
-                let mut modes = vec![(Mode::Bytes, t().mode_bytes), (Mode::Text, t().mode_text)];
-                if is_picture(&self.entry) {
-                    modes.push((Mode::Picture, t().mode_picture));
-                }
-                for (mode, label) in modes {
-                    if ui
-                        .selectable_label(self.mode == Some(mode), label)
-                        .clicked()
-                    {
-                        self.mode = Some(mode);
-                    }
-                }
-            });
-        });
-    }
-
-    /// Lets the editor take the place of the viewer.
-    fn edit(&self, acts: &mut Vec<Act>) {
-        acts.push(Act::ClosePage);
-        acts.push(Act::OpenEditor(self.place.clone(), self.entry.clone()));
-    }
-
-    fn text_options(&mut self, ui: &mut Ui) {
-        ui.toggle_value(&mut self.wrap, t().wrap);
+    /// Lets the user choose the encoding of a text.
+    pub fn encodings(&mut self, ui: &mut Ui) {
         let Part::Ready(text) = &mut self.text else {
             return;
         };
@@ -282,7 +225,7 @@ impl Viewer {
         }
     }
 
-    fn picture_options(&mut self, ui: &mut Ui) {
+    pub fn sizes(&mut self, ui: &mut Ui) {
         if ui
             .selectable_label(self.zoom == Some(1.0), "100 %")
             .clicked()
@@ -294,7 +237,8 @@ impl Viewer {
         }
     }
 
-    fn status(&self, ui: &mut Ui) {
+    /// What there is to say about the file.
+    pub fn facts(&self) -> Vec<String> {
         let mut facts = vec![format::size(self.entry.size)];
         match (self.mode, &self.text, &self.picture) {
             (Some(Mode::Text), Part::Ready(text), _) => {
@@ -309,13 +253,10 @@ impl Viewer {
             }
             _ => {}
         }
-        let area = ui.available_rect_before_wrap();
-        let color = palette(ui).dim;
-        let font = FontId::proportional(12.0);
-        line(ui, area, &facts.join("  ·  "), font, color, Align::Min);
+        facts
     }
 
-    fn body(&mut self, ui: &mut Ui) {
+    pub fn body(&mut self, ui: &mut Ui, wrap: bool) {
         let failure = match (self.mode, &self.text, &self.picture) {
             (Some(Mode::Text), Part::Failed(error), _) => Some(error),
             (Some(Mode::Picture), _, Part::Failed(error)) => Some(error),
@@ -326,7 +267,7 @@ impl Viewer {
             return complaint(ui, &format::error(error));
         }
         match self.mode {
-            Some(Mode::Text) => self.show_text(ui),
+            Some(Mode::Text) => self.show_text(ui, wrap),
             Some(Mode::Bytes) => self.show_bytes(ui),
             Some(Mode::Picture) => self.show_picture(ui),
             None => {
@@ -335,7 +276,7 @@ impl Viewer {
         }
     }
 
-    fn show_text(&mut self, ui: &mut Ui) {
+    fn show_text(&mut self, ui: &mut Ui, wrap: bool) {
         let Part::Ready(text) = &self.text else {
             ui.centered_and_justified(|ui| ui.spinner());
             return;
@@ -347,8 +288,8 @@ impl Viewer {
         let gutter = 9.0 * (count.to_string().len() as f32) + 14.0;
         let room = ui.available_size() - vec2(gutter + 16.0, 0.0);
         let visible = (room.y / HEIGHT).floor().max(1.0) as usize;
-        let last = if self.wrap {
-            let advance = super::text_width(ui, "0", font.clone());
+        let last = if wrap {
+            let advance = text_width(ui, "0", font.clone());
             last_top(text, visible, (room.x / advance) as usize)
         } else {
             text.rows.len().saturating_sub(visible)
@@ -385,7 +326,7 @@ impl Viewer {
                 top += height;
             }
         };
-        if self.wrap {
+        if wrap {
             draw(&mut ui, true);
         } else {
             ScrollArea::horizontal()
@@ -423,7 +364,7 @@ impl Viewer {
         let font = FontId::monospace(13.0);
         let painter = ui.painter_at(area);
         let digits = format!("{:x}", self.entry.size).len().max(8);
-        let advance = super::text_width(ui, "0", font.clone());
+        let advance = text_width(ui, "0", font.clone());
         for (index, row) in data.chunks(WIDTH as usize).enumerate() {
             let top = area.top() + HEIGHT * index as f32;
             let write = |column: usize, text: String, color: Color32| {
@@ -492,39 +433,6 @@ impl Viewer {
                     WidgetInfo::labeled(WidgetType::Image, true, format::name(&self.entry))
                 });
             });
-    }
-}
-
-impl Page for Viewer {
-    fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
-        self.keys(ui, acts);
-        self.poll(ui);
-        let frame = |vertical: i8| Frame::new().inner_margin(Margin::symmetric(14, vertical));
-        Panel::top("viewer-header")
-            .exact_size(44.0)
-            .frame(frame(4))
-            .show_inside(ui, |ui| self.header(ui, acts));
-        Panel::bottom("viewer-status")
-            .exact_size(28.0)
-            .frame(frame(2))
-            .show_inside(ui, |ui| self.status(ui));
-        if self.find.is_open() {
-            Panel::top("viewer-find-bar")
-                .exact_size(42.0)
-                .frame(frame(6))
-                .show_inside(ui, |ui| {
-                    if let Some(backwards) = self.find.show(ui) {
-                        self.find_next(backwards);
-                    }
-                });
-        }
-        egui::CentralPanel::default()
-            .frame(frame(8))
-            .show_inside(ui, |ui| self.body(ui));
-    }
-
-    fn is_idle(&self) -> bool {
-        !self.is_loading()
     }
 }
 

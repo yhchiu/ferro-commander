@@ -31,7 +31,7 @@ use crate::{
         settings::{Category, Sources},
         sidebar::Place,
         toasts::Toasts,
-        viewer::Viewer,
+        viewer::{Series, Viewer},
     },
     watcher::Watcher,
 };
@@ -85,7 +85,9 @@ pub enum Act {
     Created(Location, String),
     /// Items of a folder or below it have new paths, see [`Tab::follow`].
     Renamed(Location, Vec<(VPath, VPath)>),
-    View(Location, Entry),
+    View(Series),
+    /// The user went to this file in the viewer.
+    Seen(Location),
     OpenEditor(Location, Entry),
     /// Leaves the page and puts the cursor on a file of a folder.
     ShowFile(Location, String),
@@ -824,7 +826,12 @@ impl App {
                     }
                 }
             }
-            Act::View(place, entry) => self.pages.push(Box::new(Viewer::new(place, entry))),
+            Act::View(series) => self.pages.push(Box::new(Viewer::new(series))),
+            Act::Seen(place) => {
+                if self.pages.is_empty() {
+                    self.tab().select_place(&place);
+                }
+            }
             Act::OpenEditor(place, entry) => {
                 let editor = Editor::new(place, entry, &context);
                 self.pages.push(Box::new(editor));
@@ -1153,7 +1160,7 @@ impl App {
                         self.measure(side, &entry);
                     }
                 } else if command == Command::View {
-                    self.act(Act::View(place, entry.into()));
+                    self.act(Act::View(self.panes[side].tab().series()));
                 } else {
                     self.act(Act::OpenEditor(place, entry.into()));
                 }

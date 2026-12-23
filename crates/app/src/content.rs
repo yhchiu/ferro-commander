@@ -1,6 +1,6 @@
 //! Contents of files: encodings, lines and reading in blocks.
 
-use crate::background::Task;
+use crate::background::{Task, Wish};
 use egui::Context;
 use encoding_rs::{
     BIG5, EUC_KR, Encoding, GB18030, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1251,
@@ -26,12 +26,19 @@ pub static ENCODINGS: &[&Encoding] = &[
     WINDOWS_1251,
 ];
 
+/// How much is read between two looks at whether it is still needed.
+const PIECE: u64 = 1 << 20;
+
 /// Reads a file from the start, but not more than `limit` bytes. Also returns
-/// whether that was everything.
-pub fn read_start(place: &Location, limit: u64) -> Result<(Vec<u8>, bool)> {
+/// whether that was everything. Stops when nobody waits for it anymore.
+pub fn read_start(place: &Location, limit: u64, wish: &Wish) -> Result<(Vec<u8>, bool)> {
     let mut data = Vec::new();
-    let stream = place.fs.open_read(&place.path, 0)?;
-    stream.take(limit + 1).read_to_end(&mut data)?;
+    let mut stream = place.fs.open_read(&place.path, 0)?.take(limit + 1);
+    while stream.by_ref().take(PIECE).read_to_end(&mut data)? > 0 {
+        if wish.is_gone() {
+            return Err(ErrorKind::Cancelled.into());
+        }
+    }
     let is_complete = data.len() as u64 <= limit;
     data.truncate(limit as usize);
     Ok((data, is_complete))

@@ -5,7 +5,7 @@ use crate::{
     grid::Grid,
     settings::View,
     source::{Item, Progress, Source, follow},
-    ui::files::naming::Naming,
+    ui::{files::naming::Naming, viewer::Series},
 };
 use egui::Context;
 use ferro_core::{
@@ -13,7 +13,7 @@ use ferro_core::{
     pattern::Pattern,
     sort::{self, Column},
 };
-use ferro_vfs::{Caps, ErrorKind, Space, VPath, Vfs, VfsError};
+use ferro_vfs::{Caps, ErrorKind, Kind, Space, VPath, Vfs, VfsError};
 use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
@@ -640,6 +640,32 @@ impl Tab {
         if let Some(row) = self.find(key) {
             self.set_cursor(row);
         }
+    }
+
+    /// Moves the cursor to an item if it is in the list.
+    pub fn select_place(&mut self, place: &Location) {
+        let is_here = Location::new(place.fs.clone(), self.location.path.clone()) == self.location;
+        if is_here && place.path.starts_with(&self.location.path) {
+            self.select(&self.key_of(&place.path));
+        }
+    }
+
+    /// The files in the list to look at, beginning with the current one. There
+    /// has to be one.
+    pub fn series(&self) -> Series {
+        let current = self.current();
+        let is_current = |item: &Item| current.is_some_and(|current| std::ptr::eq(item, current));
+        let files = self.shown().filter(|item| match item.kind {
+            Kind::File | Kind::LinkToFile => true,
+            // Reading from pipes waits for somebody to write into them.
+            Kind::Other => is_current(item),
+            Kind::Dir | Kind::LinkToDir => false,
+        });
+        let files: Vec<_> = files.collect();
+        let at = files.iter().position(|item| is_current(item));
+        let files = files.into_iter();
+        let files = files.map(|item| (self.place(item), item.clone().into()));
+        Series::new(files.collect(), at.unwrap_or(0))
     }
 
     /// Moves the cursor. `mark` gives all rows on the way the opposite of what

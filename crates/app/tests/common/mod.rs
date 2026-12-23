@@ -517,6 +517,13 @@ impl Window {
         self.harness.query_all_by_label(label).next().is_some()
     }
 
+    /// Whether a button can be used.
+    pub fn is_enabled(&self, label: &str) -> bool {
+        use egui_kittest::kittest::NodeT;
+        let node = self.harness.get_by_label(label);
+        !node.accesskit_node().is_disabled()
+    }
+
     /// Everything that can be read in the window, for messages of tests.
     pub fn text(&self) -> String {
         fn collect(node: &egui_kittest::Node<'_>, depth: usize, result: &mut String) {

@@ -80,6 +80,89 @@ fn pictures_are_shown() {
     assert_eq!(window.cursor(), "b.png");
 }
 
+/// A picture of one color.
+fn png(color: [u8; 3]) -> Vec<u8> {
+    let mut data = Vec::new();
+    let picture = image::RgbImage::from_pixel(40, 30, image::Rgb(color));
+    let mut target = std::io::Cursor::new(&mut data);
+    let format = image::ImageFormat::Png;
+    picture.write_to(&mut target, format).unwrap();
+    data
+}
+
+#[test]
+fn files_are_looked_at_one_after_the_other() {
+    let (red, blue) = (png([200, 0, 0]), png([0, 0, 200]));
+    let files: [(&str, &[u8]); 5] = [
+        ("b.png", &red),
+        ("a.txt", b"first text"),
+        ("c.txt", b"second text"),
+        ("d.png", &blue),
+        ("e.bin", b"\0\x01\x02ELF"),
+    ];
+    let mut window = open(&files, Key::F3);
+    assert!(
+        window.has("b.png") && window.text().contains("2 / 5"),
+        "{}",
+        window.text()
+    );
+
+    // At the start, there is nothing before it.
+    window.press(Key::ArrowLeft);
+    assert!(window.has("first text"));
+    window.press(Key::ArrowLeft);
+    assert!(window.has("first text") && window.text().contains("1 / 5"));
+    assert!(!window.is_enabled("Previous file"));
+
+    window.press(Key::ArrowRight);
+    assert!(
+        window.has("b.png") && window.text().contains("40 × 30"),
+        "{}",
+        window.text()
+    );
+    window.press(Key::ArrowRight);
+    assert!(window.has("second text"));
+    window.click("Next file");
+    assert!(window.has("d.png") && window.text().contains("40 × 30"));
+    window.press(Key::ArrowRight);
+    assert!(window.text().contains("5 / 5") && !window.is_enabled("Next file"));
+    window.press(Key::ArrowRight);
+    assert!(window.text().contains("5 / 5"));
+
+    // The arrows belong to the words while looking for some.
+    window.press(Key::ArrowLeft);
+    window.press(Key::ArrowLeft);
+    window.press_with(CTRL, Key::F);
+    window.type_text("text");
+    window.press(Key::ArrowLeft);
+    assert!(window.has("second text"));
+    window.press(Key::Escape);
+    window.press(Key::Escape);
+    assert_eq!(window.cursor(), "c.txt", "the list went along");
+}
+
+#[test]
+fn the_next_pictures_are_read_beforehand() {
+    let (red, blue) = (png([200, 0, 0]), png([0, 0, 200]));
+    let files: [(&str, &[u8]); 4] = [
+        ("b.png", &red),
+        ("a.png", &blue),
+        ("c.png", &blue),
+        ("d.png", &blue),
+    ];
+    let mut window = open(&files, Key::F3);
+    for name in ["a.png", "b.png", "c.png", "d.png"] {
+        fs::remove_file(window.path("left").join(name)).unwrap();
+    }
+    for key in [Key::ArrowRight, Key::ArrowLeft] {
+        window.press(key);
+        assert!(window.text().contains("40 × 30"), "{}", window.text());
+    }
+    // The one before was forgotten on the way, and is gone now.
+    window.press(Key::ArrowLeft);
+    assert!(window.text().contains("1 / 4") && !window.text().contains("40 × 30"));
+}
+
 #[test]
 fn a_text_is_changed_and_saved() {
     let mut window = open(&[("a.txt", b"one\r\ntwo\r\n")], Key::F4);
