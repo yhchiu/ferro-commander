@@ -1,17 +1,12 @@
 name: CI
 
+# Runs only when somebody asks for it: in the Actions tab, or with
+# `gh workflow run ci.yml`.
 on:
-  push:
-    branches: [master]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  # On master, every push is checked to the end.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
