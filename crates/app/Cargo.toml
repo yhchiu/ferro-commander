@@ -1,0 +1,60 @@
+[package]
+name = "ferro-commander"
+description = "A modern dual-pane file manager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "ferro_app"
+
+[[bin]]
+name = "ferrocmd"
+path = "src/main.rs"
+
+[dependencies]
+ferro-core.workspace = true
+ferro-plugin = { workspace = true, features = ["host"] }
+ferro-vfs.workspace = true
+ferro-volumes.workspace = true
+dirs = "6"
+eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+egui = "0.34"
+egui-phosphor = { version = "0.12", default-features = false, features = ["fill", "regular"] }
+# Follows the egui version above.
+egui_software_backend = "0.0.3"
+fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap", "fontconfig"] }
+ttf-parser = "0.25"
+jiff = "1"
+lexopt = "0.3"
+log.workspace = true
+notify = { version = "9", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sys-locale = "0.3"
+
+[target.'cfg(not(windows))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.34", default-features = false, features = ["snapshot"] }
+egui_software_backend = { version = "0.0.3", features = ["test_render"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

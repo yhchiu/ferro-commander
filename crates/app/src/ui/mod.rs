@@ -1,0 +1,103 @@
+//! What the window shows. Nothing here changes files or folders: the parts
+//! return wishes, which [`crate::app::App`] carries out.
+
+pub mod bars;
+pub mod dialogs;
+pub mod files;
+pub mod jobs;
+pub mod pane;
+pub mod sidebar;
+pub mod toasts;
+
+use crate::theme::{self, palette};
+use egui::{
+    Align, Align2, Button, Color32, CornerRadius, FontId, Rect, Response, RichText, Sense, Stroke,
+    Ui, Vec2, WidgetInfo, WidgetType,
+    text::{LayoutJob, TextWrapping},
+};
+
+/// Writes one line, shortened if necessary, and returns where it is.
+pub fn line(ui: &Ui, area: Rect, text: &str, font: FontId, color: Color32, align: Align) -> Rect {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(area.width().max(0.0));
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let anchor = match align {
+        Align::Min => Align2::LEFT_CENTER,
+        Align::Center => Align2::CENTER_CENTER,
+        Align::Max => Align2::RIGHT_CENTER,
+    };
+    let place = anchor.align_size_within_rect(galley.size(), area);
+    ui.painter().galley(place.min, galley, color);
+    place
+}
+
+/// A line without a line break, as wide as it needs to be.
+pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::WHITE);
+    galley.size().x
+}
+
+/// A square button that consists of an icon.
+pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, size: f32) -> Response {
+    icon_button_at(ui, icon, label, size, false)
+}
+
+/// The same, highlighted if `on`.
+pub fn icon_button_at(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool) -> Response {
+    let (area, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let p = palette(ui);
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    if response.hovered() || response.has_focus() {
+        let radius = CornerRadius::same(theme::RADIUS);
+        ui.painter().rect_filled(area, radius, p.hover);
+    }
+    let color = if !enabled {
+        p.faint.gamma_multiply(0.6)
+    } else if on {
+        p.accent_text
+    } else if response.hovered() {
+        p.text
+    } else {
+        p.dim
+    };
+    let font = FontId::proportional((size * 0.58).round());
+    let center = Align2::CENTER_CENTER;
+    ui.painter().text(area.center(), center, icon, font, color);
+    if label.is_empty() {
+        response
+    } else {
+        response.on_hover_text(label)
+    }
+}
+
+/// The button that does what the dialog is for.
+pub fn primary_button(ui: &mut Ui, label: &str, danger: bool) -> Response {
+    let p = palette(ui);
+    let fill = if danger { p.danger } else { p.accent };
+    let text = RichText::new(label)
+        .color(p.on_accent)
+        .font(theme::medium(13.5));
+    ui.add(Button::new(text).fill(fill).stroke(Stroke::NONE))
+}
+
+/// Text that explains something.
+pub fn note(ui: &mut Ui, text: impl Into<String>) -> Response {
+    let color = palette(ui).dim;
+    ui.label(RichText::new(text).color(color).size(12.5))
+}
+
+/// Text about something that went wrong.
+pub fn complaint(ui: &mut Ui, text: &str) {
+    let color = palette(ui).danger;
+    ui.horizontal_top(|ui| {
+        ui.label(
+            RichText::new(egui_phosphor::regular::WARNING_CIRCLE)
+                .color(color)
+                .size(16.0),
+        );
+        ui.label(RichText::new(text).color(color));
+    });
+}

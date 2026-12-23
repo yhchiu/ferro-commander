@@ -1,0 +1,190 @@
+//! What the program remembers between runs.
+
+use crate::i18n::Language;
+use ferro_vfs::VPath;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl From<Theme> for egui::ThemePreference {
+    fn from(theme: Theme) -> Self {
+        match theme {
+            Theme::System => Self::System,
+            Theme::Light => Self::Light,
+            Theme::Dark => Self::Dark,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub language: Language,
+    pub theme: Theme,
+    pub zoom: f32,
+    pub show_hidden: bool,
+    pub compact: bool,
+    pub sidebar: bool,
+    pub function_keys: bool,
+    /// Jobs that run at the same time.
+    pub parallel_jobs: usize,
+    /// Command line of the terminal program. Empty for the usual one.
+    pub terminal: String,
+    pub favorites: Vec<VPath>,
+    pub window: Window,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: Language::Auto,
+            theme: Theme::System,
+            zoom: 1.0,
+            show_hidden: false,
+            compact: false,
+            sidebar: true,
+            function_keys: true,
+            parallel_jobs: 2,
+            terminal: String::new(),
+            favorites: Vec::new(),
+            window: Window::default(),
+        }
+    }
+}
+
+/// How the window looked when the program ended.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Window {
+    pub size: [f32; 2],
+    pub maximized: bool,
+    /// Part of the width that the left pane takes.
+    pub split: f32,
+    pub active_pane: usize,
+    pub panes: [Tabs; 2],
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Self {
+            size: [1280.0, 800.0],
+            maximized: false,
+            split: 0.5,
+            active_pane: 0,
+            panes: Default::default(),
+        }
+    }
+}
+
+/// Folders on this computer. Connections are not restored.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tabs {
+    pub folders: Vec<VPath>,
+    pub active: usize,
+}
+
+/// The folder with the files of the program. Tests keep nothing.
+#[derive(Debug, Clone, Default)]
+pub struct Storage(Option<PathBuf>);
+
+impl Storage {
+    pub fn new(folder: PathBuf) -> Self {
+        Self(Some(folder))
+    }
+
+    pub fn of_the_user() -> Self {
+        let name = if cfg!(windows) {
+            "Ferro Commander"
+        } else {
+            "ferro-commander"
+        };
+        Self(dirs::config_dir().map(|folder| folder.join(name)))
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
+        self.0.as_deref()
+    }
+
+    /// Reads a file. One that is broken is kept under another name, because the
+    /// next save would destroy it.
+    pub fn load<T: DeserializeOwned + Default>(&self, name: &str) -> T {
+        let Some(path) = self.0.as_ref().map(|folder| folder.join(name)) else {
+            return T::default();
+        };
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    log::error!("cannot read {}: {error}", path.display());
+                }
+                return T::default();
+            }
+        };
+        serde_json::from_str(&text).unwrap_or_else(|error| {
+            log::error!("cannot understand {}: {error}", path.display());
+            let _ = fs::rename(&path, path.with_extension("broken.json"));
+            T::default()
+        })
+    }
+
+    /// Replaces a file in one step, so that a crash leaves the old one.
+    pub fn save(&self, name: &str, value: &impl Serialize) -> io::Result<()> {
+        let Some(folder) = &self.0 else {
+            return Ok(());
+        };
+        fs::create_dir_all(folder)?;
+        let path = folder.join(name);
+        let new = folder.join(format!("{name}.new"));
+        fs::write(&new, serde_json::to_string_pretty(value)?)?;
+        fs::rename(&new, &path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_a_round_trip() {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = Storage::new(folder.path().join("new"));
+        assert_eq!(storage.load::<Settings>("s.json"), Settings::default());
+        let settings = Settings {
+            language: Language::TraditionalChinese,
+            theme: Theme::Dark,
+            favorites: vec![VPath::new("/a b")],
+            ..Default::default()
+        };
+        storage.save("s.json", &settings).unwrap();
+        storage.save("s.json", &settings).unwrap();
+        assert_eq!(storage.load::<Settings>("s.json"), settings);
+        assert_eq!(fs::read_dir(storage.folder().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn old_new_and_broken_files_are_no_problem() {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = Storage::new(folder.path().to_owned());
+        let file = folder.path().join("s.json");
+        fs::write(&file, r#"{"compact": true, "from_the_future": 1}"#).unwrap();
+        let settings: Settings = storage.load("s.json");
+        assert!(settings.compact && settings.sidebar);
+
+        fs::write(&file, "{broken").unwrap();
+        assert_eq!(storage.load::<Settings>("s.json"), Settings::default());
+        let kept = fs::read_to_string(folder.path().join("s.broken.json")).unwrap();
+        assert_eq!(kept, "{broken");
+    }
+}

@@ -1,0 +1,20 @@
+//! The user interface of Ferro Commander.
+
+pub mod app;
+mod background;
+mod clipboard;
+pub mod drives;
+mod format;
+pub mod i18n;
+pub mod jobs;
+pub mod keys;
+pub mod pane;
+pub mod settings;
+mod system;
+mod system_fonts;
+pub mod tab;
+pub mod theme;
+pub mod ui;
+mod watcher;
+
+pub use app::{App, Options};

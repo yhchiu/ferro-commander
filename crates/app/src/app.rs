@@ -1,0 +1,1093 @@
+//! The state of the program, and everything that changes it.
+
+use crate::{
+    background::Task,
+    clipboard::{self, Clipboard, Paste},
+    drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
+    format,
+    i18n::{self, fill, t},
+    jobs::{self, Jobs, Then},
+    keys::Command,
+    pane::{self, Pane},
+    settings::{Settings, Storage, Theme},
+    system_fonts,
+    tab::{Arrival, Row, Tab},
+    theme, ui,
+    ui::{
+        dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
+        sidebar::Place,
+        toasts::Toasts,
+    },
+    watcher::Watcher,
+};
+use egui::{CentralPanel, Context, Event, Frame, Key, Margin, Panel, Rect, Ui, ViewportCommand};
+use ferro_core::{
+    Location,
+    jobs::{Action, Transfer},
+    pattern::Pattern,
+    search::Measure,
+    sort::Column,
+};
+use ferro_vfs::{Caps, ErrorKind, LocalFs, VPath};
+use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+
+const SETTINGS: &str = "settings.json";
+
+/// What a part of the window wants to happen.
+pub enum Act {
+    Run(Command),
+    Activate(usize),
+    /// Shows a folder in the active pane.
+    GoHere(Location),
+    NewTabHere(Location),
+    /// Another folder of the same file system.
+    GoToPath(usize, VPath),
+    /// A folder that the user typed.
+    GoToText(usize, String),
+    NewTab(usize, Location),
+    SelectTab(usize, usize),
+    CloseTab(usize, usize),
+    Sort(usize, Column),
+    EndFilter(usize),
+    Unfavorite(VPath),
+    Drive(Drive, Wish),
+    /// The chosen items of a pane were dragged somewhere.
+    Dropped(usize, Location),
+    MarkPattern(Pattern, bool),
+    Start(Action),
+    /// A folder has something new.
+    Created(Location, String),
+    QuitNow,
+}
+
+/// Which menu a right click opens.
+#[derive(Clone, Copy)]
+pub enum PaneMenu {
+    Item,
+    Folder,
+}
+
+/// What the parts of the window may look at.
+pub struct Shared<'a> {
+    pub settings: &'a Settings,
+    pub drives: &'a Drives,
+    pub places: &'a [Place],
+    /// The folder of the active pane.
+    pub here: &'a Location,
+    /// The pane whose filter has been opened.
+    pub filtering: Option<usize>,
+}
+
+/// How a run of the program differs from others.
+pub struct Options {
+    pub storage: Storage,
+    /// Folders for the panes instead of those of the last run.
+    pub folders: Vec<PathBuf>,
+    pub drives: Box<dyn FnOnce(Notify) -> Arc<dyn Provider>>,
+    /// Whether to use the fonts and the clipboard of the desktop.
+    pub desktop: bool,
+}
+
+pub struct App {
+    context: Context,
+    storage: Storage,
+    pub settings: Settings,
+    /// As they are on the disk.
+    saved: Settings,
+    pub panes: [Pane; 2],
+    pub active: usize,
+    pub drives: Drives,
+    places: Vec<Place>,
+    watcher: Watcher,
+    clipboard: Clipboard,
+    pub jobs: Jobs,
+    dialogs: Vec<Open>,
+    last_dialog: u64,
+    toasts: Toasts,
+    filtering: Option<usize>,
+    /// Folders whose size is being counted: pane, folder, name.
+    measures: Vec<(usize, Location, String, Measure)>,
+    fonts: Option<Task<Vec<(String, egui::FontData)>>>,
+    /// Whether the V key was seen going down, see [`App::paste_key`].
+    v_is_down: bool,
+    pasted: bool,
+    may_quit: bool,
+    /// For files that are fetched to be opened. Removed at the end.
+    scratch: Option<PathBuf>,
+}
+
+impl App {
+    pub fn new(context: &Context, options: Options) -> Self {
+        let settings: Settings = options.storage.load(SETTINGS);
+        i18n::set_language(settings.language);
+        theme::install(context);
+        context.set_theme(egui::ThemePreference::from(settings.theme));
+        context.set_zoom_factor(settings.zoom.clamp(0.5, 3.0));
+
+        let mut window = settings.window.clone();
+        for (tabs, folder) in window.panes.iter_mut().zip(&options.folders) {
+            let path = std::path::absolute(folder).unwrap_or_else(|_| folder.clone());
+            tabs.folders = vec![LocalFs::from_native(&path)];
+            tabs.active = 0;
+        }
+        let pane = |index: usize| Pane::new(&window.panes[index], settings.show_hidden, context);
+        Self {
+            panes: [pane(0), pane(1)],
+            active: window.active_pane.min(1),
+            drives: Drives::new(context, options.drives),
+            places: ui::sidebar::places(),
+            watcher: Watcher::new(context),
+            clipboard: Clipboard::new(options.desktop),
+            jobs: Jobs::new(settings.parallel_jobs),
+            dialogs: Vec::new(),
+            last_dialog: 0,
+            toasts: Toasts::default(),
+            filtering: None,
+            measures: Vec::new(),
+            fonts: options
+                .desktop
+                .then(|| Task::start(context, || Ok(system_fonts::find()))),
+            v_is_down: false,
+            pasted: false,
+            may_quit: false,
+            scratch: None,
+            context: context.clone(),
+            storage: options.storage,
+            saved: settings.clone(),
+            settings,
+        }
+    }
+
+    /// Draws the window and does what the user wants.
+    pub fn show(&mut self, ui: &mut Ui) {
+        let context = self.context.clone();
+        self.poll();
+        let mut acts = Vec::new();
+        self.keys(ui, &mut acts);
+        self.dropped_files(ui);
+        self.draw(ui, &mut acts);
+
+        let is_asking = ui::jobs::question(&context, &mut self.jobs);
+        let mut dialogs = std::mem::take(&mut self.dialogs);
+        if !is_asking {
+            dialogs.retain_mut(|open| open.show(&context, &mut acts));
+        }
+        dialogs.append(&mut self.dialogs);
+        self.dialogs = dialogs;
+        self.toasts.show(&context);
+
+        if !acts.is_empty() {
+            context.request_repaint();
+        }
+        for act in acts {
+            self.act(act);
+        }
+        self.close_request();
+        self.save_settings();
+    }
+
+    /// Everything that has to happen before the program ends.
+    pub fn end(&mut self) {
+        self.remember_window();
+        self.save_settings();
+        self.jobs.cancel_all();
+        if let Some(scratch) = self.scratch.take() {
+            // Fails on Windows as long as a program shows one of the files.
+            let _ = std::fs::remove_dir_all(scratch);
+        }
+    }
+
+    // Drawing
+
+    fn shared(&self) -> Shared<'_> {
+        Shared {
+            settings: &self.settings,
+            drives: &self.drives,
+            places: &self.places,
+            here: &self.panes[self.active].tab().location,
+            filtering: self.filtering,
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let background = theme::palette(ui).background;
+        let bar = |margin: Margin| Frame::new().fill(background).inner_margin(margin);
+        Panel::top("toolbar")
+            .exact_size(44.0)
+            .show_separator_line(false)
+            .frame(bar(Margin::symmetric(8, 4)))
+            .show_inside(ui, |ui| ui::bars::toolbar(ui, &self.shared(), acts));
+        if self.settings.function_keys {
+            Panel::bottom("function-keys")
+                .exact_size(38.0)
+                .show_separator_line(false)
+                .frame(bar(Margin {
+                    left: 8,
+                    right: 8,
+                    top: 4,
+                    bottom: 6,
+                }))
+                .show_inside(ui, |ui| ui::bars::function_keys(ui, acts));
+        }
+        let jobs_height = ui::jobs::height(&self.jobs);
+        if jobs_height > 0.0 {
+            Panel::bottom("jobs")
+                .exact_size(jobs_height)
+                .show_separator_line(false)
+                .frame(bar(Margin {
+                    left: 8,
+                    right: 8,
+                    top: 0,
+                    bottom: 4,
+                }))
+                .show_inside(ui, |ui| ui::jobs::show(ui, &mut self.jobs));
+        }
+        if self.settings.sidebar {
+            Panel::left("sidebar")
+                .default_size(208.0)
+                .size_range(150.0..=360.0)
+                .show_separator_line(false)
+                .frame(bar(Margin {
+                    left: 8,
+                    right: 4,
+                    top: 0,
+                    bottom: 4,
+                }))
+                .show_inside(ui, |ui| ui::sidebar::show(ui, &self.shared(), acts));
+        }
+        let left = if self.settings.sidebar { 4 } else { 8 };
+        CentralPanel::default()
+            .frame(bar(Margin {
+                left,
+                right: 8,
+                top: 0,
+                bottom: 4,
+            }))
+            .show_inside(ui, |ui| self.draw_panes(ui, acts));
+    }
+
+    fn draw_panes(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        const GAP: f32 = 8.0;
+        let area = ui.available_rect_before_wrap();
+        let split = &mut self.settings.window.split;
+        let room = area.width() - GAP;
+        let middle = area.left() + room * split.clamp(0.15, 0.85);
+        let handle = Rect::from_x_y_ranges(middle..=middle + GAP, area.y_range());
+        let response = ui.interact(handle, ui.id().with("split"), egui::Sense::click_and_drag());
+        let response = response.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+        if response.dragged() && room > 0.0 {
+            *split = (*split + response.drag_delta().x / room).clamp(0.15, 0.85);
+        }
+        if response.double_clicked() {
+            *split = 0.5;
+        }
+        let areas = [area.with_max_x(middle), area.with_min_x(middle + GAP)];
+        let here = self.panes[self.active].tab().location.clone();
+        let shared = Shared {
+            settings: &self.settings,
+            drives: &self.drives,
+            places: &self.places,
+            here: &here,
+            filtering: self.filtering,
+        };
+        for (side, area) in areas.into_iter().enumerate() {
+            let is_active = side == self.active;
+            let pane = &mut self.panes[side];
+            ui::pane::show(ui, area, side, pane, is_active, &shared, acts);
+        }
+    }
+
+    // Input
+
+    /// Whether something in front of the panes has the keyboard.
+    fn is_covered(&self) -> bool {
+        !self.dialogs.is_empty()
+    }
+
+    fn keys(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let side = self.active;
+        let list = ui::files::list_id(side);
+        let filter = ui::pane::filter_id(side);
+        if self.is_covered() || egui::Popup::is_any_open(ui.ctx()) {
+            ui.memory_mut(|memory| memory.surrender_focus(list));
+            return;
+        }
+        let focused = ui.memory(|memory| memory.focused());
+        if focused.is_none() || focused == Some(ui::files::list_id(1 - side)) {
+            ui.memory_mut(|memory| memory.request_focus(list));
+        } else if focused != Some(list) && focused != Some(filter) {
+            return;
+        }
+        let typing = focused == Some(filter);
+        let events = ui.input_mut(|input| std::mem::take(&mut input.events));
+        let mut rest = Vec::new();
+        for event in events {
+            if !self.key(ui, &event, typing, acts) {
+                rest.push(event);
+            }
+        }
+        ui.input_mut(|input| input.events = rest);
+    }
+
+    /// Reacts to one event. Returns whether it is dealt with.
+    fn key(&mut self, ui: &Ui, event: &Event, typing: bool, acts: &mut Vec<Act>) -> bool {
+        if !typing && self.paste_key(event, acts) {
+            return true;
+        }
+        if let Some(command) = Command::of(event, typing) {
+            acts.push(Act::Run(command));
+            return true;
+        }
+        let tab = self.panes[self.active].tab_mut();
+        match event {
+            Event::Key {
+                key: Key::Escape,
+                pressed: true,
+                ..
+            } => {
+                if tab.destination().is_some() {
+                    tab.stop_loading();
+                } else if typing || !tab.filter().is_empty() || self.filtering.is_some() {
+                    acts.push(Act::EndFilter(self.active));
+                } else {
+                    tab.unmark_all();
+                }
+                true
+            }
+            Event::Key {
+                key: Key::Space,
+                pressed: true,
+                modifiers,
+                ..
+            } if !typing && modifiers.is_none() => {
+                self.mark_and_measure();
+                true
+            }
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                let is_text_key = matches!(key, Key::Home | Key::End) || modifiers.shift;
+                !(typing && is_text_key) && ui::files::navigate(tab, *key, *modifiers)
+            }
+            // Typing starts a filter.
+            Event::Text(text) if !typing && text != " " => {
+                let filter = tab.filter().to_owned() + text;
+                let id = ui::pane::filter_id(self.active);
+                ui.memory_mut(|memory| memory.request_focus(id));
+                let end = filter.chars().count();
+                ui::pane::select(ui, id, end, end);
+                tab.set_filter(filter);
+                self.filtering = Some(self.active);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Finds out that the user wants to paste files. The library for windows
+    /// swallows Ctrl+V if there is no text in the clipboard, but still tells
+    /// when the key goes up.
+    fn paste_key(&mut self, event: &Event, acts: &mut Vec<Act>) -> bool {
+        match event {
+            Event::Paste(_) => {
+                self.pasted = true;
+                acts.push(Act::Run(Command::ClipPaste));
+                true
+            }
+            Event::Key {
+                key: Key::V,
+                pressed,
+                ..
+            } => {
+                if *pressed {
+                    self.v_is_down = true;
+                    return false;
+                }
+                if !self.v_is_down && !self.pasted {
+                    acts.push(Act::Run(Command::ClipPaste));
+                }
+                self.v_is_down = false;
+                self.pasted = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Files dragged here from other programs.
+    fn dropped_files(&mut self, ui: &Ui) {
+        let files: Vec<PathBuf> = ui.input(|input| {
+            let dropped = input.raw.dropped_files.iter();
+            dropped.filter_map(|file| file.path.clone()).collect()
+        });
+        if files.is_empty() || self.is_covered() {
+            return;
+        }
+        self.receive(files);
+    }
+
+    fn receive(&mut self, files: Vec<PathBuf>) {
+        let items = clipboard::from_native(&files);
+        let from = pane::local(items[0].parent().unwrap_or_else(VPath::root));
+        let to = self.panes[self.active].tab().location.clone();
+        let form = TransferForm::new(false, from, items, to);
+        self.open_dialog(Dialog::Transfer(form));
+    }
+
+    // Changes from outside
+
+    fn poll(&mut self) {
+        let context = self.context.clone();
+        if let Some(Ok(fonts)) = self.fonts.as_ref().and_then(Task::poll) {
+            self.fonts = None;
+            context.set_fonts(theme::fonts(fonts));
+        }
+        for side in 0..2 {
+            for index in 0..self.panes[side].tabs.len() {
+                self.poll_tab(side, index);
+            }
+        }
+        for outcome in self.drives.poll(&context) {
+            self.drive_done(outcome);
+        }
+        self.leave_lost_drives();
+        for finished in self.jobs.poll(&context) {
+            let touched = finished.action.touched();
+            self.reload_where(|location| jobs::is_touched(&touched, location));
+            self.drives.refresh();
+            match finished.then {
+                Then::Open(path) if finished.success => self.open_native(&path),
+                _ => {}
+            }
+        }
+        self.poll_measures();
+        self.watch();
+    }
+
+    fn poll_tab(&mut self, side: usize, index: usize) {
+        let context = self.context.clone();
+        let tab = &mut self.panes[side].tabs[index];
+        match tab.poll() {
+            Some(Arrival::Failed(location, error)) => {
+                if let Some(refuge) = tab.refuge(&location, &error) {
+                    tab.go(refuge, None, &context);
+                } else if !tab.is_loaded {
+                    // The first folder must show something.
+                    tab.go(pane::local(pane::home()), None, &context);
+                }
+                if error.kind != ErrorKind::Cancelled && index == self.panes[side].active {
+                    let title = fill(t().cannot_open, &[&format::location(&location)]);
+                    self.toasts.bad(title, format::error(&error));
+                }
+            }
+            Some(Arrival::Loaded) if self.filtering == Some(side) => {
+                let is_empty = self.panes[side].tab().filter().is_empty();
+                if is_empty && self.panes[side].tab().destination().is_none() {
+                    self.filtering = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Follows changes in the folders on the screen.
+    fn watch(&mut self) {
+        let context = self.context.clone();
+        let mut watched = HashSet::new();
+        for pane in &mut self.panes {
+            let tab = pane.tab_mut();
+            let Some(folder) = tab.location.fs.native_path(&tab.location.path) else {
+                continue;
+            };
+            // The folder itself is listed by its parent too, so it is taken here
+            // only when it is time.
+            if tab.may_reload() {
+                if !tab.is_loading() && self.watcher.take_change(&folder) {
+                    tab.reload(&context);
+                }
+            } else {
+                context.request_repaint_after(Duration::from_millis(300));
+            }
+            watched.insert(folder);
+        }
+        self.watcher.watch(watched);
+        if self.watcher.has_changes() {
+            self.watcher.forget_others();
+        }
+    }
+
+    fn reload_where(&mut self, condition: impl Fn(&Location) -> bool) {
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            if condition(&tab.location) {
+                tab.reload(&self.context);
+            }
+        }
+    }
+
+    fn poll_measures(&mut self) {
+        let panes = &mut self.panes;
+        self.measures.retain(|(side, folder, name, measure)| {
+            let size = measure.size();
+            let tab = panes[*side].tab_mut();
+            if tab.location != *folder {
+                return false;
+            }
+            if size.complete {
+                tab.set_folder_size(name.clone(), size.bytes);
+            }
+            !size.complete
+        });
+    }
+
+    fn drive_done(&mut self, outcome: Outcome) {
+        let name = ui::sidebar::drive_name(&outcome.drive);
+        match (outcome.wish, outcome.result) {
+            (Wish::Open, Ok(Some(path))) => self.go(self.active, pane::local(path)),
+            (Wish::Eject, Ok(_)) => self.toasts.good(fill(t().ejected, &[&name])),
+            (_, Ok(_)) => {}
+            (wish, Err(error)) => {
+                let title = match wish {
+                    Wish::Open => t().mount_failed,
+                    Wish::Unmount => t().unmount_failed,
+                    Wish::Eject => t().eject_failed,
+                };
+                let title = fill(title, &[&name]);
+                self.toasts.bad(title, format::error(&error));
+            }
+        }
+    }
+
+    /// Leaves folders whose drive was unplugged.
+    fn leave_lost_drives(&mut self) {
+        // The system removes the folder too, so tabs notice when they reload.
+        // Nothing to do unless that is not the case, as on Windows.
+        if !cfg!(windows) {
+            return;
+        }
+        let exists = |location: &Location| {
+            let letter = location.path.segments().next();
+            letter.is_none_or(|letter| {
+                !letter.ends_with(':')
+                    || self.drives.list.is_empty()
+                    || self
+                        .drives
+                        .list
+                        .iter()
+                        .any(|drive| drive.volume.device.eq_ignore_ascii_case(letter))
+            })
+        };
+        let lost: Vec<_> = (0..2)
+            .flat_map(|side| (0..self.panes[side].tabs.len()).map(move |index| (side, index)))
+            .filter(|&(side, index)| {
+                let tab = &self.panes[side].tabs[index];
+                tab.location.fs.caps().has(Caps::LOCAL)
+                    && !tab.is_loading()
+                    && !exists(&tab.location)
+            })
+            .collect();
+        for (side, index) in lost {
+            let tab = &mut self.panes[side].tabs[index];
+            tab.go(pane::local(pane::home()), None, &self.context);
+        }
+    }
+
+    // Wishes
+
+    fn act(&mut self, act: Act) {
+        let context = self.context.clone();
+        match act {
+            Act::Run(command) => self.run(command),
+            Act::Activate(side) => self.activate(side),
+            Act::GoHere(to) => self.go(self.active, to),
+            Act::NewTabHere(at) => self.new_tab(self.active, at),
+            Act::GoToPath(side, path) => {
+                let fs = self.panes[side].tab().location.fs.clone();
+                self.activate(side);
+                self.go(side, Location::new(fs, path));
+            }
+            Act::GoToText(side, text) => {
+                let to = parse_location(&text, &self.panes[side].tab().location);
+                self.go(side, to);
+            }
+            Act::NewTab(side, at) => self.new_tab(side, at),
+            Act::SelectTab(side, index) => {
+                self.panes[side].select(index);
+                self.activate(side);
+                self.panes[side].tab_mut().reload(&context);
+            }
+            Act::CloseTab(side, index) => self.panes[side].close(index),
+            Act::Sort(side, column) => {
+                self.activate(side);
+                self.panes[side].tab_mut().sort_by(column);
+            }
+            Act::EndFilter(side) => {
+                self.panes[side].tab_mut().set_filter(String::new());
+                self.filtering = None;
+            }
+            Act::Unfavorite(path) => self.settings.favorites.retain(|p| *p != path),
+            Act::Drive(drive, wish) => self.start_drive(&drive, wish),
+            Act::Dropped(side, to) => self.transfer(side, to, context.input(|i| i.modifiers.shift)),
+            Act::MarkPattern(pattern, set) => self.tab().mark_pattern(&pattern, set),
+            Act::Start(action) => {
+                self.tab().unmark_all();
+                self.jobs.start(action, Then::Nothing, &context);
+            }
+            Act::Created(folder, name) => {
+                for (side, pane) in self.panes.iter_mut().enumerate() {
+                    for tab in pane.tabs.iter_mut().filter(|tab| tab.location == folder) {
+                        if side == self.active {
+                            tab.reload_at(name.clone(), &context);
+                        } else {
+                            tab.reload(&context);
+                        }
+                    }
+                }
+            }
+            Act::QuitNow => {
+                self.may_quit = true;
+                context.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn tab(&mut self) -> &mut Tab {
+        self.panes[self.active].tab_mut()
+    }
+
+    fn activate(&mut self, side: usize) {
+        self.active = side;
+    }
+
+    fn go(&mut self, side: usize, to: Location) {
+        self.panes[side].tab_mut().go(to, None, &self.context);
+    }
+
+    fn new_tab(&mut self, side: usize, at: Location) {
+        let tab = Tab::new(at, self.settings.show_hidden, &self.context);
+        self.panes[side].add(tab);
+        self.activate(side);
+    }
+
+    fn open_dialog(&mut self, dialog: Dialog) {
+        self.last_dialog += 1;
+        self.dialogs.push(Open {
+            dialog,
+            id: self.last_dialog,
+            is_new: true,
+        });
+    }
+
+    fn start_drive(&mut self, drive: &Drive, wish: Wish) {
+        if wish != Wish::Open
+            && let Some(path) = &drive.path
+        {
+            // The program itself must not be what keeps the drive busy.
+            let home = pane::local(pane::home());
+            for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+                let is_local = tab.location.fs.caps().has(Caps::LOCAL);
+                if is_local && tab.location.path.starts_with(path) {
+                    tab.go(home.clone(), None, &self.context);
+                }
+            }
+            self.watcher.watch(HashSet::new());
+        }
+        self.drives.start(drive, wish, &self.context);
+    }
+
+    /// Asks where to copy or move the chosen items of a pane.
+    fn transfer(&mut self, side: usize, to: Location, moves: bool) {
+        let tab = self.panes[side].tab();
+        let items = tab.chosen_paths();
+        if !items.is_empty() {
+            let form = TransferForm::new(moves, tab.location.clone(), items, to);
+            self.open_dialog(Dialog::Transfer(form));
+        }
+    }
+
+    fn remove(&mut self, permanent: bool) {
+        let tab = self.tab();
+        let items = tab.chosen_paths();
+        if !items.is_empty() {
+            let form = RemoveForm::new(tab.location.clone(), items, permanent);
+            self.open_dialog(Dialog::Remove(form));
+        }
+    }
+
+    fn mark_and_measure(&mut self) {
+        let side = self.active;
+        let tab = self.tab();
+        let cursor = tab.cursor();
+        let folder = tab.current().filter(|entry| entry.kind.is_dir_like());
+        let name = folder.map(|entry| entry.name.clone());
+        tab.toggle_mark(cursor);
+        if let Some(name) = name.filter(|name| tab.is_marked(name)) {
+            self.measure(side, name);
+        }
+    }
+
+    fn measure(&mut self, side: usize, name: String) {
+        let folder = self.panes[side].tab().location.clone();
+        let context = self.context.clone();
+        let place = folder.child(&name);
+        let measure = Measure::start(place, move || context.request_repaint());
+        self.measures.push((side, folder, name, measure));
+    }
+
+    fn open(&mut self) {
+        let context = self.context.clone();
+        let tab = self.panes[self.active].tab_mut();
+        let entry = match tab.row(tab.cursor()) {
+            Some(Row::Parent) => return tab.go_up(&context),
+            Some(Row::Entry(entry)) => entry.clone(),
+            None => return,
+        };
+        let place = tab.location.child(&entry.name);
+        if entry.kind.is_dir_like() {
+            tab.go(place, None, &context);
+        } else if let Some(path) = place.fs.native_path(&place.path) {
+            self.open_native(&path);
+        } else {
+            self.fetch_and_open(place, entry.name);
+        }
+    }
+
+    fn open_native(&mut self, path: &std::path::Path) {
+        if let Err(error) = crate::system::open(path) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let title = fill(t().cannot_open, &[&name]);
+            self.toasts.bad(title, format::error(&error.into()));
+        }
+    }
+
+    /// Other programs cannot read from servers, so they get a copy.
+    fn fetch_and_open(&mut self, place: Location, name: String) {
+        let folder = match self.scratch_folder() {
+            Ok(folder) => folder,
+            Err(error) => {
+                let title = fill(t().cannot_open, &[&name]);
+                return self.toasts.bad(title, format::error(&error.into()));
+            }
+        };
+        let to = pane::local(LocalFs::from_native(&folder));
+        let target = LocalFs::to_native(&to.path.child(&name));
+        let action = Action::Copy(Transfer {
+            from: place.fs,
+            items: vec![place.path],
+            to,
+            new_name: None,
+        });
+        let then = target.map_or(Then::Nothing, Then::Open);
+        self.jobs.start(action, then, &self.context);
+    }
+
+    /// A new folder that nobody else can look into.
+    fn scratch_folder(&mut self) -> std::io::Result<PathBuf> {
+        let root = match &self.scratch {
+            Some(root) => root.clone(),
+            None => {
+                let name = format!("ferro-commander-{}", std::process::id());
+                let root = std::env::temp_dir().join(name);
+                let mut builder = std::fs::DirBuilder::new();
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder.create(&root)?;
+                self.scratch = Some(root.clone());
+                root
+            }
+        };
+        let number = std::fs::read_dir(&root)?.count();
+        let folder = root.join(number.to_string());
+        std::fs::create_dir(&folder)?;
+        Ok(folder)
+    }
+
+    fn paste(&mut self) {
+        match self.clipboard.paste() {
+            None => self
+                .toasts
+                .bad(t().nothing_to_paste.to_owned(), String::new()),
+            Some(Paste::Files(files)) => self.receive(files),
+            Some(Paste::Own { cut }) => {
+                let to = self.tab().location.clone();
+                let Some(clip) = self.clipboard.take() else {
+                    return;
+                };
+                let transfer = Transfer {
+                    from: clip.from,
+                    items: clip.items,
+                    to,
+                    new_name: None,
+                };
+                let action = if cut {
+                    Action::Move(transfer)
+                } else {
+                    Action::Copy(transfer)
+                };
+                self.jobs.start(action, Then::Nothing, &self.context);
+            }
+        }
+    }
+
+    fn copy_text(&mut self, full_paths: bool) {
+        let tab = self.tab();
+        let texts: Vec<_> = tab
+            .chosen()
+            .into_iter()
+            .map(|entry| {
+                if full_paths {
+                    format::location(&tab.location.child(&entry.name))
+                } else {
+                    format::name(entry)
+                }
+            })
+            .collect();
+        if !texts.is_empty() {
+            self.context.copy_text(texts.join("\n"));
+            self.toasts.good(t().copied_names.to_owned());
+        }
+    }
+
+    fn run(&mut self, command: Command) {
+        let context = self.context.clone();
+        let side = self.active;
+        let other = 1 - side;
+        match command {
+            Command::Open => self.open(),
+            Command::Copy | Command::Move => {
+                let to = self.panes[other].tab().location.clone();
+                self.transfer(side, to, command == Command::Move);
+            }
+            Command::Rename => {
+                let tab = self.tab();
+                if let Some(entry) = tab.current().cloned() {
+                    let form = NameForm::new(NameKind::Rename(entry), tab.location.clone());
+                    self.open_dialog(Dialog::Name(form));
+                }
+            }
+            Command::NewFolder | Command::NewFile => {
+                let kind = if command == Command::NewFolder {
+                    NameKind::NewFolder
+                } else {
+                    NameKind::NewFile
+                };
+                let form = NameForm::new(kind, self.tab().location.clone());
+                self.open_dialog(Dialog::Name(form));
+            }
+            Command::Trash => self.remove(false),
+            Command::Delete => self.remove(true),
+            Command::Properties => {
+                let tab = self.tab();
+                let entries: Vec<_> = tab.chosen().into_iter().cloned().collect();
+                if !entries.is_empty() {
+                    let form = Properties::new(tab.location.clone(), entries, &context);
+                    self.open_dialog(Dialog::Properties(form));
+                }
+            }
+            Command::ClipCopy | Command::ClipCut => {
+                let tab = self.panes[side].tab();
+                let items = tab.chosen_paths();
+                if !items.is_empty() {
+                    let from = tab.location.clone();
+                    self.clipboard.set(from, items, command == Command::ClipCut);
+                }
+            }
+            Command::ClipPaste => self.paste(),
+            Command::CopyNames => self.copy_text(false),
+            Command::CopyPaths => self.copy_text(true),
+
+            Command::Mark => {
+                let tab = self.tab();
+                let cursor = tab.cursor();
+                tab.toggle_mark(cursor);
+                tab.move_cursor(cursor + 1, false);
+            }
+            Command::MarkAll => self.tab().mark_all(),
+            Command::UnmarkAll => self.tab().unmark_all(),
+            Command::InvertMarks => self.tab().invert_marks(),
+            Command::MarkPattern | Command::UnmarkPattern => {
+                self.open_dialog(Dialog::Pattern {
+                    text: "*".to_owned(),
+                    set: command == Command::MarkPattern,
+                });
+            }
+            Command::Sizes => {
+                let folders = self.tab().shown().filter(|entry| entry.kind.is_dir_like());
+                let names: Vec<_> = folders.map(|entry| entry.name.clone()).collect();
+                for name in names {
+                    self.measure(side, name);
+                }
+            }
+
+            Command::Parent => self.tab().go_up(&context),
+            Command::Back => self.tab().back(&context),
+            Command::Forward => self.tab().forward(&context),
+            Command::Root => {
+                let fs = self.tab().location.fs.clone();
+                let mut root = VPath::root();
+                if cfg!(windows) && fs.caps().has(Caps::LOCAL) {
+                    // The top of the drive. The list of drives is above it.
+                    let drive = self.tab().location.path.segments().next();
+                    root = drive.map_or(root.clone(), |drive| root.child(drive));
+                }
+                self.go(side, Location::new(fs, root));
+            }
+            Command::Home => self.go(side, pane::local(pane::home())),
+            Command::GoTo => {
+                let text = format::location(&self.tab().location);
+                self.panes[side].path_edit = Some(text);
+            }
+            Command::Refresh => {
+                self.tab().reload(&context);
+                self.drives.refresh();
+            }
+            Command::Filter => {
+                self.filtering = Some(side);
+                let id = ui::pane::filter_id(side);
+                context.memory_mut(|memory| memory.request_focus(id));
+            }
+            Command::Favorite => {
+                let location = self.tab().location.clone();
+                if location.fs.caps().has(Caps::LOCAL) {
+                    let favorites = &mut self.settings.favorites;
+                    let count = favorites.len();
+                    favorites.retain(|path| *path != location.path);
+                    if favorites.len() == count {
+                        favorites.push(location.path);
+                    }
+                }
+            }
+
+            Command::OtherPane => self.activate(other),
+            Command::Swap => self.panes.swap(0, 1),
+            Command::SameFolder => {
+                let here = self.tab().location.clone();
+                self.go(other, here);
+            }
+            Command::OpenOther => {
+                let tab = self.tab();
+                let folder = tab.current().filter(|entry| entry.kind.is_dir_like());
+                let to = match folder {
+                    Some(entry) => tab.location.child(&entry.name),
+                    None => tab.location.clone(),
+                };
+                self.go(other, to);
+            }
+            Command::NewTab => {
+                let tab = self.tab().duplicate(&context);
+                self.panes[side].add(tab);
+            }
+            Command::CloseTab => {
+                let index = self.panes[side].active;
+                self.panes[side].close(index);
+            }
+            Command::NextTab => self.panes[side].cycle(true),
+            Command::PreviousTab => self.panes[side].cycle(false),
+
+            Command::Terminal => {
+                let location = &self.panes[side].tab().location;
+                let Some(folder) = location.fs.native_path(&location.path) else {
+                    return;
+                };
+                let result = crate::system::open_terminal(&folder, &self.settings.terminal);
+                if let Err((program, error)) = result {
+                    let title = fill(t().cannot_run, &[&program]);
+                    self.toasts.bad(title, format::error(&error.into()));
+                }
+            }
+            Command::Hidden => {
+                self.settings.show_hidden ^= true;
+                for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+                    tab.set_show_hidden(self.settings.show_hidden);
+                }
+            }
+            Command::Sidebar => self.settings.sidebar ^= true,
+            Command::Theme => {
+                self.settings.theme = match context.theme() {
+                    egui::Theme::Dark => Theme::Light,
+                    egui::Theme::Light => Theme::Dark,
+                };
+                context.set_theme(egui::ThemePreference::from(self.settings.theme));
+            }
+            Command::Keys => self.open_dialog(Dialog::Keys),
+            Command::About => self.open_dialog(Dialog::About),
+            Command::Quit => context.send_viewport_cmd(ViewportCommand::Close),
+        }
+    }
+
+    // The end
+
+    /// Holds back the end of the program while files are being processed.
+    fn close_request(&mut self) {
+        let is_closing = self
+            .context
+            .input(|input| input.viewport().close_requested());
+        if !is_closing {
+            return;
+        }
+        if self.may_quit || !self.jobs.is_busy() {
+            return;
+        }
+        self.context.send_viewport_cmd(ViewportCommand::CancelClose);
+        let is_asked = |open: &Open| matches!(open.dialog, Dialog::Quit);
+        if !self.dialogs.iter().any(is_asked) {
+            self.open_dialog(Dialog::Quit);
+        }
+    }
+
+    fn remember_window(&mut self) {
+        let window = &mut self.settings.window;
+        window.active_pane = self.active;
+        window.panes = [self.panes[0].saved(), self.panes[1].saved()];
+        self.context.input(|input| {
+            let viewport = input.viewport();
+            window.maximized = viewport.maximized == Some(true);
+            if !window.maximized
+                && let Some(area) = viewport.inner_rect
+            {
+                window.size = area.size().into();
+            }
+        });
+    }
+
+    fn save_settings(&mut self) {
+        if self.settings == self.saved {
+            return;
+        }
+        // Moving the line between the panes changes something in every frame.
+        if self.context.input(|input| input.pointer.any_down()) {
+            return;
+        }
+        self.saved = self.settings.clone();
+        if let Err(error) = self.storage.save(SETTINGS, &self.settings) {
+            self.toasts.bad(t().error.to_owned(), error.to_string());
+        }
+    }
+
+    /// For tests: whether everything that was started has ended.
+    pub fn is_idle(&self) -> bool {
+        let is_loading = |tab: &Tab| tab.is_loading();
+        !self.jobs.is_busy()
+            && !self
+                .panes
+                .iter()
+                .any(|pane| pane.tabs.iter().any(is_loading))
+            && self.measures.is_empty()
+    }
+}
+
+/// Understands a place that the user typed. Relative ones start at `base`.
+pub fn parse_location(text: &str, base: &Location) -> Location {
+    let text = text.trim();
+    if base.fs.caps().has(Caps::LOCAL) {
+        return Location::new(base.fs.clone(), LocalFs::parse(text, &base.path));
+    }
+    let label = base.fs.label();
+    let path = match text.strip_prefix(&label) {
+        Some(rest) => VPath::new(rest),
+        None => base.path.resolve(text),
+    };
+    Location::new(base.fs.clone(), path)
+}

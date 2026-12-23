@@ -1,0 +1,172 @@
+//! Sizes, times and errors as people like to read them.
+
+use crate::i18n::t;
+use ferro_core::Location;
+use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VfsError};
+use jiff::{Timestamp, tz::TimeZone};
+
+/// Three significant digits and a unit.
+pub fn size(bytes: u64) -> String {
+    const UNITS: [&str; 6] = ["KB", "MB", "GB", "TB", "PB", "EB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    // 1023.6 would be shown as 1024.
+    while value >= 1023.5 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let digits = match value {
+        ..9.995 => 2,
+        ..99.95 => 1,
+        _ => 0,
+    };
+    format!("{value:.digits$} {}", UNITS[unit])
+}
+
+/// All digits, in groups of three.
+pub fn exact(number: u64) -> String {
+    let digits = number.to_string();
+    let mut result = String::with_capacity(digits.len() * 4 / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            result.push(',');
+        }
+        result.push(digit);
+    }
+    result
+}
+
+/// Local time of a value in milliseconds.
+pub fn time(milliseconds: i64) -> String {
+    time_in(milliseconds, &TimeZone::system())
+}
+
+fn time_in(milliseconds: i64, zone: &TimeZone) -> String {
+    match Timestamp::from_millisecond(milliseconds) {
+        Ok(time) => time
+            .to_zoned_datetime(zone.clone())
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+pub fn duration(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// Unix permissions like `rwxr-xr-x`.
+pub fn mode(mode: u32) -> String {
+    (0..9)
+        .rev()
+        .map(|bit| {
+            if mode & (1 << bit) == 0 {
+                '-'
+            } else {
+                ['x', 'w', 'r'][bit % 3]
+            }
+        })
+        .collect()
+}
+
+/// A location the way the user would write it.
+pub fn location(location: &Location) -> String {
+    if location.fs.caps().has(Caps::LOCAL) {
+        LocalFs::show(&location.path)
+    } else {
+        let path = ferro_vfs::names::display(location.path.as_str()).into_owned();
+        location.fs.label() + if path == "/" { "" } else { &path }
+    }
+}
+
+/// A name without the characters that only the program understands.
+pub fn name(entry: &Entry) -> String {
+    ferro_vfs::names::display(&entry.name).into_owned()
+}
+
+/// What went wrong in the language of the user, plus the words of the system if
+/// they say more.
+pub fn error(error: &VfsError) -> String {
+    let t = t();
+    let text = match error.kind {
+        ErrorKind::NotFound => t.err_not_found,
+        ErrorKind::PermissionDenied => t.err_denied,
+        ErrorKind::AlreadyExists => t.err_exists,
+        ErrorKind::NotEmpty => t.err_not_empty,
+        ErrorKind::NotADirectory => t.err_not_folder,
+        ErrorKind::IsADirectory => t.err_is_folder,
+        ErrorKind::NoSpace => t.err_no_space,
+        ErrorKind::ReadOnly => t.err_read_only,
+        ErrorKind::InUse => t.err_in_use,
+        ErrorKind::InvalidName => t.err_name,
+        ErrorKind::Unsupported | ErrorKind::CrossDevice => t.err_unsupported,
+        ErrorKind::AuthFailed => t.err_auth,
+        ErrorKind::UntrustedCertificate => t.err_certificate,
+        ErrorKind::ConnectionFailed => t.err_connection,
+        ErrorKind::Timeout => t.err_timeout,
+        ErrorKind::Cancelled => t.err_cancelled,
+        ErrorKind::Other if error.message.is_empty() => t.err_other,
+        ErrorKind::Other => return error.message.clone(),
+    };
+    // The system only repeats what these say.
+    let is_clear = matches!(
+        error.kind,
+        ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::AlreadyExists
+    );
+    if error.message.is_empty() || is_clear {
+        text.to_owned()
+    } else {
+        format!("{text}\n{}", error.message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_have_three_digits() {
+        let cases = [
+            (0, "0 B"),
+            (1023, "1023 B"),
+            (1024, "1.00 KB"),
+            (1536, "1.50 KB"),
+            (10_240, "10.0 KB"),
+            (102_400, "100 KB"),
+            (1024 * 1024 - 1, "1.00 MB"),
+            (u64::MAX, "16.0 EB"),
+        ];
+        for (bytes, text) in cases {
+            assert_eq!(size(bytes), text);
+        }
+    }
+
+    #[test]
+    fn numbers_and_times_are_readable() {
+        assert_eq!(exact(0), "0");
+        assert_eq!(exact(999), "999");
+        assert_eq!(exact(1_234_567), "1,234,567");
+        assert_eq!(time_in(0, &TimeZone::UTC), "1970-01-01 00:00");
+        assert_eq!(time_in(i64::MAX, &TimeZone::UTC), "");
+        assert_eq!(duration(59), "0:59");
+        assert_eq!(duration(3661), "1:01:01");
+        assert_eq!(mode(0o754), "rwxr-xr--");
+    }
+
+    #[test]
+    fn errors_are_explained() {
+        let text = error(&ErrorKind::NotFound.into());
+        assert_eq!(text, t().err_not_found);
+        let text = error(&VfsError::new(ErrorKind::InUse, "word.exe"));
+        assert!(text.starts_with(t().err_in_use) && text.ends_with("word.exe"));
+        assert_eq!(error(&VfsError::other("odd")), "odd");
+    }
+}

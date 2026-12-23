@@ -1,0 +1,287 @@
+//! Places, drives and servers next to the panes.
+
+use super::{icon_button, line, pane::gauge};
+use crate::{
+    app::{Act, Shared},
+    drives::{Drive, Wish},
+    format,
+    i18n::{fill, t},
+    pane::local,
+    theme::{self, palette},
+    ui::files::Dragged,
+};
+use egui::{
+    Align, CornerRadius, FontId, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, Vec2,
+    WidgetInfo, WidgetType, vec2,
+};
+use egui_phosphor::regular as icon;
+use ferro_vfs::VPath;
+use ferro_volumes::Kind;
+
+/// A folder that every user has.
+pub struct Place {
+    pub icon: &'static str,
+    /// Which text to show, because the language can change.
+    pub name: fn() -> &'static str,
+    pub path: VPath,
+}
+
+pub fn places() -> Vec<Place> {
+    use ferro_vfs::LocalFs;
+    type Name = fn() -> &'static str;
+    let known: [(&str, Name, Option<std::path::PathBuf>); 5] = [
+        (icon::HOUSE, || t().home, dirs::home_dir()),
+        (icon::DESKTOP, || t().desktop, dirs::desktop_dir()),
+        (icon::FILE_TEXT, || t().documents, dirs::document_dir()),
+        (
+            icon::DOWNLOAD_SIMPLE,
+            || t().downloads,
+            dirs::download_dir(),
+        ),
+        (icon::IMAGE, || t().pictures, dirs::picture_dir()),
+    ];
+    let mut places: Vec<Place> = Vec::new();
+    for (icon, name, path) in known {
+        let Some(path) = path.filter(|path| path.is_dir()) else {
+            continue;
+        };
+        let path = LocalFs::from_native(&path);
+        // Where such a folder does not exist, the system names the home folder.
+        if !places.iter().any(|place| place.path == path) {
+            places.push(Place { icon, name, path });
+        }
+    }
+    places
+}
+
+pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        heading(ui, t().places);
+        for place in shared.places {
+            folder(ui, place.icon, (place.name)(), &place.path, shared, acts);
+        }
+        if !shared.settings.favorites.is_empty() {
+            heading(ui, t().favorites);
+            for path in &shared.settings.favorites {
+                let name = path.name().unwrap_or("/");
+                let name = ferro_vfs::names::display(name);
+                let response = folder(ui, icon::STAR, &name, path, shared, acts);
+                response.context_menu(|ui| {
+                    if ui.button(t().cmd_unfavorite).clicked() {
+                        acts.push(Act::Unfavorite(path.clone()));
+                    }
+                });
+            }
+        }
+        if !shared.drives.list.is_empty() {
+            heading(ui, t().drives);
+            for drive in &shared.drives.list {
+                show_drive(ui, drive, shared, acts);
+            }
+        }
+        ui.add_space(8.0);
+    });
+}
+
+fn heading(ui: &mut Ui, text: &str) {
+    let size = vec2(ui.available_width(), 32.0);
+    let (area, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    let area = area.shrink2(vec2(10.0, 0.0)).translate(vec2(0.0, 4.0));
+    let color = palette(ui).faint;
+    line(ui, area, text, theme::semibold(11.5), color, Align::Min);
+}
+
+/// A row with an icon. Returns the place right of the text for more.
+fn item(
+    ui: &mut Ui,
+    symbol: &str,
+    label: &str,
+    height: f32,
+    is_here: bool,
+    is_faded: bool,
+    buttons: usize,
+) -> (Response, Rect) {
+    let p = palette(ui);
+    let size = vec2(ui.available_width(), height);
+    let (area, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_here, label));
+    let radius = CornerRadius::same(theme::RADIUS);
+    if is_here {
+        ui.painter().rect_filled(area, radius, p.accent_fill());
+    } else if response.contains_pointer() {
+        ui.painter().rect_filled(area, radius, p.hover);
+    }
+    let inner = area.shrink2(vec2(10.0, 0.0));
+    let row = Rect::from_min_size(inner.min, vec2(inner.width(), 28.0));
+    let glyph = Rect::from_min_size(row.min, vec2(18.0, row.height()));
+    let color = match (is_here, is_faded) {
+        (true, _) => p.accent_text,
+        (false, true) => p.faint,
+        (false, false) => p.dim,
+    };
+    line(
+        ui,
+        glyph,
+        symbol,
+        FontId::proportional(16.0),
+        color,
+        Align::Center,
+    );
+    let mut text = row.with_min_x(row.left() + 27.0);
+    text.max.x -= 24.0 * buttons as f32;
+    let color = match (is_here, is_faded) {
+        (true, _) => p.accent_text,
+        (false, true) => p.dim,
+        (false, false) => p.text,
+    };
+    line(
+        ui,
+        text,
+        label,
+        FontId::proportional(13.0),
+        color,
+        Align::Min,
+    );
+    (response, row)
+}
+
+/// Whether the active pane shows this folder.
+fn is_here(shared: &Shared, path: &VPath) -> bool {
+    *shared.here == local(path.clone())
+}
+
+fn folder(
+    ui: &mut Ui,
+    symbol: &str,
+    label: &str,
+    path: &VPath,
+    shared: &Shared,
+    acts: &mut Vec<Act>,
+) -> Response {
+    let is_here = is_here(shared, path);
+    let (response, _) = item(ui, symbol, label, 28.0, is_here, false, 0);
+    open_on_click(&response, path, acts);
+    response
+}
+
+fn open_on_click(response: &Response, path: &VPath, acts: &mut Vec<Act>) {
+    if response.clicked() {
+        acts.push(Act::GoHere(local(path.clone())));
+    }
+    if response.middle_clicked() {
+        acts.push(Act::NewTabHere(local(path.clone())));
+    }
+    if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+        acts.push(Act::Dropped(dragged.side, local(path.clone())));
+    }
+}
+
+/// What to call a drive.
+pub fn drive_name(drive: &Drive) -> String {
+    let volume = &drive.volume;
+    let is_letter = volume.device.len() == 2 && volume.device.ends_with(':');
+    let name = if !volume.label.is_empty() {
+        volume.label.clone()
+    } else if drive.path.as_ref().is_some_and(VPath::is_root) {
+        t().file_system.to_owned()
+    } else if volume.size > 0 {
+        fill(t().size_volume, &[&format::size(volume.size)])
+    } else {
+        volume.device.clone()
+    };
+    if is_letter && name != volume.device {
+        format!("{name} ({})", volume.device)
+    } else {
+        name
+    }
+}
+
+fn show_drive(ui: &mut Ui, drive: &Drive, shared: &Shared, acts: &mut Vec<Act>) {
+    let volume = &drive.volume;
+    let symbol = match volume.kind {
+        Kind::Fixed => icon::HARD_DRIVE,
+        Kind::Removable => icon::USB,
+        Kind::Optical => icon::DISC,
+        Kind::Network => icon::SHARE_NETWORK,
+    };
+    let name = drive_name(drive);
+    let is_mounted = drive.path.is_some();
+    let is_busy = shared.drives.is_busy(&volume.id);
+    let is_here = drive.path.as_ref().is_some_and(|path| {
+        shared
+            .drives
+            .holding(&shared.here.path)
+            .is_some_and(|d| d.path.as_ref() == Some(path))
+            && shared.here.fs.caps().has(ferro_vfs::Caps::LOCAL)
+    });
+    let height = if drive.space.is_some() { 38.0 } else { 28.0 };
+    let buttons = usize::from(volume.can_eject || is_busy) + usize::from(volume.can_unmount);
+    let (response, row) = item(ui, symbol, &name, height, is_here, !is_mounted, buttons);
+    if let Some(space) = drive.space.filter(|space| space.total > 0) {
+        let bar = Rect::from_min_max(
+            egui::pos2(row.left() + 27.0, row.bottom()),
+            egui::pos2(row.right(), row.bottom() + 3.0),
+        );
+        gauge(ui, bar, 1.0 - space.free as f32 / space.total as f32);
+    }
+
+    let mut right = row.right() + 4.0;
+    let mut button = |ui: &mut Ui, wish: Wish, symbol, title: &str| {
+        let place =
+            Rect::from_min_size(egui::pos2(right - 24.0, row.top() + 2.0), Vec2::splat(24.0));
+        right -= 24.0;
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(place).id_salt(title));
+        // The name of the drive tells people who cannot see it which one it is.
+        let label = format!("{title} {name}");
+        if icon_button(&mut ui, symbol, &label, 24.0).clicked() {
+            acts.push(Act::Drive(drive.clone(), wish));
+        }
+    };
+    if is_busy {
+        let center = egui::pos2(right - 12.0, row.center().y);
+        let place = Rect::from_center_size(center, Vec2::splat(14.0));
+        ui.put(place, egui::Spinner::new().size(14.0));
+    } else {
+        if volume.can_eject {
+            button(ui, Wish::Eject, icon::EJECT, t().eject);
+        }
+        if volume.can_unmount {
+            button(ui, Wish::Unmount, icon::MINUS_CIRCLE, t().unmount);
+        }
+    }
+
+    match &drive.path {
+        Some(path) => open_on_click(&response, path, acts),
+        None if volume.can_mount && response.clicked() => {
+            acts.push(Act::Drive(drive.clone(), Wish::Open));
+        }
+        None => {}
+    }
+    response.context_menu(|ui| {
+        let mut wish = |ui: &mut Ui, wish, text: &str| {
+            if ui.button(text).clicked() {
+                acts.push(Act::Drive(drive.clone(), wish));
+            }
+        };
+        if volume.can_mount {
+            wish(ui, Wish::Open, t().mount);
+        }
+        if volume.can_unmount {
+            wish(ui, Wish::Unmount, t().unmount);
+        }
+        if volume.can_eject {
+            wish(ui, Wish::Eject, t().eject);
+        }
+    });
+    let mut facts = vec![volume.device.clone(), volume.file_system.clone()];
+    if volume.size > 0 {
+        facts.push(format::size(volume.size));
+    }
+    if let Some(path) = &drive.path {
+        facts.push(ferro_vfs::LocalFs::show(path));
+    }
+    facts.retain(|fact| !fact.is_empty());
+    response.on_hover_text(facts.join("\n"));
+}

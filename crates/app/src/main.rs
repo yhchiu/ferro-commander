@@ -1,0 +1,206 @@
+// Without this, Windows opens a console next to the window.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use ferro_app::{App, Options, drives::Drives, settings::Settings, settings::Storage};
+use lexopt::prelude::*;
+use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+
+const TITLE: &str = "Ferro Commander";
+const HELP: &str = "\
+Ferro Commander, a dual-pane file manager
+
+Usage: ferrocmd [OPTIONS] [LEFT FOLDER] [RIGHT FOLDER]
+
+Options:
+      --renderer <gl|software>  How to draw. By default, OpenGL is used and,
+                                where that does not work, software
+      --config <FOLDER>         Keep the settings in this folder
+  -h, --help                    Show this text
+  -V, --version                 Show the version";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Renderer {
+    Auto,
+    Gl,
+    Software,
+}
+
+struct Arguments {
+    renderer: Renderer,
+    storage: Storage,
+    folders: Vec<PathBuf>,
+}
+
+/// Returns `None` if there is nothing left to do.
+fn arguments() -> Result<Option<Arguments>, lexopt::Error> {
+    let mut result = Arguments {
+        renderer: Renderer::Auto,
+        storage: Storage::of_the_user(),
+        folders: Vec::new(),
+    };
+    let mut parser = lexopt::Parser::from_env();
+    while let Some(argument) = parser.next()? {
+        match argument {
+            Long("renderer") => {
+                result.renderer = match parser.value()?.string()?.as_str() {
+                    "gl" => Renderer::Gl,
+                    "software" => Renderer::Software,
+                    other => return Err(format!("unknown renderer {other:?}").into()),
+                }
+            }
+            Long("config") => result.storage = Storage::new(parser.value()?.into()),
+            Short('h') | Long("help") => {
+                println!("{HELP}");
+                return Ok(None);
+            }
+            Short('V') | Long("version") => {
+                println!("{TITLE} {}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
+            Value(folder) if result.folders.len() < 2 => result.folders.push(folder.into()),
+            _ => return Err(argument.unexpected()),
+        }
+    }
+    Ok(Some(result))
+}
+
+struct Window(App);
+
+impl eframe::App for Window {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.0.show(ui);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.0.end();
+    }
+}
+
+impl egui_software_backend::App for Window {
+    fn ui(&mut self, ui: &mut egui::Ui, _backend: &mut egui_software_backend::SoftwareBackend) {
+        self.0.show(ui);
+    }
+
+    fn on_exit(&mut self, _context: &egui::Context) {
+        self.0.end();
+    }
+}
+
+fn viewport(settings: &Settings) -> egui::ViewportBuilder {
+    let [width, height] = settings.window.size;
+    egui::ViewportBuilder::default()
+        .with_title(TITLE)
+        // Connects the window with its desktop entry.
+        .with_app_id("ferro-commander")
+        .with_inner_size([width.max(640.0), height.max(400.0)])
+        .with_min_inner_size([640.0, 400.0])
+        .with_maximized(settings.window.maximized)
+}
+
+fn main() -> ExitCode {
+    Logger::install();
+    let arguments = match arguments() {
+        Ok(Some(arguments)) => arguments,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("ferrocmd: {error}\n\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    let settings: Settings = arguments.storage.load("settings.json");
+    let viewport = viewport(&settings);
+    let options = Options {
+        storage: arguments.storage,
+        folders: arguments.folders,
+        drives: Box::new(Drives::of_this_computer),
+        desktop: true,
+    };
+    if arguments.renderer == Renderer::Software {
+        return software(viewport, options);
+    }
+    let native = eframe::NativeOptions {
+        viewport,
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    let create = Box::new(|creation: &eframe::CreationContext<'_>| {
+        Ok(Box::new(Window(App::new(&creation.egui_ctx, options))) as Box<dyn eframe::App>)
+    });
+    match eframe::run_native(TITLE, native, create) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if arguments.renderer == Renderer::Auto => {
+            log::warn!("OpenGL does not work, drawing with software: {error}");
+            restart_with_software()
+        }
+        Err(error) => {
+            log::error!("cannot open a window: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn software(viewport: egui::ViewportBuilder, options: Options) -> ExitCode {
+    let configuration = egui_software_backend::SoftwareBackendAppConfiguration {
+        viewport_builder: viewport,
+        ..egui_software_backend::SoftwareBackendAppConfiguration::new()
+    };
+    let mut options = Some(options);
+    let create = |context: egui::Context| {
+        let options = options.take().expect("there is one window");
+        Window(App::new(&context, options))
+    };
+    match egui_software_backend::run_app_with_software_backend(configuration, create) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            log::error!("cannot open a window: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The window library works only once per process.
+fn restart_with_software() -> ExitCode {
+    let mut arguments: Vec<OsString> = vec!["--renderer".into(), "software".into()];
+    arguments.extend(std::env::args_os().skip(1));
+    let result = std::env::current_exe()
+        .and_then(|program| std::process::Command::new(program).args(arguments).status());
+    match result {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(error) => {
+            log::error!("cannot start again: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Writes warnings, or what `FERRO_LOG` asks for, to the standard error output.
+struct Logger;
+
+impl Logger {
+    fn install() {
+        let level = std::env::var("FERRO_LOG")
+            .ok()
+            .and_then(|level| level.parse().ok())
+            .unwrap_or(log::LevelFilter::Warn);
+        if log::set_logger(&Logger).is_ok() {
+            log::set_max_level(level);
+        }
+    }
+}
+
+impl log::Log for Logger {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        // Libraries have a lot to say that only matters to their authors.
+        let is_ours = record.target().starts_with("ferro");
+        if is_ours || record.level() <= log::Level::Error {
+            eprintln!("{}: {}", record.level(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}

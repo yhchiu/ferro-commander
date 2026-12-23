@@ -1,0 +1,355 @@
+//! Operates the window like a user, without a screen.
+#![allow(dead_code, reason = "not every test uses everything")]
+
+use egui::{Key, Modifiers, accesskit::Role};
+use egui_kittest::{Harness, kittest::Queryable};
+use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
+use ferro_app::{
+    App, Options,
+    drives::Provider,
+    settings::{Settings, Storage},
+};
+use ferro_vfs::{ErrorKind, Result};
+use ferro_volumes::{Kind, Volume};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+pub const CTRL: Modifiers = Modifiers::COMMAND;
+pub const ALT: Modifiers = Modifiers::ALT;
+pub const SHIFT: Modifiers = Modifiers::SHIFT;
+
+/// Drives that exist only here.
+#[derive(Default)]
+pub struct FakeDrives(pub Mutex<Vec<Volume>>);
+
+impl FakeDrives {
+    pub fn add(&self, label: &str, folder: &Path, is_mounted: bool) {
+        self.0.lock().unwrap().push(Volume {
+            id: label.into(),
+            label: label.into(),
+            device: "/dev/sdx1".into(),
+            file_system: "vfat".into(),
+            kind: Kind::Removable,
+            size: 32 << 30,
+            mount_point: is_mounted.then(|| folder.to_owned()),
+            can_mount: !is_mounted,
+            can_unmount: is_mounted,
+            can_eject: true,
+        });
+    }
+
+    fn change<T>(&self, id: &str, change: impl FnOnce(&mut Vec<Volume>, usize) -> T) -> Result<T> {
+        let mut volumes = self.0.lock().unwrap();
+        let index = volumes.iter().position(|volume| volume.id == id);
+        Ok(change(&mut volumes, index.ok_or(ErrorKind::NotFound)?))
+    }
+}
+
+impl Provider for FakeDrives {
+    fn list(&self) -> Vec<Volume> {
+        self.0.lock().unwrap().clone()
+    }
+    fn mount(&self, id: &str) -> Result<PathBuf> {
+        self.change(id, |volumes, index| {
+            let volume = &mut volumes[index];
+            // The tests keep the files of an unmounted drive next to its name.
+            let folder = PathBuf::from(volume.file_system.clone());
+            volume.mount_point = Some(folder.clone());
+            (volume.can_mount, volume.can_unmount) = (false, true);
+            folder
+        })
+    }
+    fn unmount(&self, id: &str) -> Result<()> {
+        self.change(id, |volumes, index| {
+            let volume = &mut volumes[index];
+            volume.mount_point = None;
+            (volume.can_mount, volume.can_unmount) = (true, false);
+        })
+    }
+    fn eject(&self, id: &str) -> Result<()> {
+        self.change(id, |volumes, index| drop(volumes.remove(index)))
+    }
+}
+
+pub struct Window {
+    harness: Harness<'static, Option<App>>,
+    /// Contains `left` and `right`, which the panes show.
+    pub folder: TempDir,
+    pub drives: Arc<FakeDrives>,
+}
+
+impl Window {
+    /// Opens a window. `files` are names with contents, all below `left`.
+    /// Names that end with a slash are folders.
+    pub fn new(files: &[(&str, &str)]) -> Self {
+        Self::with_settings(files, Settings::default())
+    }
+
+    pub fn with_settings(files: &[(&str, &str)], mut settings: Settings) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        for side in ["left", "right", "config"] {
+            fs::create_dir(folder.path().join(side)).unwrap();
+        }
+        for (name, content) in files {
+            let path = folder.path().join("left").join(name);
+            if name.ends_with('/') {
+                fs::create_dir_all(path).unwrap();
+            } else {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, content).unwrap();
+            }
+        }
+        if settings.language == Default::default() {
+            settings.language = ferro_app::i18n::Language::English;
+        }
+        let storage = Storage::new(folder.path().join("config"));
+        storage.save("settings.json", &settings).unwrap();
+        Self::open(folder)
+    }
+
+    fn open(folder: TempDir) -> Self {
+        let drives = Arc::new(FakeDrives::default());
+        let provider = drives.clone();
+        let mut options = Some(Options {
+            storage: Storage::new(folder.path().join("config")),
+            folders: ["left", "right"]
+                .map(|side| folder.path().join(side))
+                .to_vec(),
+            drives: Box::new(move |_| provider),
+            desktop: false,
+        });
+        let harness = Harness::builder()
+            .with_size([1200.0, 760.0])
+            .with_max_steps(200)
+            .renderer(EguiSoftwareRender::new(ColorFieldOrder::Rgba))
+            .build_ui_state(
+                move |ui, app: &mut Option<App>| match app {
+                    Some(app) => app.show(ui),
+                    // The fonts can be used in the next frame at the earliest.
+                    None => {
+                        let options = options.take().unwrap();
+                        *app = Some(App::new(ui.ctx(), options));
+                    }
+                },
+                None,
+            );
+        let mut window = Self {
+            harness,
+            folder,
+            drives,
+        };
+        window.settle();
+        window
+    }
+
+    /// Ends the program and starts it again.
+    pub fn restart(mut self) -> Self {
+        self.app().end();
+        drop(self.harness);
+        Self::open(self.folder)
+    }
+
+    pub fn app(&mut self) -> &mut App {
+        self.harness.state_mut().as_mut().unwrap()
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    pub fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.path(name)).unwrap()
+    }
+
+    pub fn step(&mut self) {
+        self.harness.step();
+    }
+
+    /// Draws until the condition is met.
+    pub fn wait(&mut self, what: &str, mut condition: impl FnMut(&mut Self) -> bool) {
+        let start = Instant::now();
+        while !condition(self) {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "waited too long for: {what}\n{}",
+                self.text()
+            );
+            self.step();
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        // New dialogs are invisible at first, until their size is known.
+        for _ in 0..3 {
+            self.step();
+        }
+    }
+
+    /// Draws until everything that was started has ended.
+    pub fn settle(&mut self) {
+        for _ in 0..3 {
+            self.step();
+        }
+        self.wait("work to end", |window| window.app().is_idle());
+        for _ in 0..3 {
+            self.step();
+        }
+    }
+
+    pub fn press(&mut self, key: Key) {
+        self.press_with(Modifiers::NONE, key);
+    }
+
+    pub fn press_with(&mut self, modifiers: Modifiers, key: Key) {
+        self.harness.key_press_modifiers(modifiers, key);
+        self.settle();
+    }
+
+    /// The same without waiting, for when a question will come up.
+    pub fn harness_press(&mut self, key: Key) {
+        self.harness.key_press(key);
+        self.step();
+    }
+
+    pub fn harness_click(&mut self, label: &str) {
+        self.harness.get_by_label(label).click();
+        self.step();
+    }
+
+    pub fn harness_answer(&mut self, label: &str) {
+        self.button(label).click();
+        self.step();
+    }
+
+    /// What is left of Ctrl+V after the library for windows has seen it.
+    pub fn release_v(&mut self) {
+        self.event(egui::Event::Key {
+            key: Key::V,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: CTRL,
+        });
+    }
+
+    pub fn drag(&mut self, from: &str, to: &str) {
+        let start = self.harness.get_by_label(from).rect().center();
+        let end = self.harness.get_by_label(to).rect().center();
+        self.harness.drag_at(start);
+        self.step();
+        for part in [0.3, 0.6, 1.0] {
+            self.harness.hover_at(start + (end - start) * part);
+            self.step();
+        }
+        self.harness.drop_at(end);
+        self.settle();
+    }
+
+    pub fn event(&mut self, event: egui::Event) {
+        self.harness.event(event);
+        self.settle();
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        self.event(egui::Event::Text(text.into()));
+    }
+
+    /// Clicks something, found by what it is called.
+    pub fn click(&mut self, label: &str) {
+        self.harness.get_by_label(label).click();
+        self.settle();
+    }
+
+    pub fn double_click(&mut self, label: &str) {
+        let place = self.harness.get_by_label(label).rect().center();
+        self.harness.hover_at(place);
+        self.step();
+        // All at once, because every step takes a quarter of a second.
+        let button = |pressed| egui::Event::PointerButton {
+            pos: place,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let events = [true, false, true, false].map(button);
+        self.harness.input_mut().events.extend(events);
+        self.settle();
+    }
+
+    /// The same for a name that appears more than once.
+    pub fn click_first(&mut self, label: &str) {
+        self.harness
+            .query_all_by_label(label)
+            .next()
+            .unwrap()
+            .click();
+        self.settle();
+    }
+
+    /// Clicks a button of a dialog, whose name may also be somewhere below it.
+    pub fn answer(&mut self, label: &str) {
+        self.button(label).click();
+        self.settle();
+    }
+
+    fn button<'a>(&'a self, label: &'a str) -> egui_kittest::Node<'a> {
+        let buttons = self.harness.get_all_by_role_and_label(Role::Button, label);
+        buttons.last().unwrap()
+    }
+
+    pub fn has(&self, label: &str) -> bool {
+        self.harness.query_all_by_label(label).next().is_some()
+    }
+
+    /// Everything that can be read in the window, for messages of tests.
+    pub fn text(&self) -> String {
+        fn collect(node: &egui_kittest::Node<'_>, depth: usize, result: &mut String) {
+            use egui_kittest::kittest::NodeT;
+            let access = node.accesskit_node();
+            if let Some(label) = access.label().or_else(|| access.value()) {
+                result.push_str(&format!("{:depth$}{:?} {label}\n", "", access.role()));
+            }
+            for child in node.children() {
+                collect(&child, depth + 1, result);
+            }
+        }
+        let mut result = String::new();
+        collect(&self.harness.root(), 0, &mut result);
+        result
+    }
+
+    /// Names of the items in a pane as they are shown.
+    pub fn names(&mut self, side: usize) -> Vec<String> {
+        let tab = self.app().panes[side].tab();
+        tab.shown().map(|entry| entry.name.clone()).collect()
+    }
+
+    /// Name of the item under the cursor of the active pane.
+    pub fn cursor(&mut self) -> String {
+        let app = self.app();
+        let entry = app.panes[app.active].tab().current();
+        entry.map_or("..".into(), |entry| entry.name.clone())
+    }
+
+    /// Puts the cursor on an item of the active pane.
+    pub fn select(&mut self, name: &str) {
+        let app = self.app();
+        let active = app.active;
+        app.panes[active].tab_mut().select(name);
+        assert_eq!(self.cursor(), name);
+        self.settle();
+    }
+
+    /// Saves a picture if a folder for them is given.
+    pub fn picture(&mut self, name: &str) {
+        if let Some(folder) = std::env::var_os("FERRO_PICTURES") {
+            let image = self.harness.render().unwrap();
+            image
+                .save(Path::new(&folder).join(format!("{name}.png")))
+                .unwrap();
+        }
+    }
+}

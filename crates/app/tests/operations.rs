@@ -1,0 +1,211 @@
+//! Changing files through the window.
+
+mod common;
+
+use common::{CTRL, SHIFT, Window};
+use egui::Key;
+
+const FILES: &[(&str, &str)] = &[
+    ("folder/deep/x.txt", "x"),
+    ("a.txt", "new a"),
+    ("b.txt", "new b"),
+    ("c.txt", "new c"),
+];
+
+#[test]
+fn files_are_copied_to_the_other_pane() {
+    let mut window = Window::new(FILES);
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    assert!(window.has("Copy 4 items"), "{}", window.text());
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["folder", "a.txt", "b.txt", "c.txt"]);
+    assert_eq!(window.read("right/folder/deep/x.txt"), "x");
+    assert_eq!(window.app().panes[0].tab().marked_count(), 0);
+}
+
+#[test]
+fn one_file_can_get_a_new_name_on_the_way() {
+    let mut window = Window::new(FILES);
+    window.select("a.txt");
+    window.press(Key::F6);
+    window.press(Key::Tab);
+    window.press_with(CTRL, Key::A);
+    window.type_text("z.txt");
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["z.txt"]);
+    assert_eq!(window.names(0), ["folder", "b.txt", "c.txt"]);
+}
+
+#[test]
+fn conflicts_are_asked_about() {
+    let mut window = Window::new(FILES);
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(window.path("right").join(name), "old").unwrap();
+    }
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.harness_press(Key::Enter);
+    window.wait("a question", |w| w.has("“a.txt” exists already"));
+    window.picture("conflict");
+    window.harness_answer("Overwrite");
+    window.wait("the next one", |w| w.has("“b.txt” exists already"));
+    window.harness_answer("Skip");
+    window.wait("the last one", |w| w.has("“c.txt” exists already"));
+    window.harness_answer("Keep both");
+    window.settle();
+    assert_eq!(window.read("right/a.txt"), "new a");
+    assert_eq!(window.read("right/b.txt"), "old");
+    assert_eq!(window.read("right/c.txt"), "old");
+    assert_eq!(window.read("right/c (2).txt"), "new c");
+}
+
+#[test]
+fn one_answer_counts_for_all() {
+    let mut window = Window::new(FILES);
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(window.path("right").join(name), "old").unwrap();
+    }
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.harness_press(Key::Enter);
+    window.wait("a question", |w| w.has("“a.txt” exists already"));
+    window.harness_click("Do this for all conflicts");
+    window.wait("more choices", |w| w.has("Overwrite if older"));
+    window.harness_answer("Overwrite");
+    window.settle();
+    for name in ["a", "b", "c"] {
+        let content = window.read(&format!("right/{name}.txt"));
+        assert_eq!(content, format!("new {name}"));
+    }
+}
+
+#[test]
+fn folders_and_files_are_created() {
+    let mut window = Window::new(FILES);
+    window.press(Key::F7);
+    window.type_text("新資料夾");
+    window.press(Key::Enter);
+    assert_eq!(window.cursor(), "新資料夾");
+    assert!(window.path("left/新資料夾").is_dir());
+
+    window.press_with(SHIFT, Key::F4);
+    window.type_text("a.txt");
+    window.press(Key::Enter);
+    assert!(window.has("It exists already."), "{}", window.text());
+    window.type_text("2");
+    window.press(Key::Enter);
+    assert_eq!(window.read("left/a.txt2"), "");
+    assert_eq!(window.read("left/a.txt"), "new a");
+}
+
+#[test]
+fn renaming_keeps_the_extension_unless_asked() {
+    let mut window = Window::new(FILES);
+    window.select("a.txt");
+    window.press(Key::F2);
+    // The name without its extension is selected, so typing replaces it.
+    window.type_text("報告");
+    window.picture("rename");
+    window.press(Key::Enter);
+    assert_eq!(window.cursor(), "報告.txt");
+    assert_eq!(window.read("left/報告.txt"), "new a");
+
+    window.press(Key::F2);
+    window.type_text("b");
+    window.press(Key::Enter);
+    assert!(window.has("It exists already."));
+    window.press(Key::Escape);
+    assert_eq!(window.read("left/b.txt"), "new b");
+}
+
+#[test]
+fn deleting_asks_first() {
+    let mut window = Window::new(FILES);
+    window.select("folder");
+    window.press_with(SHIFT, Key::Delete);
+    assert!(
+        window.has("Delete “folder” permanently?"),
+        "{}",
+        window.text()
+    );
+    window.press(Key::Escape);
+    assert!(window.path("left/folder").exists());
+    window.press_with(SHIFT, Key::Delete);
+    // The keyboard is on the button.
+    window.press(Key::Enter);
+    assert!(!window.path("left/folder").exists());
+    assert_eq!(window.names(0), ["a.txt", "b.txt", "c.txt"]);
+}
+
+#[test]
+fn the_clipboard_copies_and_moves() {
+    let mut window = Window::new(FILES);
+    window.select("a.txt");
+    window.event(egui::Event::Copy);
+    window.press(Key::Tab);
+    window.event(egui::Event::Paste("text of the clipboard".into()));
+    window.release_v();
+    assert_eq!(window.names(1), ["a.txt"], "pasted once");
+
+    window.press(Key::Tab);
+    window.select("b.txt");
+    window.event(egui::Event::Cut);
+    window.press(Key::Tab);
+    // Without text in the clipboard, only this can be seen of Ctrl+V.
+    window.release_v();
+    assert_eq!(window.names(1), ["a.txt", "b.txt"]);
+    assert_eq!(window.names(0), ["folder", "a.txt", "c.txt"]);
+}
+
+#[test]
+fn folder_sizes_are_counted() {
+    let mut window = Window::new(FILES);
+    window.select("folder");
+    window.press(Key::Space);
+    let app = window.app();
+    let tab = app.panes[0].tab();
+    assert_eq!(tab.marked_size(), 1);
+    assert_eq!(tab.marked_count(), 1);
+}
+
+#[test]
+#[cfg(unix)]
+fn permissions_are_shown_and_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut window = Window::new(FILES);
+    let file = window.path("left/a.txt");
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o644)).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.select("a.txt");
+    window.press_with(common::ALT, Key::Enter);
+    assert!(window.has("5 B (5 bytes)"), "{}", window.text());
+    window.click("Owner: Execute");
+    window.picture("properties");
+    window.answer("Apply");
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o744);
+}
+
+#[test]
+fn files_are_dragged_into_folders() {
+    let mut window = Window::new(FILES);
+    window.drag("a.txt", "folder");
+    assert!(window.has("Copy “a.txt”"), "{}", window.text());
+    window.press(Key::Enter);
+    assert_eq!(window.read("left/folder/a.txt"), "new a");
+}
+
+#[test]
+fn chinese_is_complete() {
+    let settings = ferro_app::settings::Settings {
+        language: ferro_app::i18n::Language::TraditionalChinese,
+        ..Default::default()
+    };
+    let mut window = Window::with_settings(FILES, settings);
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    assert!(window.has("複製 4 個項目"), "{}", window.text());
+    window.press(Key::Escape);
+    assert!(!window.has("複製 4 個項目"));
+}
