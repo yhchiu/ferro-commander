@@ -34,9 +34,9 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 | Windows, 64 bit | Windows 7 | `ferro-commander-*-windows-x86_64.zip`, needs no installation |
 | Windows, 32 bit | Windows 7 | `ferro-commander-*-windows-i686.zip`, needs no installation |
 
-The Windows version was tested with Wine set to Windows 7, and each function it
-asks for is known to exist there, but nobody has tried it on a real Windows 7
-yet.
+The Windows version runs on Windows Server 2012. For Windows 7 it was tested with
+Wine set to that version, and each function it asks for when it starts is known
+to exist there, but nobody has tried it on a real Windows 7 yet.
 
 OpenGL draws the window. Where it is missing, as in many virtual machines, the
 program draws without it. `ferrocmd --renderer software` asks for that.

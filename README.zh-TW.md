@@ -30,8 +30,9 @@
 | Windows，64 位元 | Windows 7 | `ferro-commander-*-windows-x86_64.zip`，免安裝 |
 | Windows，32 位元 | Windows 7 | `ferro-commander-*-windows-i686.zip`，免安裝 |
 
-Windows 版以設定成 Windows 7 的 Wine 測試過，也逐一確認了它用到的系統函式在
-Windows 7 都存在，但還沒有人在真正的 Windows 7 上試過。
+Windows 版可在 Windows Server 2012 上執行。Windows 7 的部分以設定成該版本的 Wine
+測試過，也逐一確認了它啟動時用到的系統函式在 Windows 7 都存在，但還沒有人在真正的
+Windows 7 上試過。
 
 畫面以 OpenGL 繪製；沒有 OpenGL 時（許多虛擬機器如此）會自動改用軟體繪製，也可用
 `ferrocmd --renderer software` 指定。
