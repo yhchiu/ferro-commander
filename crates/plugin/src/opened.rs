@@ -5,7 +5,10 @@ use ferro_vfs::*;
 use std::{
     collections::BTreeMap,
     io::{self, Write},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -13,6 +16,8 @@ use std::{
 const TRUSTED: Duration = Duration::from_secs(1);
 /// How long a single change waits for others.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// How often to look whether waiting still makes sense.
+const LOOKING: Duration = Duration::from_millis(100);
 
 /// Tells versions of the file apart: its size and time.
 type Version = (u64, Option<i64>);
@@ -98,7 +103,7 @@ impl OpenedFile {
     }
 
     fn change<T>(&self, work: impl FnOnce(&dyn Vfs) -> Result<T>) -> Result<T> {
-        let changes = self.0.begin(PATIENCE)?;
+        let changes = self.0.begin(None)?;
         let result = work(&changes)?;
         changes.sync(&VPath::root())?;
         Ok(result)
@@ -119,10 +124,8 @@ impl Inner {
     }
 
     /// Opens the file as it is now.
-    fn reopen(&self, request: &FileRequest) -> Result<Arc<dyn Vfs>> {
-        let session = self
-            .plugin
-            .open_session(request, self.around.clone(), &Nobody);
+    fn reopen(&self, request: &FileRequest, around: Arc<dyn Vfs>) -> Result<Arc<dyn Vfs>> {
+        let session = self.plugin.open_session(request, around, &Nobody);
         session.map_err(|error| match error.kind {
             // There was a question, so what was answered before is not enough.
             ErrorKind::Cancelled => ErrorKind::AuthFailed.into(),
@@ -150,7 +153,9 @@ impl Inner {
             let state = self.state();
             (state.version != Some(now)).then(|| state.request.clone())
         };
-        let session = known.map(|request| self.reopen(&request)).transpose()?;
+        let session = known
+            .map(|request| self.reopen(&request, self.around.clone()))
+            .transpose()?;
         let mut state = self.state();
         if let Some(session) = session {
             state.session = session;
@@ -178,31 +183,43 @@ impl Inner {
         (self.around.clone(), self.path.clone())
     }
 
-    /// Opens another session, which nobody else has. Waits until that is possible,
-    /// but no longer than told.
-    fn begin(self: &Arc<Self>, patience: Duration) -> Result<Changes> {
-        let deadline = Instant::now() + patience;
+    /// Opens another session, which nobody else has. Waits until that is possible: as
+    /// long as `stop` is not set, or else for some seconds.
+    fn begin(self: &Arc<Self>, stop: Option<&Arc<AtomicBool>>) -> Result<Changes> {
+        let deadline = Instant::now() + PATIENCE;
         let mut is_changing = self
             .is_changing
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         while *is_changing {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(ErrorKind::InUse.into());
+            match stop {
+                Some(stop) if stop.load(Ordering::Relaxed) => {
+                    return Err(ErrorKind::Cancelled.into());
+                }
+                None if Instant::now() >= deadline => return Err(ErrorKind::InUse.into()),
+                _ => {}
             }
             (is_changing, _) = self
                 .changed
-                .wait_timeout(is_changing, left)
+                .wait_timeout(is_changing, LOOKING)
                 .unwrap_or_else(PoisonError::into_inner);
         }
         *is_changing = true;
         drop(is_changing);
         let turn = Turn(self.clone());
         let request = self.state().request.clone();
+        let brake = Brake::default();
+        if let Some(stop) = stop {
+            brake.set(stop.clone());
+        }
+        let around = Braked {
+            fs: self.around.clone(),
+            brake: brake.clone(),
+        };
         Ok(Changes {
-            session: self.reopen(&request)?,
+            session: self.reopen(&request, Arc::new(around))?,
             turn,
+            brake,
         })
     }
 }
@@ -222,6 +239,7 @@ impl Drop for Turn {
 struct Changes {
     session: Arc<dyn Vfs>,
     turn: Turn,
+    brake: Brake,
 }
 
 /// Remembers what the user answers.
@@ -267,7 +285,7 @@ impl Vfs for OpenedFile {
     }
 
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
-        let changes = self.0.begin(PATIENCE)?;
+        let changes = self.0.begin(None)?;
         let stream = changes.open_write(path, options)?;
         Ok(Box::new(SingleWrite { stream, changes }))
     }
@@ -310,8 +328,8 @@ impl Vfs for OpenedFile {
         self.0.session().map(drop)
     }
 
-    fn begin(&self) -> Result<Option<Arc<dyn Vfs>>> {
-        Ok(Some(Arc::new(self.0.begin(Duration::ZERO)?)))
+    fn begin(&self, stop: &Arc<AtomicBool>) -> Result<Option<Arc<dyn Vfs>>> {
+        Ok(Some(Arc::new(self.0.begin(Some(stop))?)))
     }
 }
 
@@ -375,13 +393,21 @@ impl Vfs for Changes {
     /// Writes the file. Readers see the new contents from now on.
     fn sync(&self, path: &VPath) -> Result<()> {
         self.session.sync(path)?;
+        // The session stays for reading, whatever becomes of the job.
+        self.brake.release();
         let file = &self.turn.0;
         let version = version(&*file.around, &file.path)?;
         let mut state = file.state();
-        state.request.mode = FileMode::Open;
         state.session = self.session.clone();
-        state.version = Some(version);
-        state.checked = Some(Instant::now());
+        if state.request.mode == FileMode::Open {
+            state.version = Some(version);
+            state.checked = Some(Instant::now());
+        } else {
+            // A new file is opened for reading only if somebody wants to read it.
+            state.request.mode = FileMode::Open;
+            state.version = Some((u64::MAX, None));
+            state.checked = None;
+        }
         Ok(())
     }
 

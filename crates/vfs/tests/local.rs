@@ -247,4 +247,17 @@ fn new_files_appear_when_they_are_complete() {
         let now = LocalFs.stat(&file).unwrap().mode;
         assert_eq!(now.map(|now| now & 0o777), mode);
     }
+
+    // On Windows, this is in the way until somebody else has read it.
+    let reader = LocalFs.open_read(&file, 0).unwrap();
+    let reading = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(reader);
+    });
+    begin(b"third").finish(true).unwrap();
+    assert_eq!(
+        (names(), read(&file, 0)),
+        (vec!["a.txt".into()], b"third".into())
+    );
+    reading.join().unwrap();
 }

@@ -369,7 +369,10 @@ impl Window {
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
-        self.folder.path().join(name)
+        // The way that the program shows it.
+        self.folder
+            .path()
+            .join(name.replace('/', std::path::MAIN_SEPARATOR_STR))
     }
 
     pub fn read(&self, name: &str) -> String {

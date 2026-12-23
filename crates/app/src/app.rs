@@ -34,6 +34,7 @@ use crate::{
         extract::{Chosen, ExtractForm},
         files::naming::Naming,
         open_with::OpenWith,
+        pack::{Order, PackForm},
         question::QuestionForm,
         rename::RenamePage,
         search::SearchPage,
@@ -110,6 +111,8 @@ pub enum Act {
     Connected(Session),
     Disconnect(u64),
     Start(Action),
+    /// Makes an archive.
+    Pack(Box<Order>),
     /// A folder has something new.
     Created(Location, String),
     /// Items of a folder or below it have new paths, see [`Tab::follow`].
@@ -791,6 +794,11 @@ impl App {
                     }
                     self.start_with(&copy, &program);
                 }
+                Then::Packed(file, values) if finished.success => {
+                    let fs = self.archives.created(file, values);
+                    // The old archive may have been shown.
+                    self.reload_where(|tab| Arc::ptr_eq(&tab.location.fs, &fs));
+                }
                 Then::Returned(loan) => self.borrowed.returned(loan, finished.success, &context),
                 _ => {}
             }
@@ -1060,6 +1068,7 @@ impl App {
                 self.tab().unmark_all();
                 self.jobs.start(action, Then::Nothing, &context);
             }
+            Act::Pack(order) => self.pack(*order),
             Act::Created(folder, name) => {
                 for (side, pane) in self.panes.iter_mut().enumerate() {
                     for tab in pane.tabs.iter_mut().filter(|tab| tab.is_about(&folder)) {
@@ -1330,6 +1339,78 @@ impl App {
             let form = TransferForm::new(moves, from, items, to, self.settings.copying());
             self.open_dialog(Dialog::Transfer(form));
         }
+    }
+
+    fn ask_how_to_pack(&mut self, side: usize) {
+        let tab = self.panes[side].tab();
+        let (from, items) = (tab.location.clone(), tab.chosen_paths());
+        let names: Vec<_> = tab.chosen().iter().map(|item| item.name.clone()).collect();
+        let kinds: Vec<_> = tab.chosen().iter().map(|item| item.kind).collect();
+        let types = self.archives.creatable();
+        if items.is_empty() || types.is_empty() {
+            let title = match items.is_empty() {
+                true => t().nothing_to_pack,
+                false => t().no_archive_types,
+            };
+            return self.toasts.bad(title.to_owned(), String::new());
+        }
+        let name = match (&names[..], &kinds[..]) {
+            ([name], [kind]) if !kind.is_dir_like() => {
+                let stem = name.rsplit_once('.').map_or("", |(stem, _)| stem);
+                // An archive in an archive needs another name.
+                let is_taken = stem.is_empty() || self.archives.is_archive(name);
+                if is_taken { name } else { stem }.to_owned()
+            }
+            ([name], _) => name.clone(),
+            _ => {
+                let folder = from.above().map(|(_, name)| name);
+                let folder = folder.map(|name| self.archives.stem(&name).to_owned());
+                folder.unwrap_or_else(|| t().archive_name.to_owned())
+            }
+        };
+        // The other side is right, unless there is an archive.
+        let other = self.panes[1 - side].tab().location.clone();
+        let is_writable = other.fs.caps().has(Caps::WRITE);
+        let folder = if other.file().is_none() && is_writable {
+            other
+        } else {
+            let own = from.file().and_then(|_| from.outermost().above());
+            own.map_or_else(|| from.clone(), |(folder, _)| folder)
+        };
+        let choices = self.settings.packing.clone();
+        let form = PackForm::new(from, items, folder, &name, types, choices);
+        self.open_dialog(Dialog::Pack(form));
+    }
+
+    fn pack(&mut self, mut order: Order) {
+        let file_type = &order.creatable.file_type;
+        let values = order.choices.values_for(file_type);
+        let choices = order.choices.without_secrets(file_type);
+        let to = Archives::create(&order.file, &order.creatable, values.clone(), order.mode);
+        let to = match to {
+            Ok(to) => to,
+            Err(error) => {
+                let name = order.file.path.name().unwrap_or_default();
+                let title = fill(t().cannot_pack, &[&ferro_vfs::names::display(name)]);
+                return self.toasts.bad(title, format::error(&error));
+            }
+        };
+        self.settings.packing = choices;
+        self.save_settings();
+        let transfer = Transfer {
+            from: order.from.fs,
+            items: order.items,
+            to,
+            new_name: None,
+            options: self.settings.copying(),
+        };
+        let action = match order.moves {
+            true => Action::Move(transfer),
+            false => Action::Copy(transfer),
+        };
+        self.tab().unmark_all();
+        let then = Then::Packed(order.file, values);
+        self.jobs.start(action, then, &self.context);
     }
 
     /// Unpacks the chosen archives, or what is chosen in the archive that is shown.
@@ -1632,6 +1713,7 @@ impl App {
                 }
                 pane.go(place, None, &context);
             }
+            Command::Pack => self.ask_how_to_pack(side),
             Command::Extract => self.extract(side),
             Command::ArchiveOptions => {
                 let at = self.tab().location.clone();

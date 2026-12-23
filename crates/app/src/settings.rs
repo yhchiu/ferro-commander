@@ -6,7 +6,7 @@ use crate::{
     toolbar::{self, Item},
 };
 use ferro_core::jobs::CopyOptions;
-use ferro_plugin::Text;
+use ferro_plugin::{Field, FieldKind, FileType, Text};
 use ferro_vfs::VPath;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -193,12 +193,61 @@ pub struct Settings {
     /// Command line of the terminal program. Empty for the usual one.
     pub terminal: String,
     pub proxy: Proxy,
+    /// What new archives are like.
+    #[serde(skip_serializing_if = "Packing::is_usual")]
+    pub packing: Packing,
     /// Plugins that are turned off, by the short names of their files, with the names
     /// they had.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub plugins_off: BTreeMap<String, Text>,
     pub favorites: Vec<VPath>,
     pub window: Window,
+}
+
+/// What was chosen for the last new archive.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Packing {
+    /// The [`FileType::id`]. Empty for the first one that there is.
+    pub file_type: String,
+    /// The fields of all types that were used so far.
+    pub values: BTreeMap<String, String>,
+}
+
+impl Packing {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The value for a field, which is something that can be chosen.
+    pub fn value(&mut self, field: &Field) -> &mut String {
+        let value = self.values.entry(field.key.clone());
+        let value = value.or_insert_with(|| field.default.clone());
+        if let FieldKind::Choice { options } = &field.kind
+            && !options.iter().any(|option| option.value == *value)
+        {
+            value.clone_from(&field.default);
+        }
+        value
+    }
+
+    /// The values that a type needs.
+    pub fn values_for(&mut self, file_type: &FileType) -> BTreeMap<String, String> {
+        let fields = file_type.create_fields.iter();
+        fields
+            .map(|field| (field.key.clone(), self.value(field).clone()))
+            .collect()
+    }
+
+    /// Forgets what has to stay secret.
+    pub fn without_secrets(mut self, file_type: &FileType) -> Self {
+        for field in &file_type.create_fields {
+            if field.kind == FieldKind::Password {
+                self.values.remove(&field.key);
+            }
+        }
+        self
+    }
 }
 
 impl Default for Settings {
@@ -225,6 +274,7 @@ impl Default for Settings {
             editor: String::new(),
             terminal: String::new(),
             proxy: Proxy::default(),
+            packing: Packing::default(),
             plugins_off: BTreeMap::new(),
             favorites: Vec::new(),
             window: Window::default(),

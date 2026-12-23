@@ -25,8 +25,11 @@ const NOTES: u64 = 1 << 20;
 
 /// Whether these are the first bytes of a tar archive. Old ones have no signature, but
 /// all have a sum of the bytes of the header.
-pub fn is_tar(start: &[u8]) -> bool {
-    start.first_chunk::<BLOCK>().is_some_and(is_header)
+pub fn is_tar(start: &[u8], request: &FileRequest) -> bool {
+    // An empty archive only consists of zeros, like many other files.
+    let is_wanted = request.file_type.starts_with("tar");
+    let is_empty = is_wanted && start.len() == BLOCK && start.iter().all(|&byte| byte == 0);
+    is_empty || start.first_chunk::<BLOCK>().is_some_and(is_header)
 }
 
 fn is_header(block: &[u8; BLOCK]) -> bool {
@@ -153,7 +156,7 @@ pub fn open_packed(method: Method, file: File, request: &FileRequest) -> Result<
     let mut found = Found::default();
     let mut damage = None;
     let mut is_complete = true;
-    if is_tar(&start) {
+    if is_tar(&start, request) {
         let result = found.read(&mut start.as_slice().chain(&mut pass));
         // The checksum comes at the very end.
         let rest = result.and_then(|()| io::copy(&mut pass, &mut io::sink()).map_err(explain));

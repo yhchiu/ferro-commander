@@ -12,6 +12,7 @@ pub mod find;
 pub mod jobs;
 pub mod keys;
 pub mod open_with;
+pub mod pack;
 pub mod pane;
 pub mod question;
 pub mod rename;

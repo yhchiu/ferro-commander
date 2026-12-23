@@ -24,11 +24,12 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 indexmap = "2"
 jiff = "0.2"
 log.workspace = true
-lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "optimization", "xz", "lzip"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "optimization", "encoder", "xz", "lzip"] }
 sevenz-rust2 = { version = "0.30", default-features = false, features = [
     "aes256",
     "brotli",
     "bzip2",
+    "compress",
     "deflate",
     "lz4",
     "ppmd",
@@ -46,10 +47,8 @@ zip = { version = "9", default-features = false, features = [
     "xz",
     "zstd",
 ] }
-zstd = { version = "0.14", default-features = false }
+zstd = { version = "0.14", default-features = false, features = ["zstdmt"] }
 
 [dev-dependencies]
 ferro-plugin = { workspace = true, features = ["host"] }
 ferro-vfs = { workspace = true, features = ["conformance"] }
-lzma-rust2 = { version = "0.27", default-features = false, features = ["encoder"] }
-sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress"] }

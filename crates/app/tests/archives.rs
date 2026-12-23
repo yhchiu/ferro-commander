@@ -364,6 +364,28 @@ fn archives_on_servers_are_opened_as_well() {
 }
 
 #[test]
+fn another_archive_with_another_password_asks_again() {
+    let encrypted = |password| {
+        let options = SimpleFileOptions::default().with_aes_encryption(AesMode::Aes256, password);
+        zip_with(FILES, options)
+    };
+    let mut window = window(&[("files.zip", &encrypted("first"))]);
+    window.harness_press(Key::Enter);
+    window.wait("a question", |w| w.text().contains("Password"));
+    window.type_text("first");
+    window.press(Key::Enter);
+    window.select("a.txt");
+    window.press(Key::F5);
+    fs::write(window.path("left/files.zip"), encrypted("another one")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    window.harness_press(Key::Enter);
+    window.wait("a question", |w| w.text().contains("Password"));
+    window.type_text("another one");
+    window.press(Key::Enter);
+    assert_eq!(window.read("right/a.txt"), "first", "{}", window.text());
+}
+
+#[test]
 fn several_archives_are_unpacked_at_once() {
     let first = zip(FILES);
     let options = SimpleFileOptions::default().with_aes_encryption(AesMode::Aes256, "geheim");

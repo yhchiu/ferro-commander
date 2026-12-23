@@ -3,6 +3,7 @@
 //! Everything the program does with files goes through the [`Vfs`] trait, so a
 //! copy between two servers is the same code as a copy between two folders.
 
+mod brake;
 #[cfg(feature = "conformance")]
 pub mod conformance;
 mod error;
@@ -12,6 +13,7 @@ mod new_file;
 mod path;
 mod types;
 
+pub use brake::{Brake, Braked};
 pub use error::{ErrorKind, Result, VfsError};
 pub use local::LocalFs;
 pub use new_file::{NewFile, part_beside};
@@ -132,8 +134,9 @@ pub trait Vfs: Send + Sync {
     /// expensive, this returns a view of the file system to make them in. They all take
     /// effect with [`Vfs::sync`] of the view, and are forgotten if it is dropped before.
     ///
-    /// Fails with [`ErrorKind::InUse`] while somebody else has such a view.
-    fn begin(&self) -> Result<Option<Arc<dyn Vfs>>> {
+    /// Waits while somebody else has such a view. Until the changes have taken effect,
+    /// waiting and everything in the view fail soon after `stop` is set.
+    fn begin(&self, _stop: &Arc<AtomicBool>) -> Result<Option<Arc<dyn Vfs>>> {
         Ok(None)
     }
 }

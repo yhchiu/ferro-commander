@@ -2,7 +2,7 @@
 //! Run with `scripts/integration-tests.sh`.
 
 use ferro_plugin::{
-    FileRequest, Nobody,
+    FileMode, FileRequest, Nobody,
     host::{LoadedPlugin, OpenedFile},
     keys,
 };
@@ -233,4 +233,99 @@ fn files_with_holes_are_complete() {
         stream.read_to_string(&mut next).unwrap();
         assert_eq!(next, "next");
     }
+}
+
+/// Puts the sample into a new archive, together with some difficult items.
+fn pack(place: &Place, archive: &str, kind: &str, values: &[(&str, &str)]) {
+    let path = LocalFs::from_native(place.folder.path()).child(archive);
+    let mut request = FileRequest::new(path);
+    let values = values.iter();
+    request.values = values
+        .map(|(key, value)| ((*key).into(), (*value).into()))
+        .collect();
+    (request.file_type, request.mode) = (kind.into(), FileMode::Create);
+    let file = OpenedFile::open(plugin(), request, Arc::new(LocalFs), &Nobody).unwrap();
+    let changes = file.begin(&Arc::default()).unwrap().unwrap();
+    let meta = |mode| MetaChange {
+        modified: Some(1_234_567_890_000),
+        mode: Some(mode),
+    };
+    let write = |path: &VPath, mode, data: &[u8]| {
+        let options = WriteOptions {
+            size: Some(data.len() as u64),
+            meta: meta(mode),
+            ..WriteOptions::new(WriteMode::CreateNew)
+        };
+        let mut stream = changes.open_write(path, &options).unwrap();
+        stream.write_all(data).unwrap();
+        stream.finish().unwrap();
+    };
+    for (name, data) in conformance::sample() {
+        let path = VPath::new(name);
+        match data {
+            None => {
+                changes.create_dir(&path).unwrap();
+                changes.set_meta(&path, &meta(0o755)).unwrap();
+            }
+            Some(data) => write(&path, 0o644, &data),
+        }
+    }
+    let long = "長".repeat(80);
+    write(&VPath::new(&long), 0o755, &vec![7; 5_000_000]);
+    let link = VPath::new("link");
+    changes.create_symlink(&link, &long).unwrap();
+    changes.set_meta(&link, &meta(0o777)).unwrap();
+    changes.sync(&VPath::root()).unwrap();
+}
+
+#[test]
+#[ignore = "needs programs"]
+fn the_usual_programs_understand_new_archives() {
+    let password = (keys::PASSWORD, "geheim");
+    let hidden = ("hide_names", "true");
+    let archives = [
+        ("a.zip", "zip", vec![], "unzip -q {}"),
+        ("7z.zip", "zip", vec![], "7z x {} >&2"),
+        ("store.zip", "zip", vec![("level", "store")], "unzip -q {}"),
+        ("aes.zip", "zip", vec![password], "7z x -pgeheim {} >&2"),
+        ("a.7z", "7z", vec![], "7z x {} >&2"),
+        ("store.7z", "7z", vec![("level", "store")], "7z x {} >&2"),
+        ("aes.7z", "7z", vec![password], "7z x -pgeheim {} >&2"),
+        (
+            "all.7z",
+            "7z",
+            vec![password, hidden],
+            "7z x -pgeheim {} >&2",
+        ),
+        ("a.tar", "tar", vec![], "tar -xf {}"),
+        ("bsd.tar", "tar", vec![], "bsdtar -xf {}"),
+        ("a.tar.gz", "tar.gz", vec![], "tar -xzf {}"),
+        ("a.tar.bz2", "tar.bz2", vec![], "tar -xjf {}"),
+        ("a.tar.xz", "tar.xz", vec![], "tar -xJf {}"),
+        ("a.tar.zst", "tar.zst", vec![], "tar --zstd -xf {}"),
+    ];
+    let run = |(archive, kind, values, line): &(&str, &str, Vec<_>, &str)| {
+        eprintln!("{archive}");
+        let place = Place::new();
+        pack(&place, archive, kind, values);
+        let out = place.folder.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        place.run(&out, archive, line);
+
+        let here = LocalFs::from_native(&out);
+        let long = here.child(&"長".repeat(80));
+        let (found, link) = (LocalFs.stat(&long).unwrap(), here.child("link"));
+        let expected = (5_000_000, Some(1_234_567_890_000), Some(0o755));
+        assert_eq!((found.size, found.modified, found.mode), expected, "{line}");
+        let target = LocalFs.stat(&link).unwrap().link_target;
+        assert_eq!(target.as_deref(), long.name(), "{line}");
+        LocalFs.remove_file(&long).unwrap();
+        LocalFs.remove_file(&link).unwrap();
+        conformance::check_reading(&LocalFs, &here);
+    };
+    std::thread::scope(|scope| {
+        for archives in archives.chunks(archives.len().div_ceil(4)) {
+            scope.spawn(move || archives.iter().for_each(run));
+        }
+    });
 }

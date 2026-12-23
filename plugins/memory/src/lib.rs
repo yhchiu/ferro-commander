@@ -295,7 +295,12 @@ impl Vfs for MemoryFs {
     }
 
     fn caps(&self) -> Caps {
-        let caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::APPEARS_COMPLETE;
+        let mut caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED;
+        if self.file.is_some() {
+            // Changes in a file take effect together. As a server, this wants to be treated
+            // like most others.
+            caps |= Caps::APPEARS_COMPLETE;
+        }
         match self.size {
             Some(_) => caps | Caps::SPACE,
             None => caps,

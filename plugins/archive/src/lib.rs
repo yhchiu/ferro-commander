@@ -5,6 +5,7 @@ mod compressed;
 mod error;
 mod idle;
 mod names;
+mod pack;
 mod password;
 mod pipe;
 mod sevenz;
@@ -18,7 +19,7 @@ use compressed::Method;
 use error::explain;
 use ferro_plugin::{
     Choice, Field, FieldKind, FileMode, FileRequest, FileType, Manifest, Plugin, Question, Text,
-    User, vfs::*,
+    User, keys, vfs::*,
 };
 use source::File;
 use std::sync::Arc;
@@ -49,6 +50,35 @@ fn names_field() -> Field {
     )
 }
 
+/// How small a new archive gets, and whether that can be nothing at all.
+fn level_field(can_store: bool) -> Field {
+    let choice = |value: &str, english: &str, chinese: &str| {
+        Choice::new(value, Text::new(english).with("zh-TW", chinese))
+    };
+    let mut options = vec![
+        choice("store", "None", "不壓縮"),
+        choice("fast", "Fast", "快速"),
+        choice("normal", "Normal", "一般"),
+        choice("best", "Best, but slow", "最小，但較慢"),
+    ];
+    if !can_store {
+        options.remove(0);
+    }
+    let label = Text::new("Compression").with("zh-TW", "壓縮程度");
+    Field::new("level", label, FieldKind::Choice { options }).default_value("normal")
+}
+
+fn new_password_field() -> Field {
+    let label = Text::new("Password (if the files shall be encrypted)")
+        .with("zh-TW", "密碼（要加密才需要填）");
+    Field::new(keys::PASSWORD, label, FieldKind::Password)
+}
+
+fn hide_names_field() -> Field {
+    let label = Text::new("Encrypt the names of the files as well").with("zh-TW", "檔名也加密");
+    Field::new("hide_names", label, FieldKind::Toggle)
+}
+
 fn file_type(id: &str, english: &str, chinese: &str, endings: &[&str]) -> FileType {
     FileType {
         id: id.into(),
@@ -59,6 +89,15 @@ fn file_type(id: &str, english: &str, chinese: &str, endings: &[&str]) -> FileTy
     }
 }
 
+/// A type of which there can be new archives.
+fn creatable(file_type: FileType, create_fields: Vec<Field>) -> FileType {
+    FileType {
+        can_create: true,
+        create_fields,
+        ..file_type
+    }
+}
+
 impl Plugin for ArchivePlugin {
     fn manifest() -> Manifest {
         Manifest {
@@ -66,26 +105,44 @@ impl Plugin for ArchivePlugin {
             name: Text::new("Archives (zip, 7z, tar)").with("zh-TW", "壓縮檔（zip、7z、tar）"),
             version: env!("CARGO_PKG_VERSION").into(),
             files: vec![
-                file_type("zip", "Zip", "Zip", &["zip", "zipx", "jar", "zip.001"]),
-                FileType {
-                    // The names are always in UTF-16.
-                    fields: Vec::new(),
-                    ..file_type("7z", "7z", "7z", &["7z", "7z.001"])
-                },
-                file_type("tar", "Tar", "Tar", &["tar"]),
-                file_type("tar.gz", "Tar with gzip", "Tar 加 gzip", &["tar.gz", "tgz"]),
-                file_type(
-                    "tar.bz2",
-                    "Tar with bzip2",
-                    "Tar 加 bzip2",
-                    &["tar.bz2", "tbz2", "tbz"],
+                creatable(
+                    file_type("zip", "Zip", "Zip", &["zip", "zipx", "jar", "zip.001"]),
+                    vec![level_field(true), new_password_field()],
                 ),
-                file_type("tar.xz", "Tar with xz", "Tar 加 xz", &["tar.xz", "txz"]),
-                file_type(
-                    "tar.zst",
-                    "Tar with Zstandard",
-                    "Tar 加 Zstandard",
-                    &["tar.zst", "tzst"],
+                creatable(
+                    FileType {
+                        // The names are always in UTF-16.
+                        fields: Vec::new(),
+                        ..file_type("7z", "7z", "7z", &["7z", "7z.001"])
+                    },
+                    vec![level_field(true), new_password_field(), hide_names_field()],
+                ),
+                creatable(file_type("tar", "Tar", "Tar", &["tar"]), Vec::new()),
+                creatable(
+                    file_type("tar.gz", "Tar with gzip", "Tar 加 gzip", &["tar.gz", "tgz"]),
+                    vec![level_field(false)],
+                ),
+                creatable(
+                    file_type(
+                        "tar.bz2",
+                        "Tar with bzip2",
+                        "Tar 加 bzip2",
+                        &["tar.bz2", "tbz2", "tbz"],
+                    ),
+                    vec![level_field(false)],
+                ),
+                creatable(
+                    file_type("tar.xz", "Tar with xz", "Tar 加 xz", &["tar.xz", "txz"]),
+                    vec![level_field(false)],
+                ),
+                creatable(
+                    file_type(
+                        "tar.zst",
+                        "Tar with Zstandard",
+                        "Tar 加 Zstandard",
+                        &["tar.zst", "tzst"],
+                    ),
+                    vec![level_field(false)],
                 ),
                 file_type("tar.lz", "Tar with lzip", "Tar 加 lzip", &["tar.lz", "tlz"]),
                 file_type(
@@ -105,7 +162,7 @@ impl Plugin for ArchivePlugin {
         user: &dyn User,
     ) -> Result<Box<dyn Vfs>> {
         if request.mode != FileMode::Open {
-            return Err(ErrorKind::Unsupported.into());
+            return Ok(Box::new(pack::NewArchive::new(request, around)));
         }
         let file = File::new(around, request.path.clone())?;
         let mut first = file.read_at(0);
@@ -115,7 +172,7 @@ impl Plugin for ArchivePlugin {
             zip::open(file, request, user)?
         } else if start.starts_with(sevenz::SIGNATURE) {
             sevenz::open(file, request, user)?
-        } else if tar::is_tar(&start) {
+        } else if tar::is_tar(&start, request) {
             tar::open_plain(file, request)?
         } else if let Some(method) = Method::of(&start) {
             tar::open_packed(method, file, request)?

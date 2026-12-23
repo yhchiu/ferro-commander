@@ -13,6 +13,7 @@ texts! {
     // Commands
     cmd_open: "Open", "開啟";
     cmd_open_with: "Open with…", "開啟方式…";
+    cmd_pack: "Pack…", "壓縮…";
     cmd_extract: "Extract…", "解壓縮…";
     cmd_open_archive: "Open as archive", "當成壓縮檔開啟";
     cmd_archive_options: "Archive options…", "壓縮檔選項…";
@@ -170,6 +171,20 @@ texts! {
     to_folder: "To folder", "目的資料夾";
     name: "Name", "名稱";
     new_name: "New name", "新名稱";
+    pack_title: "Pack {0}", "壓縮{0}";
+    pack: "Pack", "壓縮";
+    new_archive: "New archive", "新的壓縮檔";
+    archive_name: "archive", "壓縮檔";
+    archive_type: "Type", "格式";
+    repeat_password: "Repeat the password", "再輸入一次密碼";
+    passwords_differ: "The passwords are not the same.", "兩次輸入的密碼不同。";
+    delete_packed: "Delete the files once the archive is complete", "壓縮完成後刪除原檔";
+    archive_exists: "“{0}” exists already. It is replaced once the new archive is complete.", "「{0}」已存在。新的壓縮檔完成後會取代它。";
+    packs_itself: "An archive cannot be packed into itself. Please choose another name.", "壓縮檔不能放進自己，請換一個名稱。";
+    replace: "Replace", "取代";
+    nothing_to_pack: "There is nothing to pack", "沒有可壓縮的項目";
+    no_archive_types: "The plugin for archives is missing or turned off", "壓縮檔外掛不存在或已停用";
+    cannot_pack: "“{0}” cannot be created", "無法建立「{0}」";
     extract_title: "Extract {0}", "解壓縮{0}";
     extract: "Extract", "解壓縮";
     into_folder: "Into a folder “{0}”", "放進資料夾「{0}」";
@@ -221,6 +236,7 @@ texts! {
     at_least: "at least {0}", "至少 {0}";
 
     // Jobs
+    packing: "Packing {0} into {1}", "正在壓縮{0}到 {1}";
     extracting: "Extracting {0} to {1}", "正在解壓縮{0}到 {1}";
     copying: "Copying {0} to {1}", "正在複製{0}到 {1}";
     moving: "Moving {0} to {1}", "正在移動{0}到 {1}";

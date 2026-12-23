@@ -42,6 +42,9 @@ that belong together, `Vfs::begin` gives a job a session of its own, while every
 else still sees the old contents. Only one at a time can exist, so that no change gets
 lost.
 
+A new archive is such a session as well, which can only get longer. A job that moves
+files deletes the originals only after `sync`.
+
 ### Passwords
 
 The plugin asks when the archive is opened, if anything in it is encrypted, and finds
@@ -63,6 +66,9 @@ opened again, and are never stored.
   without a temporary file, as long as files are read in the order they are stored in.
   This is the order in which they are listed. Only if somebody goes back, the unpacked
   data is kept, up to a limit in memory and otherwise in a temporary file
+- A new archive is written right to its place, also on a server. Only formats that are
+  completed at their beginning, such as 7z, are written to a temporary file first if the
+  server does not allow going back
 - Temporary files are deleted by the system if the program ends in any way, where that
   is possible, and otherwise when the archive is closed
 

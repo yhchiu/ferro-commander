@@ -55,6 +55,9 @@ pub fn show(ui: &mut Ui, jobs: &mut Jobs) {
 /// The text for a job, and its picture.
 fn kind(action: &Action) -> (&'static str, &'static str) {
     match action {
+        Action::Copy(transfer) | Action::Move(transfer) if transfer.to.file().is_some() => {
+            (t().packing, icon::BOX_ARROW_DOWN)
+        }
         Action::Copy(_) => (t().copying, icon::COPY),
         Action::Move(_) => (t().moving, icon::ARROW_FAT_RIGHT),
         Action::Extract { .. } => (t().extracting, icon::BOX_ARROW_UP),

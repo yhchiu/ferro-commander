@@ -578,6 +578,30 @@ fn use_server(address: &str, title: &str, password: Option<&str>) {
     window.press(Key::Enter);
     assert_eq!(window.read("left/folder/a.txt"), "over the wire");
     assert_eq!(window.read("left/folder/deep/b.txt"), "something else");
+
+    // New archives go to the server right away.
+    for name in ["new.zip", "new.7z"] {
+        window.press(Key::Tab);
+        window.select("folder");
+        window.press_with(ALT, Key::F5);
+        window.type_text(name);
+        window.press(Key::Enter);
+        window.press(Key::Tab);
+        window.select(name);
+        assert_eq!(window.names(1), ["folder", name], "{}", window.text());
+        window.press(Key::Enter);
+        assert_eq!(window.names(1), ["folder"], "{}", window.text());
+        window.select("folder");
+        window.press(Key::Enter);
+        window.select("a.txt");
+        window.press(Key::F3);
+        assert!(window.text().contains("over the wire"), "{}", window.text());
+        window.press(Key::Escape);
+        window.press(Key::Backspace);
+        window.press(Key::Backspace);
+        window.press_with(SHIFT, Key::Delete);
+        window.press(Key::Enter);
+    }
     window.press(Key::Backspace);
     window.press_with(SHIFT, Key::Delete);
     window.press(Key::Enter);

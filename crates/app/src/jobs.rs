@@ -6,7 +6,7 @@ use ferro_core::{
     Location,
     jobs::{Action, Job, Queue, Snapshot},
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 /// What opens a file.
 #[derive(Clone)]
@@ -32,6 +32,8 @@ pub enum Then {
     },
     /// Changes went back to the server, see [`crate::borrowed`].
     Returned(u64),
+    /// There is a new archive in this file, with these values.
+    Packed(Location, BTreeMap<String, String>),
 }
 
 pub struct Running {

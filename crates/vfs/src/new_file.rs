@@ -7,7 +7,12 @@ use std::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
+    time::{Duration, Instant},
 };
+
+/// How long to wait for others who still have the old file open. Those that only keep it
+/// in case that they need it again let go of it before.
+const PATIENCE: Duration = Duration::from_secs(6);
 
 /// A name next to `target` for a file that is not complete yet. The original name is
 /// left out because it may already be as long as names can be.
@@ -55,6 +60,11 @@ impl NewFile {
         })
     }
 
+    /// Where it is until it is finished.
+    pub fn place(&self) -> &VPath {
+        &self.place
+    }
+
     /// Bytes so far.
     pub fn written(&self) -> u64 {
         self.written
@@ -77,10 +87,30 @@ impl NewFile {
                     .set_meta(&self.place, &MetaChange { modified, mode });
             }
         }
-        self.fs.rename(&self.place, &self.target, replace)?;
+        self.put_in_place(replace)?;
         self.is_in_place = true;
         let folder = self.target.parent().unwrap_or_else(VPath::root);
         self.fs.sync(&folder)
+    }
+
+    fn put_in_place(&self, replace: bool) -> Result<()> {
+        let deadline = Instant::now() + PATIENCE;
+        // Windows says so if the old file is open.
+        let is_denial = |kind| {
+            cfg!(windows) && kind == ErrorKind::PermissionDenied && self.fs.caps().has(Caps::LOCAL)
+        };
+        loop {
+            match self.fs.rename(&self.place, &self.target, replace) {
+                Err(error)
+                    if replace
+                        && (error.kind == ErrorKind::InUse || is_denial(error.kind))
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                result => return result,
+            }
+        }
     }
 }
 

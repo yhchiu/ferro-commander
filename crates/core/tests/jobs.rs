@@ -1,10 +1,10 @@
 mod common;
 
-use common::{Packed, Remote, Tree, run, wait_until};
+use common::{Archive, Packed, Remote, Tree, run, wait_until};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 
@@ -478,6 +478,176 @@ fn other_archives_are_unpacked_if_one_cannot_be_opened() {
     target.expect("a=A");
 }
 
+fn syncs(archive: &Archive) -> u64 {
+    archive.syncs.load(Ordering::Relaxed)
+}
+
+fn archive(content: &str) -> Archive {
+    let file = VPath::new("/some/files.zip");
+    Archive::new(content, Location::new(Remote::working(), file))
+}
+
+#[test]
+fn everything_goes_into_an_archive_at_once() {
+    let source = Tree::new(PHOTOS);
+    let archive = archive("note.txt=old\nother=O");
+    let copy = transfer(source.local(), &["photos", "note.txt"], archive.at("/"));
+    let (end, asked) = run(Action::Copy(copy), &[Answer::Overwrite]);
+    assert_eq!(conflicts(&asked), ["note.txt"]);
+    assert_eq!((end.progress.skipped, end.progress.items_done), (0, 6));
+    archive.content.expect(&format!("{PHOTOS}\nother=O"));
+    source.expect(PHOTOS);
+    assert_eq!(syncs(&archive), 1);
+
+    // Files that a new archive has cannot be replaced.
+    let mut archive = self::archive("a=old");
+    archive.is_new = true;
+    let source = Tree::new("a=A");
+    let copy = transfer(source.local(), &["a"], archive.at("/"));
+    let (_, asked) = run(Action::Copy(copy), &[Answer::RenameAll]);
+    let [Question::Exists { replaceable, .. }] = asked.as_slice() else {
+        panic!("{asked:?}");
+    };
+    assert!(!replaceable);
+    archive.content.expect("a=old\na (2)=A");
+}
+
+#[test]
+fn originals_are_deleted_only_when_the_archive_is_complete() {
+    let items = ["photos", "note.txt"];
+    for (answer, works) in [(Answer::Skip, false), (Answer::Retry, true)] {
+        let source = Tree::new(PHOTOS);
+        let archive = archive("");
+        archive.failures.lock().unwrap().push(ErrorKind::NoSpace);
+        let action = Action::Move(transfer(source.local(), &items, archive.at("/")));
+        let job = Job::start(action, &Queue::new(1), || {});
+        wait_until(&job, |s| s.question.is_some());
+        source.expect(PHOTOS);
+        archive.content.expect("");
+        job.answer(answer);
+        let end = wait_until(&job, |s| s.state.is_over()).progress;
+        if works {
+            source.expect("");
+            archive.content.expect(PHOTOS);
+            assert_eq!((end.skipped, end.items_done), (0, 6));
+        } else {
+            source.expect(PHOTOS);
+            archive.content.expect("");
+            assert_eq!((end.skipped, end.items_done), (6, 0));
+        }
+    }
+}
+
+#[test]
+fn what_was_left_out_of_an_archive_stays_where_it_is() {
+    let source = Tree::new("dir/a=A\ndir/b=B\ndir/deep/c=C");
+    let archive = archive("dir/a=old");
+    let action = Action::Move(transfer(source.local(), &["dir"], archive.at("/")));
+    let (_, asked) = run(action, &[Answer::Skip]);
+    assert_eq!(conflicts(&asked), ["a"]);
+    source.expect("dir/a=A");
+    archive.content.expect("dir/a=old\ndir/b=B\ndir/deep/c=C");
+}
+
+#[test]
+fn moving_out_of_an_archive_deletes_there_at_once() {
+    for fails in [false, true] {
+        let archive = archive("dir/a=A\ndir/deep/b=B\nc=C\nd=D");
+        let target = Tree::new("");
+        let mut answers = Vec::new();
+        if fails {
+            archive.failures.lock().unwrap().push(ErrorKind::NoSpace);
+            answers.push(Answer::Skip);
+        }
+        let action = Action::Move(transfer(archive.at("/"), &["dir", "c"], target.local()));
+        run(action, &answers);
+        target.expect("dir/a=A\ndir/deep/b=B\nc=C");
+        if fails {
+            archive.content.expect("dir/a=A\ndir/deep/b=B\nc=C\nd=D");
+        } else {
+            archive.content.expect("d=D");
+            assert_eq!(syncs(&archive), 1);
+        }
+    }
+}
+
+#[test]
+fn changes_within_an_archive_belong_together() {
+    let archive = archive("dir/a=A\nb=B\nold/c=C");
+    let top = archive.at("/");
+    let to = |path: &str| Location::new(top.fs.clone(), VPath::new(path));
+    let copy = transfer(top.clone(), &["dir", "b"], to("/new"));
+    run(Action::Copy(copy), &[]);
+    assert_eq!(syncs(&archive), 1);
+    archive
+        .content
+        .expect("dir/a=A\nb=B\nold/c=C\nnew/dir/a=A\nnew/b=B");
+    let moved = transfer(top.clone(), &["new/dir", "b"], to("/old"));
+    run(Action::Move(moved), &[]);
+    assert_eq!(syncs(&archive), 2);
+    archive
+        .content
+        .expect("dir/a=A\nold/b=B\nold/c=C\nold/dir/a=A\nnew/b=B");
+    let items = ["/old", "/new"].map(VPath::new).to_vec();
+    let (fs, answers) = (top.fs, [Answer::Retry]);
+    archive.failures.lock().unwrap().push(ErrorKind::NoSpace);
+    run(Action::Delete { fs, items }, &answers);
+    assert_eq!(syncs(&archive), 3);
+    archive.content.expect("dir/a=A");
+}
+
+#[test]
+fn archives_are_checked_before_originals_are_deleted() {
+    for is_damaging in [false, true] {
+        let source = Tree::new("a=A\nb=B");
+        let mut archive = archive("");
+        archive.is_damaging = is_damaging;
+        let mut action = transfer(source.local(), &["a", "b"], archive.at("/"));
+        action.options.verify = true;
+        let answers = [Answer::Retry, Answer::Skip, Answer::Skip];
+        let answers = if is_damaging { &answers[..] } else { &[] };
+        let (end, asked) = run(Action::Move(action), answers);
+        assert!(asked.iter().all(|question| matches!(
+            question,
+            Question::Failed { error, .. } if error.kind == ErrorKind::Damaged
+        )));
+        if is_damaging {
+            source.expect("a=A\nb=B");
+        } else {
+            source.expect("");
+            archive.content.expect("a=A\nb=B");
+            assert_eq!(end.progress.bytes_checked, 2);
+        }
+    }
+}
+
+#[test]
+fn an_archive_does_not_go_into_itself() {
+    let source = Tree::new("dir/a=A\ndir/new.zip=half\nb=B");
+    let file = Location::new(source.local().fs, source.path("dir/new.zip"));
+    let archive = Archive::new("", file);
+    let items = ["dir", "b", "dir/new.zip"];
+    let copy = transfer(source.local(), &items, archive.at("/"));
+    run(Action::Copy(copy), &[]);
+    archive.content.expect("dir/a=A\nb=B");
+
+    // The folder cannot be deleted if the archive is in it.
+    let moved = transfer(source.local(), &["dir", "b"], archive.at("/new"));
+    let (_, asked) = run(Action::Move(moved), &[Answer::Skip]);
+    assert!(matches!(asked[..], [Question::IntoItself { .. }]));
+    source.expect("dir/a=A\ndir/new.zip=half");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_stay_links_in_archives() {
+    let source = Tree::new("dir/a=A\ndir/b->a");
+    let archive = archive("");
+    let copy = transfer(remote(&source), &["dir"], archive.at("/"));
+    run(Action::Copy(copy), &[]);
+    archive.content.expect("dir/a=A\ndir/b->a");
+}
+
 #[test]
 fn above_an_archive_is_the_folder_that_it_is_in() {
     let tree = Tree::new("");
@@ -552,4 +722,11 @@ fn touched_folders_are_known() {
         .map(|place| place.path.relative_to(&tree.path("")).unwrap().to_owned())
         .collect();
     assert_eq!(folders, ["x", "y", ""]);
+
+    // The size of an archive changes with what is in it.
+    let file = Location::new(tree.local().fs, tree.path("sub/files.zip"));
+    let inside = Archive::new("", file).at("/dir");
+    let copy = Action::Copy(transfer(tree.local(), &["a"], inside.clone()));
+    let touched = copy.touched();
+    assert!(touched[0] == inside && touched[1] == tree.local().child("sub"));
 }

@@ -81,6 +81,14 @@ impl Tree {
         Ok(())
     }
 
+    pub fn set_meta(&mut self, path: &VPath, modified: i64, mode: Option<u32>) -> Result<()> {
+        let place = self.find(path, false).ok_or(ErrorKind::NotFound)?;
+        let item = &mut self.0[place].item;
+        item.modified = Some(modified);
+        item.mode = mode;
+        Ok(())
+    }
+
     /// Gives other names of a file its contents. To be called after the last item.
     pub fn connect(&mut self) {
         for index in 0..self.0.len() {

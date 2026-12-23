@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -118,10 +118,18 @@ fn changes_can_take_effect_together() {
     write(&fs, "/old", b"old").unwrap();
     let before = LocalFs.stat(&place.file()).unwrap();
 
-    let changes = fs.begin().unwrap().unwrap();
+    let changes = fs.begin(&Arc::default()).unwrap().unwrap();
     write(&*changes, "/new", b"new").unwrap();
     changes.remove_file(&VPath::new("/old")).unwrap();
-    assert_eq!(kind(fs.begin()), ErrorKind::InUse);
+    // Nobody else can begin meanwhile, but whoever waits can give up.
+    let stop = Arc::<AtomicBool>::default();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| fs.begin(&stop));
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!waiting.is_finished());
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(kind(waiting.join().unwrap()), ErrorKind::Cancelled);
+    });
     assert_eq!(fs.list(&VPath::root()).unwrap()[0].name, "old");
     assert_eq!(LocalFs.stat(&place.file()).unwrap(), before);
     changes.sync(&VPath::root()).unwrap();
@@ -129,7 +137,7 @@ fn changes_can_take_effect_together() {
     drop(changes);
 
     // Whoever gives up leaves no trace.
-    let changes = fs.begin().unwrap().unwrap();
+    let changes = fs.begin(&Arc::default()).unwrap().unwrap();
     changes.remove_file(&VPath::new("/new")).unwrap();
     drop(changes);
     assert_eq!(read(&fs, "/new"), b"new");
@@ -140,7 +148,7 @@ fn changes_can_take_effect_together() {
 fn single_changes_wait_for_others() {
     let place = place();
     let fs = Arc::new(open(place.file(), FileMode::Create).unwrap());
-    let changes = fs.begin().unwrap().unwrap();
+    let changes = fs.begin(&Arc::default()).unwrap().unwrap();
     write(&*changes, "/a", b"a").unwrap();
     let other = fs.clone();
     let waiting = std::thread::spawn(move || write(&*other, "/b", b"b"));
@@ -273,7 +281,7 @@ fn changes_by_others_are_noticed() {
     std::thread::sleep(Duration::from_millis(1100));
     assert_eq!(fs.list(&VPath::root()).unwrap().len(), 2);
     // Every view for changes begins with what is there now.
-    let changes = fs.begin().unwrap().unwrap();
+    let changes = fs.begin(&Arc::default()).unwrap().unwrap();
     assert_eq!(read(&*changes, "/bigger"), b"b");
     LocalFs.remove_file(&place.file()).unwrap();
     std::thread::sleep(Duration::from_millis(1100));

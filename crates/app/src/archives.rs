@@ -7,7 +7,7 @@ use crate::{
 use egui::Context;
 use ferro_core::Location;
 use ferro_plugin::{
-    Answer, FileRequest, FileType, Question, User,
+    Answer, FileMode, FileRequest, FileType, Nobody, Question, User,
     host::{LoadedPlugin, OpenedFile},
     keys,
 };
@@ -19,7 +19,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::AtomicBool,
         mpsc::{Receiver, Sender, channel},
     },
 };
@@ -38,6 +38,20 @@ pub struct Archives {
     sender: Sender<Asked>,
     questions: Receiver<Asked>,
     context: Context,
+}
+
+/// A type of which there can be new archives.
+#[derive(Clone)]
+pub struct Creatable {
+    plugin: Arc<LoadedPlugin>,
+    pub file_type: FileType,
+}
+
+impl Creatable {
+    /// What the names of new archives end with, without the dot.
+    pub fn ending(&self) -> &str {
+        self.file_type.endings.first().map_or("", String::as_str)
+    }
 }
 
 impl Archives {
@@ -130,6 +144,7 @@ impl Archives {
             "en" => sys_locale::get_locale().unwrap_or_default(),
             code => code.to_owned(),
         };
+        let brake = Brake::default();
         Archive {
             label: match file.fs.native_path(&file.path) {
                 Some(native) => native.display().to_string(),
@@ -137,12 +152,15 @@ impl Archives {
             },
             file_type: file_type.map(|(_, kind)| kind.clone()),
             openers: openers.collect(),
-            around: Arc::new(Around {
-                // Reading from the middle of a compressed file means to unpack everything
-                // before.
-                copy: file.fs.origin().map(|_| Mutex::default()),
-                file: file.clone(),
-                brake: Brake::default(),
+            around: Arc::new(Braked {
+                fs: Arc::new(Around {
+                    // Reading from the middle of a compressed file means to unpack
+                    // everything before.
+                    copy: file.fs.origin().map(|_| Mutex::default()),
+                    file: file.clone(),
+                    brake: brake.clone(),
+                }),
+                brake,
             }),
             file,
             language,
@@ -151,6 +169,48 @@ impl Archives {
             opened: Mutex::default(),
             opening: Mutex::default(),
         }
+    }
+
+    /// The types of which there can be new archives.
+    pub fn creatable(&self) -> Vec<Creatable> {
+        let types = self.plugins.iter().flat_map(|plugin| {
+            let types = plugin.manifest.files.iter();
+            types.map(move |file_type| Creatable {
+                plugin: plugin.clone(),
+                file_type: file_type.clone(),
+            })
+        });
+        types.filter(|kind| kind.file_type.can_create).collect()
+    }
+
+    /// The top folder of a new archive. The file is only there when a job has put
+    /// everything into it.
+    pub fn create(
+        file: &Location,
+        creatable: &Creatable,
+        values: Values,
+        mode: FileMode,
+    ) -> Result<Location> {
+        let request = FileRequest {
+            file_type: creatable.file_type.id.clone(),
+            values,
+            mode,
+            language: t().code.to_owned(),
+            ..FileRequest::new(file.path.clone())
+        };
+        let plugin = creatable.plugin.clone();
+        let opened = OpenedFile::open(plugin, request, file.fs.clone(), &Nobody)?;
+        Ok(Location::new(Arc::new(opened), VPath::root()))
+    }
+
+    /// There is a new archive in this file, and these are its values.
+    pub fn created(&mut self, file: Location, values: Values) -> Arc<dyn Vfs> {
+        let contents = self.contents(file);
+        if let Some(archive) = self.find(&contents.fs) {
+            *lock(&self.known).entry(archive.label.clone()).or_default() = Values::new();
+            archive.choose(values);
+        }
+        contents.fs
     }
 
     /// The archive with this file system.
@@ -200,7 +260,8 @@ pub struct Archive {
     /// The one that is most likely right comes first.
     openers: Vec<Opener>,
     language: String,
-    around: Arc<Around>,
+    /// The file system with the archive. The brake only works while it is being opened.
+    around: Arc<Braked>,
     known: Arc<Mutex<HashMap<String, Values>>>,
     asker: Asker,
     /// Only locked for a moment, as the user interface asks for some of it.
@@ -247,12 +308,14 @@ impl Archive {
             values.remove(keys::PASSWORD);
         }
         let brake = &self.around.brake;
-        brake.set(stop);
+        if let Some(stop) = stop {
+            brake.set(stop.clone());
+        }
         let result = self.open(&values);
         // The reason for errors after that is that the user has left.
         let is_wanted = brake.check();
         // What is read later is for others as well.
-        brake.set(None);
+        brake.release();
         is_wanted?;
         let opened = Arc::new(result?);
         let values = opened.values();
@@ -268,7 +331,10 @@ impl Archive {
 
     fn open(&self, values: &Values) -> Result<OpenedFile> {
         let around = &self.file.fs;
-        around.prepare(Need::Contents, &self.around.brake.stop())?;
+        around.prepare(
+            Need::Contents,
+            &self.around.brake.stop().unwrap_or_default(),
+        )?;
         let mut refusal = VfsError::from(ErrorKind::Unsupported);
         for opener in &self.openers {
             let request = FileRequest {
@@ -356,39 +422,27 @@ impl Vfs for Archive {
     }
 
     fn prepare(&self, need: Need, stop: &Arc<AtomicBool>) -> Result<()> {
-        self.opened(need, Some(stop))?.prepare(need, stop)
+        let prepare = || self.opened(need, Some(stop))?.prepare(need, stop);
+        match prepare() {
+            // There is another archive now, which has another password.
+            Err(error) if error.kind == ErrorKind::AuthFailed => {
+                if let Some(values) = lock(&self.known).get_mut(&self.label) {
+                    values.remove(keys::PASSWORD);
+                }
+                *lock(&self.opened) = None;
+                prepare()
+            }
+            result => result,
+        }
     }
 
-    fn begin(&self) -> Result<Option<Arc<dyn Vfs>>> {
-        self.opened(Need::Names, None)?.begin()
+    fn begin(&self, stop: &Arc<AtomicBool>) -> Result<Option<Arc<dyn Vfs>>> {
+        self.opened(Need::Names, Some(stop))?.begin(stop)
     }
 }
 
 /// A copy of an archive that is in another one, and the size and time of the original.
 type Copied = (Arc<File>, (u64, Option<i64>));
-
-/// Stops a plugin while it opens an archive, if the user has lost patience. It does nothing
-/// afterwards.
-#[derive(Clone, Default)]
-struct Brake(Arc<Mutex<Option<Arc<AtomicBool>>>>);
-
-impl Brake {
-    fn set(&self, stop: Option<&Arc<AtomicBool>>) {
-        *lock(&self.0) = stop.cloned();
-    }
-
-    fn stop(&self) -> Arc<AtomicBool> {
-        lock(&self.0).clone().unwrap_or_default()
-    }
-
-    fn check(&self) -> Result<()> {
-        let is_stopped = |stop: &Arc<AtomicBool>| stop.load(Ordering::Relaxed);
-        if lock(&self.0).as_ref().is_some_and(is_stopped) {
-            return Err(ErrorKind::Cancelled.into());
-        }
-        Ok(())
-    }
-}
 
 /// The file system with the archive, as the plugin sees it.
 struct Around {
@@ -427,15 +481,6 @@ impl Around {
         let file = Arc::new(file);
         *copy = Some((file.clone(), version));
         Ok(file)
-    }
-}
-
-struct Braked(ReadStream, Brake);
-
-impl Read for Braked {
-    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
-        self.1.check()?;
-        self.0.read(data)
     }
 }
 
@@ -478,15 +523,13 @@ impl Vfs for Around {
     }
 
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
-        self.brake.check()?;
-        let stream: ReadStream = match &self.copy {
-            Some(copy) if *path == self.file.path => Box::new(Shared {
+        match &self.copy {
+            Some(copy) if *path == self.file.path => Ok(Box::new(Shared {
                 file: self.copied(copy)?,
                 position: offset,
-            }),
-            _ => self.file.fs.open_read(path, offset)?,
-        };
-        Ok(Box::new(Braked(stream, self.brake.clone())))
+            })),
+            _ => self.file.fs.open_read(path, offset),
+        }
     }
 
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {

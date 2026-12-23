@@ -105,6 +105,151 @@ impl Vfs for Packed {
     }
 }
 
+/// An archive that can be changed: a file somewhere, whose contents are in a folder that
+/// nobody else knows. Changes are made in a copy of that.
+#[derive(Clone)]
+pub struct Archive {
+    pub file: Location,
+    pub content: Arc<Tree>,
+    /// A new archive can only get longer.
+    pub is_new: bool,
+    /// What the next attempts to make changes take effect lead to.
+    pub failures: Arc<Mutex<Vec<ErrorKind>>>,
+    /// How often changes took effect.
+    pub syncs: Arc<AtomicU64>,
+    /// Changes the first byte of all files that are written.
+    pub is_damaging: bool,
+    /// Where the changes of this view go.
+    target: Option<Arc<Tree>>,
+}
+
+impl Archive {
+    /// `file` is where the archive seems to be.
+    pub fn new(content: &str, file: Location) -> Self {
+        Self {
+            file,
+            content: Arc::new(Tree::new(content)),
+            is_new: false,
+            failures: Arc::default(),
+            syncs: Arc::default(),
+            is_damaging: false,
+            target: None,
+        }
+    }
+
+    pub fn at(&self, path: &str) -> Location {
+        Location::new(Arc::new(self.clone()), VPath::new(path))
+    }
+
+    fn inside(&self, path: &VPath) -> VPath {
+        self.content.path(path.as_str().trim_start_matches('/'))
+    }
+
+    /// Where a change is made.
+    fn change(&self, path: &VPath) -> Result<VPath> {
+        match self.target {
+            Some(_) => Ok(self.inside(path)),
+            None => Err(VfsError::new(ErrorKind::Other, "a single change")),
+        }
+    }
+}
+
+impl Vfs for Archive {
+    fn label(&self) -> String {
+        "archive".into()
+    }
+    fn caps(&self) -> Caps {
+        let mut caps = Caps::WRITE | Caps::SET_MODIFIED | Caps::SYMLINK | Caps::APPEARS_COMPLETE;
+        if !self.is_new {
+            caps |= Caps::RENAME;
+        }
+        caps
+    }
+    fn origin(&self) -> Option<(Arc<dyn Vfs>, VPath)> {
+        Some((self.file.fs.clone(), self.file.path.clone()))
+    }
+    fn begin(&self, _: &Arc<AtomicBool>) -> Result<Option<Arc<dyn Vfs>>> {
+        assert!(self.target.is_none(), "a view of a view");
+        let copy = Tree::new("");
+        copy_folder(self.content.0.path(), copy.0.path());
+        Ok(Some(Arc::new(Self {
+            content: Arc::new(copy),
+            target: Some(self.content.clone()),
+            ..self.clone()
+        })))
+    }
+    fn sync(&self, _: &VPath) -> Result<()> {
+        let target = self.target.as_ref().expect("nothing was begun");
+        if let Some(kind) = self.failures.lock().unwrap().pop() {
+            return Err(kind.into());
+        }
+        for item in fs::read_dir(target.0.path()).unwrap() {
+            let path = item.unwrap().path();
+            if path.symlink_metadata().unwrap().is_dir() {
+                fs::remove_dir_all(path).unwrap();
+            } else {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        copy_folder(self.content.0.path(), target.0.path());
+        self.syncs.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
+        LocalFs.list(&self.inside(dir))
+    }
+    fn stat(&self, path: &VPath) -> Result<Entry> {
+        LocalFs.stat(&self.inside(path))
+    }
+    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        LocalFs.open_read(&self.inside(path), offset)
+    }
+    fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        assert!(!path.name().unwrap().contains("ferro"), "{path}");
+        assert!(options.meta.modified.is_some(), "{path}");
+        let damage = if self.is_damaging { 0 } else { u64::MAX };
+        let remote = Remote {
+            damage: Some(Arc::new(damage.into())),
+            ..Remote::default()
+        };
+        remote.open_write(&self.change(path)?, options)
+    }
+    fn create_dir(&self, path: &VPath) -> Result<()> {
+        LocalFs.create_dir(&self.change(path)?)
+    }
+    fn remove_file(&self, path: &VPath) -> Result<()> {
+        LocalFs.remove_file(&self.change(path)?)
+    }
+    fn remove_dir(&self, path: &VPath) -> Result<()> {
+        LocalFs.remove_dir(&self.change(path)?)
+    }
+    fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
+        LocalFs.rename(&self.change(from)?, &self.change(to)?, overwrite)
+    }
+    fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
+        LocalFs.set_meta(&self.change(path)?, change)
+    }
+    fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
+        LocalFs.create_symlink(&self.change(path)?, target)
+    }
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    for item in fs::read_dir(from).unwrap() {
+        let item = item.unwrap();
+        let (kind, target) = (item.file_type().unwrap(), to.join(item.file_name()));
+        if kind.is_dir() {
+            fs::create_dir(&target).unwrap();
+            copy_folder(&item.path(), &target);
+        } else if kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(fs::read_link(item.path()).unwrap(), target).unwrap();
+        } else {
+            fs::copy(item.path(), target).unwrap();
+        }
+    }
+}
+
 /// A connection that breaks.
 pub struct Line {
     /// Bytes until then, in both directions together.

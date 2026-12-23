@@ -82,7 +82,7 @@ impl Action {
                 .map(|path| Location::new(fs.clone(), path))
                 .collect::<Vec<_>>()
         };
-        match self {
+        let mut folders = match self {
             Action::Copy(transfer) => vec![transfer.to.clone()],
             Action::Extract { packages, to, .. } => {
                 let folders = packages
@@ -97,7 +97,13 @@ impl Action {
                 folders
             }
             Action::Delete { fs, items } | Action::Trash { fs, items } => parents(fs, items),
+        };
+        // An archive has another size after that.
+        for place in folders.clone() {
+            let files = std::iter::successors(place.file(), Location::file);
+            folders.extend(files.filter_map(|file| Some(file.above()?.0)));
         }
+        folders
     }
 }
 
