@@ -9,6 +9,7 @@ use crate::{
     background::Task,
     format,
     i18n::{fill, t},
+    source::follow,
     theme::{self, palette},
 };
 use egui::{
@@ -18,38 +19,43 @@ use egui::{
 use egui_phosphor::regular as icon;
 use ferro_core::{
     Location,
-    rename::{self, Case, Problem, Renamed, Row, Rule},
+    rename::{self, Case, Problem, Row, Rule},
 };
-use ferro_vfs::{Entry, VfsError};
+use ferro_vfs::{Entry, VPath, VfsError};
 use std::collections::{HashMap, HashSet};
+
+/// New names of items, which are given by their numbers.
+type Names = Vec<(usize, String)>;
 
 pub struct RenamePage {
     folder: Location,
-    entries: Vec<Entry>,
-    /// Names of the other items in the folder.
-    others: HashSet<String>,
+    /// What to rename, with the folders that the items are in.
+    items: Vec<(VPath, Entry)>,
+    /// Other items in the same folders.
+    others: HashSet<VPath>,
+    /// Finds the others.
+    look: Option<Task<HashSet<VPath>>>,
     rule: Rule,
     /// What the rule does, or what is wrong with it.
     rows: Result<Vec<Row>, String>,
     /// Why items kept their names.
-    errors: HashMap<String, VfsError>,
-    work: Option<Task<Vec<Renamed>>>,
-    /// The last change, to take it back: the rule, and pairs of names.
-    done: Option<(Rule, Vec<(String, String)>)>,
+    errors: HashMap<usize, VfsError>,
+    work: Option<(Names, Task<Vec<ferro_vfs::Result<()>>>)>,
+    /// The last change, to take it back: the rule and the old names.
+    done: Option<(Rule, Names)>,
     is_undoing: bool,
     is_new: bool,
 }
 
 impl RenamePage {
-    /// `all` are the items of the folder.
-    pub fn new(folder: Location, entries: Vec<Entry>, all: &[Entry]) -> Self {
-        let chosen: HashSet<_> = entries.iter().map(|entry| &entry.name).collect();
-        let names = all.iter().map(|entry| &entry.name);
-        let others = names.filter(|name| !chosen.contains(name)).cloned();
+    /// `items` are given with the folders that they are in, which are `folder`
+    /// or below it.
+    pub fn new(folder: Location, items: Vec<(VPath, Entry)>, context: &Context) -> Self {
         let mut page = Self {
-            others: others.collect(),
+            others: HashSet::new(),
+            look: Some(look_around(&folder, &items, context)),
             folder,
-            entries,
+            items,
             rule: Rule::default(),
             rows: Ok(Vec::new()),
             errors: HashMap::new(),
@@ -63,75 +69,88 @@ impl RenamePage {
     }
 
     fn preview(&mut self) {
-        self.rows = rename::preview(&self.rule, &self.folder.path, &self.entries, &self.others);
+        self.rows = rename::preview(&self.rule, &self.items, &self.others);
     }
 
     /// Names that would change, or nothing if one of the new names is impossible.
-    fn changes(&self) -> Vec<(String, String)> {
+    fn changes(&self) -> Names {
         let Ok(rows) = &self.rows else {
             return Vec::new();
         };
         if rows.iter().any(|row| row.problem.is_some()) {
             return Vec::new();
         }
-        let changed = rows.iter().filter(|row| row.old != row.new);
+        let changed = rows.iter().enumerate();
+        let changed = changed.filter(|(_, row)| row.old != row.new);
         changed
-            .map(|row| (row.old.clone(), row.new.clone()))
+            .map(|(index, row)| (index, row.new.clone()))
             .collect()
     }
 
-    fn start(&mut self, pairs: Vec<(String, String)>, context: &Context) {
-        if pairs.is_empty() || self.work.is_some() {
+    fn start(&mut self, names: Names, context: &Context) {
+        if names.is_empty() || self.work.is_some() {
             return;
         }
         self.errors.clear();
-        let folder = self.folder.clone();
-        self.work = Some(Task::start(context, move || {
-            Ok(rename::apply(&*folder.fs, &folder.path, pairs))
-        }));
+        let fs = self.folder.fs.clone();
+        let paths = names.iter().map(|(index, new)| {
+            let (dir, entry) = &self.items[*index];
+            (dir.child(&entry.name), new.clone())
+        });
+        let changes: Vec<_> = paths.collect();
+        let work = move || Ok(rename::apply_anywhere(&*fs, &changes));
+        self.work = Some((names, Task::start(context, work)));
     }
 
     fn undo(&mut self, context: &Context) {
-        if let Some((_, pairs)) = &self.done {
+        if let Some((_, names)) = &self.done {
             self.is_undoing = true;
-            self.start(pairs.clone(), context);
+            self.start(names.clone(), context);
         }
     }
 
     fn poll(&mut self, acts: &mut Vec<Act>) {
-        let Some(result) = self.work.as_ref().and_then(Task::poll) else {
-            return;
-        };
-        self.work = None;
-        let mut new_names = HashMap::new();
-        for renamed in result.unwrap_or_default() {
-            match renamed.result {
+        if let Some(result) = self.look.as_ref().and_then(Task::poll) {
+            self.look = None;
+            self.others = result.unwrap_or_default();
+            self.preview();
+        }
+        let result = self.work.as_ref().and_then(|(_, task)| task.poll());
+        let Some(result) = result else { return };
+        let names = self.work.take().map_or(Vec::new(), |(names, _)| names);
+        let mut old_names = Vec::new();
+        let mut moves = Vec::new();
+        for ((index, new), result) in names.into_iter().zip(result.unwrap_or_default()) {
+            let (dir, entry) = &mut self.items[index];
+            match result {
                 Ok(()) => {
-                    new_names.insert(renamed.old, renamed.new);
+                    moves.push((dir.child(&entry.name), dir.child(&new)));
+                    old_names.push((index, std::mem::replace(&mut entry.name, new)));
                 }
                 Err(error) => {
-                    self.errors.insert(renamed.old, error);
+                    self.errors.insert(index, error);
                 }
             }
         }
-        for entry in &mut self.entries {
-            if let Some(new) = new_names.get(&entry.name) {
-                entry.name.clone_from(new);
-            }
+        // Folders can have been renamed too. What was in them comes first.
+        moves.sort_by(|(a, _), (b, _)| b.cmp(a));
+        for (dir, _) in &mut self.items {
+            *dir = follow(dir.clone(), &moves);
         }
+        let others = std::mem::take(&mut self.others).into_iter();
+        self.others = others.map(|path| follow(path, &moves)).collect();
         if std::mem::take(&mut self.is_undoing) {
             if let Some((rule, _)) = self.done.take() {
                 self.rule = rule;
             }
-        } else if !new_names.is_empty() {
+        } else if !old_names.is_empty() {
             // The same rule once more would change the new names again.
             let rule = std::mem::take(&mut self.rule);
-            let back = new_names.into_iter().map(|(old, new)| (new, old));
-            self.done = Some((rule, back.collect()));
+            self.done = Some((rule, old_names));
         }
         self.is_new = true;
         self.preview();
-        acts.push(Act::Changed(self.folder.child("any")));
+        acts.push(Act::Renamed(self.folder.clone(), moves));
     }
 
     fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
@@ -300,11 +319,11 @@ impl RenamePage {
             let width = ui.max_rect().width();
             let first = (viewport.top() / HEIGHT).max(0.0) as usize;
             let last = ((viewport.bottom() / HEIGHT).ceil() as usize).min(rows.len());
-            let visible = rows.iter().zip(&self.entries).enumerate();
-            for (index, (row, entry)) in visible.take(last).skip(first) {
+            let visible = rows.iter().zip(&self.items).enumerate();
+            for (index, (row, (dir, entry))) in visible.take(last).skip(first) {
                 let min = pos2(start.x, start.y + HEIGHT * index as f32);
                 let area = Rect::from_min_size(min, vec2(width, HEIGHT));
-                let error = self.errors.get(&row.old).map(format::error);
+                let error = self.errors.get(&index).map(format::error);
                 let problem = error.or_else(|| row.problem.map(explain));
                 let new_name = ferro_vfs::names::display(&row.new);
 
@@ -321,7 +340,13 @@ impl RenamePage {
                 file_icon(ui, symbol, entry);
                 let old = old.with_min_x(old.left() + 26.0);
                 let old_name = ferro_vfs::names::display(&row.old);
-                line(ui, old, &old_name, font.clone(), p.dim, Align::Min);
+                let place = line(ui, old, &old_name, font.clone(), p.dim, Align::Min);
+                if let Some(folder) = dir.relative_to(&self.folder.path) {
+                    let rest = old.with_min_x(place.right() + 12.0);
+                    let folder = ferro_vfs::names::display(folder);
+                    let small = FontId::proportional(12.0);
+                    line(ui, rest, &folder, small, p.faint, Align::Min);
+                }
                 let color = match (&problem, row.old == row.new) {
                     (Some(_), _) => p.danger,
                     (None, true) => p.faint,
@@ -341,6 +366,28 @@ impl RenamePage {
             }
         });
     }
+}
+
+/// Finds what else is in the folders of the items.
+fn look_around(
+    folder: &Location,
+    items: &[(VPath, Entry)],
+    context: &Context,
+) -> Task<HashSet<VPath>> {
+    let fs = folder.fs.clone();
+    let chosen = items.iter().map(|(dir, entry)| dir.child(&entry.name));
+    let chosen: HashSet<_> = chosen.collect();
+    let dirs: HashSet<_> = items.iter().map(|(dir, _)| dir.clone()).collect();
+    Task::start(context, move || {
+        let mut others = HashSet::new();
+        for dir in dirs {
+            // Without this, a name that exists is noticed only when renaming.
+            let entries = fs.list(&dir).unwrap_or_default().into_iter();
+            others.extend(entries.map(|entry| dir.child(&entry.name)));
+        }
+        others.retain(|path| !chosen.contains(path));
+        Ok(others)
+    })
 }
 
 fn number(ui: &mut Ui, label: &str, value: &mut i64) {
@@ -394,6 +441,6 @@ impl Page for RenamePage {
     }
 
     fn is_idle(&self) -> bool {
-        self.work.is_none()
+        self.work.is_none() && self.look.is_none()
     }
 }

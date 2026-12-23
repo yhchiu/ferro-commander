@@ -490,7 +490,14 @@ impl NameForm {
             self.work = None;
             match result {
                 Ok(()) => {
-                    acts.push(Act::Created(self.dir.clone(), self.text.clone()));
+                    acts.push(match &self.kind {
+                        NameKind::Rename(entry) => {
+                            let path = &self.dir.path;
+                            let moves = vec![(path.child(&entry.name), path.child(&self.text))];
+                            Act::Renamed(self.dir.clone(), moves)
+                        }
+                        _ => Act::Created(self.dir.clone(), self.text.clone()),
+                    });
                     return false;
                 }
                 Err(error) => {
@@ -576,7 +583,8 @@ impl NameForm {
 
 pub struct Properties {
     dir: Location,
-    entries: Vec<Entry>,
+    /// The items and the folders they are in.
+    items: Vec<(Location, Entry)>,
     folders: Vec<Measure>,
     mode: Option<u32>,
     work: Option<Task<()>>,
@@ -584,22 +592,28 @@ pub struct Properties {
 }
 
 impl Properties {
-    pub fn new(dir: Location, entries: Vec<Entry>, context: &Context) -> Self {
-        let folders = entries
+    /// `dir` is the folder that has all of the items in it or below it.
+    pub fn new(mut dir: Location, items: Vec<(Location, Entry)>, context: &Context) -> Self {
+        let folders = items
             .iter()
-            .filter(|entry| entry.kind == Kind::Dir)
-            .map(|entry| {
+            .filter(|(_, entry)| entry.kind == Kind::Dir)
+            .map(|(folder, entry)| {
                 let context = context.clone();
-                Measure::start(dir.child(&entry.name), move || context.request_repaint())
+                Measure::start(folder.child(&entry.name), move || context.request_repaint())
             })
             .collect();
-        let mode = match &entries[..] {
-            [entry] if dir.fs.caps().has(Caps::SET_MODE) && !entry.kind.is_link() => entry.mode,
+        if let [(folder, _)] = &items[..] {
+            dir = folder.clone();
+        }
+        let mode = match &items[..] {
+            [(_, entry)] if dir.fs.caps().has(Caps::SET_MODE) && !entry.kind.is_link() => {
+                entry.mode
+            }
             _ => None,
         };
         Self {
             dir,
-            entries,
+            items,
             folders,
             mode,
             work: None,
@@ -612,14 +626,15 @@ impl Properties {
             self.work = None;
             match result {
                 Ok(()) => {
-                    let name = self.entries[0].name.clone();
+                    let name = self.items[0].1.name.clone();
                     acts.push(Act::Created(self.dir.clone(), name));
                     return false;
                 }
                 Err(error) => self.error = Some(error),
             }
         }
-        let names: Vec<_> = self.entries.iter().map(format::name).collect();
+        let names = self.items.iter().map(|(_, entry)| format::name(entry));
+        let names: Vec<_> = names.collect();
         let title = match &names[..] {
             [name] => name.clone(),
             _ => fill(t().items, &[&names.len()]),
@@ -627,8 +642,8 @@ impl Properties {
         let choice = window(context, id, 440.0, &title, |ui| {
             let grid = Grid::new(id.with("facts")).num_columns(2);
             grid.spacing([24.0, 8.0]).show(ui, |ui| self.facts(ui));
-            let has_change = match (&self.entries[..], self.mode) {
-                ([entry], Some(mode)) => entry.mode != Some(mode),
+            let has_change = match (&self.items[..], self.mode) {
+                ([(_, entry)], Some(mode)) => entry.mode != Some(mode),
                 _ => false,
             };
             if let Some(mode) = &mut self.mode {
@@ -645,7 +660,7 @@ impl Properties {
             }
         });
         if choice == Some(Choice::Go) {
-            let place = self.dir.child(&self.entries[0].name);
+            let place = self.dir.child(&self.items[0].1.name);
             let change = MetaChange {
                 mode: self.mode,
                 modified: None,
@@ -664,7 +679,7 @@ impl Properties {
             ui.end_row();
         };
         fact(t().location, format::location(&self.dir));
-        if let [entry] = &self.entries[..] {
+        if let [(_, entry)] = &self.items[..] {
             let target = entry.link_target.clone().unwrap_or_default();
             fact(
                 t().kind,
@@ -679,7 +694,7 @@ impl Properties {
                 fact(t().col_modified, format::time(time));
             }
         }
-        let mut bytes: u64 = self.entries.iter().map(|entry| entry.size).sum();
+        let mut bytes: u64 = self.items.iter().map(|(_, entry)| entry.size).sum();
         let (mut files, mut folders, mut complete) = (0, 0, true);
         for measure in &self.folders {
             let size = measure.size();

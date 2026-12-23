@@ -9,19 +9,41 @@ pub enum Column {
     Extension,
     Size,
     Modified,
+    /// Where the item is, see [`Listed::folder`].
+    Folder,
+}
+
+/// An item of a list.
+pub trait Listed {
+    fn entry(&self) -> &Entry;
+
+    /// Where the item is, in lists of items from many folders.
+    fn folder(&self) -> &str {
+        ""
+    }
+}
+
+impl Listed for Entry {
+    fn entry(&self) -> &Entry {
+        self
+    }
 }
 
 /// Sorts a listing. Folders always come first.
-pub fn sort(entries: &mut [Entry], column: Column, descending: bool) {
-    entries.sort_by(|a, b| {
+pub fn sort<T: Listed>(items: &mut [T], column: Column, descending: bool) {
+    items.sort_by(|x, y| {
+        let (a, b) = (x.entry(), y.entry());
         let folders_first = b.kind.is_dir_like().cmp(&a.kind.is_dir_like());
         let order = match column {
             Column::Name => Ordering::Equal,
             Column::Extension => natural(a.split_name().1, b.split_name().1),
             Column::Size => a.size.cmp(&b.size),
             Column::Modified => a.modified.cmp(&b.modified),
+            Column::Folder => natural(x.folder(), y.folder()),
         };
-        let order = order.then_with(|| natural(&a.name, &b.name));
+        let order = order
+            .then_with(|| natural(&a.name, &b.name))
+            .then_with(|| natural(x.folder(), y.folder()));
         folders_first.then(if descending { order.reverse() } else { order })
     });
 }

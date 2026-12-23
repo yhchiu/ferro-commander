@@ -88,6 +88,16 @@ impl VPath {
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     }
 
+    /// Where this is after `from` was renamed to `to`, if that changes it.
+    pub fn moved(&self, from: &VPath, to: &VPath) -> Option<Self> {
+        let rest = self.relative_to(from)?;
+        Some(if rest.is_empty() {
+            to.clone()
+        } else {
+            to.resolve(rest)
+        })
+    }
+
     /// The part below `ancestor`, without a leading slash.
     pub fn relative_to(&self, ancestor: &VPath) -> Option<&str> {
         self.starts_with(ancestor).then(|| {
@@ -159,6 +169,16 @@ mod tests {
         assert_eq!(VPath::root().child("x").as_str(), "/x");
         assert_eq!(path.resolve("../c").as_str(), "/a/c");
         assert_eq!(path.resolve("/etc").as_str(), "/etc");
+    }
+
+    #[test]
+    fn paths_follow_renamed_folders() {
+        let (from, to) = (VPath::new("/a/b"), VPath::new("/a/x"));
+        let moved = |path| VPath::new(path).moved(&from, &to);
+        assert_eq!(moved("/a/b"), Some(to.clone()));
+        assert_eq!(moved("/a/b/c/d"), Some(VPath::new("/a/x/c/d")));
+        assert_eq!(moved("/a/bc"), None);
+        assert_eq!(moved("/a"), None);
     }
 
     #[test]

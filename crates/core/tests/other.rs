@@ -130,3 +130,24 @@ fn renaming_never_replaces() {
     let error = rename::rename(&LocalFs, &tree.path(""), "a", "x/y").unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidName);
 }
+
+#[test]
+fn items_of_many_folders_are_renamed() {
+    let tree = Tree::new("a/b/c=1\na/b/d=2\na/e=3\nf=4\ng=5");
+    let changes = |text| {
+        let pairs = pairs(text).into_iter();
+        let changes = pairs.map(|(path, name)| (tree.path(&path), name));
+        changes.collect::<Vec<_>>()
+    };
+    let changes_there = changes("a>A a/b>B a/b/c>d a/b/d>c a/e>E f>g");
+    let results = rename::apply_anywhere(&LocalFs, &changes_there);
+    let failed: Vec<_> = (0..results.len())
+        .filter(|&i| results[i].is_err())
+        .collect();
+    assert_eq!(failed, [5], "{results:?}");
+    tree.expect("A/B/d=1\nA/B/c=2\nA/E=3\nf=4\ng=5");
+    let changes_back = changes("A>a A/B>b A/B/d>c A/B/c>d A/E>e");
+    let results = rename::apply_anywhere(&LocalFs, &changes_back);
+    assert!(results.iter().all(|result| result.is_ok()), "{results:?}");
+    tree.expect("a/b/c=1\na/b/d=2\na/e=3\nf=4\ng=5");
+}

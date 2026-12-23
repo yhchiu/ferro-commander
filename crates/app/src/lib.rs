@@ -16,6 +16,7 @@ pub mod pane;
 mod picture;
 pub mod secrets;
 pub mod settings;
+pub mod source;
 mod system;
 mod system_fonts;
 pub mod tab;

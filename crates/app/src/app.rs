@@ -13,6 +13,7 @@ use crate::{
     pane::{self, Pane},
     secrets::Secrets,
     settings::{Settings, Storage, Theme, ThumbnailSize, View},
+    source::Item,
     system, system_fonts,
     tab::{Arrival, Row, Tab},
     theme,
@@ -81,6 +82,8 @@ pub enum Act {
     Start(Action),
     /// A folder has something new.
     Created(Location, String),
+    /// Items of a folder or below it have new paths, see [`Tab::follow`].
+    Renamed(Location, Vec<(VPath, VPath)>),
     View(Location, Entry),
     OpenEditor(Location, Entry),
     /// Leaves the page and puts the cursor on a file of a folder.
@@ -156,7 +159,7 @@ pub struct App {
     /// The last search, to look at its results again.
     search: Option<Box<SearchPage>>,
     filtering: Option<usize>,
-    /// Folders whose size is being counted: pane, folder, name.
+    /// Folders whose size is being counted: pane, folder of the tab, key.
     measures: Vec<(usize, Location, String, Measure)>,
     fonts: Option<Task<Vec<(String, egui::FontData)>>>,
     /// Whether the V key was seen going down, see [`App::paste_key`].
@@ -569,7 +572,7 @@ impl App {
         }
         for finished in self.jobs.poll(&context) {
             let touched = finished.action.touched();
-            self.reload_where(|location| jobs::is_touched(&touched, location));
+            self.reload_where(|tab| jobs::is_touched(&touched, tab));
             self.drives.refresh();
             match finished.then {
                 Then::Open(path) if finished.success => self.open_native(&path),
@@ -632,9 +635,9 @@ impl App {
         }
     }
 
-    fn reload_where(&mut self, condition: impl Fn(&Location) -> bool) {
+    fn reload_where(&mut self, condition: impl Fn(&Tab) -> bool) {
         for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-            if condition(&tab.location) {
+            if condition(tab) {
                 tab.reload(&self.context);
             }
         }
@@ -642,14 +645,14 @@ impl App {
 
     fn poll_measures(&mut self) {
         let panes = &mut self.panes;
-        self.measures.retain(|(side, folder, name, measure)| {
+        self.measures.retain(|(side, folder, key, measure)| {
             let size = measure.size();
             let tab = panes[*side].tab_mut();
             if tab.location != *folder {
                 return false;
             }
             if size.complete {
-                tab.set_folder_size(name.clone(), size.bytes);
+                tab.set_folder_size(key.clone(), size.bytes);
             }
             !size.complete
         });
@@ -780,12 +783,25 @@ impl App {
             }
             Act::Created(folder, name) => {
                 for (side, pane) in self.panes.iter_mut().enumerate() {
-                    for tab in pane.tabs.iter_mut().filter(|tab| tab.location == folder) {
-                        if side == self.active {
+                    for tab in pane.tabs.iter_mut().filter(|tab| tab.is_about(&folder)) {
+                        if side == self.active && tab.location == folder {
                             tab.reload_at(name.clone(), &context);
                         } else {
                             tab.reload(&context);
                         }
+                    }
+                }
+            }
+            Act::Renamed(folder, moves) => {
+                let folders: HashSet<_> =
+                    moves.iter().filter_map(|(from, _)| from.parent()).collect();
+                let folders: Vec<_> = folders
+                    .into_iter()
+                    .map(|path| Location::new(folder.fs.clone(), path))
+                    .collect();
+                for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+                    if jobs::is_touched(&folders, tab) {
+                        tab.follow(&moves, &context);
                     }
                 }
             }
@@ -802,7 +818,7 @@ impl App {
             Act::Changed(place) => {
                 if let Some(folder) = place.path.parent() {
                     let folder = Location::new(place.fs, folder);
-                    self.reload_where(|location| *location == folder);
+                    self.reload_where(|tab| tab.is_about(&folder));
                 }
             }
             Act::Complain(title, text) => self.toasts.bad(title, text),
@@ -934,20 +950,20 @@ impl App {
         let side = self.active;
         let tab = self.tab();
         let cursor = tab.cursor();
-        let folder = tab.current().filter(|entry| entry.kind.is_dir_like());
-        let name = folder.map(|entry| entry.name.clone());
         tab.toggle_mark(cursor);
-        if let Some(name) = name.filter(|name| tab.is_marked(name)) {
-            self.measure(side, name);
+        let folder = tab.current().filter(|item| item.kind.is_dir_like());
+        if let Some(folder) = folder.filter(|item| tab.is_marked(item)).cloned() {
+            self.measure(side, &folder);
         }
     }
 
-    fn measure(&mut self, side: usize, name: String) {
-        let folder = self.panes[side].tab().location.clone();
+    fn measure(&mut self, side: usize, item: &Item) {
+        let tab = self.panes[side].tab();
         let context = self.context.clone();
-        let place = folder.child(&name);
-        let measure = Measure::start(place, move || context.request_repaint());
-        self.measures.push((side, folder, name, measure));
+        let measure = Measure::start(tab.place(item), move || context.request_repaint());
+        let folder = tab.location.clone();
+        self.measures
+            .push((side, folder, item.key().into_owned(), measure));
     }
 
     fn open(&mut self) {
@@ -958,13 +974,13 @@ impl App {
             Some(Row::Entry(entry)) => entry.clone(),
             None => return,
         };
-        let place = tab.location.child(&entry.name);
+        let place = tab.place(&entry);
         if entry.kind.is_dir_like() {
             tab.go(place, None, &context);
         } else if let Some(path) = place.fs.native_path(&place.path) {
             self.open_native(&path);
         } else {
-            self.fetch_and_open(place, entry.name);
+            self.fetch_and_open(place, entry.name.clone());
         }
     }
 
@@ -972,7 +988,7 @@ impl App {
     fn start_program(&mut self, line: &str) {
         let native = |place: &Location| place.fs.native_path(&place.path);
         let tab = self.panes[self.active].tab();
-        let file = |entry: &Entry| native(&tab.location.child(&entry.name));
+        let file = |item: &Item| native(&tab.place(item));
         let places = Places {
             folder: native(&tab.location),
             other: native(&self.panes[1 - self.active].tab().location),
@@ -1084,7 +1100,7 @@ impl App {
             .into_iter()
             .map(|entry| {
                 if full_paths {
-                    format::location(&tab.location.child(&entry.name))
+                    format::location(&tab.place(entry))
                 } else {
                     format::name(entry)
                 }
@@ -1107,15 +1123,15 @@ impl App {
                 let Some(entry) = tab.current().cloned() else {
                     return;
                 };
-                let place = tab.location.child(&entry.name);
+                let place = tab.place(&entry);
                 if entry.kind.is_dir_like() {
                     if command == Command::View {
-                        self.measure(side, entry.name);
+                        self.measure(side, &entry);
                     }
                 } else if command == Command::View {
-                    self.act(Act::View(place, entry));
+                    self.act(Act::View(place, entry.into()));
                 } else {
-                    self.act(Act::OpenEditor(place, entry));
+                    self.act(Act::OpenEditor(place, entry.into()));
                 }
             }
             Command::Copy | Command::Move => {
@@ -1124,16 +1140,20 @@ impl App {
             }
             Command::Rename => {
                 let tab = self.tab();
-                if let Some(entry) = tab.current().cloned() {
-                    let form = NameForm::new(NameKind::Rename(entry), tab.location.clone());
+                if let Some(item) = tab.current().cloned() {
+                    let folder = tab.holder(&item);
+                    let form = NameForm::new(NameKind::Rename(item.into()), folder);
                     self.open_dialog(Dialog::Name(form));
                 }
             }
             Command::MultiRename => {
                 let tab = self.tab();
-                let entries: Vec<_> = tab.chosen().into_iter().cloned().collect();
-                if !entries.is_empty() {
-                    let page = RenamePage::new(tab.location.clone(), entries, tab.entries());
+                let items = tab.chosen().into_iter();
+                let items: Vec<_> = items
+                    .map(|item| (tab.holder(item).path, item.clone().into()))
+                    .collect();
+                if !items.is_empty() {
+                    let page = RenamePage::new(tab.location.clone(), items, &context);
                     self.pages.push(Box::new(page));
                 }
             }
@@ -1150,9 +1170,12 @@ impl App {
             Command::Delete => self.remove(true),
             Command::Properties => {
                 let tab = self.tab();
-                let entries: Vec<_> = tab.chosen().into_iter().cloned().collect();
-                if !entries.is_empty() {
-                    let form = Properties::new(tab.location.clone(), entries, &context);
+                let items = tab.chosen().into_iter();
+                let items: Vec<_> = items
+                    .map(|item| (tab.holder(item), item.clone().into()))
+                    .collect();
+                if !items.is_empty() {
+                    let form = Properties::new(tab.location.clone(), items, &context);
                     self.open_dialog(Dialog::Properties(form));
                 }
             }
@@ -1186,7 +1209,12 @@ impl App {
             Command::Compare => {
                 let [left, right] = &mut self.panes;
                 let (left, right) = (left.tab_mut(), right.tab_mut());
-                let shown = |tab: &Tab| tab.shown().cloned().collect::<Vec<_>>();
+                // In mixed lists, items are the same if their paths are.
+                let entry = |item: &Item| Entry {
+                    name: item.key().into_owned(),
+                    ..Entry::clone(item)
+                };
+                let shown = |tab: &Tab| tab.shown().map(entry).collect::<Vec<_>>();
                 let differences = compare(&shown(left), &shown(right));
                 let counts = (differences.left.len(), differences.right.len());
                 left.set_marks(differences.left);
@@ -1198,10 +1226,9 @@ impl App {
                 });
             }
             Command::Sizes => {
-                let folders = self.tab().shown().filter(|entry| entry.kind.is_dir_like());
-                let names: Vec<_> = folders.map(|entry| entry.name.clone()).collect();
-                for name in names {
-                    self.measure(side, name);
+                let folders = self.tab().shown().filter(|item| item.kind.is_dir_like());
+                for folder in folders.cloned().collect::<Vec<_>>() {
+                    self.measure(side, &folder);
                 }
             }
 
@@ -1253,12 +1280,13 @@ impl App {
             }
             Command::OpenOther => {
                 let tab = self.tab();
-                let folder = tab.current().filter(|entry| entry.kind.is_dir_like());
-                let to = match folder {
-                    Some(entry) => tab.location.child(&entry.name),
-                    None => tab.location.clone(),
+                let (to, select) = match tab.current() {
+                    Some(item) if item.kind.is_dir_like() => (tab.place(item), None),
+                    // In a mixed list, this tells where the file is.
+                    Some(item) => (tab.holder(item), Some(item.name.clone())),
+                    None => (tab.location.clone(), None),
                 };
-                self.go(other, to);
+                self.panes[other].tab_mut().go(to, select, &context);
             }
             Command::NewTab => {
                 let tab = self.tab().duplicate(&context);

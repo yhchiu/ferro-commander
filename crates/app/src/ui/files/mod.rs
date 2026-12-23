@@ -17,6 +17,7 @@ use crate::{
     grid::Flow,
     i18n::{fill, t},
     settings::{Settings, View},
+    source::Item,
     tab::{Row, Tab},
     theme::{self, palette},
     thumbnails::Thumbnails,
@@ -26,7 +27,7 @@ use egui::{
     Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
-use ferro_core::sort::Column;
+use ferro_core::sort::{Column, Listed};
 
 /// What is being dragged: the chosen items of this pane.
 pub struct Dragged {
@@ -64,7 +65,8 @@ fn sorting(ui: &mut Ui, area: Rect, side: usize, tab: &Tab, acts: &mut Vec<Act>)
     // The arrow of the chosen one must not push the others.
     const ARROW: f32 = 18.0;
     let mut left = area.left() + PADDING + ICON;
-    for column in COLUMNS {
+    let folder = tab.is_mixed().then_some(Column::Folder);
+    for column in COLUMNS.into_iter().chain(folder) {
         let width = text_width(ui, column_title(column), theme::medium(12.0)) + ARROW;
         let place = Rect::from_x_y_ranges(left..=left + width, area.y_range());
         title(ui, place, side, tab, column, Align::Min, acts);
@@ -85,6 +87,7 @@ fn column_title(column: Column) -> &'static str {
         Column::Extension => t().col_extension,
         Column::Size => t().col_size,
         Column::Modified => t().col_modified,
+        Column::Folder => t().folder,
     }
 }
 
@@ -180,9 +183,10 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     }
     background.context_menu(|ui| folder_menu(ui, acts));
 
-    if tab.row_count() == usize::from(!tab.location.path.is_root()) {
+    if tab.shown_count() == 0 {
         let message = match (tab.is_loaded, tab.filter().is_empty()) {
             (false, _) => t().loading,
+            (true, true) if tab.is_mixed() => t().nothing_found,
             (true, true) => t().empty_folder,
             (true, false) => t().nothing_matches,
         };
@@ -246,7 +250,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
     let Some(row) = tab.row(index) else { return };
     let (name, is_marked) = match row {
         Row::Parent => (t().parent_row.to_owned(), false),
-        Row::Entry(entry) => (format::name(entry), tab.is_marked(&entry.name)),
+        Row::Entry(entry) => (format::name(entry), tab.is_marked(entry)),
     };
     let id = Id::new(("row", side, index));
     let response = ui.interact(area, id, Sense::click_and_drag());
@@ -278,16 +282,20 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
         View::Brief => brief::draw(ui, area, row, is_marked),
         View::Thumbnails => gallery::draw(ui, area, tab, row, is_marked, list.thumbnails, settings),
     };
-    let response = if is_cut {
-        response.on_hover_text(&name)
-    } else {
-        response
+    // Only one view has room to tell where the items of a mixed list are.
+    let is_elsewhere = |item: &Item| tab.view() != View::Details && !item.folder().is_empty();
+    let response = match row {
+        Row::Entry(item) if is_cut || is_elsewhere(item) => {
+            response.on_hover_text(ferro_vfs::names::display(&item.key()))
+        }
+        _ => response,
     };
 
     // Folders take what is dropped on them.
     let folder = match row {
+        Row::Parent if tab.is_mixed() => Some(tab.location.path.clone()),
         Row::Parent => tab.location.path.parent(),
-        Row::Entry(entry) if entry.kind.is_dir_like() => Some(tab.location.path.child(&entry.name)),
+        Row::Entry(entry) if entry.kind.is_dir_like() => Some(tab.place(entry).path),
         Row::Entry(_) => None,
     };
     let target = ferro_core::Location::new(

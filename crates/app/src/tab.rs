@@ -1,13 +1,18 @@
-//! One folder with its cursor, marks and history.
+//! One list of files with its cursor, marks and history.
 
-use crate::{background::Task, grid::Grid, settings::View};
+use crate::{
+    background::Task,
+    grid::Grid,
+    settings::View,
+    source::{Item, Source, follow},
+};
 use egui::Context;
 use ferro_core::{
     Location,
     pattern::Pattern,
     sort::{self, Column},
 };
-use ferro_vfs::{Caps, Entry, ErrorKind, Space, VPath, Vfs, VfsError};
+use ferro_vfs::{Caps, ErrorKind, Space, VPath, Vfs, VfsError};
 use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
@@ -16,7 +21,7 @@ use std::{
 };
 
 struct Listing {
-    entries: Vec<Entry>,
+    items: Vec<Item>,
     space: Option<Space>,
 }
 
@@ -31,7 +36,8 @@ enum Step {
 struct Loading {
     task: Task<Listing>,
     to: Location,
-    /// Name for the cursor.
+    source: Source,
+    /// Key of the item for the cursor.
     select: Option<String>,
     step: Step,
     started: Instant,
@@ -39,6 +45,7 @@ struct Loading {
 
 struct Visited {
     location: Location,
+    source: Source,
     cursor: Option<String>,
 }
 
@@ -50,20 +57,22 @@ pub enum Arrival {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Row<'a> {
-    /// Leads to the folder above.
+    /// Leads to the folder above, or from a mixed list to its folder.
     Parent,
-    Entry(&'a Entry),
+    Entry(&'a Item),
 }
 
 pub struct Tab {
     pub location: Location,
+    source: Source,
     /// Sorted.
-    entries: Vec<Entry>,
+    entries: Vec<Item>,
     /// Indices of the entries that pass the filters.
     visible: Vec<usize>,
     pub space: Option<Space>,
     /// Index of a row.
     cursor: usize,
+    /// Keys of items, see [`Item::key`].
     marked: HashSet<String>,
     /// Kept because adding up many sizes takes too long for every frame.
     marked_size: OnceCell<u64>,
@@ -93,6 +102,7 @@ impl Tab {
     pub fn new(location: Location, show_hidden: bool, context: &Context) -> Self {
         let mut tab = Self {
             location: location.clone(),
+            source: Source::Folder,
             entries: Vec::new(),
             visible: Vec::new(),
             space: None,
@@ -117,28 +127,50 @@ impl Tab {
         tab
     }
 
-    /// A tab with the same folder and look.
+    /// A tab with the same items and look.
     pub fn duplicate(&self, context: &Context) -> Self {
         let mut tab = Self::new(self.location.clone(), self.show_hidden, context);
         tab.sort = self.sort;
         tab.view = self.view;
-        tab.set_loading_select(self.current().map(|entry| entry.name.clone()));
+        tab.show(
+            self.location.clone(),
+            self.source.clone(),
+            self.current_key(),
+            context,
+        );
         tab
     }
 
     // Loading
 
     pub fn go(&mut self, to: Location, select: Option<String>, context: &Context) {
-        self.load(to, select, Step::New, context);
+        self.show(to, Source::Folder, select, context);
+    }
+
+    /// Shows items from anywhere. `base` is what they are seen from, and where
+    /// new files go.
+    pub fn show(
+        &mut self,
+        base: Location,
+        source: Source,
+        select: Option<String>,
+        context: &Context,
+    ) {
+        self.load(base, source, select, Step::New, context);
     }
 
     pub fn reload(&mut self, context: &Context) {
-        self.load(self.location.clone(), None, Step::Stay, context);
+        self.load_again(None, context);
     }
 
     /// Reloads and puts the cursor on something new.
-    pub fn reload_at(&mut self, name: String, context: &Context) {
-        self.load(self.location.clone(), Some(name), Step::Stay, context);
+    pub fn reload_at(&mut self, key: String, context: &Context) {
+        self.load_again(Some(key), context);
+    }
+
+    fn load_again(&mut self, select: Option<String>, context: &Context) {
+        let (to, source) = (self.location.clone(), self.source.clone());
+        self.load(to, source, select, Step::Stay, context);
     }
 
     pub fn back(&mut self, context: &Context) {
@@ -165,6 +197,7 @@ impl Tab {
         self.now = kept.saturating_sub(1);
         if is_on_it(&self.location) {
             self.location = home.clone();
+            self.source = Source::Folder;
             self.entries.clear();
             self.folder_sizes.clear();
             self.unmark_all();
@@ -173,6 +206,7 @@ impl Tab {
             self.history.truncate(kept);
             self.history.push(Visited {
                 location: home,
+                source: Source::Folder,
                 cursor: None,
             });
             self.now = kept;
@@ -181,8 +215,9 @@ impl Tab {
     }
 
     fn travel(&mut self, index: usize, context: &Context) {
-        let Visited { location, cursor } = &self.history[index];
-        self.load(location.clone(), cursor.clone(), Step::To(index), context);
+        let visited = &self.history[index];
+        let (to, source) = (visited.location.clone(), visited.source.clone());
+        self.load(to, source, visited.cursor.clone(), Step::To(index), context);
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -194,7 +229,9 @@ impl Tab {
     }
 
     pub fn go_up(&mut self, context: &Context) {
-        if let Some(parent) = self.location.path.parent() {
+        if self.source.is_mixed() {
+            self.go(self.location.clone(), None, context);
+        } else if let Some(parent) = self.location.path.parent() {
             let name = self.location.path.name().map(str::to_owned);
             self.go(
                 Location::new(self.location.fs.clone(), parent),
@@ -204,16 +241,23 @@ impl Tab {
         }
     }
 
-    fn load(&mut self, to: Location, select: Option<String>, step: Step, context: &Context) {
-        let place = to.clone();
+    fn load(
+        &mut self,
+        to: Location,
+        source: Source,
+        select: Option<String>,
+        step: Step,
+        context: &Context,
+    ) {
+        let (place, from) = (to.clone(), source.clone());
         let task = Task::start(context, move || {
-            let entries = place.fs.list(&place.path)?;
+            let items = from.list(&place)?;
             let space = if place.fs.caps().has(Caps::SPACE) {
                 place.fs.space(&place.path).ok()
             } else {
                 None
             };
-            Ok(Listing { entries, space })
+            Ok(Listing { items, space })
         });
         // An automatic reload must not lose where the user wants to go.
         if let (Step::Stay, Some(loading)) = (step, &self.loading)
@@ -224,16 +268,11 @@ impl Tab {
         self.loading = Some(Loading {
             task,
             to,
+            source,
             select,
             step,
             started: Instant::now(),
         });
-    }
-
-    fn set_loading_select(&mut self, name: Option<String>) {
-        if let Some(loading) = &mut self.loading {
-            loading.select = name;
-        }
     }
 
     pub fn is_loading(&self) -> bool {
@@ -269,21 +308,22 @@ impl Tab {
         self.is_loaded = true;
         self.space = listing.space;
         self.marked_size.take();
-        let before = self.current().map(|entry| entry.name.clone());
+        let before = self.current_key();
         let select = loading.select;
         match loading.step {
             Step::Stay => {
-                let exists: HashSet<_> = listing.entries.iter().map(|e| &e.name).collect();
-                self.marked.retain(|name| exists.contains(name));
-                self.folder_sizes.retain(|name, _| exists.contains(name));
+                let exists: HashSet<_> = listing.items.iter().map(Item::key).collect();
+                self.marked.retain(|key| exists.contains(&**key));
+                self.folder_sizes.retain(|key, _| exists.contains(&**key));
+                drop(exists);
                 let position = self.cursor;
-                self.entries = listing.entries;
+                self.entries = listing.items;
                 self.arrange();
                 match select {
-                    Some(name) => self.select(&name),
+                    Some(key) => self.select(&key),
                     // If the item is gone, the cursor stays at its height.
                     None => {
-                        self.cursor = before.and_then(|name| self.find(&name)).unwrap_or(position);
+                        self.cursor = before.and_then(|key| self.find(&key)).unwrap_or(position);
                     }
                 }
                 self.clamp();
@@ -294,23 +334,31 @@ impl Tab {
                 }
                 if let Step::To(index) = loading.step {
                     self.now = index;
-                } else if self.history.is_empty() || self.location != loading.to {
+                } else if self.history.is_empty()
+                    || self.location != loading.to
+                    || self.source != loading.source
+                {
                     self.history.truncate(self.now + 1);
                     self.history.push(Visited {
                         location: loading.to.clone(),
+                        source: loading.source.clone(),
                         cursor: None,
                     });
                     self.now = self.history.len() - 1;
                 }
                 self.location = loading.to;
-                self.entries = listing.entries;
+                self.source = loading.source;
+                if !self.is_mixed() && self.sort.0 == Column::Folder {
+                    self.sort = (Column::Name, false);
+                }
+                self.entries = listing.items;
                 self.marked.clear();
                 self.folder_sizes.clear();
                 self.filter.clear();
                 self.cursor = 0;
                 self.arrange();
-                if let Some(name) = select {
-                    self.select(&name);
+                if let Some(key) = select {
+                    self.select(&key);
                 }
                 self.reveal = true;
             }
@@ -342,7 +390,8 @@ impl Tab {
             let sizes = &self.folder_sizes;
             let folders = self.entries.iter().take_while(|e| e.kind.is_dir_like());
             let count = folders.count();
-            self.entries[..count].sort_by_key(|e| sizes.get(&e.name).copied().unwrap_or_default());
+            self.entries[..count]
+                .sort_by_key(|e| sizes.get(&*e.key()).copied().unwrap_or_default());
             if self.sort.1 {
                 self.entries[..count].reverse();
             }
@@ -359,9 +408,9 @@ impl Tab {
 
     /// Arranges the rows anew and keeps the cursor on its item.
     fn rearrange(&mut self) {
-        let name = self.current().map(|entry| entry.name.clone());
+        let key = self.current_key();
         self.arrange();
-        match name.and_then(|name| self.find(&name)) {
+        match key.and_then(|key| self.find(&key)) {
             Some(row) => self.cursor = row,
             // The first real match is what the user is looking for.
             None if !self.filter.is_empty() => self.cursor = self.parent_rows(),
@@ -388,7 +437,7 @@ impl Tab {
 
     /// Entries among which the longest name is, as far as that can be told
     /// without measuring all of them.
-    pub fn widest(&self) -> impl Iterator<Item = &Entry> {
+    pub fn widest(&self) -> impl Iterator<Item = &Item> {
         const CANDIDATES: usize = 24;
         let widest = self.widest.get_or_init(|| {
             // Letters of Asian scripts are twice as wide as Latin ones.
@@ -428,17 +477,61 @@ impl Tab {
         }
     }
 
-    pub fn set_folder_size(&mut self, name: String, size: u64) {
-        self.folder_sizes.insert(name, size);
+    pub fn set_folder_size(&mut self, key: String, size: u64) {
+        self.folder_sizes.insert(key, size);
         self.marked_size.take();
         if self.sort.0 == Column::Size {
             self.rearrange();
         }
     }
 
-    /// 1 if there is a row for the folder above.
+    /// Whether the items can be in different folders.
+    pub fn is_mixed(&self) -> bool {
+        self.source.is_mixed()
+    }
+
+    /// The folder that an item is in.
+    pub fn holder(&self, item: &Item) -> Location {
+        item.holder(&self.location)
+    }
+
+    pub fn place(&self, item: &Item) -> Location {
+        self.holder(item).child(&item.name)
+    }
+
+    /// How the list tells an item from others, see [`Item::key`].
+    fn key_of(&self, path: &VPath) -> String {
+        let text = path.relative_to(&self.location.path);
+        text.unwrap_or(path.as_str()).to_owned()
+    }
+
+    /// Items were renamed: what the list knew about the old paths is true for
+    /// the new ones. In pairs of folders and what is in them, folders are last.
+    pub fn follow(&mut self, moves: &[(VPath, VPath)], context: &Context) {
+        let current = self.current_key();
+        let current = current.map(|key| follow(self.location.path.resolve(&key), moves));
+        self.source.follow(moves);
+        if let Some(visited) = self.history.get_mut(self.now) {
+            visited.source = self.source.clone();
+        }
+        self.load_again(current.map(|path| self.key_of(&path)), context);
+    }
+
+    /// Whether changes in a folder can concern this list.
+    pub fn is_about(&self, folder: &Location) -> bool {
+        *folder == self.location
+            || self.is_mixed()
+                && folder.path.starts_with(&self.location.path)
+                && Location::new(folder.fs.clone(), self.location.path.clone()) == self.location
+    }
+
+    /// Whether there is a row that leads up.
+    pub fn has_parent(&self) -> bool {
+        self.is_mixed() || !self.location.path.is_root()
+    }
+
     fn parent_rows(&self) -> usize {
-        usize::from(!self.location.path.is_root())
+        usize::from(self.has_parent())
     }
 
     pub fn row_count(&self) -> usize {
@@ -456,16 +549,16 @@ impl Tab {
     }
 
     /// The row of an item.
-    fn find(&self, name: &str) -> Option<usize> {
+    fn find(&self, key: &str) -> Option<usize> {
         let position = self
             .visible
             .iter()
-            .position(|&index| self.entries[index].name == name)?;
+            .position(|&index| self.entries[index].has_key(key))?;
         Some(position + self.parent_rows())
     }
 
-    /// Everything in the folder, shown or not.
-    pub fn entries(&self) -> &[Entry] {
+    /// Everything in the list, shown or not.
+    pub fn entries(&self) -> &[Item] {
         &self.entries
     }
 
@@ -473,7 +566,7 @@ impl Tab {
         self.visible.len()
     }
 
-    pub fn shown(&self) -> impl Iterator<Item = &Entry> {
+    pub fn shown(&self) -> impl Iterator<Item = &Item> {
         self.visible.iter().map(|&index| &self.entries[index])
     }
 
@@ -484,11 +577,15 @@ impl Tab {
     }
 
     /// The item under the cursor, unless that is the way up.
-    pub fn current(&self) -> Option<&Entry> {
+    pub fn current(&self) -> Option<&Item> {
         match self.row(self.cursor)? {
             Row::Parent => None,
             Row::Entry(entry) => Some(entry),
         }
+    }
+
+    fn current_key(&self) -> Option<String> {
+        self.current().map(|item| item.key().into_owned())
     }
 
     fn clamp(&mut self) {
@@ -501,8 +598,8 @@ impl Tab {
         self.reveal = true;
     }
 
-    pub fn select(&mut self, name: &str) {
-        if let Some(row) = self.find(name) {
+    pub fn select(&mut self, key: &str) {
+        if let Some(row) = self.find(key) {
             self.set_cursor(row);
         }
     }
@@ -524,7 +621,7 @@ impl Tab {
             std::cmp::Ordering::Equal => from..from + 1,
         };
         let set = match self.row(from) {
-            Some(Row::Entry(entry)) => !self.is_marked(&entry.name),
+            Some(Row::Entry(entry)) => !self.is_marked(entry),
             _ => true,
         };
         self.mark_rows(rows, set);
@@ -532,8 +629,8 @@ impl Tab {
 
     // Marks
 
-    pub fn is_marked(&self, name: &str) -> bool {
-        self.marked.contains(name)
+    pub fn is_marked(&self, item: &Item) -> bool {
+        self.marked.contains(&*item.key())
     }
 
     pub fn marked_count(&self) -> usize {
@@ -543,31 +640,31 @@ impl Tab {
     pub fn mark_rows(&mut self, rows: impl Iterator<Item = usize>, set: bool) {
         for row in rows {
             if let Some(Row::Entry(entry)) = self.row(row) {
-                let name = entry.name.clone();
-                self.set_marked(name, set);
+                let key = entry.key().into_owned();
+                self.set_marked(key, set);
             }
         }
     }
 
-    fn set_marked(&mut self, name: String, set: bool) {
+    fn set_marked(&mut self, key: String, set: bool) {
         self.marked_size.take();
         if set {
-            self.marked.insert(name);
+            self.marked.insert(key);
         } else {
-            self.marked.remove(&name);
+            self.marked.remove(&key);
         }
     }
 
     pub fn toggle_mark(&mut self, row: usize) {
         if let Some(Row::Entry(entry)) = self.row(row) {
-            let set = !self.is_marked(&entry.name);
+            let set = !self.is_marked(entry);
             self.mark_rows(row..row + 1, set);
         }
     }
 
     pub fn mark_all(&mut self) {
-        let names = self.shown().map(|entry| entry.name.clone()).collect();
-        self.set_marks(names);
+        let keys = self.shown().map(|item| item.key().into_owned());
+        self.set_marks(keys.collect());
     }
 
     pub fn unmark_all(&mut self) {
@@ -575,53 +672,60 @@ impl Tab {
     }
 
     pub fn invert_marks(&mut self) {
-        let names = self.shown().map(|entry| &entry.name);
-        let names = names.filter(|name| !self.marked.contains(*name));
-        self.set_marks(names.cloned().collect());
+        let others = self.shown().filter(|item| !self.is_marked(item));
+        self.set_marks(others.map(|item| item.key().into_owned()).collect());
     }
 
     pub fn mark_pattern(&mut self, pattern: &Pattern, set: bool) {
-        let names: Vec<_> = self
+        let keys: Vec<_> = self
             .shown()
-            .filter(|entry| pattern.matches(&entry.name))
-            .map(|entry| entry.name.clone())
+            .filter(|item| pattern.matches(&item.name))
+            .map(|item| item.key().into_owned())
             .collect();
-        for name in names {
-            self.set_marked(name, set);
+        for key in keys {
+            self.set_marked(key, set);
         }
     }
 
-    pub fn set_marks(&mut self, names: HashSet<String>) {
-        self.marked = names;
+    /// Marks the items with these keys and no others.
+    pub fn set_marks(&mut self, keys: HashSet<String>) {
+        self.marked = keys;
         self.marked_size.take();
     }
 
     /// What the next operation is about: the marked items or else the one under
     /// the cursor.
-    pub fn chosen(&self) -> Vec<&Entry> {
+    pub fn chosen(&self) -> Vec<&Item> {
         if self.marked.is_empty() {
             return self.current().into_iter().collect();
         }
         // Marked items stay chosen when a filter hides them.
         self.entries
             .iter()
-            .filter(|entry| self.marked.contains(&entry.name))
+            .filter(|item| self.is_marked(item))
             .collect()
     }
 
+    /// The same as paths. What is in a chosen folder goes with it.
     pub fn chosen_paths(&self) -> Vec<VPath> {
-        self.chosen()
-            .into_iter()
-            .map(|entry| self.location.path.child(&entry.name))
-            .collect()
+        let chosen = self.chosen().into_iter();
+        let mut paths: Vec<_> = chosen.map(|item| self.place(item).path).collect();
+        if self.is_mixed() {
+            let all: HashSet<_> = paths.iter().cloned().collect();
+            paths.retain(|path| {
+                let mut above = std::iter::successors(path.parent(), VPath::parent);
+                !above.any(|folder| all.contains(&folder))
+            });
+        }
+        paths
     }
 
     /// Size of an item, if it is known.
-    pub fn size_of(&self, entry: &Entry) -> Option<u64> {
-        if entry.kind.is_dir_like() {
-            self.folder_sizes.get(&entry.name).copied()
+    pub fn size_of(&self, item: &Item) -> Option<u64> {
+        if item.kind.is_dir_like() {
+            self.folder_sizes.get(&*item.key()).copied()
         } else {
-            Some(entry.size)
+            Some(item.size)
         }
     }
 
@@ -629,8 +733,8 @@ impl Tab {
         *self.marked_size.get_or_init(|| {
             self.entries
                 .iter()
-                .filter(|entry| self.marked.contains(&entry.name))
-                .filter_map(|entry| self.size_of(entry))
+                .filter(|item| self.is_marked(item))
+                .filter_map(|item| self.size_of(item))
                 .sum()
         })
     }
@@ -818,6 +922,134 @@ mod tests {
         assert_eq!(tab.marked_size(), 18);
         tab.unmark_all();
         assert_eq!(tab.marked_size(), 0);
+    }
+
+    /// A list of items from many folders, some of which have the same name.
+    fn mixed() -> (tempfile::TempDir, Tab) {
+        let folder = tempfile::tempdir().unwrap();
+        for (name, size) in [
+            ("one/a.txt", 3),
+            ("one/deep/a.txt", 1),
+            ("two/a.txt", 2),
+            ("two/b.jpg", 9),
+            ("a.txt", 4),
+            ("not found", 1),
+        ] {
+            let path = folder.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x".repeat(size)).unwrap();
+        }
+        let mut tab = open(folder.path());
+        let paths = ["one", "one/a.txt", "one/deep/a.txt", "two/a.txt"];
+        let paths = paths.into_iter().chain(["two/b.jpg", "a.txt"]);
+        let paths = paths.map(|path| tab.location.path.resolve(path)).collect();
+        let source = Source::Places(Arc::new(paths));
+        tab.show(tab.location.clone(), source, None, &Context::default());
+        arrive(&mut tab);
+        (folder, tab)
+    }
+
+    fn keys(tab: &Tab) -> String {
+        let keys: Vec<_> = tab.shown().map(Item::key).collect();
+        keys.join(" ")
+    }
+
+    #[test]
+    fn items_of_many_folders_are_sorted_and_filtered() {
+        let (_folder, mut tab) = mixed();
+        assert_eq!(tab.row(0), Some(Row::Parent));
+        let by_name = "one a.txt one/a.txt one/deep/a.txt two/a.txt two/b.jpg";
+        assert_eq!(keys(&tab), by_name);
+        tab.select("one/a.txt");
+        tab.sort_by(Column::Size);
+        let by_size = "one one/deep/a.txt two/a.txt one/a.txt a.txt two/b.jpg";
+        assert_eq!(keys(&tab), by_size);
+        assert_eq!(tab.current().unwrap().key(), "one/a.txt", "keeps its item");
+        tab.sort_by(Column::Folder);
+        let by_folder = "one a.txt one/a.txt one/deep/a.txt two/a.txt two/b.jpg";
+        assert_eq!(keys(&tab), by_folder);
+        tab.sort_by(Column::Folder);
+        let backwards = "one two/b.jpg two/a.txt one/deep/a.txt one/a.txt a.txt";
+        assert_eq!(keys(&tab), backwards);
+        tab.set_filter("*.jpg".into());
+        assert_eq!(keys(&tab), "two/b.jpg");
+    }
+
+    #[test]
+    fn marks_tell_items_with_the_same_name_apart() {
+        let (folder, mut tab) = mixed();
+        tab.select("one/a.txt");
+        tab.toggle_mark(tab.cursor());
+        assert_eq!(tab.marked_size(), 3);
+        tab.invert_marks();
+        assert_eq!((tab.marked_count(), tab.marked_size()), (5, 16));
+        tab.mark_pattern(&Pattern::new("a.*"), false);
+        let paths = |tab: &Tab| {
+            let paths = tab.chosen_paths().into_iter();
+            let relative = |path: VPath| path.relative_to(&tab.location.path).map(str::to_owned);
+            paths.filter_map(relative).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(paths(&tab), "one two/b.jpg");
+        tab.mark_all();
+        assert_eq!(
+            paths(&tab),
+            "one a.txt two/a.txt two/b.jpg",
+            "what is in a chosen folder goes with it"
+        );
+        fs::remove_file(folder.path().join("two/a.txt")).unwrap();
+        tab.reload(&Context::default());
+        arrive(&mut tab);
+        assert_eq!(tab.marked_count(), 5);
+        assert!(!keys(&tab).contains("two/a.txt"));
+    }
+
+    #[test]
+    fn mixed_lists_are_places_to_come_back_to() {
+        let (_folder, mut tab) = mixed();
+        let context = Context::default();
+        let all = keys(&tab);
+        tab.select("one/deep/a.txt");
+        tab.sort_by(Column::Folder);
+        tab.go_up(&context);
+        arrive(&mut tab);
+        assert_eq!(names(&tab), ["one", "two", "a.txt", "not found"]);
+        assert_eq!(tab.sort.0, Column::Name, "there is nothing else to sort by");
+        tab.back(&context);
+        arrive(&mut tab);
+        assert_eq!(keys(&tab), all);
+        assert_eq!(tab.current().unwrap().key(), "one/deep/a.txt");
+        let mut copy = tab.duplicate(&context);
+        arrive(&mut copy);
+        assert_eq!(keys(&copy), all);
+        assert_eq!(copy.current().unwrap().key(), "one/deep/a.txt");
+    }
+
+    #[test]
+    fn mixed_lists_follow_renamed_items() {
+        let (folder, mut tab) = mixed();
+        let context = Context::default();
+        let start = tab.location.path.clone();
+        tab.select("one/deep/a.txt");
+        for (from, to) in [("one/deep/a.txt", "one/deep/z.txt"), ("one", "new")] {
+            fs::rename(folder.path().join(from), folder.path().join(to)).unwrap();
+        }
+        let moves = [
+            (
+                start.resolve("one/deep/a.txt"),
+                start.resolve("one/deep/z.txt"),
+            ),
+            (start.child("one"), start.child("new")),
+        ];
+        tab.follow(&moves, &context);
+        arrive(&mut tab);
+        let renamed = "new a.txt new/a.txt two/a.txt two/b.jpg new/deep/z.txt";
+        assert_eq!(keys(&tab), renamed);
+        assert_eq!(tab.current().unwrap().key(), "new/deep/z.txt");
+        tab.go_up(&context);
+        arrive(&mut tab);
+        tab.back(&context);
+        arrive(&mut tab);
+        assert_eq!(keys(&tab), renamed);
     }
 
     #[test]

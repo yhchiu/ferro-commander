@@ -1,6 +1,6 @@
 //! Copying, moving and deleting that is under way.
 
-use crate::format;
+use crate::{format, tab::Tab};
 use egui::Context;
 use ferro_core::{
     Location,
@@ -112,8 +112,7 @@ pub fn target(action: &Action) -> Option<String> {
     }
 }
 
-/// Folders whose tabs have to be read again. Those inside a touched folder may
-/// be gone.
-pub fn is_touched(touched: &[Location], location: &Location) -> bool {
-    touched.contains(location)
+/// Whether a tab has to be read again after a job.
+pub fn is_touched(touched: &[Location], tab: &Tab) -> bool {
+    touched.iter().any(|folder| tab.is_about(folder))
 }

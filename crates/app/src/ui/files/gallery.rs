@@ -80,7 +80,7 @@ pub fn draw(
     };
     let scale = ui.ctx().pixels_per_point();
     let faded = if entry.hidden { 0.65 } else { 1.0 };
-    match thumbnails.get(&tab.location, entry, size * scale, settings) {
+    match thumbnails.get(&tab.holder(entry), entry, size * scale, settings) {
         Thumbnail::Picture(texture) => {
             let natural = texture.size_vec2() / scale;
             let room = place.size() / natural;

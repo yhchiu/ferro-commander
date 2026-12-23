@@ -283,7 +283,7 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
             for (command, enabled) in [
                 (Command::Back, tab.can_go_back()),
                 (Command::Forward, tab.can_go_forward()),
-                (Command::Parent, !tab.location.path.is_root()),
+                (Command::Parent, tab.has_parent()),
             ] {
                 ui.add_enabled_ui(enabled, |ui| path_button(ui, side, command, acts));
             }

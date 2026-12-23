@@ -1,9 +1,9 @@
-//! Renaming one or many items of a folder.
+//! Renaming one or many items.
 
 use ferro_vfs::{Entry, ErrorKind, Result, VPath, Vfs};
 use jiff::{Timestamp, tz::TimeZone};
 use regex::{Regex, RegexBuilder};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Case {
@@ -75,13 +75,13 @@ pub struct Row {
     pub problem: Option<Problem>,
 }
 
-/// Shows what `rule` does to `entries`. `others` are the names of the remaining
-/// items of the folder `dir`. Fails if `find` is not a valid expression.
+/// Shows what `rule` does to items, which are given with the folders they are
+/// in. `others` are the remaining items of these folders. Fails if `find` is not
+/// a valid expression.
 pub fn preview(
     rule: &Rule,
-    dir: &VPath,
-    entries: &[Entry],
-    others: &HashSet<String>,
+    items: &[(VPath, Entry)],
+    others: &HashSet<VPath>,
 ) -> Result<Vec<Row>, String> {
     let find = if rule.find.is_empty() {
         None
@@ -97,21 +97,21 @@ pub fn preview(
         Some(regex.map_err(|error| error.to_string())?)
     };
     let new_names: Vec<_> = (0..)
-        .zip(entries)
-        .map(|(index, entry)| new_name(rule, find.as_ref(), dir, entry, index))
+        .zip(items)
+        .map(|(index, (dir, entry))| new_name(rule, find.as_ref(), dir, entry, index))
         .collect();
-    let mut uses: HashMap<&str, usize> = HashMap::new();
-    for name in &new_names {
-        *uses.entry(name).or_default() += 1;
+    let mut uses: HashMap<(&VPath, &str), usize> = HashMap::new();
+    for ((dir, _), name) in items.iter().zip(&new_names) {
+        *uses.entry((dir, name)).or_default() += 1;
     }
-    let rows = entries.iter().zip(&new_names).map(|(entry, new)| Row {
+    let rows = items.iter().zip(&new_names).map(|((dir, entry), new)| Row {
         old: entry.name.clone(),
         new: new.clone(),
         problem: if !is_valid(new) {
             Some(Problem::Invalid)
-        } else if uses[new.as_str()] > 1 {
+        } else if uses[&(dir, new.as_str())] > 1 {
             Some(Problem::Duplicate)
-        } else if others.contains(new) {
+        } else if others.contains(&dir.child(new)) {
             Some(Problem::Exists)
         } else {
             None
@@ -358,6 +358,33 @@ pub fn apply(
     results
 }
 
+/// Renames items of any folders, given as paths and new names. Returns what
+/// happened to each of them.
+pub fn apply_anywhere(fs: &dyn Vfs, changes: &[(VPath, String)]) -> Vec<Result<()>> {
+    let mut results: Vec<_> = changes.iter().map(|_| Ok(())).collect();
+    let mut folders: BTreeMap<VPath, BTreeMap<String, usize>> = BTreeMap::new();
+    for (index, (path, _)) in changes.iter().enumerate() {
+        match (path.parent(), path.name()) {
+            (Some(dir), Some(name)) => {
+                let items = folders.entry(dir).or_default();
+                items.insert(name.to_owned(), index);
+            }
+            _ => results[index] = Err(ErrorKind::InvalidName.into()),
+        }
+    }
+    // The paths of what is in a folder are right only until it is renamed, so
+    // folders have to wait.
+    for (dir, items) in folders.iter().rev() {
+        let pairs = items
+            .iter()
+            .map(|(old, &index)| (old.clone(), changes[index].1.clone()));
+        for renamed in apply(fs, dir, pairs) {
+            results[items[&renamed.old]] = renamed.result;
+        }
+    }
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,8 +395,8 @@ mod tests {
             modified: Some(1_234_567_890_000),
             ..Entry::new(name, Kind::File)
         };
-        let dir = VPath::new("/photos/Trip");
-        let rows = preview(rule, &dir, &[entry], &HashSet::new()).unwrap();
+        let items = [(VPath::new("/photos/Trip"), entry)];
+        let rows = preview(rule, &items, &HashSet::new()).unwrap();
         rows[0].new.clone()
     }
 
@@ -424,13 +451,22 @@ mod tests {
             regex: true,
             ..Default::default()
         };
-        assert!(preview(&broken, &VPath::root(), &[], &HashSet::new()).is_err());
+        assert!(preview(&broken, &[], &HashSet::new()).is_err());
     }
 
     #[test]
     fn problems_are_reported() {
-        let entries = ["a1", "a2", "b", "c"].map(|name| Entry::new(name, Kind::File));
-        let others = HashSet::from(["d".to_owned()]);
+        let [here, elsewhere] = ["/here", "/elsewhere"].map(VPath::new);
+        let items = [
+            (&here, "a1"),
+            (&here, "a2"),
+            (&here, "b"),
+            (&here, "c"),
+            (&elsewhere, "a1"),
+            (&elsewhere, "b"),
+        ];
+        let items = items.map(|(dir, name)| (dir.clone(), Entry::new(name, Kind::File)));
+        let others = HashSet::from([here.child("d")]);
         let rule = Rule {
             find: r"^a\d|^c|^b".into(),
             replace: "".into(),
@@ -438,22 +474,24 @@ mod tests {
             name: "[N]".into(),
             ..Default::default()
         };
-        let rows = preview(&rule, &VPath::root(), &entries, &others).unwrap();
+        let rows = preview(&rule, &items, &others).unwrap();
         assert!(rows.iter().all(|row| row.problem == Some(Problem::Invalid)));
         let rule = Rule {
             find: r"\d".into(),
             regex: true,
             ..Default::default()
         };
-        let rows = preview(&rule, &VPath::root(), &entries, &others).unwrap();
+        let rows = preview(&rule, &items, &others).unwrap();
         assert_eq!(rows[0].problem, Some(Problem::Duplicate));
         assert_eq!(rows[2].problem, None);
+        assert_eq!(rows[4].problem, None, "the same name in another folder");
         let rule = Rule {
             find: "b".into(),
             replace: "d".into(),
             ..Default::default()
         };
-        let rows = preview(&rule, &VPath::root(), &entries, &others).unwrap();
+        let rows = preview(&rule, &items, &others).unwrap();
         assert_eq!(rows[2].problem, Some(Problem::Exists));
+        assert_eq!(rows[5].problem, None);
     }
 }
