@@ -8,6 +8,8 @@ mod run;
 use crate::Location;
 use ferro_vfs::{Entry, VPath, Vfs, VfsError};
 use std::{
+    collections::HashMap,
+    fmt,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -150,13 +152,32 @@ pub enum Direct {
     Unsafe,
 }
 
+/// What is in the folder that receives files, by name.
+#[derive(Clone, Default)]
+pub struct Names(Arc<HashMap<String, Entry>>);
+
+impl Names {
+    pub fn has(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+}
+
+impl fmt::Debug for Names {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} names", self.0.len())
+    }
+}
+
 /// Something only the user can decide.
 #[derive(Debug, Clone)]
 pub enum Question {
     /// The target exists. Folders with the same name are merged without asking.
     Exists {
         source: Entry,
+        /// Where the source is.
+        original: VPath,
         target: Entry,
+        /// Where the target is.
         path: VPath,
         /// Whether [`Answer::Overwrite`] is possible. A folder never replaces a
         /// file or the other way round.
@@ -166,11 +187,14 @@ pub enum Question {
         resumable: bool,
         /// A free name, for [`Answer::Rename`].
         suggestion: String,
+        /// The other names that are not free.
+        taken: Names,
     },
     /// The target will be replaced, but the new file is large, or there is no
     /// room for it next to the old one.
     Replace {
         source: Entry,
+        original: VPath,
         target: Entry,
         path: VPath,
         /// Free bytes, if known.

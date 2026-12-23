@@ -303,6 +303,18 @@ impl Window {
         self.step();
     }
 
+    /// Replaces what is in a field and confirms it with Enter, without waiting.
+    pub fn harness_fill(&mut self, label: &str, text: &str) {
+        let field = self.harness.get_by_role_and_label(Role::TextInput, label);
+        field.click();
+        self.step();
+        self.harness.key_press_modifiers(CTRL, Key::A);
+        self.step();
+        self.harness.event(egui::Event::Text(text.into()));
+        self.step();
+        self.harness_press(Key::Enter);
+    }
+
     /// Presses a key for the next step.
     pub fn queue(&mut self, key: Key) {
         self.harness.key_press(key);

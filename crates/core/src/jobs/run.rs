@@ -1,13 +1,15 @@
 //! The work of a job.
 
-use super::{Action, Answer, CopyOptions, Direct, Progress, Question, Shared, State, Transfer};
+use super::{
+    Action, Answer, CopyOptions, Direct, Names, Progress, Question, Shared, State, Transfer,
+};
 use crate::{location::same_fs, trash::trash};
 use ferro_vfs::*;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     io::{self, Read, Write},
     sync::{
-        PoisonError,
+        Arc, PoisonError,
         atomic::{AtomicU32, Ordering},
     },
     time::Instant,
@@ -63,14 +65,12 @@ struct Node {
     followed: bool,
 }
 
-/// What is in the folder that receives files.
-#[derive(Default)]
-struct Listing(HashMap<String, Entry>);
-
-impl Listing {
+impl Names {
     fn read(fs: &dyn Vfs, dir: &VPath) -> Result<Self> {
         let entries = fs.list(dir)?.into_iter();
-        Ok(Self(entries.map(|e| (e.name.clone(), e)).collect()))
+        Ok(Self(Arc::new(
+            entries.map(|e| (e.name.clone(), e)).collect(),
+        )))
     }
 
     /// Reads the folder that items go into, which need not exist yet.
@@ -89,7 +89,7 @@ impl Listing {
             name: name.to_owned(),
             ..entry.clone()
         };
-        self.0.insert(name.to_owned(), entry);
+        Arc::make_mut(&mut self.0).insert(name.to_owned(), entry);
     }
 
     /// Turns `photo.jpg` into `photo (2).jpg`, or a higher number if needed.
@@ -102,7 +102,7 @@ impl Listing {
         let dot = if extension.is_empty() { "" } else { "." };
         (2..)
             .map(|number| format!("{stem} ({number}){dot}{extension}"))
-            .find(|name| !self.0.contains_key(name))
+            .find(|name| !self.has(name))
             .expect("numbers do not run out")
     }
 }
@@ -442,7 +442,7 @@ impl Runner<'_> {
         }
         let to = &transfer.to;
         let Some(mut listing) = self.attempt(&to.path, |_| {
-            Listing::read_or_create(to.fs.as_ref(), &to.path)
+            Names::read_or_create(to.fs.as_ref(), &to.path)
         })?
         else {
             nodes.iter().for_each(|(_, node)| self.skip(node));
@@ -472,7 +472,7 @@ impl Runner<'_> {
         &mut self,
         transfer: &Transfer,
         nodes: &[(VPath, Node)],
-        listing: &Listing,
+        listing: &Names,
     ) -> Step<()> {
         let to = &transfer.to;
         let Some(free) = free_space(to.fs.as_ref(), &to.path) else {
@@ -501,7 +501,7 @@ impl Runner<'_> {
         path: &VPath,
         node: &Node,
         dir: &VPath,
-        listing: &mut Listing,
+        listing: &mut Names,
         name: &str,
     ) -> Step<bool> {
         if copier.moving && node.followed {
@@ -531,9 +531,14 @@ impl Runner<'_> {
                 Some(_) if onto_itself => {
                     Decision::Put(listing.free_name(&node.entry, &name), false)
                 }
-                Some(existing) => {
-                    self.decide(&node.entry, &target, existing, listing, &name, may_resume)?
-                }
+                Some(existing) => self.decide(
+                    (path, &node.entry),
+                    &target,
+                    existing,
+                    listing,
+                    &name,
+                    may_resume,
+                )?,
             };
             let is_resuming = matches!(decision, Decision::Resume);
             let replace = match decision {
@@ -550,7 +555,7 @@ impl Runner<'_> {
                     // A name typed by the user can exist as well.
                     name = new;
                     may_resume = true;
-                    if listing.0.contains_key(&name) {
+                    if listing.has(&name) {
                         continue;
                     }
                     false
@@ -641,9 +646,9 @@ impl Runner<'_> {
         target: &VPath,
         created: bool,
     ) -> Step<bool> {
-        let mut listing = Listing::default();
+        let mut listing = Names::default();
         if !created {
-            let read = self.attempt(target, |_| Listing::read(copier.to, target))?;
+            let read = self.attempt(target, |_| Names::read(copier.to, target))?;
             let Some(read) = read else {
                 self.skip(node);
                 return Ok(false);
@@ -670,10 +675,10 @@ impl Runner<'_> {
     /// Finds out what to do about an existing target.
     fn decide(
         &mut self,
-        source: &Entry,
+        (original, source): (&VPath, &Entry),
         path: &VPath,
         target: Entry,
-        listing: &Listing,
+        listing: &Names,
         name: &str,
         may_resume: bool,
     ) -> Step<Decision> {
@@ -710,11 +715,13 @@ impl Runner<'_> {
         }
         let answer = self.ask(Question::Exists {
             source: source.clone(),
+            original: original.clone(),
             target,
             path: path.clone(),
             replaceable,
             resumable,
             suggestion,
+            taken: listing.clone(),
         })?;
         Ok(match answer {
             Answer::Overwrite | Answer::Retry if replaceable => replace,
@@ -796,6 +803,7 @@ impl Runner<'_> {
             }
             let answer = self.ask(Question::Replace {
                 source: source.clone(),
+                original: path.clone(),
                 target: old.clone(),
                 path: target.clone(),
                 free,
@@ -1066,7 +1074,7 @@ impl Runner<'_> {
         self.enter(State::Running);
         let (fs, to) = (transfer.from.as_ref(), &transfer.to);
         let read = self.attempt(&to.path, |_| {
-            Listing::read_or_create(to.fs.as_ref(), &to.path)
+            Names::read_or_create(to.fs.as_ref(), &to.path)
         })?;
         let Some(mut listing) = read else {
             self.shared.lock().progress.skipped += transfer.items.len() as u64;
@@ -1098,7 +1106,7 @@ impl Runner<'_> {
         path: &VPath,
         entry: &Entry,
         dir: &VPath,
-        listing: &mut Listing,
+        listing: &mut Names,
         name: &str,
     ) -> Step<Renamed> {
         let mut name = name.to_owned();
@@ -1112,7 +1120,7 @@ impl Runner<'_> {
             let replace = match existing {
                 None => false,
                 Some(existing) => {
-                    match self.decide(entry, &target, existing, listing, &name, false)? {
+                    match self.decide((path, entry), &target, existing, listing, &name, false)? {
                         Decision::Skip | Decision::Resume => return Ok(Renamed::Skipped),
                         Decision::Merge => return self.merge_folder(fs, path, &target),
                         Decision::Put(new, replace) if new == name => replace,
@@ -1148,7 +1156,7 @@ impl Runner<'_> {
 
     /// Moves the contents of a folder into an existing one.
     fn merge_folder(&mut self, fs: &dyn Vfs, path: &VPath, target: &VPath) -> Step<Renamed> {
-        let read = self.attempt(path, |_| Ok((fs.list(path)?, Listing::read(fs, target)?)))?;
+        let read = self.attempt(path, |_| Ok((fs.list(path)?, Names::read(fs, target)?)))?;
         let Some((entries, mut listing)) = read else {
             return Ok(Renamed::Skipped);
         };

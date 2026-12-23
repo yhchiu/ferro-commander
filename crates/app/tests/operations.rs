@@ -81,6 +81,38 @@ fn one_answer_counts_for_all() {
 }
 
 #[test]
+fn a_new_name_can_be_chosen_in_a_conflict() {
+    let mut window = Window::new(FILES);
+    for name in ["a.txt", "taken.txt"] {
+        std::fs::write(window.path("right").join(name), "old").unwrap();
+    }
+    window.select("a.txt");
+    window.press(Key::F5);
+    window.harness_press(Key::Enter);
+    window.wait("a question", |w| w.has("“a.txt” exists already"));
+    for (name, complaint) in [
+        ("taken.txt", "There is something else with this name."),
+        ("a/b", "A name cannot be empty or contain a slash."),
+    ] {
+        window.harness_fill("New name", name);
+        assert!(window.has(complaint), "{}", window.text());
+        window.harness_answer("Keep both");
+        assert!(window.has("“a.txt” exists already"), "nothing happens");
+    }
+    window.picture("conflict-name");
+    // Appears after the folder was read.
+    std::fs::write(window.path("right").join("late.txt"), "late").unwrap();
+    window.harness_fill("New name", "late.txt");
+    window.wait("another question", |w| w.has("“late.txt” exists already"));
+    window.harness_fill("New name", "free.txt");
+    window.settle();
+    assert_eq!(window.read("right/free.txt"), "new a");
+    for (name, content) in [("a", "old"), ("taken", "old"), ("late", "late")] {
+        assert_eq!(window.read(&format!("right/{name}.txt")), content);
+    }
+}
+
+#[test]
 fn incomplete_files_are_completed() {
     let mut window = Window::new(FILES);
     for (name, data) in [("a.txt", "old"), ("b.txt", "ne"), ("c.txt", "new ")] {

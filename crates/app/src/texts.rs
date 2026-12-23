@@ -216,6 +216,8 @@ texts! {
     existing: "Existing", "現有的";
     replacement: "New", "新的";
     newer: "newer", "較新";
+    larger: "larger", "較大";
+    name_taken: "There is something else with this name.", "這個名稱已有別的項目使用。";
     overwrite: "Overwrite", "覆寫";
     overwrite_older: "Overwrite if older", "較舊才覆寫";
     skip: "Skip", "略過";
