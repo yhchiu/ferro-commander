@@ -2,6 +2,7 @@
 
 use crate::{
     i18n::Language,
+    keys,
     toolbar::{self, Item},
 };
 use ferro_core::jobs::CopyOptions;
@@ -94,6 +95,8 @@ pub struct Settings {
     pub toolbar_items: Option<Vec<Item>>,
     pub sidebar: bool,
     pub function_keys: bool,
+    #[serde(skip_serializing_if = "keys::Changes::is_empty")]
+    pub keys: keys::Changes,
     /// Jobs that run at the same time.
     pub parallel_jobs: usize,
     /// Asks how to overwrite files with more than `large_file` megabytes.
@@ -128,6 +131,7 @@ impl Default for Settings {
             toolbar_items: None,
             sidebar: true,
             function_keys: true,
+            keys: keys::Changes::new(),
             parallel_jobs: 2,
             ask_for_large_files: true,
             large_file: 100,
@@ -310,6 +314,11 @@ mod tests {
                     icon: String::new(),
                 },
             ]),
+            keys: [(
+                "Copy".to_owned(),
+                keys::Wanted::Several(vec!["Alt+C".into()]),
+            )]
+            .into(),
             ..Default::default()
         };
         storage.save("s.json", &settings).unwrap();

@@ -9,7 +9,7 @@ use crate::{
     format,
     i18n::{self, fill, t},
     jobs::{self, Jobs, Program, Then},
-    keys::Command,
+    keys::{self, Command, Keymap, Keys},
     network::{Network, Secret, Session, Site},
     pane::{self, Pane},
     programs,
@@ -38,7 +38,9 @@ use crate::{
     },
     watcher::Watcher,
 };
-use egui::{CentralPanel, Context, Event, Frame, Key, Margin, Panel, Rect, Ui, ViewportCommand};
+use egui::{
+    CentralPanel, Context, Event, Frame, Key, Margin, Modifiers, Panel, Rect, Ui, ViewportCommand,
+};
 use ferro_core::{
     Location,
     compare::compare,
@@ -185,6 +187,9 @@ pub struct App {
     /// Folders whose size is being counted: pane, folder of the tab, key.
     measures: Vec<(usize, Location, String, Measure)>,
     borrowed: Borrowed,
+    keymap: Arc<Keymap>,
+    /// What it was made of.
+    keymap_changes: keys::Changes,
     programs: Arc<dyn programs::Provider>,
     fonts: Option<Task<Vec<(String, egui::FontData)>>>,
     /// Whether the V key was seen going down, see [`App::paste_key`].
@@ -244,6 +249,8 @@ impl App {
             quick_view: None,
             measures: Vec::new(),
             borrowed: Borrowed::default(),
+            keymap: Arc::default(),
+            keymap_changes: keys::Changes::new(),
             programs: options.programs,
             fonts: options
                 .desktop
@@ -273,6 +280,7 @@ impl App {
             }
         }
         self.poll();
+        self.follow_changed_keys();
         let mut acts = Vec::new();
         if let Some(page) = self.pages.last_mut() {
             let color = theme::palette(ui).surface;
@@ -455,6 +463,36 @@ impl App {
         !self.dialogs.is_empty()
     }
 
+    /// Uses the keys of the settings, and tells what is wrong with them.
+    fn follow_changed_keys(&mut self) {
+        if self.keymap_changes == self.settings.keys {
+            return;
+        }
+        let (keymap, problems) = Keymap::new(&self.settings.keys);
+        self.keymap = Arc::new(keymap);
+        self.keymap.install(&self.context);
+        self.keymap_changes = self.settings.keys.clone();
+        let explain = |problem| match problem {
+            // It may work in a newer version.
+            keys::Problem::Unknown(name) => fill(t().unknown_command, &[&name]),
+            keys::Problem::Unreadable(command, text) => {
+                fill(t().unknown_keys, &[&command.title(), &text])
+            }
+            keys::Problem::Twice(keys, first, second) => {
+                let keys = keys.show(&self.context);
+                fill(
+                    t().keys_used_twice,
+                    &[&keys, &first.title(), &second.title()],
+                )
+            }
+        };
+        let lines: Vec<_> = problems.into_iter().map(explain).collect();
+        if !lines.is_empty() {
+            self.toasts
+                .bad(t().keys_have_problems.into(), lines.join("\n"));
+        }
+    }
+
     fn keys(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let side = self.active;
         let list = ui::files::list_id(side);
@@ -486,10 +524,13 @@ impl App {
 
     /// Reacts to one event. Returns whether it is dealt with.
     fn key(&mut self, ui: &Ui, event: &Event, typing: bool, acts: &mut Vec<Act>) -> bool {
-        if !typing && self.paste_key(event, acts) {
+        if !typing && self.is_swallowed_paste(event) {
+            let paste = Keys::Press(Modifiers::COMMAND, Key::V);
+            acts.extend(self.keymap.command(paste).map(Act::Run));
             return true;
         }
-        if let Some(command) = Command::of(event, typing) {
+        let held = ui.input(|input| input.modifiers);
+        if let Some(command) = self.keymap.command_of(event, held, typing) {
             acts.push(Act::Run(command));
             return true;
         }
@@ -543,15 +584,14 @@ impl App {
         }
     }
 
-    /// Finds out that the user wants to paste files. The library for windows
-    /// swallows Ctrl+V if there is no text in the clipboard, but still tells
-    /// when the key goes up.
-    fn paste_key(&mut self, event: &Event, acts: &mut Vec<Act>) -> bool {
+    /// Finds out that the user pressed Ctrl+V, maybe to paste files. The library
+    /// for windows swallows it if there is no text in the clipboard, but still
+    /// tells when the key goes up.
+    fn is_swallowed_paste(&mut self, event: &Event) -> bool {
         match event {
             Event::Paste(_) => {
                 self.pasted = true;
-                acts.push(Act::Run(Command::ClipPaste));
-                true
+                false
             }
             Event::Key {
                 key: Key::V,
@@ -562,12 +602,10 @@ impl App {
                     self.v_is_down = true;
                     return false;
                 }
-                if !self.v_is_down && !self.pasted {
-                    acts.push(Act::Run(Command::ClipPaste));
-                }
+                let is_swallowed = !self.v_is_down && !self.pasted;
                 self.v_is_down = false;
                 self.pasted = false;
-                true
+                is_swallowed
             }
             _ => false,
         }

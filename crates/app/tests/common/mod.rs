@@ -355,6 +355,12 @@ impl Window {
         self.settle();
     }
 
+    /// Something that keys do in the end, while others are held.
+    pub fn event_with(&mut self, modifiers: Modifiers, event: egui::Event) {
+        self.harness.event_modifiers(event, modifiers);
+        self.settle();
+    }
+
     /// The same without waiting, for when a question will come up.
     pub fn harness_press(&mut self, key: Key) {
         self.harness.key_press(key);

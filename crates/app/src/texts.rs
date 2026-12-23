@@ -250,6 +250,10 @@ texts! {
 
     // Other messages
     copied_names: "Copied to the clipboard", "已複製到剪貼簿";
+    keys_have_problems: "Some keys in the settings do not work", "設定中有些快速鍵無法使用";
+    unknown_command: "“{0}” is no command of this version.", "這個版本沒有「{0}」這個指令。";
+    unknown_keys: "{0}: “{1}” cannot be used.", "{0}：「{1}」不能當快速鍵。";
+    keys_used_twice: "{0} is for “{1}” and not for “{2}” too.", "{0} 已用於「{1}」，不能同時用於「{2}」。";
     cannot_run: "Cannot start {0}", "無法啟動 {0}";
     no_program: "There is no program in this command line.", "這行指令沒有指定程式。";
     quote_missing: "A quotation mark is missing.", "缺少一個引號。";
