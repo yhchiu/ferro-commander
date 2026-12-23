@@ -54,7 +54,7 @@ texts! {
     cmd_next_tab: "Next tab", "下一個分頁";
     cmd_previous_tab: "Previous tab", "上一個分頁";
     cmd_search: "Search files", "搜尋檔案";
-    cmd_connect: "Connections", "連線";
+    cmd_connect: "Connect to a server", "連線到伺服器";
     cmd_terminal: "Open terminal here", "在此開啟終端機";
     cmd_favorite: "Add to favourites", "加入我的最愛";
     cmd_unfavorite: "Remove from favourites", "從我的最愛移除";
@@ -241,4 +241,21 @@ texts! {
     changed_note: "changed", "已變更";
     saved_note: "saved", "已儲存";
     save_failed: "Cannot save {0}", "無法儲存 {0}";
+
+    // Servers
+    connect_title: "Connect to a server", "連線到伺服器";
+    connecting_to: "Connecting to {0}…", "正在連線到 {0}…";
+    connect: "Connect", "連線";
+    more_options: "More options", "更多選項";
+    save_connection: "Save this connection", "儲存這個連線";
+    site_name: "Name (optional)", "名稱（可省略）";
+    keep_password: "Keep the password in the keyring of the system", "將密碼存入系統的密碼管理員";
+    kept_password: "kept by the system", "由系統保存";
+    fingerprint_note: "Continue only if the administrator of the server confirms this fingerprint:", "請先向伺服器管理者確認以下指紋，再繼續：";
+    trust: "Trust and connect", "信任並連線";
+    edit_connection: "Edit…", "編輯…";
+    remove: "Remove", "移除";
+    forget_title: "Remove {0} from the list?", "要從清單移除 {0} 嗎？";
+    no_plugin: "The plugin “{0}” is not installed.", "未安裝外掛「{0}」。";
+    password_problem: "The password could not be kept", "無法保存密碼";
 }

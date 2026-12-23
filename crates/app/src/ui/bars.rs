@@ -146,7 +146,7 @@ const VIEW: Items = &[
     Some(Command::Theme),
 ];
 
-const TOOLS: Items = &[Some(Command::Terminal)];
+const TOOLS: Items = &[Some(Command::Connect), Some(Command::Terminal)];
 
 fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
     ui.spacing_mut().item_spacing.y = 2.0;
@@ -201,6 +201,7 @@ const LEFT: &[Command] = &[
     Command::NewFile,
     Command::Swap,
     Command::SameFolder,
+    Command::Connect,
     Command::Terminal,
 ];
 

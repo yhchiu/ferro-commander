@@ -42,9 +42,14 @@ sys-locale = "0.3"
 [target.'cfg(not(windows))'.dependencies]
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Version 5 uses the same version of zbus as udisks2.
+secret-service = { version = "5", features = ["rt-async-io-crypto-rust"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security_Credentials",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
@@ -57,6 +62,7 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 egui_kittest = { version = "0.34", default-features = false, features = ["snapshot"] }
 egui_software_backend = { version = "0.0.3", features = ["test_render"] }
+ferro-plugin-memory = { path = "../../plugins/memory" }
 tempfile.workspace = true
 
 [lints]

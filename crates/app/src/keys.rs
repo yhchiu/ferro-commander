@@ -68,6 +68,7 @@ commands! {
     NextTab: cmd_next_tab, icon::CARET_RIGHT;
     PreviousTab: cmd_previous_tab, icon::CARET_LEFT;
 
+    Connect: cmd_connect, icon::PLUGS_CONNECTED;
     Terminal: cmd_terminal, icon::TERMINAL_WINDOW;
     Hidden: cmd_hidden, icon::EYE_SLASH;
     Sidebar: cmd_sidebar, icon::SIDEBAR_SIMPLE;
@@ -131,6 +132,7 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::W, Command::CloseTab),
     (CTRL, Key::Tab, Command::NextTab),
     (CTRL_SHIFT, Key::Tab, Command::PreviousTab),
+    (CTRL, Key::N, Command::Connect),
     (NONE, Key::F9, Command::Terminal),
     (CTRL, Key::H, Command::Hidden),
     (CTRL, Key::E, Command::Sidebar),

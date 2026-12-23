@@ -3,12 +3,16 @@
 //! It is the smallest complete plugin, meant as a starting point for new ones.
 //! It is also what the tests of the plugin interface load.
 
-use ferro_plugin::{ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, vfs::*};
+use ferro_plugin::{ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, keys, vfs::*};
 use std::{
     collections::BTreeMap,
     io::{self, Cursor, Write},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
+
+/// File systems by name, with the password that was used first. They last as
+/// long as the program runs.
+static KNOWN: Mutex<BTreeMap<String, (String, Nodes)>> = Mutex::new(BTreeMap::new());
 
 struct MemoryPlugin;
 
@@ -26,21 +30,33 @@ impl Plugin for MemoryPlugin {
                     FieldKind::Text,
                 )
                 .required(),
+                Field::new(
+                    keys::PASSWORD,
+                    Text::new("Password").with("zh-TW", "密碼"),
+                    FieldKind::Password,
+                ),
             ],
         }
     }
 
     fn connect(request: &ConnectRequest) -> Result<Box<dyn Vfs>> {
-        match request.get("name") {
-            "" => Err(VfsError::new(ErrorKind::AuthFailed, "a name is required")),
-            name => {
-                log::info!("created {name}");
-                Ok(Box::new(MemoryFs {
-                    name: name.into(),
-                    nodes: Nodes::default(),
-                }))
-            }
+        let name = request.get("name");
+        if name.is_empty() {
+            return Err(VfsError::new(ErrorKind::AuthFailed, "a name is required"));
         }
+        let password = request.raw(keys::PASSWORD);
+        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let (expected, nodes) = known.entry(name.to_owned()).or_insert_with(|| {
+            log::info!("created {name}");
+            (password.to_owned(), Nodes::default())
+        });
+        if password != expected {
+            return Err(ErrorKind::AuthFailed.into());
+        }
+        Ok(Box::new(MemoryFs {
+            name: name.to_owned(),
+            nodes: nodes.clone(),
+        }))
     }
 }
 

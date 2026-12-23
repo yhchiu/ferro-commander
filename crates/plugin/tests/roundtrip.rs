@@ -56,6 +56,20 @@ fn manifest_is_readable() {
 }
 
 #[test]
+fn sessions_share_what_the_plugin_keeps() {
+    let mut request = ConnectRequest::default();
+    request.values.insert("name".into(), "shared".into());
+    request.values.insert("password".into(), " p ".into());
+    let first = plugin().connect(&request).unwrap();
+    first.create_dir(&VPath::new("/a")).unwrap();
+    let second = plugin().connect(&request).unwrap();
+    assert_eq!(second.list(&VPath::root()).unwrap()[0].name, "a");
+    request.values.insert("password".into(), "p".into());
+    let error = plugin().connect(&request).err().unwrap();
+    assert_eq!(error.kind, ErrorKind::AuthFailed);
+}
+
+#[test]
 fn whole_surface_works_through_the_abi() {
     let fs = connect("work").unwrap();
     assert_eq!(fs.label(), "mem://work");

@@ -1,11 +1,18 @@
 //! Windows that ask before something happens.
 
-use super::{complaint, note, pane::select, primary_button};
+use super::{
+    complaint,
+    connect::{self, ConnectForm},
+    note,
+    pane::select,
+    primary_button,
+};
 use crate::{
     app::Act,
     background::Task,
     format,
     i18n::{fill, t},
+    network::{Network, Site},
     theme::{self, palette},
 };
 use egui::{
@@ -25,8 +32,14 @@ pub enum Dialog {
     Transfer(TransferForm),
     Remove(RemoveForm),
     Name(NameForm),
-    Pattern { text: String, set: bool },
+    Pattern {
+        text: String,
+        set: bool,
+    },
     Properties(Properties),
+    Connect(Box<ConnectForm>),
+    /// Asks before a saved server is removed.
+    Forget(Site),
     Keys,
     About,
     Quit,
@@ -53,12 +66,13 @@ impl Open {
         match &self.dialog {
             Dialog::Name(form) => form.work.is_none(),
             Dialog::Properties(form) => form.work.is_none(),
+            Dialog::Connect(form) => form.is_idle(),
             _ => true,
         }
     }
 
     /// Draws the dialog. Returns whether it stays.
-    pub fn show(&mut self, context: &Context, acts: &mut Vec<Act>) -> bool {
+    pub fn show(&mut self, context: &Context, network: &Network, acts: &mut Vec<Act>) -> bool {
         let is_new = std::mem::take(&mut self.is_new);
         let id = Id::new(("dialog", self.id));
         match &mut self.dialog {
@@ -82,6 +96,8 @@ impl Open {
                 }
                 choice.is_none()
             }
+            Dialog::Connect(form) => form.show(context, id, is_new, network, acts),
+            Dialog::Forget(site) => connect::forget(context, id, site, acts),
             Dialog::Keys => {
                 let choice = window(context, id, 720.0, t().cmd_keys, |ui| {
                     let height = ui.ctx().content_rect().height() - 220.0;
@@ -164,6 +180,13 @@ pub fn buttons<T>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> T) -> T {
     ui.allocate_ui_with_layout(size, layout, content).inner
 }
 
+/// Whether Enter was pressed while nothing else has the keyboard, such as after
+/// a click on a box.
+pub fn is_confirmed(ui: &Ui) -> bool {
+    ui.memory(|memory| memory.focused().is_none())
+        && ui.input(|input| input.key_pressed(Key::Enter))
+}
+
 /// The buttons below a form. `submitted` is whether Enter was pressed in a field.
 fn footer(
     ui: &mut Ui,
@@ -179,7 +202,7 @@ fn footer(
         if take_keyboard {
             go.inner.request_focus();
         }
-        if go.inner.clicked() || (submitted && enabled) {
+        if go.inner.clicked() || (enabled && (submitted || is_confirmed(ui))) {
             choice = Some(Choice::Go);
         }
         if ui.button(t().cancel).clicked() {
@@ -206,6 +229,19 @@ pub fn field(
     take_keyboard: bool,
     selected: Option<usize>,
 ) -> bool {
+    field_with(ui, id, label, text, take_keyboard, selected, |edit| edit)
+}
+
+/// The same with a special way of typing.
+pub fn field_with(
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    take_keyboard: bool,
+    selected: Option<usize>,
+    change: impl for<'a> FnOnce(TextEdit<'a>) -> TextEdit<'a>,
+) -> bool {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         note(ui, label);
@@ -215,12 +251,8 @@ pub fn field(
             // The keyboard stays here if something is wrong with the text.
             .return_key(None)
             .desired_width(f32::INFINITY);
-        let response = ui.add(edit);
-        response.widget_info(|| {
-            let mut info = WidgetInfo::labeled(WidgetType::TextEdit, true, label);
-            info.current_text_value = Some(text.clone());
-            info
-        });
+        let response = ui.add(change(edit));
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, label));
         if take_keyboard {
             response.request_focus();
             let end = selected.unwrap_or_else(|| text.chars().count());

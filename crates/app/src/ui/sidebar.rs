@@ -6,6 +6,8 @@ use crate::{
     drives::{Drive, Wish},
     format,
     i18n::{fill, t},
+    keys::Command,
+    network::Site,
     pane::local,
     theme::{self, palette},
     ui::files::Dragged,
@@ -17,6 +19,7 @@ use egui::{
 use egui_phosphor::regular as icon;
 use ferro_vfs::VPath;
 use ferro_volumes::Kind;
+use std::sync::Arc;
 
 /// A folder that every user has.
 pub struct Place {
@@ -80,8 +83,75 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
                 show_drive(ui, drive, shared, acts);
             }
         }
+        if shared.network.is_available() {
+            heading(ui, t().network);
+            for site in &shared.network.sites {
+                show_site(ui, site, true, shared, acts);
+            }
+            let sites = &shared.network.sites;
+            for session in &shared.network.sessions {
+                if !sites.iter().any(|site| site.id == session.site.id) {
+                    show_site(ui, &session.site, false, shared, acts);
+                }
+            }
+            let (response, _) = item(ui, icon::PLUS, t().new_connection, 28.0, false, true, 0);
+            if response.clicked() {
+                acts.push(Act::Run(Command::Connect));
+            }
+        }
         ui.add_space(8.0);
     });
+}
+
+/// A server, whether connected or not.
+fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &mut Vec<Act>) {
+    let session = shared.network.session(site.id);
+    let is_here = session.is_some_and(|session| Arc::ptr_eq(&session.fs, &shared.here.fs));
+    let is_connected = session.is_some();
+    let name = site.title();
+    let symbol = icon::HARD_DRIVES;
+    let buttons = usize::from(is_connected);
+    let (response, row) = item(ui, symbol, &name, 28.0, is_here, !is_connected, buttons);
+    if let Some(session) = session {
+        let corner = egui::pos2(row.right() - 20.0, row.top() + 2.0);
+        let place = Rect::from_min_size(corner, Vec2::splat(24.0));
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(place).id_salt(site.id));
+        let label = format!("{} {name}", t().disconnect);
+        if icon_button(&mut ui, icon::PLUGS, &label, 24.0).clicked() {
+            acts.push(Act::Disconnect(site.id));
+        }
+        if response.clicked() {
+            acts.push(Act::GoHere(session.home()));
+        }
+        if response.middle_clicked() {
+            acts.push(Act::NewTabHere(session.home()));
+        }
+        if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+            acts.push(Act::Dropped(dragged.side, session.home()));
+        }
+    } else if response.clicked() {
+        acts.push(Act::OpenSite(site.clone()));
+    }
+    response.context_menu(|ui| {
+        if is_connected {
+            if ui.button(t().disconnect).clicked() {
+                acts.push(Act::Disconnect(site.id));
+            }
+        } else if ui.button(t().connect).clicked() {
+            acts.push(Act::OpenSite(site.clone()));
+        }
+        if is_saved {
+            if ui.button(t().edit_connection).clicked() {
+                acts.push(Act::EditSite(site.clone()));
+            }
+            if ui.button(t().remove).clicked() {
+                acts.push(Act::AskForget(site.clone()));
+            }
+        }
+    });
+    if let Some(session) = session {
+        response.on_hover_text(session.fs.label());
+    }
 }
 
 fn heading(ui: &mut Ui, text: &str) {

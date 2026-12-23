@@ -43,6 +43,13 @@ impl Clipboard {
         });
     }
 
+    /// Lets go of files on a server that is not connected anymore.
+    pub fn forget(&mut self, fs: &Arc<dyn Vfs>) {
+        if self.clip.as_ref().is_some_and(|c| Arc::ptr_eq(&c.from, fs)) {
+            self.clip = None;
+        }
+    }
+
     /// Finds out whether our files are still in the clipboard, or others.
     pub fn paste(&mut self) -> Option<Paste> {
         let others = match &mut self.system {

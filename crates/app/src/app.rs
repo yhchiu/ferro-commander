@@ -8,13 +8,16 @@ use crate::{
     i18n::{self, fill, t},
     jobs::{self, Jobs, Then},
     keys::Command,
+    network::{Network, Secret, Session, Site},
     pane::{self, Pane},
+    secrets::Secrets,
     settings::{Settings, Storage, Theme},
     system_fonts,
     tab::{Arrival, Row, Tab},
     theme, ui,
     ui::{
         Page,
+        connect::ConnectForm,
         dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
         editor::Editor,
         sidebar::Place,
@@ -57,6 +60,14 @@ pub enum Act {
     /// The chosen items of a pane were dragged somewhere.
     Dropped(usize, Location),
     MarkPattern(Pattern, bool),
+    /// Connects to a saved server.
+    OpenSite(Site),
+    EditSite(Site),
+    AskForget(Site),
+    ForgetSite(u64),
+    SaveSite(Site, Option<Secret>),
+    Connected(Session),
+    Disconnect(u64),
     Start(Action),
     /// A folder has something new.
     Created(Location, String),
@@ -79,6 +90,7 @@ pub enum PaneMenu {
 pub struct Shared<'a> {
     pub settings: &'a Settings,
     pub drives: &'a Drives,
+    pub network: &'a Network,
     pub places: &'a [Place],
     /// The folder of the active pane.
     pub here: &'a Location,
@@ -92,6 +104,9 @@ pub struct Options {
     /// Folders for the panes instead of those of the last run.
     pub folders: Vec<PathBuf>,
     pub drives: Box<dyn FnOnce(Notify) -> Arc<dyn Provider>>,
+    /// Folders with plugins. The first plugin of a kind counts.
+    pub plugins: Vec<PathBuf>,
+    pub secrets: Arc<dyn Secrets>,
     /// Whether to use the fonts and the clipboard of the desktop.
     pub desktop: bool,
 }
@@ -105,6 +120,7 @@ pub struct App {
     pub panes: [Pane; 2],
     pub active: usize,
     pub drives: Drives,
+    pub network: Network,
     places: Vec<Place>,
     watcher: Watcher,
     clipboard: Clipboard,
@@ -145,6 +161,12 @@ impl App {
             panes: [pane(0), pane(1)],
             active: window.active_pane.min(1),
             drives: Drives::new(context, options.drives),
+            network: Network::new(
+                options.plugins,
+                options.storage.clone(),
+                options.secrets,
+                context,
+            ),
             places: ui::sidebar::places(),
             watcher: Watcher::new(context),
             clipboard: Clipboard::new(options.desktop),
@@ -188,7 +210,8 @@ impl App {
         let is_asking = ui::jobs::question(&context, &mut self.jobs);
         let mut dialogs = std::mem::take(&mut self.dialogs);
         if !is_asking {
-            dialogs.retain_mut(|open| open.show(&context, &mut acts));
+            let network = &self.network;
+            dialogs.retain_mut(|open| open.show(&context, network, &mut acts));
         }
         dialogs.append(&mut self.dialogs);
         self.dialogs = dialogs;
@@ -221,6 +244,7 @@ impl App {
         Shared {
             settings: &self.settings,
             drives: &self.drives,
+            network: &self.network,
             places: &self.places,
             here: &self.panes[self.active].tab().location,
             filtering: self.filtering,
@@ -304,6 +328,7 @@ impl App {
         let shared = Shared {
             settings: &self.settings,
             drives: &self.drives,
+            network: &self.network,
             places: &self.places,
             here: &here,
             filtering: self.filtering,
@@ -472,6 +497,10 @@ impl App {
             self.drive_done(outcome);
         }
         self.leave_lost_drives();
+        for error in self.network.poll() {
+            let title = t().password_problem.to_owned();
+            self.toasts.bad(title, format::error(&error));
+        }
         for finished in self.jobs.poll(&context) {
             let touched = finished.action.touched();
             self.reload_where(|location| jobs::is_touched(&touched, location));
@@ -627,8 +656,15 @@ impl App {
                 self.go(side, Location::new(fs, path));
             }
             Act::GoToText(side, text) => {
-                let to = parse_location(&text, &self.panes[side].tab().location);
-                self.go(side, to);
+                if let Some(to) = self.network.find(text.trim()) {
+                    self.go(side, to);
+                } else if let Some((site, secret)) = self.network.parse(&text) {
+                    self.activate(side);
+                    self.open_connect(ConnectForm::new(site, secret));
+                } else {
+                    let to = parse_location(&text, &self.panes[side].tab().location);
+                    self.go(side, to);
+                }
             }
             Act::NewTab(side, at) => self.new_tab(side, at),
             Act::SelectTab(side, index) => {
@@ -647,6 +683,28 @@ impl App {
             }
             Act::Unfavorite(path) => self.settings.favorites.retain(|p| *p != path),
             Act::Drive(drive, wish) => self.start_drive(&drive, wish),
+            Act::OpenSite(site) => {
+                let plugin = self.network.plugin(&site.plugin);
+                let manifest = plugin.map(|plugin| plugin.manifest.clone());
+                self.open_connect(ConnectForm::quick(site, manifest.as_ref()));
+            }
+            Act::EditSite(site) => self.open_connect(ConnectForm::edit(site)),
+            Act::AskForget(site) => self.open_dialog(Dialog::Forget(site)),
+            Act::ForgetSite(site) => {
+                let result = self.network.forget(site, &context);
+                self.report(result);
+            }
+            Act::SaveSite(site, secret) => {
+                let result = self.network.save(site, secret, &context);
+                self.report(result);
+            }
+            Act::Connected(session) => {
+                self.disconnect(session.site.id);
+                let home = session.home();
+                self.network.add(session);
+                self.go(self.active, home);
+            }
+            Act::Disconnect(site) => self.disconnect(site),
             Act::Dropped(side, to) => self.transfer(side, to, context.input(|i| i.modifiers.shift)),
             Act::MarkPattern(pattern, set) => self.tab().mark_pattern(&pattern, set),
             Act::Start(action) => {
@@ -707,6 +765,28 @@ impl App {
             id: self.last_dialog,
             is_new: true,
         });
+    }
+
+    fn open_connect(&mut self, form: ConnectForm) {
+        self.open_dialog(Dialog::Connect(Box::new(form)));
+    }
+
+    /// Ends a session. Nothing here may keep it alive, not even the history.
+    fn disconnect(&mut self, site: u64) {
+        let Some(session) = self.network.disconnect(site) else {
+            return;
+        };
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            tab.forget(&session.fs, pane::local(pane::home()), &self.context);
+        }
+        self.clipboard.forget(&session.fs);
+    }
+
+    fn report(&mut self, result: std::io::Result<()>) {
+        if let Err(error) = result {
+            let title = t().error.to_owned();
+            self.toasts.bad(title, format::error(&error.into()));
+        }
     }
 
     fn start_drive(&mut self, drive: &Drive, wish: Wish) {
@@ -1031,6 +1111,14 @@ impl App {
             Command::NextTab => self.panes[side].cycle(true),
             Command::PreviousTab => self.panes[side].cycle(false),
 
+            Command::Connect => {
+                let Some(plugin) = self.network.plugins.first() else {
+                    let title = fill(t().no_plugin, &[&"FTP"]);
+                    return self.toasts.bad(title, String::new());
+                };
+                let site = Site::new(&plugin.manifest);
+                self.open_connect(ConnectForm::new(site, Secret::new()));
+            }
             Command::Terminal => {
                 let location = &self.panes[side].tab().location;
                 let Some(folder) = location.fs.native_path(&location.path) else {
@@ -1129,6 +1217,7 @@ impl App {
                 .any(|pane| pane.tabs.iter().any(is_loading))
             && self.measures.is_empty()
             && self.dialogs.iter().all(Open::is_idle)
+            && self.network.is_idle()
             && self.page.as_ref().is_none_or(|page| page.is_idle())
     }
 }
@@ -1136,8 +1225,17 @@ impl App {
 /// Understands a place that the user typed. Relative ones start at `base`.
 pub fn parse_location(text: &str, base: &Location) -> Location {
     let text = text.trim();
+    let (text, is_file) = match text.strip_prefix("file://") {
+        Some(rest) => (rest, true),
+        None => (text, false),
+    };
     if base.fs.caps().has(Caps::LOCAL) {
         return Location::new(base.fs.clone(), LocalFs::parse(text, &base.path));
+    }
+    // Without these, there would be no way back from a server.
+    let is_drive = cfg!(windows) && text.as_bytes().get(1) == Some(&b':');
+    if is_file || is_drive || text == "~" || text.starts_with("~/") {
+        return pane::local(LocalFs::parse(text, &VPath::root()));
     }
     let label = base.fs.label();
     let path = match text.strip_prefix(&label) {

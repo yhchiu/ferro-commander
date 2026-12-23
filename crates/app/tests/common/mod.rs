@@ -7,11 +7,13 @@ use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
 use ferro_app::{
     App, Options,
     drives::Provider,
+    secrets::Secrets,
     settings::{Settings, Storage},
 };
 use ferro_vfs::{ErrorKind, Result};
 use ferro_volumes::{Kind, Volume};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -76,11 +78,30 @@ impl Provider for FakeDrives {
     }
 }
 
+/// A keyring that exists only here.
+#[derive(Default)]
+pub struct FakeSecrets(pub Mutex<BTreeMap<u64, String>>);
+
+impl Secrets for FakeSecrets {
+    fn load(&self, site: u64) -> Result<Option<String>> {
+        Ok(self.0.lock().unwrap().get(&site).cloned())
+    }
+    fn save(&self, site: u64, _: &str, secret: &str) -> Result<()> {
+        self.0.lock().unwrap().insert(site, secret.into());
+        Ok(())
+    }
+    fn remove(&self, site: u64) -> Result<()> {
+        self.0.lock().unwrap().remove(&site);
+        Ok(())
+    }
+}
+
 pub struct Window {
     harness: Harness<'static, Option<App>>,
     /// Contains `left` and `right`, which the panes show.
     pub folder: TempDir,
     pub drives: Arc<FakeDrives>,
+    pub secrets: Arc<FakeSecrets>,
 }
 
 impl Window {
@@ -109,18 +130,22 @@ impl Window {
         }
         let storage = Storage::new(folder.path().join("config"));
         storage.save("settings.json", &settings).unwrap();
-        Self::open(folder)
+        Self::open(folder, Arc::default())
     }
 
-    fn open(folder: TempDir) -> Self {
+    fn open(folder: TempDir, secrets: Arc<FakeSecrets>) -> Self {
         let drives = Arc::new(FakeDrives::default());
         let provider = drives.clone();
+        // Cargo puts the libraries of plugins next to the tests.
+        let program = std::env::current_exe().unwrap();
         let mut options = Some(Options {
             storage: Storage::new(folder.path().join("config")),
             folders: ["left", "right"]
                 .map(|side| folder.path().join(side))
                 .to_vec(),
             drives: Box::new(move |_| provider),
+            plugins: vec![program.parent().unwrap().to_owned()],
+            secrets: secrets.clone(),
             desktop: false,
         });
         let harness = Harness::builder()
@@ -142,6 +167,7 @@ impl Window {
             harness,
             folder,
             drives,
+            secrets,
         };
         window.settle();
         window
@@ -151,7 +177,7 @@ impl Window {
     pub fn restart(mut self) -> Self {
         self.app().end();
         drop(self.harness);
-        Self::open(self.folder)
+        Self::open(self.folder, self.secrets)
     }
 
     pub fn app(&mut self) -> &mut App {
@@ -286,6 +312,20 @@ impl Window {
             .next()
             .unwrap()
             .click();
+        self.settle();
+    }
+
+    /// Clicks into a field for text.
+    pub fn click_field(&mut self, label: &str) {
+        self.harness
+            .get_by_role_and_label(Role::TextInput, label)
+            .click();
+        self.settle();
+    }
+
+    pub fn right_click_last(&mut self, label: &str) {
+        let node = self.harness.query_all_by_label(label).last().unwrap();
+        node.click_secondary();
         self.settle();
     }
 

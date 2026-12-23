@@ -1,9 +1,19 @@
 // Without this, Windows opens a console next to the window.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use ferro_app::{App, Options, drives::Drives, settings::Settings, settings::Storage};
+use ferro_app::{
+    App, Options,
+    drives::Drives,
+    secrets::Keyring,
+    settings::{Settings, Storage},
+};
 use lexopt::prelude::*;
-use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+};
 
 const TITLE: &str = "Ferro Commander";
 const HELP: &str = "\
@@ -16,7 +26,10 @@ Options:
                                 where that does not work, software
       --config <FOLDER>         Keep the settings in this folder
   -h, --help                    Show this text
-  -V, --version                 Show the version";
+  -V, --version                 Show the version
+
+FERRO_PLUGINS names a folder to take plugins from instead of the usual ones.
+FERRO_LOG=info tells more about what happens.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Renderer {
@@ -109,10 +122,13 @@ fn main() -> ExitCode {
     };
     let settings: Settings = arguments.storage.load("settings.json");
     let viewport = viewport(&settings);
+    let plugins = plugin_folders(&arguments.storage);
     let options = Options {
         storage: arguments.storage,
         folders: arguments.folders,
         drives: Box::new(Drives::of_this_computer),
+        plugins,
+        secrets: Arc::new(Keyring),
         desktop: true,
     };
     if arguments.renderer == Renderer::Software {
@@ -137,6 +153,23 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Where plugins are, that of the user first.
+fn plugin_folders(storage: &Storage) -> Vec<PathBuf> {
+    if let Some(folder) = std::env::var_os("FERRO_PLUGINS") {
+        return vec![folder.into()];
+    }
+    let mut folders = Vec::new();
+    folders.extend(storage.folder().map(|folder| folder.join("plugins")));
+    let program = std::env::current_exe().ok();
+    if let Some(folder) = program.as_deref().and_then(Path::parent) {
+        folders.push(folder.join("plugins"));
+        if cfg!(unix) {
+            folders.push(folder.join("../lib/ferro-commander/plugins"));
+        }
+    }
+    folders
 }
 
 fn software(viewport: egui::ViewportBuilder, options: Options) -> ExitCode {

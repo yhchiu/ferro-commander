@@ -16,3 +16,4 @@ done
 sleep 1
 
 FERRO_TEST_SERVER=127.0.0.1 cargo test --package 'ferro-plugin-*' "$@" -- --ignored
+FERRO_TEST_SERVER=127.0.0.1 cargo test --package ferro-commander --test servers "$@" -- --ignored

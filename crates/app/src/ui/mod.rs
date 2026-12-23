@@ -2,6 +2,7 @@
 //! return wishes, which [`crate::app::App`] carries out.
 
 pub mod bars;
+pub mod connect;
 pub mod dialogs;
 pub mod editor;
 pub mod files;

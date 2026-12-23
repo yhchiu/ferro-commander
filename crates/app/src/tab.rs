@@ -7,9 +7,10 @@ use ferro_core::{
     pattern::Pattern,
     sort::{self, Column},
 };
-use ferro_vfs::{Caps, Entry, ErrorKind, Space, VPath, VfsError};
+use ferro_vfs::{Caps, Entry, ErrorKind, Space, VPath, Vfs, VfsError};
 use std::{
     collections::{HashMap, HashSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -139,6 +140,31 @@ impl Tab {
     pub fn forward(&mut self, context: &Context) {
         if self.can_go_forward() {
             self.travel(self.now + 1, context);
+        }
+    }
+
+    /// Lets go of a file system for good. `home` takes the place of its folders.
+    pub fn forget(&mut self, fs: &Arc<dyn Vfs>, home: Location, context: &Context) {
+        let is_on_it = |location: &Location| Arc::ptr_eq(&location.fs, fs);
+        if self.loading.as_ref().is_some_and(|l| is_on_it(&l.to)) {
+            self.loading = None;
+        }
+        let before = self.history.iter().take(self.now + 1);
+        let kept = before.filter(|v| !is_on_it(&v.location)).count();
+        self.history.retain(|v| !is_on_it(&v.location));
+        self.now = kept.saturating_sub(1);
+        if is_on_it(&self.location) {
+            self.location = home.clone();
+            self.entries.clear();
+            self.arrange();
+            self.clamp();
+            self.history.truncate(kept);
+            self.history.push(Visited {
+                location: home,
+                cursor: None,
+            });
+            self.now = kept;
+            self.reload(context);
         }
     }
 
@@ -557,7 +583,7 @@ impl Tab {
 mod tests {
     use super::*;
     use ferro_vfs::LocalFs;
-    use std::{fs, path::Path, sync::Arc};
+    use std::{fs, path::Path};
 
     fn arrive(tab: &mut Tab) -> Arrival {
         for _ in 0..1000 {
@@ -588,6 +614,35 @@ mod tests {
         }
         let tab = open(folder.path());
         (folder, tab)
+    }
+
+    #[test]
+    fn a_file_system_is_let_go() {
+        let folder = tempfile::tempdir().unwrap();
+        let context = Context::default();
+        let home = crate::pane::local(LocalFs::from_native(folder.path()));
+        std::fs::create_dir(folder.path().join("sub")).unwrap();
+        let mut tab = Tab::new(home.child("sub"), false, &context);
+        arrive(&mut tab);
+        let server: Arc<dyn Vfs> = Arc::new(LocalFs);
+        for path in [home.path.clone(), home.path.child("sub")] {
+            let place = Location::new(server.clone(), path);
+            tab.go(place, None, &context);
+            arrive(&mut tab);
+        }
+        tab.go_up(&context);
+        assert!(Arc::strong_count(&server) > 1);
+        tab.forget(&server, home.clone(), &context);
+        arrive(&mut tab);
+        assert_eq!(Arc::strong_count(&server), 1);
+        assert_eq!(names(&tab), ["sub"]);
+        assert!(tab.can_go_back() && !tab.can_go_forward());
+        tab.back(&context);
+        arrive(&mut tab);
+        assert_eq!(tab.location.path, home.path.child("sub"));
+        // Nothing changes for a tab that was never there.
+        tab.forget(&server, home, &context);
+        assert!(!tab.is_loading() && tab.can_go_forward());
     }
 
     #[test]
