@@ -3,35 +3,143 @@
 //! What all views have in common is here: scrolling, the cursor, marks and the
 //! mouse. A view says how its items are arranged and draws what is in them.
 
+mod brief;
 mod details;
 mod icons;
 
-pub use details::header;
 pub use icons::file_icon;
 
-use super::{line, text_width};
+use super::{line, line_or_cut, text_width};
 use crate::{
     app::{Act, PaneMenu},
     format,
     grid::Flow,
     i18n::{fill, t},
-    settings::Settings,
+    settings::{Settings, View},
     tab::{Row, Tab},
     theme::{self, palette},
 };
 use egui::{
     Align, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, PointerButton, Rect, ScrollArea,
-    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, vec2,
 };
+use egui_phosphor::regular as icon;
+use ferro_core::sort::Column;
 
 /// What is being dragged: the chosen items of this pane.
 pub struct Dragged {
     pub side: usize,
 }
 
+const PADDING: f32 = 10.0;
+/// Room for an icon and the gap behind it.
+const ICON: f32 = 26.0;
+
+fn row_height(settings: &Settings) -> f32 {
+    if settings.compact { 22.0 } else { 27.0 }
+}
+
 /// The widget that has the keyboard while a pane is active.
 pub fn list_id(side: usize) -> Id {
     Id::new(("files", side))
+}
+
+/// The titles above the list, which sort it.
+pub fn header(ui: &mut Ui, side: usize, tab: &Tab, acts: &mut Vec<Act>) {
+    let size = vec2(ui.available_width(), 26.0);
+    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+    if tab.view() == View::Details {
+        details::header(ui, area, side, tab, acts);
+    } else {
+        sorting(ui, area, side, tab, acts);
+    }
+    let line = Stroke::new(1.0_f32, palette(ui).border);
+    ui.painter().hline(area.x_range(), area.bottom(), line);
+}
+
+/// The titles one after the other, for views without columns for them.
+fn sorting(ui: &mut Ui, area: Rect, side: usize, tab: &Tab, acts: &mut Vec<Act>) {
+    // The arrow of the chosen one must not push the others.
+    const ARROW: f32 = 18.0;
+    let mut left = area.left() + PADDING + ICON;
+    for column in COLUMNS {
+        let width = text_width(ui, column_title(column), theme::medium(12.0)) + ARROW;
+        let place = Rect::from_x_y_ranges(left..=left + width, area.y_range());
+        title(ui, place, side, tab, column, Align::Min, acts);
+        left += width + 8.0;
+    }
+}
+
+const COLUMNS: [Column; 4] = [
+    Column::Name,
+    Column::Extension,
+    Column::Size,
+    Column::Modified,
+];
+
+fn column_title(column: Column) -> &'static str {
+    match column {
+        Column::Name => t().col_name,
+        Column::Extension => t().col_extension,
+        Column::Size => t().col_size,
+        Column::Modified => t().col_modified,
+    }
+}
+
+/// One title above the list.
+fn title(
+    ui: &Ui,
+    area: Rect,
+    side: usize,
+    tab: &Tab,
+    column: Column,
+    align: Align,
+    acts: &mut Vec<Act>,
+) {
+    let p = palette(ui);
+    let title = column_title(column);
+    let response = ui.interact(area, Id::new(("header", side, title)), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
+    let is_sorted = tab.sort.0 == column;
+    let color = if is_sorted || response.hovered() {
+        p.text
+    } else {
+        p.faint
+    };
+    let arrow = match tab.sort {
+        (sorted, _) if sorted != column => String::new(),
+        (_, true) => format!(" {}", icon::CARET_DOWN),
+        (_, false) => format!(" {}", icon::CARET_UP),
+    };
+    let text = title.to_owned() + &arrow;
+    line(ui, area, &text, theme::medium(12.0), color, align);
+    if response.clicked() {
+        acts.push(Act::Sort(side, column));
+    }
+}
+
+/// Icon and name of an item. Returns where the name is and whether it is cut.
+fn name(ui: &Ui, area: Rect, row: Row, is_marked: bool) -> (Rect, bool) {
+    let p = palette(ui);
+    let icon_area = Rect::from_min_size(area.min, vec2(18.0, area.height()));
+    let area = area.with_min_x(area.left() + ICON);
+    let font = FontId::proportional(13.5);
+    let entry = match row {
+        Row::Parent => {
+            let glyph = FontId::proportional(16.0);
+            let up = icon::ARROW_BEND_LEFT_UP;
+            line(ui, icon_area, up, glyph, p.dim, Align::Center);
+            return line_or_cut(ui, area, "..", font, p.dim, Align::Min);
+        }
+        Row::Entry(entry) => entry,
+    };
+    let faded = file_icon(ui, icon_area, entry);
+    let (color, font) = if is_marked {
+        (p.accent_text, theme::medium(13.5))
+    } else {
+        (p.text.gamma_multiply(faded), font)
+    };
+    line_or_cut(ui, area, &format::name(entry), font, color, Align::Min)
 }
 
 pub fn list(
@@ -83,11 +191,19 @@ pub fn list(
         );
     }
 
-    let grid = details::grid(area, settings);
+    let view = tab.view();
+    let grid = match view {
+        View::Details => details::grid(area, settings),
+        View::Brief => brief::grid(ui, area, tab, settings),
+    };
+    // The cursor stays in sight when the items move to other places.
+    tab.reveal |= !grid.has_same_lines(&tab.grid);
     tab.grid = grid;
     let count = tab.row_count();
+    // For lists that go to the right. Few mice have a wheel for that.
+    ui.style_mut().always_scroll_the_only_direction = true;
     ScrollArea::new([grid.flow == Flow::Right, grid.flow == Flow::Down])
-        .id_salt((side, "rows"))
+        .id_salt((side, view))
         .auto_shrink(false)
         .show_viewport(ui, |ui, viewport| {
             match grid.flow {
@@ -150,7 +266,15 @@ fn item(
             .rect_stroke(shape, radius, stroke, StrokeKind::Inside);
     }
 
-    details::draw(ui, area, tab, row, is_marked);
+    let is_cut = match tab.view() {
+        View::Details => details::draw(ui, area, tab, row, is_marked),
+        View::Brief => brief::draw(ui, area, row, is_marked),
+    };
+    let response = if is_cut {
+        response.on_hover_text(&name)
+    } else {
+        response
+    };
 
     // Folders take what is dropped on them.
     let folder = match row {

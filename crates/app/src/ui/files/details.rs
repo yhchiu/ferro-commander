@@ -1,21 +1,18 @@
 //! The list with one item per row and a column for each detail.
 
-use super::icons::file_icon;
+use super::{ICON, PADDING, name, row_height, title};
 use crate::{
     app::Act,
     format,
     grid::{Flow, Grid},
-    i18n::t,
     settings::Settings,
     tab::{Row, Tab},
-    theme::{self, palette},
+    theme::palette,
     ui::line,
 };
-use egui::{Align, FontId, Id, Rect, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType, vec2};
+use egui::{Align, FontId, Rect, Ui, vec2};
 use egui_phosphor::regular as icon;
 use ferro_core::sort::Column;
-
-const PADDING: f32 = 10.0;
 
 struct Columns {
     name: Rect,
@@ -43,113 +40,55 @@ fn columns(row: Rect) -> Columns {
     }
 }
 
-pub fn header(ui: &mut Ui, side: usize, tab: &Tab, acts: &mut Vec<Act>) {
-    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
-    let p = palette(ui);
+pub fn header(ui: &mut Ui, area: Rect, side: usize, tab: &Tab, acts: &mut Vec<Act>) {
     let columns = columns(area);
-    let mut cell = |area: Option<Rect>, column, title: &str, align| {
-        let Some(area) = area else { return };
-        let response = ui.interact(area, Id::new(("header", side, title)), Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
-        let is_sorted = tab.sort.0 == column;
-        let color = if is_sorted || response.hovered() {
-            p.text
-        } else {
-            p.faint
-        };
-        let font = theme::medium(12.0);
-        let arrow = match tab.sort {
-            (sorted, _) if sorted != column => String::new(),
-            (_, true) => format!(" {}", icon::CARET_DOWN),
-            (_, false) => format!(" {}", icon::CARET_UP),
-        };
-        line(ui, area, &(title.to_owned() + &arrow), font, color, align);
-        if response.clicked() {
-            acts.push(Act::Sort(side, column));
+    let name = columns.name.with_min_x(columns.name.left() + ICON);
+    let titles = [
+        (Some(name), Column::Name, Align::Min),
+        (columns.extension, Column::Extension, Align::Min),
+        (Some(columns.size), Column::Size, Align::Max),
+        (columns.modified, Column::Modified, Align::Max),
+    ];
+    for (area, column, align) in titles {
+        if let Some(area) = area {
+            title(ui, area, side, tab, column, align, acts);
         }
-    };
-    let name = columns.name.with_min_x(columns.name.left() + 26.0);
-    cell(Some(name), Column::Name, t().col_name, Align::Min);
-    cell(
-        columns.extension,
-        Column::Extension,
-        t().col_extension,
-        Align::Min,
-    );
-    cell(Some(columns.size), Column::Size, t().col_size, Align::Max);
-    cell(
-        columns.modified,
-        Column::Modified,
-        t().col_modified,
-        Align::Max,
-    );
-    let line = Stroke::new(1.0_f32, p.border);
-    ui.painter().hline(area.x_range(), area.bottom(), line);
+    }
 }
 
 pub fn grid(area: Rect, settings: &Settings) -> Grid {
-    let height = if settings.compact { 22.0 } else { 27.0 };
-    Grid::new(Flow::Down, area.size(), vec2(area.width(), height))
+    let cell = vec2(area.width(), row_height(settings));
+    Grid::new(Flow::Down, area.size(), cell)
 }
 
-pub fn draw(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) {
+/// Returns whether the name is cut.
+pub fn draw(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> bool {
     let p = palette(ui);
     let columns = columns(area);
-    let icon_area = Rect::from_min_size(columns.name.min, Vec2::new(18.0, area.height()));
-    let name_area = columns.name.with_min_x(columns.name.left() + 26.0);
-    let font = FontId::proportional(13.5);
-    match row {
-        Row::Parent => {
-            let glyph = FontId::proportional(16.0);
-            line(
-                ui,
-                icon_area,
-                icon::ARROW_BEND_LEFT_UP,
-                glyph,
-                p.dim,
-                Align::Center,
-            );
-            line(ui, name_area, "..", font, p.dim, Align::Min);
-        }
-        Row::Entry(entry) => {
-            let faded = file_icon(ui, icon_area, entry);
-            let (color, font) = if is_marked {
-                (p.accent_text, theme::medium(13.5))
-            } else {
-                (p.text.gamma_multiply(faded), font)
-            };
-            let place = line(ui, name_area, &format::name(entry), font, color, Align::Min);
-            if let Some(target) = &entry.link_target {
-                let rest = name_area.with_min_x(place.right() + 6.0);
-                if rest.width() > 40.0 {
-                    let text = format!("{} {target}", icon::ARROW_RIGHT);
-                    line(
-                        ui,
-                        rest,
-                        &text,
-                        FontId::proportional(12.0),
-                        p.faint,
-                        Align::Min,
-                    );
-                }
-            }
-            let small = FontId::proportional(12.5);
-            if let Some(area) = columns.extension {
-                let extension = ferro_vfs::names::display(entry.split_name().1).to_lowercase();
-                line(ui, area, &extension, small.clone(), p.faint, Align::Min);
-            }
-            match tab.size_of(entry) {
-                Some(size) => {
-                    let text = format::size(size);
-                    line(ui, columns.size, &text, small.clone(), p.dim, Align::Max);
-                }
-                None => {
-                    line(ui, columns.size, "—", small.clone(), p.faint, Align::Max);
-                }
-            }
-            if let (Some(area), Some(time)) = (columns.modified, entry.modified) {
-                line(ui, area, &format::time(time), small, p.dim, Align::Max);
-            }
+    let (place, is_cut) = name(ui, columns.name, row, is_marked);
+    let Row::Entry(entry) = row else {
+        return is_cut;
+    };
+    if let Some(target) = &entry.link_target {
+        let rest = columns.name.with_min_x(place.right() + 6.0);
+        if rest.width() > 40.0 {
+            let text = format!("{} {target}", icon::ARROW_RIGHT);
+            let font = FontId::proportional(12.0);
+            line(ui, rest, &text, font, p.faint, Align::Min);
         }
     }
+    let small = FontId::proportional(12.5);
+    if let Some(area) = columns.extension {
+        let extension = ferro_vfs::names::display(entry.split_name().1).to_lowercase();
+        line(ui, area, &extension, small.clone(), p.faint, Align::Min);
+    }
+    let (size, color) = match tab.size_of(entry) {
+        Some(size) => (format::size(size), p.dim),
+        None => ("—".to_owned(), p.faint),
+    };
+    line(ui, columns.size, &size, small.clone(), color, Align::Max);
+    if let (Some(area), Some(time)) = (columns.modified, entry.modified) {
+        line(ui, area, &format::time(time), small, p.dim, Align::Max);
+    }
+    is_cut
 }

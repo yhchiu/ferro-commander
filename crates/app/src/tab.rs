@@ -1,6 +1,6 @@
 //! One folder with its cursor, marks and history.
 
-use crate::{background::Task, grid::Grid};
+use crate::{background::Task, grid::Grid, settings::View};
 use egui::Context;
 use ferro_core::{
     Location,
@@ -70,6 +70,9 @@ pub struct Tab {
     /// What folders hold, as far as it was asked for.
     folder_sizes: HashMap<String, u64>,
     pub sort: (Column, bool),
+    view: View,
+    /// The entries whose names probably need the most room.
+    widest: OnceCell<Vec<usize>>,
     filter: String,
     show_hidden: bool,
     history: Vec<Visited>,
@@ -98,6 +101,8 @@ impl Tab {
             marked_size: OnceCell::new(),
             folder_sizes: HashMap::new(),
             sort: (Column::Name, false),
+            view: View::default(),
+            widest: OnceCell::new(),
             filter: String::new(),
             show_hidden,
             history: Vec::new(),
@@ -116,6 +121,7 @@ impl Tab {
     pub fn duplicate(&self, context: &Context) -> Self {
         let mut tab = Self::new(self.location.clone(), self.show_hidden, context);
         tab.sort = self.sort;
+        tab.view = self.view;
         tab.set_loading_select(self.current().map(|entry| entry.name.clone()));
         tab
     }
@@ -330,6 +336,7 @@ impl Tab {
     // Rows
 
     fn arrange(&mut self) {
+        self.widest.take();
         sort::sort(&mut self.entries, self.sort.0, self.sort.1);
         if self.sort.0 == Column::Size && !self.folder_sizes.is_empty() {
             let sizes = &self.folder_sizes;
@@ -368,6 +375,39 @@ impl Tab {
         let descending = self.sort.0 == column && !self.sort.1;
         self.sort = (column, descending);
         self.rearrange();
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    pub fn set_view(&mut self, view: View) {
+        self.view = view;
+        self.reveal = true;
+    }
+
+    /// Entries among which the longest name is, as far as that can be told
+    /// without measuring all of them.
+    pub fn widest(&self) -> impl Iterator<Item = &Entry> {
+        const CANDIDATES: usize = 24;
+        let widest = self.widest.get_or_init(|| {
+            // Letters of Asian scripts are twice as wide as Latin ones.
+            let width = |text: &str| -> usize {
+                let wide = |c: char| if c >= '\u{1100}' { 2 } else { 1 };
+                text.chars().map(wide).sum()
+            };
+            let mut all: Vec<_> = self
+                .visible
+                .iter()
+                .map(|&index| (width(&self.entries[index].name), index))
+                .collect();
+            if all.len() > CANDIDATES {
+                all.select_nth_unstable_by(CANDIDATES, |a, b| b.cmp(a));
+                all.truncate(CANDIDATES);
+            }
+            all.into_iter().map(|(_, index)| index).collect()
+        });
+        widest.iter().map(|&index| &self.entries[index])
     }
 
     pub fn filter(&self) -> &str {

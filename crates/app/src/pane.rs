@@ -23,7 +23,12 @@ impl Pane {
         }
         let tabs: Vec<_> = folders
             .into_iter()
-            .map(|path| Tab::new(local(path), show_hidden, context))
+            .enumerate()
+            .map(|(index, path)| {
+                let mut tab = Tab::new(local(path), show_hidden, context);
+                tab.set_view(saved.views.get(index).copied().unwrap_or_default());
+                tab
+            })
             .collect();
         Self {
             active: saved.active.min(tabs.len() - 1),
@@ -73,14 +78,11 @@ impl Pane {
 
     pub fn saved(&self) -> Tabs {
         let is_local = |tab: &&Tab| tab.location.fs.caps().has(Caps::LOCAL);
+        let local = self.tabs.iter().filter(is_local);
         let before = self.tabs[..self.active].iter().filter(is_local).count();
         Tabs {
-            folders: self
-                .tabs
-                .iter()
-                .filter(is_local)
-                .map(|tab| tab.location.path.clone())
-                .collect(),
+            folders: local.clone().map(|tab| tab.location.path.clone()).collect(),
+            views: local.map(Tab::view).collect(),
             active: before,
         }
     }

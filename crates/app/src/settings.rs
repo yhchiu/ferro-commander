@@ -27,6 +27,17 @@ impl From<Theme> for egui::ThemePreference {
     }
 }
 
+/// How a tab shows its folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    /// One item per row, with size and time.
+    #[default]
+    Details,
+    /// Names only, in several columns.
+    Brief,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -105,6 +116,8 @@ impl Default for Window {
 #[serde(default)]
 pub struct Tabs {
     pub folders: Vec<VPath>,
+    /// One for each folder. Missing ones are the usual view.
+    pub views: Vec<View>,
     pub active: usize,
 }
 

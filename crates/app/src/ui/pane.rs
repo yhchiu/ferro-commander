@@ -7,6 +7,7 @@ use crate::{
     i18n::{fill, t},
     keys::Command,
     pane::Pane,
+    settings::View,
     tab::Tab,
     theme::{self, palette},
 };
@@ -214,6 +215,28 @@ fn path_button(ui: &mut Ui, side: usize, command: Command, acts: &mut Vec<Act>) 
     }
 }
 
+/// Shows the view of the pane and lets the user choose another one.
+fn view_button(ui: &mut Ui, side: usize, view: View, acts: &mut Vec<Act>) {
+    let views = [
+        (View::Details, Command::Details),
+        (View::Brief, Command::Brief),
+    ];
+    let shown = views.iter().find(|(known, _)| *known == view);
+    let symbol = shown.map_or(icon::ROWS, |(_, command)| command.icon());
+    let button = icon_button(ui, symbol, t().view_as, 28.0);
+    egui::Popup::menu(&button).show(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (_, command) in views {
+            let before = acts.len();
+            super::bars::command_item(ui, command, acts);
+            if acts.len() > before {
+                // Commands are for the active pane.
+                acts.insert(before, Act::Activate(side));
+            }
+        }
+    });
+}
+
 fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &mut Vec<Act>) {
     let bar = Frame::new().inner_margin(Margin::symmetric(6, 5));
     bar.show(ui, |ui| {
@@ -233,6 +256,7 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 path_button(ui, side, Command::Refresh, acts);
                 path_button(ui, side, Command::Filter, acts);
+                view_button(ui, side, pane.tab().view(), acts);
                 let path = &pane.tab().location.path;
                 let is_local = pane.tab().location.fs.caps().has(Caps::LOCAL);
                 if is_local {

@@ -4,6 +4,7 @@ mod common;
 
 use common::{CTRL, SHIFT, Window};
 use egui::Key;
+use ferro_app::settings::View;
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, ErrorKind, Kind, ReadStream, Result, VPath, Vfs, WriteOptions};
 use std::{
@@ -52,6 +53,8 @@ impl Vfs for Crowd {
     }
 }
 
+const VIEWS: [View; 2] = [View::Details, View::Brief];
+
 /// Shows that many files in the left pane.
 fn crowd(count: usize) -> Window {
     let mut window = Window::new(&[]);
@@ -87,16 +90,116 @@ fn chosen(window: &mut Window) -> Vec<String> {
 fn long_lists_scroll_as_fast_as_short_ones() {
     let mut short = crowd(1_000);
     let mut long = crowd(100_000);
-    let limit = 2 * frame(&mut short) + Duration::from_millis(5);
-    let time = frame(&mut long);
-    long.press_with(CTRL, Key::A);
-    let marked = frame(&mut long);
-    println!("limit {limit:?}, long list {time:?}, everything marked {marked:?}");
-    assert!(time < limit, "{time:?} instead of {limit:?}");
-    assert!(
-        marked < limit,
-        "{marked:?} instead of {limit:?}, all marked"
-    );
+    for view in VIEWS {
+        for window in [&mut short, &mut long] {
+            window.press_with(CTRL, Key::D);
+            window.app().panes[0].tab_mut().set_view(view);
+            window.press(Key::Home);
+        }
+        let limit = 2 * frame(&mut short) + Duration::from_millis(5);
+        let time = frame(&mut long);
+        long.press_with(CTRL, Key::A);
+        let marked = frame(&mut long);
+        println!("{view:?}: {time:?}, everything marked {marked:?}, limit {limit:?}");
+        assert!(time < limit, "{time:?} instead of {limit:?}");
+        assert!(
+            marked < limit,
+            "{marked:?} instead of {limit:?}, all marked"
+        );
+    }
+}
+
+/// Number in the name of the item under the cursor.
+fn number(window: &mut Window) -> usize {
+    let name = window.cursor();
+    name[5..name.len() - 4].parse().unwrap()
+}
+
+#[test]
+fn the_brief_view_has_columns() {
+    let mut window = crowd(200);
+    window.press_with(CTRL, Key::F1);
+    window.picture("brief");
+    assert!(window.has("file 1.txt") && window.has("file 50.txt"));
+    let top = window.place_of("file 1.txt").top();
+    // As many rows as the first column has
+    let is_next = |n: &usize| window.place_of(&format!("file {n}.txt")).top() == top;
+    let rows = (2..200).find(is_next).unwrap() - 1;
+    window.press(Key::ArrowRight);
+    assert_eq!(number(&mut window), 1 + rows);
+    window.press(Key::ArrowDown);
+    window.press(Key::ArrowRight);
+    assert_eq!(number(&mut window), 2 + 2 * rows);
+    window.press(Key::ArrowLeft);
+    window.press(Key::ArrowUp);
+    window.press(Key::ArrowUp);
+    assert_eq!(number(&mut window), rows);
+
+    // Shift marks the items on the way.
+    window.press_with(SHIFT, Key::ArrowRight);
+    assert_eq!(chosen(&mut window).len(), rows);
+    window.press_with(CTRL, Key::D);
+
+    // The wheel goes to the right, and the keys bring the cursor back.
+    window.scroll("file 5.txt", 5000.0);
+    assert!(!window.has("file 5.txt") && window.has("file 200.txt"));
+    window.click_with(CTRL, "file 199.txt");
+    assert_eq!(chosen(&mut window), ["file 199.txt"]);
+    window.press(Key::Home);
+    assert!(window.has("file 1.txt") && !window.has("file 200.txt"));
+
+    // It can be sorted by what is not shown.
+    window.click_first("Size");
+    window.click_first("Size");
+    assert_eq!(window.names(0)[0], "file 200.txt");
+}
+
+#[test]
+fn every_tab_has_its_own_view() {
+    let mut window = Window::new(&[("a", ""), ("b/c", "")]);
+    window.press_with(CTRL, Key::F1);
+    // New tabs look like the one before.
+    window.press_with(CTRL, Key::T);
+    let views = |window: &mut Window, side: usize| {
+        let tabs = window.app().panes[side].tabs.iter();
+        tabs.map(|tab| tab.view()).collect::<Vec<_>>()
+    };
+    assert_eq!(views(&mut window, 0), [View::Brief, View::Brief]);
+    window.click_first("Show as");
+    window.picture("view-menu");
+    window.click_menu("Details");
+    assert_eq!(views(&mut window, 0), [View::Brief, View::Details]);
+    // The button belongs to its pane, even if that is not the active one.
+    window.click_last("Show as");
+    window.click_menu("Brief");
+    assert_eq!(views(&mut window, 1), [View::Brief]);
+    assert_eq!(window.app().active, 1);
+    window.press(Key::Tab);
+    // Another folder keeps the view.
+    window.press_with(CTRL, Key::Tab);
+    window.double_click("b");
+    assert_eq!(window.names(0), ["c"]);
+    assert_eq!(views(&mut window, 0), [View::Brief, View::Details]);
+    let mut window = window.restart();
+    let saved = window.app().settings.window.panes.clone();
+    assert_eq!(saved[0].views, [View::Brief, View::Details]);
+    assert_eq!(saved[1].views, [View::Brief]);
+}
+
+#[test]
+fn arrows_move_in_the_filter_and_not_in_the_list() {
+    let mut window = crowd(200);
+    window.press_with(CTRL, Key::F1);
+    window.type_text("9");
+    assert_eq!(window.names(0).len(), 38);
+    let before = window.cursor();
+    window.press(Key::ArrowLeft);
+    assert_eq!(window.cursor(), before);
+    window.type_text("1");
+    assert_eq!(window.app().panes[0].tab().filter(), "19");
+    let before = window.cursor();
+    window.press(Key::ArrowDown);
+    assert_ne!(window.cursor(), before, "up and down are for the list");
 }
 
 #[test]

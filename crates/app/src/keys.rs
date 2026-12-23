@@ -73,6 +73,8 @@ commands! {
     Search: cmd_search, icon::MAGNIFYING_GLASS;
     Connect: cmd_connect, icon::PLUGS_CONNECTED;
     Terminal: cmd_terminal, icon::TERMINAL_WINDOW;
+    Details: cmd_details, icon::ROWS;
+    Brief: cmd_brief, icon::COLUMNS;
     Hidden: cmd_hidden, icon::EYE_SLASH;
     Sidebar: cmd_sidebar, icon::SIDEBAR_SIMPLE;
     Theme: cmd_theme, icon::MOON;
@@ -142,6 +144,8 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::F, Command::Search),
     (CTRL, Key::N, Command::Connect),
     (NONE, Key::F9, Command::Terminal),
+    (CTRL, Key::F2, Command::Details),
+    (CTRL, Key::F1, Command::Brief),
     (CTRL, Key::H, Command::Hidden),
     (CTRL, Key::E, Command::Sidebar),
     (CTRL, Key::Comma, Command::Settings),

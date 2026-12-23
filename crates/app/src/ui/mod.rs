@@ -51,6 +51,18 @@ pub trait Page {
 
 /// Writes one line, shortened if necessary, and returns where it is.
 pub fn line(ui: &Ui, area: Rect, text: &str, font: FontId, color: Color32, align: Align) -> Rect {
+    line_or_cut(ui, area, text, font, color, align).0
+}
+
+/// The same, and also returns whether the line was shortened.
+pub fn line_or_cut(
+    ui: &Ui,
+    area: Rect,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    align: Align,
+) -> (Rect, bool) {
     let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = TextWrapping::truncate_at_width(area.width().max(0.0));
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
@@ -60,8 +72,9 @@ pub fn line(ui: &Ui, area: Rect, text: &str, font: FontId, color: Color32, align
         Align::Max => Align2::RIGHT_CENTER,
     };
     let place = anchor.align_size_within_rect(galley.size(), area);
+    let is_cut = galley.elided;
     ui.painter().galley(place.min, galley, color);
-    place
+    (place, is_cut)
 }
 
 /// A line without a line break, as wide as it needs to be.

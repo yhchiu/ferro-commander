@@ -58,6 +58,8 @@ texts! {
     cmd_terminal: "Open terminal here", "在此開啟終端機";
     cmd_favorite: "Add to favourites", "加入我的最愛";
     cmd_unfavorite: "Remove from favourites", "從我的最愛移除";
+    cmd_details: "Details", "詳細資料";
+    cmd_brief: "Brief", "簡潔";
     cmd_sidebar: "Sidebar", "側邊欄";
     cmd_theme: "Light or dark", "切換深淺色";
     cmd_settings: "Settings", "設定";
@@ -74,6 +76,7 @@ texts! {
     menu_tools: "Tools", "工具";
 
     // Panes
+    view_as: "Show as", "檢視方式";
     left_pane: "Left pane", "左側面板";
     right_pane: "Right pane", "右側面板";
     col_name: "Name", "名稱";

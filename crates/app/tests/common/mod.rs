@@ -374,6 +374,20 @@ impl Window {
         self.settle();
     }
 
+    pub fn click_last(&mut self, label: &str) {
+        let node = self.harness.query_all_by_label(label).last().unwrap();
+        node.click();
+        self.settle();
+    }
+
+    /// Clicks an entry of a menu, whose text also has an icon and keys.
+    pub fn click_menu(&mut self, label: &str) {
+        let label = format!(" {label}");
+        let nodes = self.harness.query_all_by_label_contains(&label);
+        nodes.last().unwrap().click();
+        self.settle();
+    }
+
     /// Clicks into a field for text.
     pub fn click_field(&mut self, label: &str) {
         self.harness

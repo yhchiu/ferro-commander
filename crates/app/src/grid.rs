@@ -43,6 +43,11 @@ impl Grid {
         }
     }
 
+    /// Whether an item is in the same line in both.
+    pub fn has_same_lines(&self, other: &Self) -> bool {
+        (self.flow, self.per_line) == (other.flow, other.per_line)
+    }
+
     /// How long all items are in the direction of scrolling.
     pub fn length(&self, count: usize) -> f32 {
         count.div_ceil(self.per_line) as f32 * self.thickness()

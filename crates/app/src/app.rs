@@ -12,7 +12,7 @@ use crate::{
     network::{Network, Secret, Session, Site},
     pane::{self, Pane},
     secrets::Secrets,
-    settings::{Settings, Storage, Theme},
+    settings::{Settings, Storage, Theme, View},
     system_fonts,
     tab::{Arrival, Row, Tab},
     theme, ui,
@@ -442,7 +442,8 @@ impl App {
                 modifiers,
                 ..
             } => {
-                let is_text_key = matches!(key, Key::Home | Key::End) || modifiers.shift;
+                let moves_in_text = [Key::Home, Key::End, Key::ArrowLeft, Key::ArrowRight];
+                let is_text_key = moves_in_text.contains(key) || modifiers.shift;
                 !(typing && is_text_key) && ui::files::navigate(tab, *key, *modifiers)
             }
             // Typing starts a filter.
@@ -813,7 +814,8 @@ impl App {
     }
 
     fn new_tab(&mut self, side: usize, at: Location) {
-        let tab = Tab::new(at, self.settings.show_hidden, &self.context);
+        let mut tab = Tab::new(at, self.settings.show_hidden, &self.context);
+        tab.set_view(self.panes[side].tab().view());
         self.panes[side].add(tab);
         self.activate(side);
     }
@@ -1228,6 +1230,8 @@ impl App {
                     self.toasts.bad(title, format::error(&error.into()));
                 }
             }
+            Command::Details => self.tab().set_view(View::Details),
+            Command::Brief => self.tab().set_view(View::Brief),
             Command::Hidden => {
                 self.settings.show_hidden ^= true;
                 for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
