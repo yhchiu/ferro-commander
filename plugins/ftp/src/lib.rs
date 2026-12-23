@@ -97,8 +97,8 @@ impl Plugin for FtpPlugin {
                     .default_value("false")
                     .advanced(),
             ],
-            asks_for_password: false,
             uses_proxy: true,
+            ..Manifest::default()
         }
     }
 

@@ -8,7 +8,9 @@
 | **Entry** | One item of a folder listing: name, kind, size, time, attributes |
 | **Plugin** | A shared library that provides one or more kinds of VFS. See [ADR 0003](docs/adr/0003-plugin-abi.md) |
 | **Manifest** | What a plugin declares about itself, including the fields of its connection form |
-| **Question** | What a plugin asks the user while it connects. No answer ends the attempt |
+| **File type** | A kind of file that a plugin opens as a VFS, such as an archive. See [ADR 0006](docs/adr/0006-archives-as-file-systems.md) |
+| **Origin** | The file that a VFS is the contents of. Servers and the local file system have none |
+| **Question** | What a plugin asks the user while it connects or opens a file. No answer ends the attempt |
 | **Site** | A saved connection: a plugin plus the values of its form fields, without the password |
 | **Session** | An open connection to a site |
 | **Proxy server** | A server that connects to others on behalf of the program. Set once for all plugins that support it |

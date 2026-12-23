@@ -17,9 +17,7 @@
 //!             name: Text::new("My storage"),
 //!             version: env!("CARGO_PKG_VERSION").into(),
 //!             schemes: vec!["my".into()],
-//!             fields: vec![],
-//!             asks_for_password: false,
-//!             uses_proxy: false,
+//!             ..Manifest::default()
 //!         }
 //!     }
 //!
@@ -39,12 +37,16 @@ pub mod host;
 #[cfg(feature = "host")]
 mod inspect;
 mod manifest;
+#[cfg(feature = "host")]
+mod opened;
 mod protocol;
 mod question;
 pub mod sdk;
+mod serve;
+mod session;
 
 pub use ferro_vfs as vfs;
-pub use manifest::{Choice, ConnectRequest, Field, FieldKind, Manifest, Text, keys};
-pub use protocol::{Info, OpenRequest, Request};
+pub use manifest::{Choice, ConnectRequest, Field, FieldKind, FileType, Manifest, Text, keys};
+pub use protocol::{FileMode, FileRequest, Info, OpenRequest, Request};
 pub use question::{Answer, Nobody, Question, User};
 pub use sdk::Plugin;

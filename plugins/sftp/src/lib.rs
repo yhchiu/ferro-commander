@@ -105,6 +105,7 @@ impl Plugin for SftpPlugin {
             ],
             asks_for_password: true,
             uses_proxy: true,
+            ..Manifest::default()
         }
     }
 

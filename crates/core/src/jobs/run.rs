@@ -8,10 +8,7 @@ use ferro_vfs::*;
 use std::{
     collections::HashSet,
     io::{self, Read, Write},
-    sync::{
-        Arc, PoisonError,
-        atomic::{AtomicU32, Ordering},
-    },
+    sync::{Arc, PoisonError},
     time::Instant,
 };
 use xxhash_rust::xxh3::Xxh3;
@@ -1013,7 +1010,12 @@ impl Runner<'_> {
         // there is something to put into it.
         let mut count = read(reader, &mut buffer)?;
         let size = (mode != WriteMode::Append).then_some(entry.size);
-        let mut writer = to.open_write(target, &WriteOptions { mode, size })?;
+        let options = WriteOptions {
+            size,
+            meta: attributes(to, entry),
+            ..WriteOptions::new(mode)
+        };
+        let mut writer = to.open_write(target, &options)?;
         *begun = true;
         let mut written = 0;
         while count > 0 {
@@ -1427,26 +1429,22 @@ fn may_be_same_file(copier: &Copier, source: (&VPath, &Entry), target: (&VPath, 
     }
 }
 
-/// Name for an incomplete file next to its final place. The original name is
-/// left out because it may already be as long as names can be.
-fn part_beside(target: &VPath) -> VPath {
-    static NUMBER: AtomicU32 = AtomicU32::new(0);
-    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-    let folder = target.parent().unwrap_or_else(VPath::root);
-    folder.child(&format!(".{:x}-{number:x}.ferro-part", std::process::id()))
-}
-
 /// Gives a copy the time and permissions of the original, where possible. A
 /// failure is no reason to give up on a file that arrived.
 fn keep_attributes(fs: &dyn Vfs, path: &VPath, entry: &Entry) {
-    let caps = fs.caps();
-    let change = MetaChange {
-        modified: entry.modified.filter(|_| caps.has(Caps::SET_MODIFIED)),
-        mode: entry.mode.filter(|_| caps.has(Caps::SET_MODE)),
-    };
+    let change = attributes(fs, entry);
     if change != MetaChange::default()
         && let Err(error) = fs.set_meta(path, &change)
     {
         log::info!("cannot set attributes of {path}: {error}");
+    }
+}
+
+/// What a copy can keep of the original.
+fn attributes(fs: &dyn Vfs, entry: &Entry) -> MetaChange {
+    let caps = fs.caps();
+    MetaChange {
+        modified: entry.modified.filter(|_| caps.has(Caps::SET_MODIFIED)),
+        mode: entry.mode.filter(|_| caps.has(Caps::SET_MODE)),
     }
 }

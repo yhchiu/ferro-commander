@@ -44,6 +44,7 @@ impl Plugin for WebDavPlugin {
             ],
             asks_for_password: true,
             uses_proxy: true,
+            ..Manifest::default()
         }
     }
 

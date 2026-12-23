@@ -110,6 +110,12 @@ impl VPath {
     }
 }
 
+impl Default for VPath {
+    fn default() -> Self {
+        Self::root()
+    }
+}
+
 impl From<String> for VPath {
     fn from(text: String) -> Self {
         Self::new(&text)

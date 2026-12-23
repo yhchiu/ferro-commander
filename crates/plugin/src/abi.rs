@@ -10,12 +10,14 @@
 //! - Text is UTF-8 and structured data is JSON; the types are in the
 //!   crate root ([`crate::Request`] and so on).
 //! - A [`Slice`] is only valid during the call.
-//! - A [`Buffer`] belongs to the plugin. The host releases it with
-//!   [`PluginTable::free`].
+//! - A [`Buffer`] belongs to the side that made it. The other one releases it with
+//!   [`PluginTable::free`] from the same table as the function that returned it.
 //! - A function that fails returns [`ERROR`] and puts a JSON
 //!   [`ferro_vfs::VfsError`] into its last parameter.
 //! - A session may be used by several threads at once, a stream by one thread
 //!   at a time. All streams of a session are closed before it is disconnected.
+//! - Where the host hands over a file system, it comes as a session of the host with
+//!   a [`PluginTable`] for it. The same rules apply with the roles reversed.
 
 use std::{ffi::c_void, mem::offset_of};
 
@@ -58,12 +60,12 @@ impl Slice {
     }
 }
 
-/// Bytes allocated by a plugin.
+/// Bytes allocated by the side that returns them.
 #[repr(C)]
 pub struct Buffer {
     pub data: *mut u8,
     pub len: usize,
-    /// For the plugin's own use when releasing the memory.
+    /// For the use of that side when releasing the memory.
     pub capacity: usize,
 }
 
@@ -85,7 +87,7 @@ pub struct HostTable {
     pub log: unsafe extern "C" fn(level: u32, message: Slice),
 }
 
-/// Lets a plugin ask the user while it connects.
+/// Lets a plugin ask the user while it opens a session.
 #[repr(C)]
 pub struct UserTable {
     /// Size of this table in bytes.
@@ -95,7 +97,7 @@ pub struct UserTable {
 
     /// Shows a [`crate::Question`] and waits for the [`crate::Answer`]. Fails with
     /// [`ferro_vfs::ErrorKind::Cancelled`] if there will be none. The plugin may
-    /// call it from any thread, but only until connecting is over.
+    /// call it from any thread, but only until the session is open.
     pub ask:
         unsafe extern "C" fn(context: *mut c_void, question: Slice, result: *mut Buffer) -> Status,
 
@@ -169,6 +171,24 @@ pub struct PluginTable {
             error: *mut Buffer,
         ) -> Status,
     >,
+
+    /// Opens a session for the contents of a file, from a [`crate::FileRequest`].
+    /// Exists since version 1.3, and only if [`crate::Manifest::files`] has anything.
+    ///
+    /// The file is in the file system `around`, which is a session of the host.
+    /// `table` has the functions for it, and is valid as long as the program runs.
+    /// `around` belongs to the plugin from now on, which disconnects it as soon as it
+    /// does not need it, also if this fails.
+    pub open_file: Option<
+        unsafe extern "C" fn(
+            request: Slice,
+            table: *const PluginTable,
+            around: *mut c_void,
+            user: *const UserTable,
+            session: *mut *mut c_void,
+            error: *mut Buffer,
+        ) -> Status,
+    >,
 }
 
 impl PluginTable {
@@ -220,6 +240,16 @@ mod tests {
     }
     unsafe extern "C" fn asking(
         _: Slice,
+        _: *const UserTable,
+        _: *mut *mut c_void,
+        _: *mut Buffer,
+    ) -> Status {
+        ERROR
+    }
+    unsafe extern "C" fn open_file(
+        _: Slice,
+        _: *const PluginTable,
+        _: *mut c_void,
         _: *const UserTable,
         _: *mut *mut c_void,
         _: *mut Buffer,
@@ -280,6 +310,7 @@ mod tests {
             close,
             free,
             connect_asking: Some(asking),
+            open_file: Some(open_file),
         };
         // Exactly as large, so that tools for finding wrong reads notice one more.
         let mut memory = vec![0u64; size.div_ceil(8)];
@@ -297,13 +328,18 @@ mod tests {
         let (old, now) = (PluginTable::MIN_SIZE, size_of::<PluginTable>());
         assert!(old < now);
         let plugin = read_part(old, old, ABI_VERSION).unwrap();
-        assert!(plugin.connect_asking.is_none());
+        assert!(plugin.connect_asking.is_none() && plugin.open_file.is_none());
         // SAFETY: the function ignores its parameter.
         assert_eq!(unsafe { (plugin.manifest)(std::ptr::null_mut()) }, 7);
 
+        // As in version 1.2.
+        let part = offset_of!(PluginTable, open_file);
+        let plugin = read_part(part, part, ABI_VERSION).unwrap();
+        assert!(plugin.connect_asking.is_some() && plugin.open_file.is_none());
+
         for size in [now, now + 64] {
             let plugin = read_part(size, size, ABI_VERSION).unwrap();
-            assert!(plugin.connect_asking.is_some());
+            assert!(plugin.connect_asking.is_some() && plugin.open_file.is_some());
         }
         let refusal = |size, version| read_part(now, size, version).err().unwrap();
         assert_eq!(refusal(now, ABI_VERSION + 1), Some(ABI_VERSION + 1));

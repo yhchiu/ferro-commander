@@ -2,13 +2,17 @@
 //!
 //! It is the smallest complete plugin, meant as a starting point for new ones.
 //! It is also what the tests of the plugin interface load.
+//!
+//! A file system can also be kept in a file, which is then opened like an archive.
 
 use ferro_plugin::{
-    ConnectRequest, Field, FieldKind, Manifest, Plugin, Question, Text, User, keys, vfs::*,
+    ConnectRequest, Field, FieldKind, FileMode, FileRequest, FileType, Manifest, Plugin, Question,
+    Text, User, keys, vfs::*,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::{self, Cursor, Write},
+    io::{self, Cursor, Read, Write},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -17,6 +21,21 @@ use std::{
 static KNOWN: Mutex<BTreeMap<String, (String, Nodes)>> = Mutex::new(BTreeMap::new());
 
 struct MemoryPlugin;
+
+fn password_field() -> Field {
+    let label = Text::new("Password").with("zh-TW", "密碼");
+    Field::new(keys::PASSWORD, label, FieldKind::Password)
+}
+
+/// Asks for the password of something that has one.
+fn ask_for_password(user: &dyn User) -> Result<String> {
+    let answer = user.ask(&Question {
+        title: Text::new("Password needed").with("zh-TW", "需要密碼"),
+        fields: vec![password_field()],
+        ..Default::default()
+    })?;
+    Ok(answer.get(keys::PASSWORD).to_owned())
+}
 
 impl Plugin for MemoryPlugin {
     fn manifest() -> Manifest {
@@ -32,11 +51,7 @@ impl Plugin for MemoryPlugin {
                     FieldKind::Text,
                 )
                 .required(),
-                Field::new(
-                    keys::PASSWORD,
-                    Text::new("Password").with("zh-TW", "密碼"),
-                    FieldKind::Password,
-                ),
+                password_field(),
                 Field::new(
                     "size",
                     Text::new("Size in bytes, or empty").with("zh-TW", "容量（位元組），可留空"),
@@ -50,7 +65,15 @@ impl Plugin for MemoryPlugin {
                 .advanced(),
             ],
             asks_for_password: true,
-            uses_proxy: false,
+            files: vec![FileType {
+                id: "memory".into(),
+                name: Text::new("Memory").with("zh-TW", "記憶體"),
+                endings: vec!["mem".into()],
+                fields: Vec::new(),
+                can_create: true,
+                create_fields: vec![password_field()],
+            }],
+            ..Manifest::default()
         }
     }
 
@@ -84,16 +107,7 @@ impl Plugin for MemoryPlugin {
                 })?;
             }
             Some(expected) if password.is_empty() && !expected.is_empty() => {
-                let answer = user.ask(&Question {
-                    title: Text::new("Password needed").with("zh-TW", "需要密碼"),
-                    fields: vec![Field::new(
-                        keys::PASSWORD,
-                        Text::new("Password").with("zh-TW", "密碼"),
-                        FieldKind::Password,
-                    )],
-                    ..Default::default()
-                })?;
-                password = answer.get(keys::PASSWORD).to_owned();
+                password = ask_for_password(user)?;
             }
             _ => {}
         }
@@ -109,6 +123,47 @@ impl Plugin for MemoryPlugin {
             name: name.to_owned(),
             nodes: nodes.clone(),
             size,
+            file: None,
+        }))
+    }
+
+    fn open_file(
+        request: &FileRequest,
+        around: Arc<dyn Vfs>,
+        user: &dyn User,
+    ) -> Result<Box<dyn Vfs>> {
+        let mut password = request.get(keys::PASSWORD).to_owned();
+        let mut nodes = BTreeMap::new();
+        if request.mode == FileMode::Open {
+            let content = read_file(&*around, &request.path)?;
+            if password.is_empty() && !content.password.is_empty() {
+                password = ask_for_password(user)?;
+            }
+            // An example of a question, not of how to protect anything.
+            if password != content.password {
+                return Err(ErrorKind::AuthFailed.into());
+            }
+            nodes.extend(content.items.into_iter().map(|(path, data)| {
+                let node = match data {
+                    Some(data) => Node::File {
+                        data: data.into(),
+                        modified: None,
+                    },
+                    None => Node::Dir,
+                };
+                (path, node)
+            }));
+        }
+        Ok(Box::new(MemoryFs {
+            name: request.path.name().unwrap_or_default().to_owned(),
+            nodes: Arc::new(Mutex::new(nodes)),
+            size: None,
+            file: Some(File {
+                around,
+                path: request.path.clone(),
+                password,
+                mode: Mutex::new(request.mode),
+            }),
         }))
     }
 }
@@ -132,6 +187,67 @@ struct MemoryFs {
     nodes: Nodes,
     /// Bytes that all files can have together, if there is a limit.
     size: Option<u64>,
+    /// Where to keep everything.
+    file: Option<File>,
+}
+
+struct File {
+    around: Arc<dyn Vfs>,
+    path: VPath,
+    password: String,
+    mode: Mutex<FileMode>,
+}
+
+/// What such a file consists of.
+#[derive(Default, Serialize, Deserialize)]
+struct Content {
+    password: String,
+    /// The data of files. Folders have none.
+    items: BTreeMap<VPath, Option<Vec<u8>>>,
+}
+
+/// The beginning of every such file.
+const SIGNATURE: &[u8] = b"ferro memory\n";
+
+fn read_file(fs: &dyn Vfs, path: &VPath) -> Result<Content> {
+    let mut data = Vec::new();
+    let mut file = fs.open_read(path, 0)?;
+    file.by_ref()
+        .take(SIGNATURE.len() as u64)
+        .read_to_end(&mut data)?;
+    if data != SIGNATURE {
+        return Err(ErrorKind::Unsupported.into());
+    }
+    data.clear();
+    file.read_to_end(&mut data)?;
+    serde_json::from_slice(&data)
+        .map_err(|error| VfsError::new(ErrorKind::Damaged, error.to_string()))
+}
+
+impl File {
+    fn write(&self, nodes: &Nodes) -> Result<()> {
+        let items = lock(nodes).clone().into_iter().map(|(path, node)| {
+            let data = match node {
+                Node::Dir => None,
+                Node::File { data, .. } => Some(data.to_vec()),
+            };
+            (path, data)
+        });
+        let content = Content {
+            password: self.password.clone(),
+            items: items.collect(),
+        };
+        let content = serde_json::to_vec(&content);
+        let content = content.map_err(|error| VfsError::other(error.to_string()))?;
+        let size = (SIGNATURE.len() + content.len()) as u64;
+        let mut file = NewFile::create(self.around.clone(), self.path.clone(), Some(size))?;
+        file.write_all(SIGNATURE)?;
+        file.write_all(&content)?;
+        let mut mode = self.mode.lock().unwrap_or_else(PoisonError::into_inner);
+        file.finish(*mode != FileMode::Create)?;
+        *mode = FileMode::Open;
+        Ok(())
+    }
 }
 
 fn lock(nodes: &Nodes) -> MutexGuard<'_, BTreeMap<VPath, Node>> {
@@ -179,7 +295,7 @@ impl Vfs for MemoryFs {
     }
 
     fn caps(&self) -> Caps {
-        let caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED;
+        let caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::APPEARS_COMPLETE;
         match self.size {
             Some(_) => caps | Caps::SPACE,
             None => caps,
@@ -330,6 +446,12 @@ impl Vfs for MemoryFs {
             total,
             free: total.saturating_sub(used(&self.nodes, None)),
         })
+    }
+
+    fn sync(&self, _: &VPath) -> Result<()> {
+        self.file
+            .as_ref()
+            .map_or(Ok(()), |file| file.write(&self.nodes))
     }
 }
 

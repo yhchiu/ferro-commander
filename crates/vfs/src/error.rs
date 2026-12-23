@@ -26,7 +26,8 @@ pub enum ErrorKind {
     ConnectionFailed,
     Timeout,
     Cancelled,
-    /// A copy is not the same as the original.
+    /// A copy is not the same as the original, or the contents of a file make no
+    /// sense.
     Damaged,
     /// A kind this version does not know, or none of the above.
     #[serde(other)]

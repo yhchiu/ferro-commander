@@ -10,25 +10,12 @@ use ferro_plugin::{
 use ferro_vfs::*;
 use std::{
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
 };
 
-/// Cargo builds the library next to the test because it is a dev-dependency.
-fn library(name: &str) -> PathBuf {
-    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
-    let folder = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
-    folder.join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}"))
-}
-
-fn plugin() -> Arc<LoadedPlugin> {
-    // SAFETY: the library was built from this repository.
-    unsafe { LoadedPlugin::load(&library("ferro_plugin_memory")) }.unwrap()
-}
+mod common;
+use common::{library, plugin};
 
 fn connect(name: &str) -> Result<Arc<dyn Vfs>> {
     let mut request = ConnectRequest::default();

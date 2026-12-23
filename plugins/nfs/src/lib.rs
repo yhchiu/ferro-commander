@@ -85,8 +85,7 @@ impl Plugin for NfsPlugin {
                 )
                 .advanced(),
             ],
-            asks_for_password: false,
-            uses_proxy: false,
+            ..Manifest::default()
         }
     }
 

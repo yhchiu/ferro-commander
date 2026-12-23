@@ -47,7 +47,7 @@ impl Text {
 }
 
 /// What a plugin tells about itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Manifest {
     /// Stable identifier, stored with saved connections.
     pub id: String,
@@ -64,6 +64,46 @@ pub struct Manifest {
     /// Whether the plugin heeds [`keys::PROXY`].
     #[serde(default)]
     pub uses_proxy: bool,
+    /// Files whose contents the plugin can open as a file system. A plugin that has
+    /// nothing else has no address schemes, and no form for connections.
+    #[serde(default)]
+    pub files: Vec<FileType>,
+}
+
+/// A type of file whose contents are a file system.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FileType {
+    /// Stable identifier, unique within the plugin.
+    pub id: String,
+    pub name: Text,
+    /// How names of such files end, in small letters and without the first dot, such
+    /// as `tar.gz`. The preferred one comes first.
+    pub endings: Vec<String>,
+    /// What can be chosen for opening such a file. The plugin must be able to do
+    /// without: it asks if something is really necessary.
+    #[serde(default)]
+    pub fields: Vec<Field>,
+    /// Whether the plugin can make new files of this type.
+    #[serde(default)]
+    pub can_create: bool,
+    /// What can be chosen for a new one.
+    #[serde(default)]
+    pub create_fields: Vec<Field>,
+}
+
+impl FileType {
+    /// Whether a file with this name should be one, and the length of the ending.
+    pub fn ending_of(&self, name: &str) -> Option<usize> {
+        let ends = |ending: &&String| {
+            let start = name.len().checked_sub(ending.len());
+            let start = start.filter(|start| *start > 1 && name.is_char_boundary(*start));
+            start.is_some_and(|start| {
+                name[..start].ends_with('.') && name[start..].eq_ignore_ascii_case(ending)
+            })
+        };
+        let lengths = self.endings.iter().filter(ends).map(String::len);
+        lengths.max()
+    }
 }
 
 /// One input of the connection form.
@@ -166,6 +206,33 @@ impl ConnectRequest {
             text => text.parse().map_err(|_| {
                 ferro_vfs::VfsError::other(format!("{text:?} is not a valid port number"))
             }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_types_are_recognised_by_the_end_of_the_name() {
+        let kind = FileType {
+            endings: vec!["gz".into(), "tar.gz".into()],
+            ..FileType::default()
+        };
+        for (name, expected) in [
+            ("a.tar.gz", Some(6)),
+            ("A.TAR.GZ", Some(6)),
+            ("中文.gz", Some(2)),
+            ("a.gz", Some(2)),
+            // Without a dot, or with nothing before it, this is no ending.
+            ("agz", None),
+            ("gz", None),
+            (".gz", None),
+            ("中", None),
+            ("a.gz.txt", None),
+        ] {
+            assert_eq!(kind.ending_of(name), expected, "{name}");
         }
     }
 }

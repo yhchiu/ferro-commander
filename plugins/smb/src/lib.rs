@@ -47,8 +47,7 @@ impl Plugin for SmbPlugin {
                 .default_value("false")
                 .advanced(),
             ],
-            asks_for_password: false,
-            uses_proxy: false,
+            ..Manifest::default()
         }
     }
 

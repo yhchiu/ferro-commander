@@ -1,5 +1,8 @@
 use ferro_vfs::*;
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    sync::Arc,
+};
 
 fn setup() -> (tempfile::TempDir, VPath) {
     let dir = tempfile::tempdir().unwrap();
@@ -187,5 +190,55 @@ fn what_was_written_can_be_read_from_the_drive() {
         let mut stream = LocalFs.open_check(&file).unwrap();
         stream.read_to_end(&mut back).unwrap();
         assert!(back == data, "{length}");
+    }
+}
+
+#[test]
+fn new_files_appear_when_they_are_complete() {
+    let (_guard, dir) = setup();
+    let file = dir.child("a.txt");
+    let names = || {
+        let entries = LocalFs.list(&dir).unwrap();
+        let names = entries.into_iter().map(|entry| entry.name);
+        names.collect::<Vec<_>>()
+    };
+    let begin = |data: &[u8]| {
+        let mut new = NewFile::create(Arc::new(LocalFs), file.clone(), None).unwrap();
+        new.write_all(data).unwrap();
+        assert_eq!(new.written(), data.len() as u64);
+        new
+    };
+    drop(begin(b"given up"));
+    assert_eq!(names(), [""; 0]);
+
+    let new = begin(b"first");
+    assert!(!names().contains(&"a.txt".to_owned()));
+    new.finish(false).unwrap();
+    assert_eq!(
+        (names(), read(&file, 0)),
+        (vec!["a.txt".into()], b"first".into())
+    );
+
+    let error = begin(b"second").finish(false).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::AlreadyExists);
+    assert_eq!(
+        (names(), read(&file, 0)),
+        (vec!["a.txt".into()], b"first".into())
+    );
+
+    let mode = LocalFs.caps().has(Caps::SET_MODE).then_some(0o600);
+    let change = MetaChange {
+        mode,
+        ..MetaChange::default()
+    };
+    LocalFs.set_meta(&file, &change).unwrap();
+    begin(b"second").finish(true).unwrap();
+    assert_eq!(
+        (names(), read(&file, 0)),
+        (vec!["a.txt".into()], b"second".into())
+    );
+    if mode.is_some() {
+        let now = LocalFs.stat(&file).unwrap().mode;
+        assert_eq!(now.map(|now| now & 0o777), mode);
     }
 }

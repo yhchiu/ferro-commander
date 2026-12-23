@@ -462,8 +462,7 @@ mod tests {
                 field(keys::PASSWORD, FieldKind::Password),
                 field(keys::PATH, FieldKind::Text),
             ],
-            asks_for_password: false,
-            uses_proxy: false,
+            ..Manifest::default()
         }
     }
 

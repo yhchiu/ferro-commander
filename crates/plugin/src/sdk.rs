@@ -2,17 +2,17 @@
 //! [`export_plugin!`](crate::export_plugin).
 
 use crate::{
-    Answer, ConnectRequest, Info, Manifest, Nobody, OpenRequest, Question, Request, User, abi,
+    Answer, ConnectRequest, FileRequest, Manifest, Nobody, Question, User, abi,
     ffi::{self, guard, parse, respond},
+    serve,
+    session::{Session, SessionFs},
 };
 use abi::{Buffer, HostTable, PluginTable, Slice, Status, UserTable};
-use ferro_vfs::{ErrorKind, ReadStream, Result, Vfs, WriteStream};
+use ferro_vfs::{ErrorKind, Result, Vfs};
 use std::{
     ffi::c_void,
-    io::{self, Read, Write},
     marker::PhantomData,
-    panic::{AssertUnwindSafe, catch_unwind},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 pub trait Plugin: 'static {
@@ -20,7 +20,30 @@ pub trait Plugin: 'static {
 
     /// Opens a session. Dropping the returned value closes it. Until this returns,
     /// the user can be asked.
-    fn connect(request: &ConnectRequest, user: &dyn User) -> Result<Box<dyn Vfs>>;
+    fn connect(_request: &ConnectRequest, _user: &dyn User) -> Result<Box<dyn Vfs>> {
+        Err(ErrorKind::Unsupported.into())
+    }
+
+    /// Opens a file, such as an archive, whose contents are a file system. The file is
+    /// in the file system `around`, which has [`Caps::LOCAL`] if other programs can
+    /// open it too.
+    ///
+    /// Fails with [`ErrorKind::Unsupported`] if the contents are something else than
+    /// the plugin knows, so that another plugin can be tried.
+    ///
+    /// Several sessions can exist for the same file. All changes that are made
+    /// through one take effect together with [`Vfs::sync`], and never if it is
+    /// dropped before. If that fails, the file stays what it was: see
+    /// [`ferro_vfs::NewFile`]. The other sessions need not notice.
+    ///
+    /// [`Caps::LOCAL`]: ferro_vfs::Caps::LOCAL
+    fn open_file(
+        _request: &FileRequest,
+        _around: Arc<dyn Vfs>,
+        _user: &dyn User,
+    ) -> Result<Box<dyn Vfs>> {
+        Err(ErrorKind::Unsupported.into())
+    }
 }
 
 /// Makes a [`Plugin`] available to the program. Use it once, in a library with
@@ -106,53 +129,17 @@ impl User for HostUser<'_> {
     }
 }
 
-enum Stream {
-    Read(ReadStream),
-    Write(Box<dyn WriteStream>),
-}
-
-fn perform(fs: &dyn Vfs, request: Request) -> Result<Buffer> {
-    match request {
-        Request::Info => respond(&Info {
-            label: fs.label(),
-            home: fs.home(),
-            caps: fs.caps(),
-        }),
-        Request::List { path } => respond(&fs.list(&path)?),
-        Request::Stat { path } => respond(&fs.stat(&path)?),
-        Request::Space { path } => respond(&fs.space(&path)?),
-        Request::CreateDir { path } => respond(&fs.create_dir(&path)?),
-        Request::RemoveFile { path } => respond(&fs.remove_file(&path)?),
-        Request::RemoveDir { path } => respond(&fs.remove_dir(&path)?),
-        Request::Rename {
-            from,
-            to,
-            overwrite,
-        } => respond(&fs.rename(&from, &to, overwrite)?),
-        Request::SetMeta { path, change } => respond(&fs.set_meta(&path, &change)?),
-        Request::CreateSymlink { path, target } => respond(&fs.create_symlink(&path, &target)?),
-        Request::Sync { path } => respond(&fs.sync(&path)?),
-    }
-}
-
 /// The exported functions for one plugin type. Their contracts are documented
-/// on [`PluginTable`]; sessions are `Box<Box<dyn Vfs>>`, streams `Box<Stream>`.
+/// on [`PluginTable`].
 struct Exports<P>(PhantomData<P>);
 
 impl<P: Plugin> Exports<P> {
     const TABLE: PluginTable = PluginTable {
-        size: size_of::<PluginTable>() as u32,
-        abi_version: abi::ABI_VERSION,
         manifest: Self::manifest,
         connect: Self::connect,
-        disconnect: Self::disconnect,
-        call: Self::call,
-        open: Self::open,
-        read: Self::read,
-        write: Self::write,
-        close: Self::close,
-        free: ffi::free,
         connect_asking: Some(Self::connect_asking),
+        open_file: Some(Self::open_file),
+        ..serve::TABLE
     };
 
     unsafe extern "C" fn manifest(result: *mut Buffer) -> Status {
@@ -183,119 +170,42 @@ impl<P: Plugin> Exports<P> {
         // SAFETY: all pointers are valid for the call.
         unsafe {
             guard(error, || {
-                let host = user.as_ref().map(HostUser);
-                let user = host.as_ref().map_or(&Nobody as &dyn User, |user| user);
-                let fs: Box<dyn Vfs> = P::connect(&parse(request)?, user)?;
-                session.write(Box::into_raw(Box::new(fs)).cast());
+                let fs = with_user(user, |user| P::connect(&parse(request)?, user))?;
+                session.write(serve::open_session(fs.into()));
                 Ok(())
             })
         }
     }
 
-    unsafe extern "C" fn disconnect(session: *mut c_void) {
-        // SAFETY: the host passes each session exactly once.
-        let fs = unsafe { Box::from_raw(session.cast::<Box<dyn Vfs>>()) };
-        let _ = catch_unwind(AssertUnwindSafe(|| drop(fs)));
-    }
-
-    unsafe extern "C" fn call(session: *mut c_void, request: Slice, result: *mut Buffer) -> Status {
-        // SAFETY: the session is alive and all pointers are valid for the call.
-        unsafe {
-            guard(result, || {
-                let fs = &*session.cast::<Box<dyn Vfs>>();
-                result.write(perform(&**fs, parse(request)?)?);
-                Ok(())
-            })
-        }
-    }
-
-    unsafe extern "C" fn open(
-        session: *mut c_void,
+    unsafe extern "C" fn open_file(
         request: Slice,
-        stream: *mut *mut c_void,
+        table: *const PluginTable,
+        around: *mut c_void,
+        user: *const UserTable,
+        session: *mut *mut c_void,
         error: *mut Buffer,
     ) -> Status {
-        // SAFETY: as in `call`.
+        // SAFETY: as in `connect_asking`, and the session `around` is ours now.
         unsafe {
             guard(error, || {
-                let fs = &*session.cast::<Box<dyn Vfs>>();
-                let opened = match parse(request)? {
-                    OpenRequest::Read { path, offset } => {
-                        Stream::Read(fs.open_read(&path, offset)?)
-                    }
-                    OpenRequest::Write { path, options } => {
-                        Stream::Write(fs.open_write(&path, &options)?)
-                    }
-                };
-                stream.write(Box::into_raw(Box::new(opened)).cast());
+                let table = PluginTable::read(table).map_err(|_| ErrorKind::Unsupported)?;
+                let around = SessionFs::new(Session::new(table, around))?;
+                let request = parse(request)?;
+                let around = Arc::new(around);
+                let fs = with_user(user, |user| P::open_file(&request, around, user))?;
+                session.write(serve::open_session(fs.into()));
                 Ok(())
-            })
-        }
-    }
-
-    unsafe extern "C" fn read(
-        stream: *mut c_void,
-        data: *mut u8,
-        len: usize,
-        done: *mut usize,
-        error: *mut Buffer,
-    ) -> Status {
-        // SAFETY: the stream is alive and used by one thread; the host passes
-        // initialised memory.
-        unsafe {
-            guard(error, || {
-                let Stream::Read(reader) = &mut *stream.cast::<Stream>() else {
-                    return Err(ErrorKind::Unsupported.into());
-                };
-                let buffer = std::slice::from_raw_parts_mut(data, len);
-                done.write(retry(|| reader.read(buffer))?);
-                Ok(())
-            })
-        }
-    }
-
-    unsafe extern "C" fn write(
-        stream: *mut c_void,
-        data: *const u8,
-        len: usize,
-        done: *mut usize,
-        error: *mut Buffer,
-    ) -> Status {
-        // SAFETY: as in `read`.
-        unsafe {
-            guard(error, || {
-                let Stream::Write(writer) = &mut *stream.cast::<Stream>() else {
-                    return Err(ErrorKind::Unsupported.into());
-                };
-                let buffer = Slice { data, len }.as_bytes();
-                done.write(retry(|| writer.write(buffer))?);
-                Ok(())
-            })
-        }
-    }
-
-    unsafe extern "C" fn close(stream: *mut c_void, commit: u8, error: *mut Buffer) -> Status {
-        // SAFETY: the host passes each stream exactly once.
-        unsafe {
-            let stream = Box::from_raw(stream.cast::<Stream>());
-            guard(error, || match *stream {
-                Stream::Write(writer) if commit != 0 => writer.finish(),
-                other => {
-                    drop(other);
-                    Ok(())
-                }
             })
         }
     }
 }
 
-/// Repeats an operation that a signal interrupted, since the ABI has no way to
-/// express that.
-fn retry(mut operation: impl FnMut() -> io::Result<usize>) -> Result<usize> {
-    loop {
-        match operation() {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            result => return Ok(result?),
-        }
-    }
+/// Runs `work` with the user of the host, if there is one.
+///
+/// # Safety
+/// `user` must be null or valid until this returns.
+unsafe fn with_user<T>(user: *const UserTable, work: impl FnOnce(&dyn User) -> T) -> T {
+    // SAFETY: promised by the caller.
+    let host = unsafe { user.as_ref() }.map(HostUser);
+    work(host.as_ref().map_or(&Nobody as &dyn User, |user| user))
 }

@@ -8,15 +8,21 @@ pub mod conformance;
 mod error;
 mod local;
 pub mod names;
+mod new_file;
 mod path;
 mod types;
 
 pub use error::{ErrorKind, Result, VfsError};
 pub use local::LocalFs;
+pub use new_file::{NewFile, part_beside};
 pub use path::VPath;
 pub use types::{Caps, Entry, Kind, MetaChange, Space, WriteMode, WriteOptions};
 
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    sync::Arc,
+};
 
 /// A file being read.
 pub type ReadStream = Box<dyn Read + Send>;
@@ -103,7 +109,22 @@ pub trait Vfs: Send + Sync {
 
     /// The path in the form the operating system uses, for file systems whose
     /// files other programs can open.
-    fn native_path(&self, _path: &VPath) -> Option<std::path::PathBuf> {
+    fn native_path(&self, _path: &VPath) -> Option<PathBuf> {
         None
+    }
+
+    /// The file that this file system is the contents of, such as an archive, and the
+    /// file system that it is in.
+    fn origin(&self) -> Option<(Arc<dyn Vfs>, VPath)> {
+        None
+    }
+
+    /// Begins several changes that belong together. If every single change is
+    /// expensive, this returns a view of the file system to make them in. They all take
+    /// effect with [`Vfs::sync`] of the view, and are forgotten if it is dropped before.
+    ///
+    /// Fails with [`ErrorKind::InUse`] while somebody else has such a view.
+    fn begin(&self) -> Result<Option<Arc<dyn Vfs>>> {
+        Ok(None)
     }
 }

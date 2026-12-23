@@ -107,6 +107,9 @@ impl Caps {
     /// Files can only be written as a whole: [`crate::WriteMode::Append`] fails with
     /// [`crate::ErrorKind::Unsupported`].
     pub const WHOLE_FILES: Caps = Caps(1 << 7);
+    /// A file appears once it is written completely, and what was there before stays
+    /// until then. There is no use in writing it under another name first.
+    pub const APPEARS_COMPLETE: Caps = Caps(1 << 8);
 
     pub const fn has(self, other: Caps) -> bool {
         self.0 & other.0 == other.0
@@ -151,11 +154,19 @@ pub struct WriteOptions {
     /// Number of bytes that will be written, if known.
     #[serde(default)]
     pub size: Option<u64>,
+    /// Attributes that the file will get by [`crate::Vfs::set_meta`]. Some file
+    /// systems have to know them before the data.
+    #[serde(default)]
+    pub meta: MetaChange,
 }
 
 impl WriteOptions {
     pub fn new(mode: WriteMode) -> Self {
-        Self { mode, size: None }
+        Self {
+            mode,
+            size: None,
+            meta: MetaChange::default(),
+        }
     }
 }
 

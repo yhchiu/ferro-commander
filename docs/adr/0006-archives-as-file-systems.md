@@ -1,0 +1,77 @@
+# 0006. Archives are file systems that plugins open from a file
+
+Status: accepted
+
+## Context
+
+An archive should be usable like a folder: open it, copy out of it, copy into it,
+wherever the archive itself is. The formats should come from plugins, with the same
+interface as network protocols, so that more can be added later.
+
+The interface of [ADR 0003](0003-plugin-abi.md) can only connect to something that a
+form describes. An archive plugin needs access to a file instead, which may be on a
+server that another plugin talks to. Changing one item in an archive usually means
+writing the whole archive again. And in many formats the data is compressed as one
+piece, so that what is in the middle can only be reached by unpacking everything
+before it.
+
+## Decision
+
+### Interface
+
+A plugin names the types of files it knows in its manifest, and gets a new optional
+function `open_file`. The host hands over the file system that the file is in, and
+the path of the file. This file system comes as a session with the table of functions
+that a plugin offers to the host, only with the roles reversed. So the plugin can read
+parts of the file, find other parts of a split archive next to it, and write a new
+version, without a single new function for any of that. In Rust, both sides just see
+the `Vfs` trait.
+
+The result is an ordinary session. The program cannot tell an archive from a server,
+except that `Vfs::origin` names the file that it is in.
+
+### Changes
+
+All changes in a session take effect together with `sync`. If the session ends before,
+the file stays as it was. The plugin writes the new version next to the old one and
+replaces that at the end.
+
+The program does not work with such sessions directly. `OpenedFile` opens the file
+again if it has changed, and carries out single changes at once. For several changes
+that belong together, `Vfs::begin` gives a job a session of its own, while everybody
+else still sees the old contents. Only one at a time can exist, so that no change gets
+lost.
+
+### Passwords
+
+The plugin asks when the archive is opened, if anything in it is encrypted, and finds
+out at once whether the password is right. Without a password, what can be seen is
+shown, and reading encrypted files fails. Asking later, when a file is read, would
+mean that thumbnails or the quick view could bring up questions at any time.
+
+Passwords of archives are kept as long as the program runs, so that the archive can be
+opened again, and are never stored.
+
+### Temporary files
+
+- An archive on a server is not copied as a whole. The plugin reads the parts that it
+  needs
+- An archive in another archive is copied to a temporary file first, because reading
+  from the middle would mean unpacking everything before it again and again. The same is
+  true for formats that need a program of their own, which can only read local files
+- Data that is compressed as one piece is unpacked from the beginning to the end
+  without a temporary file, as long as files are read in the order they are stored in.
+  This is the order in which they are listed. Only if somebody goes back, the unpacked
+  data is kept, up to a limit in memory and otherwise in a temporary file
+- Temporary files are deleted by the system if the program ends in any way, where that
+  is possible, and otherwise when the archive is closed
+
+## Consequences
+
+- Plugins for version 1.2 and before still work. They have no such function
+- Changing a small file in a large archive takes as long as copying the archive, and
+  needs room for both versions
+- A job that is cancelled leaves an archive as it was, not with half of the files. A move
+  into an archive deletes the originals only after the archive is complete
+- A plugin that opens files can read everything that the program can. It could do so
+  before, as plugins run with the rights of the program
