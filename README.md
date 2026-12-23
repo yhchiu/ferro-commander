@@ -92,7 +92,7 @@ scripts/build-windows.sh i686
 ```
 
 The first needs Docker, as it builds in Debian 10. The others run on Linux and
-need MinGW-w64, curl, zip, unzip and `pip install pefile`.
+need MinGW-w64, curl, 7z, zip, unzip and `pip install pefile`.
 [ADR 0002](docs/adr/0002-windows-7-through-win7-targets.md) tells how programs
 for Windows 7 are possible with a current Rust.
 

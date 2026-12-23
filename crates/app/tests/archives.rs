@@ -480,3 +480,88 @@ fn an_archive_is_unpacked_from_outside_and_inside() {
         window.text()
     );
 }
+
+#[test]
+fn the_parts_of_an_archive_are_one() {
+    let archive = zip(FILES);
+    let (first, second) = archive.split_at(100);
+    let files = [("files.zip.001", first), ("files.zip.002", second)];
+    let mut window = window(&files);
+    window.press_with(CTRL, Key::A);
+    window.press_with(ALT, Key::F9);
+    assert!(window.has("Extract “files.zip.001”"), "{}", window.text());
+    window.click("Into a folder “files”");
+    window.answer("Extract");
+    assert_eq!(window.read("right/files/docs/deep/c.txt"), "third");
+}
+
+/// What is in the samples of the plugin.
+const SAMPLE: [&str; 6] = ["hollow", "sub", "-dash", "@at", "a.txt", "empty"];
+
+fn rar(name: &str) -> Vec<u8> {
+    let samples = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/archive/tests/rar"
+    );
+    fs::read(std::path::Path::new(samples).join(name)).unwrap()
+}
+
+#[test]
+#[ignore = "needs unrar or 7-Zip"]
+fn rar_archives_are_like_others() {
+    let parts = [1, 2, 3].map(|part| format!("rar5-parts.part{part}.rar"));
+    let data = parts.clone().map(|name| rar(&name));
+    let mut files: Vec<_> = parts.iter().map(String::as_str).zip(&data).collect();
+    let locked = rar("rar4-hidden.rar");
+    let nested = zip(&[("inner.rar", &rar("rar5-solid.rar"))]);
+    files.extend([("locked.rar", &locked), ("nested.zip", &nested)]);
+    let files: Vec<_> = files.iter().map(|(name, data)| (*name, &***data)).collect();
+    let mut window = window(&files);
+    // Any part leads to all of them.
+    for part in &parts[..2] {
+        window.select(part);
+        window.press(Key::Enter);
+        assert_eq!(window.names(0), SAMPLE, "{}", window.text());
+        window.press(Key::Backspace);
+        assert_eq!(window.cursor(), *part);
+    }
+    window.select("locked.rar");
+    window.press(Key::Enter);
+    window.type_text("secret");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), SAMPLE, "{}", window.text());
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), SAMPLE, "{}", window.text());
+    assert_eq!(window.read("right/sub/資料/d.txt"), "the last file\n");
+    window.press(Key::Backspace);
+
+    window.select("nested.zip");
+    window.press(Key::Enter);
+    window.select("inner.rar");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), SAMPLE, "{}", window.text());
+    window.select("a.txt");
+    window.press(Key::F3);
+    assert!(window.has("first"), "{}", window.text());
+    window.press(Key::Escape);
+    window.press(Key::Backspace);
+    window.press(Key::Backspace);
+
+    // One folder with one name for all parts.
+    window.press_with(CTRL, Key::A);
+    for other in ["locked.rar", "nested.zip"] {
+        window.select(other);
+        window.press(Key::Space);
+    }
+    window.press_with(ALT, Key::F9);
+    window.click("Into a folder “rar5-parts”");
+    window.answer("Extract");
+    assert_eq!(window.read("right/rar5-parts/-dash"), "dash\n");
+    // It can only be read.
+    window.select(&parts[0]);
+    window.press(Key::Enter);
+    window.press(Key::Delete);
+    assert_eq!(window.names(0), SAMPLE, "{}", window.text());
+}

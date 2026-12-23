@@ -1,5 +1,5 @@
-//! Archives as file systems: zip, 7z, tar with every usual compression, and single
-//! compressed files.
+//! Archives as file systems: zip, 7z, tar with every usual compression, single
+//! compressed files, and with the help of other programs RAR and rare formats.
 
 mod compressed;
 mod error;
@@ -8,11 +8,13 @@ mod names;
 mod pack;
 mod password;
 mod pipe;
+mod programs;
 mod sevenz;
 mod solid;
 mod source;
 mod tar;
 mod tree;
+mod verified;
 mod zip;
 
 use compressed::Method;
@@ -102,7 +104,8 @@ impl Plugin for ArchivePlugin {
     fn manifest() -> Manifest {
         Manifest {
             id: "archive".into(),
-            name: Text::new("Archives (zip, 7z, tar)").with("zh-TW", "壓縮檔（zip、7z、tar）"),
+            name: Text::new("Archives (zip, 7z, tar, rar)")
+                .with("zh-TW", "壓縮檔（zip、7z、tar、rar）"),
             version: env!("CARGO_PKG_VERSION").into(),
             files: vec![
                 creatable(
@@ -154,6 +157,28 @@ impl Plugin for ArchivePlugin {
                     "單一檔案壓縮",
                     &["gz", "bz2", "xz", "zst", "lz"],
                 ),
+                FileType {
+                    fields: Vec::new(),
+                    // The number is no part of the name for a folder.
+                    ..file_type(
+                        "rar",
+                        "RAR",
+                        "RAR",
+                        &["rar", "part1.rar", "part01.rar", "part001.rar"],
+                    )
+                },
+                FileType {
+                    fields: Vec::new(),
+                    ..file_type(
+                        "others",
+                        "Other archives and disc images",
+                        "其他壓縮檔與光碟映像",
+                        &[
+                            "arj", "cab", "cpio", "deb", "dmg", "iso", "lha", "lzh", "lzma", "rpm",
+                            "squashfs", "taz", "wim", "xar", "z",
+                        ],
+                    )
+                },
             ],
             ..Manifest::default()
         }
@@ -172,7 +197,17 @@ impl Plugin for ArchivePlugin {
         let start = compressed::beginning(&mut first, 512).map_err(explain)?;
         first.rest();
         let listing = if zip::is_zip(&start) {
-            return zip::open(file, around, request, user);
+            match zip::open(file.clone(), around.clone(), request, user) {
+                // Other programs can make archives of several files that are not joined.
+                Err(error)
+                    if matches!(error.kind, ErrorKind::Damaged | ErrorKind::Unsupported)
+                        && programs::has_parts(&*around, request) =>
+                {
+                    log::info!("7-Zip has to read this: {error}");
+                    programs::open(&file, &start, false, &*around, request, user)?
+                }
+                result => return result,
+            }
         } else if start.starts_with(sevenz::SIGNATURE) {
             sevenz::open(file, request, user)?
         } else if tar::is_tar(&start, request) {
@@ -183,7 +218,11 @@ impl Plugin for ArchivePlugin {
             // A program that unpacks itself.
             return zip::open(file, around, request, user);
         } else {
-            return Err(ErrorKind::Unsupported.into());
+            let is_rar = programs::is_rar(&file, &start).map_err(explain)?;
+            if !is_rar && !programs::is_worth_a_try(request, &start) {
+                return Err(ErrorKind::Unsupported.into());
+            }
+            programs::open(&file, &start, is_rar, &*around, request, user)?
         };
         if let Some(damage) = &listing.damage
             && request.get("damaged") != "true"

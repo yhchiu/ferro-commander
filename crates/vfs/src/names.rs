@@ -49,6 +49,36 @@ pub fn encode(name: &str) -> Vec<u8> {
     out
 }
 
+/// The name of the first file if this one is a later part of the same archive, such as
+/// `a.part1.rar` for `a.part2.rar`.
+pub fn first_part(name: &str) -> Option<String> {
+    let (stem, ending) = name.rsplit_once('.')?;
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if ending.eq_ignore_ascii_case("rar") {
+        let (stem, part) = stem.rsplit_once('.')?;
+        let (word, number) = part.split_at_checked(4)?;
+        let is_part = word.eq_ignore_ascii_case("part") && is_number(number);
+        let first = format!("{:0width$}", 1, width = number.len());
+        return (is_part && number.parse::<u32>() != Ok(1))
+            .then(|| format!("{stem}.{word}{first}.{ending}"));
+    }
+    if is_number(ending) && ending.len() == 3 {
+        return (ending != "001").then(|| format!("{stem}.001"));
+    }
+    // `.r00` comes after `.rar`, and `.s00` after `.r99`. In zip archives, the file with
+    // the usual name is the last one, but the one to begin with nevertheless.
+    let (letter, number) = ending.split_at_checked(1)?;
+    let first = match letter.as_bytes() {
+        _ if number.len() != 2 || !is_number(number) => return None,
+        b"r" | b"s" => "rar",
+        b"R" | b"S" => "RAR",
+        b"z" => "zip",
+        b"Z" => "ZIP",
+        _ => return None,
+    };
+    Some(format!("{stem}.{first}"))
+}
+
 /// The name as shown to the user, with undecodable bytes replaced by U+FFFD.
 pub fn display(name: &str) -> Cow<'_, str> {
     if name.chars().any(is_escape) {
@@ -148,6 +178,35 @@ pub(crate) fn to_os(name: &str) -> std::ffi::OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn later_parts_lead_to_the_first() {
+        let check = |name: &str, first: &str| {
+            let found = first_part(name).unwrap_or_default();
+            assert_eq!(found, first, "{name}");
+        };
+        check("a.part2.rar", "a.part1.rar");
+        check("a.b.Part017.RAR", "a.b.Part001.RAR");
+        check("a.r00", "a.rar");
+        check("a.S17", "a.RAR");
+        check("a.z01", "a.zip");
+        check("a.7z.002", "a.7z.001");
+        for first in ["a.part1.rar", "a.part01.rar", "a.rar", "a.7z.001", "a.zip"] {
+            check(first, "");
+        }
+        for other in [
+            "",
+            "a",
+            "a.party.rar",
+            "a.part.rar",
+            "a.r1",
+            "a.é1",
+            "a.1234",
+            "part2.rar",
+        ] {
+            check(other, "");
+        }
+    }
 
     #[test]
     fn ordinary_names_are_unchanged() {

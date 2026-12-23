@@ -35,6 +35,7 @@ Options:
   -V, --version                 Show the version
 
 FERRO_PLUGINS names a folder to take plugins from instead of the usual ones.
+FERRO_7ZIP and FERRO_UNRAR name programs that read rare archives.
 FERRO_LOG=info tells more about what happens.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]

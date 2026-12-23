@@ -64,13 +64,17 @@ KNOWN_GOOD = {
     },
     "kernel32.dll": {
         "GetConsoleMode",
+        "GetConsoleScreenBufferInfo",
         "GetCurrentDirectoryW",
         "GetStdHandle",
+        "InterlockedIncrement",
         "ReadConsoleW",
         "RtlCaptureContext",
         "RtlLookupFunctionEntry",
         "RtlUnwindEx",
         "RtlVirtualUnwind",
+        "SetConsoleCtrlHandler",
+        "SetConsoleMode",
         "SetCurrentDirectoryW",
         "WriteConsoleW",
         "__C_specific_handler",
@@ -80,13 +84,20 @@ KNOWN_GOOD = {
         "SafeArrayCreateVector",
         "SafeArrayPutElement",
         "SetErrorInfo",
+        "SysAllocString",
+        "SysAllocStringByteLen",
         "SysAllocStringLen",
         "SysFreeString",
+        "SysStringByteLen",
         "SysStringLen",
         "VariantClear",
         "VariantCopy",
     },
-    "advapi32.dll": {"SystemFunction036"},  # RtlGenRandom
+    "advapi32.dll": {
+        "GetFileSecurityW",
+        "SetFileSecurityW",
+        "SystemFunction036",  # RtlGenRandom
+    },
 }
 
 

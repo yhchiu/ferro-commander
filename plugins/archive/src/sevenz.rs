@@ -8,6 +8,7 @@ use crate::{
     solid::{Solid, Unpacker},
     source::File,
     tree::{Content, Item, Tree},
+    verified,
 };
 use ferro_plugin::{FileRequest, User, vfs::*};
 use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Error, Password};
@@ -152,34 +153,8 @@ impl Contents for SevenZ {
         let stream = self.blocks[place.block].read(place.start + offset, Some(end))?;
         Ok(match place.checksum.filter(|_| offset == 0) {
             None => stream,
-            Some(checksum) => Box::new(Verified {
-                stream,
-                left: place.size,
-                hasher: crc32fast::Hasher::new(),
-                checksum,
-            }),
+            Some(checksum) => verified::stream(stream, place.size, checksum),
         })
-    }
-}
-
-/// Fails at the end if the data has another checksum. Unpacking a block notices that as
-/// well, but only after the last file that somebody reads.
-struct Verified {
-    stream: ReadStream,
-    left: u64,
-    hasher: crc32fast::Hasher,
-    checksum: u32,
-}
-
-impl Read for Verified {
-    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
-        let count = self.stream.read(data)?;
-        self.hasher.update(&data[..count]);
-        self.left = self.left.saturating_sub(count as u64);
-        if self.left == 0 && self.hasher.clone().finalize() != self.checksum {
-            return Err(VfsError::new(ErrorKind::Damaged, "the checksum is wrong").into());
-        }
-        Ok(count)
     }
 }
 

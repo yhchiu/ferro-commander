@@ -2023,6 +2023,7 @@ dependencies = [
  "jiff 0.2.46",
  "log",
  "lzma-rust2 0.27.0",
+ "rustix 1.1.7",
  "sevenz-rust2",
  "tar",
  "tempfile",

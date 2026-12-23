@@ -3,7 +3,7 @@
 #
 # Usage: build-windows.sh [x86_64|i686]
 #
-# Needs MinGW-w64, curl, unzip, zip, Python with pefile, and the source code of
+# Needs MinGW-w64, curl, 7z, unzip, zip, Python with pefile, and the source code of
 # the standard library (`rustup component add rust-src`). See ADR 0002.
 set -eu
 cd "$(dirname "$0")/.."
@@ -57,6 +57,25 @@ fi
 echo "$sum  $package" | sha256sum --check --quiet
 unzip -o -q "$package" Windows.Win32.winmd -d "$build"
 
+# Reads RAR and rare formats for the archive plugin, as a program of its own.
+seven=26.06
+case $arch in
+x86_64)
+    setup=7z2606-x64.exe
+    sum=9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec
+    ;;
+*)
+    setup=7z2606.exe
+    sum=5e38f80c3752de43887e7a99ad10668c14bf64dcc929a636510b54616ea7dec7
+    ;;
+esac
+if [ ! -e "$build/$setup" ]; then
+    curl --fail --silent --show-error --location --output "$build/$setup.new" \
+        "https://www.7-zip.org/a/$setup"
+    mv "$build/$setup.new" "$build/$setup"
+fi
+echo "$sum  $build/$setup" | sha256sum --check --quiet
+
 number=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 folder=ferro-commander-$number-windows-$arch
 files=$build/$folder
@@ -66,11 +85,22 @@ release=$build/$target/release
 cp "$release/ferrocmd.exe" LICENSE "$files"
 cp README.md "$files/README.txt"
 scripts/third-party-licenses.py "$target" > "$files/THIRD-PARTY.txt"
+cat >> "$files/THIRD-PARTY.txt" << EOF
+
+$(printf '=%.0s' $(seq 80))
+7-Zip
+
+The folder “7-Zip” has parts of 7-Zip $seven in it, a program by Igor Pavlov that Ferro
+Commander starts to read some archives. It is licensed under the GNU LGPL, with the unRAR
+license restriction for some of its code: see License.txt in that folder. The source code
+is available at https://www.7-zip.org.
+EOF
 for plugin in archive ftp nfs sftp smb webdav; do
     cp "$release/ferro_plugin_$plugin.dll" "$files/plugins"
 done
+7z x -bso0 -bsp0 "-o$files/7-Zip" "$build/$setup" 7z.exe 7z.dll License.txt readme.txt
 python3 scripts/check_win7_imports.py "$build/Windows.Win32.winmd" \
-    "$files/ferrocmd.exe" "$files"/plugins/*.dll
+    "$files/ferrocmd.exe" "$files"/plugins/*.dll "$files"/7-Zip/7z.*
 
 archive=$PWD/dist/$folder.zip
 rm -f "$archive"

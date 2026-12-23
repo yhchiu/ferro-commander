@@ -8,6 +8,7 @@
 set -eu
 package=$(realpath "$1")
 name=$(basename "$package" .zip)
+samples=$(realpath "$(dirname "$0")/../plugins/archive/tests/rar")
 work=$(mktemp -d)
 pictures=$(realpath "${2:-$work}")
 
@@ -35,23 +36,26 @@ for plugin in archive ftp nfs sftp smb webdav; do
 done
 mkdir "$drive/left" "$drive/right"
 echo content > "$drive/left/file.txt"
+cp "$samples/rar5-solid.rar" "$drive/sample.rar"
 wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\left' 'C:\right' &
 program=$!
-window=
-for _ in $(seq 80); do
-    window=$(xdotool search --onlyvisible --name 'Ferro Commander' || true)
-    [ -n "$window" ] && break
-    sleep 0.25
-done
-[ -n "$window" ] || { echo 'there is no window'; exit 1; }
+find_window() {
+    for _ in $(seq 80); do
+        window=$(xdotool search --onlyvisible --name 'Ferro Commander' || true)
+        [ -n "$window" ] && break
+        sleep 0.25
+    done
+    [ -n "$window" ] || { echo 'there is no window'; exit 1; }
+    sleep 1
+    xdotool windowfocus "$window"
+}
 press() {
     for key in "$@"; do
         xdotool key "$key"
         sleep 0.5
     done
 }
-sleep 1
-xdotool windowfocus "$window"
+find_window
 press ctrl+comma
 import -window root "$pictures/$name-settings.png"
 press Escape ctrl+a F5 Return
@@ -61,6 +65,18 @@ press ctrl+h ctrl+q
 wait $program
 [ "$(cat "$drive/right/file.txt")" = content ]
 grep -q '"show_hidden": true' "$drive/config/settings.json"
+
+# 7-Zip opens the archive.
+mkdir "$drive/unpacked"
+wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\sample.rar' 'C:\unpacked' &
+program=$!
+find_window
+press ctrl+a F5 Return
+sleep 2
+import -window root "$pictures/$name-archive.png"
+press ctrl+q
+wait $program
+[ "$(cat "$drive/unpacked/a.txt")" = first ]
 
 # Two small windows side by side. Only the first one has a file.
 mkdir "$drive/from" "$drive/to" "$drive/empty"

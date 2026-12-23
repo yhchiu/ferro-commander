@@ -17,11 +17,18 @@ const IN_MEMORY: usize = 32 << 20;
 /// Bytes that may be unpacked again before a temporary file is worth it.
 const REPEATED: u64 = 64 << 20;
 
+/// Data to go through for nothing rather than beginning at a better place.
+const SKIPPED: u64 = 4 << 20;
+
 pub type Unpacker = Box<dyn Read + Send>;
-type Begin = dyn Fn() -> Result<Unpacker> + Send + Sync;
+type Begin = dyn Fn(u64) -> Result<Unpacker> + Send + Sync;
+type Enter = dyn Fn(u64) -> u64 + Send + Sync;
 
 pub struct Solid {
+    /// Unpacks from such a position on.
     begin: Box<Begin>,
+    /// Where to begin in order to get to a position. This may change after an error.
+    enter: Box<Enter>,
     state: Mutex<State>,
     idle: Idle<Reached>,
 }
@@ -87,9 +94,23 @@ impl Solid {
         begin: impl Fn() -> Result<Unpacker> + Send + Sync + 'static,
         first: Option<FirstPass>,
     ) -> Arc<Self> {
+        Self::make(Box::new(move |_| begin()), Box::new(|_| 0), first)
+    }
+
+    /// For data that have more than one place to begin at. `enter` finds the best one for
+    /// a position, and `begin` starts there.
+    pub fn with_entries(
+        begin: impl Fn(u64) -> Result<Unpacker> + Send + Sync + 'static,
+        enter: impl Fn(u64) -> u64 + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Self::make(Box::new(begin), Box::new(enter), None)
+    }
+
+    fn make(begin: Box<Begin>, enter: Box<Enter>, first: Option<FirstPass>) -> Arc<Self> {
         let memory = first.and_then(|first| first.memory);
         Arc::new(Self {
-            begin: Box::new(begin),
+            begin,
+            enter,
             state: Mutex::new(State {
                 kept: memory.map_or(Kept::Nothing, |memory| Kept::Memory(memory.into())),
                 furthest: 0,
@@ -101,6 +122,7 @@ impl Solid {
 
     /// Reads from `start` to `end`, or as far as possible if there is none.
     pub fn read(self: &Arc<Self>, start: u64, end: Option<u64>) -> Result<ReadStream> {
+        let entry = (self.enter)(start);
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let is_kept = match &state.kept {
             Kept::Memory(memory) => {
@@ -109,30 +131,35 @@ impl Solid {
                 let len = end.map_or(u64::MAX, |end| end.saturating_sub(start));
                 return Ok(Box::new(cursor.take(len)));
             }
-            Kept::File(..) => true,
+            // What comes before another beginning is never necessary.
+            Kept::File(..) => entry == 0,
             Kept::Nothing | Kept::Impossible => false,
         };
         let mut reached = None;
         if !is_kept {
-            reached = self.idle.take(|idle| idle.position <= start);
+            let is_near =
+                |idle: &Reached| idle.position >= entry || start - idle.position <= SKIPPED;
+            reached = self
+                .idle
+                .take(|idle| idle.position <= start && is_near(idle));
             if reached.is_none() {
-                state.repeated += start.min(state.furthest);
+                state.repeated += start.min(state.furthest).saturating_sub(entry);
             }
             state.furthest = state.furthest.max(end.unwrap_or(u64::MAX));
         }
-        if !is_kept && state.repeated > REPEATED && !matches!(state.kept, Kept::Impossible) {
+        if entry == 0 && state.repeated > REPEATED && matches!(state.kept, Kept::Nothing) {
             state.kept = match tempfile::tempfile() {
-                Ok(file) => Kept::File(file, Some(self.start()?)),
+                Ok(file) => Kept::File(file, Some(self.start(0)?)),
                 Err(error) => {
                     log::warn!("no temporary file: {error}");
                     Kept::Impossible
                 }
             };
         }
-        let is_kept = matches!(state.kept, Kept::File(..));
+        let is_kept = entry == 0 && matches!(state.kept, Kept::File(..));
         drop(state);
         if !is_kept && reached.is_none() {
-            reached = Some(self.start()?);
+            reached = Some(self.start(entry)?);
         }
         Ok(Box::new(Part {
             solid: self.clone(),
@@ -142,10 +169,10 @@ impl Solid {
         }))
     }
 
-    fn start(&self) -> Result<Reached> {
+    fn start(&self, position: u64) -> Result<Reached> {
         Ok(Reached {
-            unpacker: (self.begin)()?,
-            position: 0,
+            unpacker: (self.begin)(position)?,
+            position,
         })
     }
 
@@ -217,6 +244,28 @@ struct Part {
     end: Option<u64>,
 }
 
+impl Part {
+    /// Goes through what comes before.
+    fn skip(&mut self) -> io::Result<()> {
+        if let Some(reached) = &mut self.reached {
+            let skipped = self.position - reached.position;
+            let mut before = reached.unpacker.by_ref().take(skipped);
+            reached.position += io::copy(&mut before, &mut io::sink())?;
+        }
+        Ok(())
+    }
+
+    /// If something before could not be unpacked, there may be a way around it.
+    fn start_again(&mut self, error: io::Error) -> io::Result<()> {
+        let entry = (self.solid.enter)(self.position);
+        if entry == 0 {
+            return Err(unpacking_failed(error));
+        }
+        self.reached = Some(self.solid.start(entry)?);
+        Ok(())
+    }
+}
+
 impl Read for Part {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
         let end = self.end.unwrap_or(u64::MAX);
@@ -227,25 +276,25 @@ impl Read for Part {
         }
         let mut count = None;
         if self.reached.is_none() {
-            count = self
-                .solid
-                .read_kept(self.position, &mut data[..len])
-                .map_err(unpacking_failed)?;
-            if count.is_none() {
-                self.reached = Some(self.solid.start()?);
+            count = match self.solid.read_kept(self.position, &mut data[..len]) {
+                Ok(count) => count,
+                Err(error) => self.start_again(error).map(|()| None)?,
+            };
+            if count.is_none() && self.reached.is_none() {
+                self.reached = Some(self.solid.start((self.solid.enter)(self.position))?);
             }
         }
-        if let Some(reached) = &mut self.reached {
-            let skipped = self.position - reached.position;
-            let mut before = reached.unpacker.by_ref().take(skipped);
-            let result = io::copy(&mut before, &mut io::sink());
-            reached.position += result.map_err(unpacking_failed)?;
-            if reached.position == self.position {
-                let read = reached.unpacker.read(&mut data[..len]);
-                let read = read.map_err(unpacking_failed)?;
-                reached.position += read as u64;
-                count = Some(read);
-            }
+        if let Err(error) = self.skip() {
+            self.start_again(error)?;
+            self.skip().map_err(unpacking_failed)?;
+        }
+        if let Some(reached) = &mut self.reached
+            && reached.position == self.position
+        {
+            let read = reached.unpacker.read(&mut data[..len]);
+            let read = read.map_err(unpacking_failed)?;
+            reached.position += read as u64;
+            count = Some(read);
         }
         match count {
             None | Some(0) if self.end.is_some() => {

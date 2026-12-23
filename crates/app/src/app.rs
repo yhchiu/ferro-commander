@@ -1438,7 +1438,15 @@ impl App {
         let tab = self.panes[side].tab();
         let shown = tab.location.file();
         let chosen = tab.chosen();
-        let files = chosen.iter().filter(|item| !item.kind.is_dir_like());
+        // Every part of an archive leads to the whole of it, so the first one is enough.
+        let is_chosen = |name: String| {
+            let mut names = chosen.iter().map(|item| &item.name);
+            names.any(|chosen| chosen.eq_ignore_ascii_case(&name))
+        };
+        let files = chosen.iter().filter(|item| {
+            let is_rest = ferro_vfs::names::first_part(&item.name).is_some_and(is_chosen);
+            !item.kind.is_dir_like() && !is_rest
+        });
         let mut files: Vec<_> = files.map(|item| tab.place(item)).collect();
         if let Some(shown) = shown {
             let has_archive = |file: &Location| {

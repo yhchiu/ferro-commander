@@ -65,6 +65,28 @@ mean that thumbnails or the quick view could bring up questions at any time.
 Passwords of archives are kept as long as the program runs, so that the archive can be
 opened again, and are never stored.
 
+### Programs for RAR and rare formats
+
+The license of the only complete code for RAR does not allow it to become a part of a
+program under the GPL, but unrar and 7-Zip may be started as programs of their own. The
+plugin does that, for RAR and for every format that nothing else in it knows. The package
+for Windows contains 7-Zip. On Linux, the plugin looks for programs of the system, checks
+that 7-Zip has the code for RAR, which Debian leaves out, and otherwise asks the user to
+install one.
+
+- The listing gives names, sizes and the order of the data. The contents come through a
+  pipe, one file after the other, so that one run of the program is enough for a whole
+  archive and nothing is unpacked to the disk
+- A run begins at the file that is read, unless the archive is one piece. If names are
+  given to a program, they are in a file, because the command line is limited
+- A program that is told to unpack everything mixes up nothing only if the sizes in the
+  listing are right. Where there is any doubt, such as with links, unknown sizes or a
+  complaint that cannot be assigned to a file, every file gets a run of its own
+- Passwords are typed into the program, since other users can see its arguments
+- Complaints are read while the data arrives, so that a damaged file fails at its end and
+  not only when the program does. Checksums are compared if the listing has them
+- Names are never used for files on the disk
+
 ### Temporary files
 
 - An archive on a server is not copied as a whole. The plugin reads the parts that it
@@ -80,7 +102,8 @@ opened again, and are never stored.
   completed at their beginning, such as 7z, are written to a temporary file first if the
   server does not allow going back
 - Temporary files are deleted by the system if the program ends in any way, where that
-  is possible, and otherwise when the archive is closed
+  is possible, and otherwise when the archive is closed. Copies for programs of their own
+  need a name, so they stay behind if the program is killed
 
 ## Consequences
 

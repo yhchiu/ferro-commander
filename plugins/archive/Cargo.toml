@@ -1,6 +1,6 @@
 [package]
 name = "ferro-plugin-archive"
-description = "Archives for Ferro Commander: zip, 7z, tar and compressed files"
+description = "Archives for Ferro Commander: zip, 7z, tar, rar and compressed files"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -48,6 +48,9 @@ zip = { version = "9", default-features = false, features = [
     "zstd",
 ] }
 zstd = { version = "0.14", default-features = false, features = ["zstdmt"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
 ferro-plugin = { workspace = true, features = ["host"] }
