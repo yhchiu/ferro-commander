@@ -24,7 +24,7 @@ fn the_user_is_told_about_a_crash_once() {
         "{}",
         window.text()
     );
-    let path = window.path("config/crash.txt");
+    let path = window.path("config").join("crash.txt");
     assert!(window.has(path.to_str().unwrap()), "{}", window.text());
     window.picture("crash");
     let report = window.read("config/crash.txt");
