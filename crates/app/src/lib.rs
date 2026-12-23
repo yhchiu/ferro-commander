@@ -6,7 +6,7 @@ mod borrowed;
 mod clipboard;
 mod content;
 pub mod crash;
-pub mod drag_out;
+pub mod dragging;
 pub mod drives;
 mod format;
 pub mod grid;

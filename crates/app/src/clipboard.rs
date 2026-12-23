@@ -144,7 +144,7 @@ pub fn drop_files<N: IntoIterator<Item = u16>>(names: impl IntoIterator<Item = N
 }
 
 #[cfg(windows)]
-mod os {
+pub mod os {
     //! `arboard` would need functions that Windows 7 does not have.
 
     use std::{
@@ -163,7 +163,7 @@ mod os {
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
             Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE},
         },
-        UI::Shell::DragQueryFileW,
+        UI::Shell::{DragQueryFileW, HDROP},
     };
 
     pub struct System;
@@ -240,23 +240,30 @@ mod os {
 
         pub fn get(&mut self) -> Option<Vec<PathBuf>> {
             let _session = Session::open()?;
-            // SAFETY: the handle is valid while the clipboard is open, and the
-            // sizes match the buffers.
+            // SAFETY: the handle is valid while the clipboard is open.
             unsafe {
                 let drop = GetClipboardData(CF_HDROP.into());
-                if drop.is_null() {
-                    return None;
-                }
-                let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
-                let files = (0..count).map(|index| {
-                    let length = DragQueryFileW(drop, index, null_mut(), 0);
-                    let mut name = vec![0; length as usize + 1];
-                    DragQueryFileW(drop, index, name.as_mut_ptr(), length + 1);
-                    name.pop();
-                    PathBuf::from(OsString::from_wide(&name))
-                });
-                Some(files.collect())
+                (!drop.is_null()).then(|| dropped_files(drop))
             }
+        }
+    }
+
+    /// The opposite of [`super::drop_files`].
+    ///
+    /// # Safety
+    /// This has to be a handle for such data.
+    pub unsafe fn dropped_files(drop: HDROP) -> Vec<PathBuf> {
+        // SAFETY: the sizes match the buffers.
+        unsafe {
+            let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
+            let files = (0..count).map(|index| {
+                let length = DragQueryFileW(drop, index, null_mut(), 0);
+                let mut name = vec![0; length as usize + 1];
+                DragQueryFileW(drop, index, name.as_mut_ptr(), length + 1);
+                name.pop();
+                PathBuf::from(OsString::from_wide(&name))
+            });
+            files.collect()
         }
     }
 }

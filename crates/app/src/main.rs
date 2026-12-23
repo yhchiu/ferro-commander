@@ -2,7 +2,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use ferro_app::{
-    App, Options, drag_out,
+    App, Options, dragging,
     drives::Drives,
     programs::Installed,
     secrets::Keyring,
@@ -83,13 +83,23 @@ fn arguments() -> Result<Option<Arguments>, lexopt::Error> {
 
 struct Window(App);
 
+impl Window {
+    fn show(&mut self, ui: &mut egui::Ui) {
+        // The window exists, but nobody can drop anything on it yet.
+        if ui.ctx().cumulative_frame_nr() == 0 {
+            dragging::take_files(ui.ctx());
+        }
+        self.0.show(ui);
+    }
+}
+
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // The window appears after its first frame.
         if ui.ctx().cumulative_frame_nr() > 0 {
             IS_SHOWN.store(true, Ordering::Relaxed);
         }
-        self.0.show(ui);
+        self.show(ui);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -99,7 +109,7 @@ impl eframe::App for Window {
 
 impl egui_software_backend::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _backend: &mut egui_software_backend::SoftwareBackend) {
-        self.0.show(ui);
+        self.show(ui);
     }
 
     fn on_exit(&mut self, _context: &egui::Context) {
@@ -142,7 +152,7 @@ fn main() -> ExitCode {
         plugins,
         secrets: Arc::new(Keyring),
         programs: Arc::new(Installed),
-        drag_out: drag_out::of_the_system(),
+        drag_out: dragging::of_the_system(),
         desktop: true,
     };
     if arguments.renderer == Renderer::Software {

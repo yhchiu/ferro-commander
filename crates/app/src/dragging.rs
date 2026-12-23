@@ -1,6 +1,6 @@
-//! Files that the user drags out of the window, to other programs.
+//! Dragging files to other programs and from them.
 
-use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput};
+use egui::{Context, DroppedFile, Event, Modifiers, PointerButton, Pos2, RawInput};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -30,10 +30,26 @@ pub fn of_the_system() -> Option<Box<dyn DragOut>> {
     None
 }
 
-/// Tells egui how dragging ended, because only the system knows. Without that, the
-/// mouse button would stay pressed forever.
+/// Makes a window take files that other programs drop on it, if the library for
+/// windows cannot do that itself.
+pub fn take_files(context: &Context) {
+    // There, it expects the address of the place where files are dropped, and gets
+    // the place itself. This makes no difference only on 64-bit systems.
+    #[cfg(windows)]
+    if cfg!(target_arch = "x86") {
+        os::take_files(context);
+    }
+    #[cfg(not(windows))]
+    let _ = context;
+}
+
+/// Tells egui what only the system knows about dragging.
 #[derive(Default)]
-pub struct Ending(Option<Ended>);
+pub struct Dragging {
+    ended: Option<Ended>,
+    /// Files from other programs that egui does not know yet.
+    received: Vec<PathBuf>,
+}
 
 struct Ended {
     /// Where, if it was in this window.
@@ -45,12 +61,14 @@ struct Ended {
     until: Instant,
 }
 
-impl Ending {
+impl Dragging {
     pub fn install(context: &Context) {
         context.add_plugin(Self::default());
     }
 
-    pub fn tell(context: &Context, end: End, files: Vec<PathBuf>) {
+    /// Dragging files out of the window ended. Without knowing that, the mouse
+    /// button would stay pressed forever.
+    pub fn ended(context: &Context, end: End, files: Vec<PathBuf>) {
         let (place, shift) = match end {
             End::Here { place, shift } => {
                 let place = Pos2::from(place) / context.pixels_per_point();
@@ -58,8 +76,8 @@ impl Ending {
             }
             End::Elsewhere => (None, false),
         };
-        context.with_plugin(|ending: &mut Self| {
-            ending.0 = Some(Ended {
+        context.with_plugin(|dragging: &mut Self| {
+            dragging.ended = Some(Ended {
                 place,
                 shift,
                 files,
@@ -69,15 +87,26 @@ impl Ending {
         });
         context.request_repaint();
     }
+
+    /// Another program dropped files.
+    pub fn receive(context: &Context, files: Vec<PathBuf>) {
+        context.with_plugin(|dragging: &mut Self| dragging.received.extend(files));
+        context.request_repaint();
+    }
 }
 
-impl egui::Plugin for Ending {
+impl egui::Plugin for Dragging {
     fn debug_name(&self) -> &'static str {
-        "ending"
+        "dragging"
     }
 
     fn input_hook(&mut self, input: &mut RawInput) {
-        let Some(ended) = &mut self.0 else { return };
+        let received = self.received.drain(..).map(|path| DroppedFile {
+            path: Some(path),
+            ..Default::default()
+        });
+        input.dropped_files.extend(received);
+        let Some(ended) = &mut self.ended else { return };
         // The window also takes files of its own as if they were from outside. For
         // it, they are what it was dragging all the time.
         input.dropped_files.retain(|file| {
@@ -103,16 +132,18 @@ impl egui::Plugin for Ending {
             input.events.splice(0..0, events);
         }
         if Instant::now() > ended.until {
-            self.0 = None;
+            self.ended = None;
         }
     }
 }
 
 #[cfg(windows)]
 mod os {
-    use super::{DragOut, End};
-    use crate::clipboard::drop_files;
+    use super::{DragOut, Dragging, End};
+    use crate::clipboard::{drop_files, os::dropped_files};
+    use egui::Context;
     use std::{
+        cell::Cell,
         os::windows::ffi::OsStrExt,
         path::PathBuf,
         sync::atomic::{AtomicBool, Ordering},
@@ -122,7 +153,7 @@ mod os {
             Foundation::{
                 DATA_S_SAMEFORMATETC, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP,
                 DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER,
-                GlobalFree, OLE_E_ADVISENOTSUPPORTED, POINT, S_OK,
+                GlobalFree, HWND, LPARAM, OLE_E_ADVISENOTSUPPORTED, POINT, POINTL, S_OK,
             },
             Graphics::Gdi::ScreenToClient,
             System::{
@@ -135,10 +166,12 @@ mod os {
                 Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
                 Ole::{
                     CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
-                    DROPEFFECT_NONE, DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize,
-                    OleUninitialize,
+                    DROPEFFECT_NONE, DoDragDrop, IDropSource, IDropSource_Impl, IDropTarget,
+                    IDropTarget_Impl, OleInitialize, OleUninitialize, RegisterDragDrop,
+                    ReleaseStgMedium, RevokeDragDrop,
                 },
                 SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
+                Threading::GetCurrentThreadId,
             },
             UI::{
                 Input::KeyboardAndMouse::{GetCapture, GetKeyState, VK_SHIFT},
@@ -146,7 +179,7 @@ mod os {
                     CFSTR_PREFERREDDROPEFFECT, IDataObjectAsyncCapability,
                     IDataObjectAsyncCapability_Impl, SHCreateStdEnumFmtEtc,
                 },
-                WindowsAndMessaging::{GetCursorPos, WindowFromPoint},
+                WindowsAndMessaging::{EnumThreadWindows, GetCursorPos, WindowFromPoint},
             },
         },
         core::{BOOL, Error, HRESULT, Ref, Result, implement},
@@ -371,16 +404,111 @@ mod os {
         }
     }
 
+    pub fn take_files(context: &Context) {
+        unsafe extern "system" fn replace(window: HWND, target: LPARAM) -> BOOL {
+            // SAFETY: the target outlives the call. Only the window that takes files
+            // has something to revoke.
+            unsafe {
+                let target = &*(target.0 as *const IDropTarget);
+                if RevokeDragDrop(window).is_ok()
+                    && let Err(error) = RegisterDragDrop(window, target)
+                {
+                    log::warn!("nothing can be dropped on the window: {error}");
+                }
+            }
+            true.into()
+        }
+        let target: IDropTarget = Target {
+            context: context.clone(),
+            effect: Cell::new(DROPEFFECT_NONE),
+        }
+        .into();
+        // SAFETY: the function gets what it expects, on this thread.
+        unsafe {
+            let target = LPARAM(&raw const target as isize);
+            let _ = EnumThreadWindows(GetCurrentThreadId(), Some(replace), target);
+        }
+    }
+
+    /// Takes files from other programs.
+    #[implement(IDropTarget, Agile = false)]
+    struct Target {
+        context: Context,
+        /// What dropping would do.
+        effect: Cell<DROPEFFECT>,
+    }
+
+    impl IDropTarget_Impl for Target_Impl {
+        fn DragEnter(
+            &self,
+            data: Ref<IDataObject>,
+            _: MODIFIERKEYS_FLAGS,
+            _: &POINTL,
+            effect: *mut DROPEFFECT,
+        ) -> Result<()> {
+            let has_files = data.as_ref().is_some_and(|data| {
+                // SAFETY: the format outlives the call.
+                unsafe { data.QueryGetData(&format(CF_HDROP.0)) }.is_ok()
+            });
+            self.effect.set(if has_files {
+                DROPEFFECT_COPY
+            } else {
+                DROPEFFECT_NONE
+            });
+            self.answer(effect)
+        }
+
+        fn DragOver(
+            &self,
+            _: MODIFIERKEYS_FLAGS,
+            _: &POINTL,
+            effect: *mut DROPEFFECT,
+        ) -> Result<()> {
+            self.answer(effect)
+        }
+
+        fn DragLeave(&self) -> Result<()> {
+            Ok(())
+        }
+
+        fn Drop(
+            &self,
+            data: Ref<IDataObject>,
+            _: MODIFIERKEYS_FLAGS,
+            _: &POINTL,
+            effect: *mut DROPEFFECT,
+        ) -> Result<()> {
+            // SAFETY: the format outlives the call, and what it gives is released
+            // after the names were read.
+            let files = unsafe {
+                let mut medium = data.ok()?.GetData(&format(CF_HDROP.0))?;
+                let files = dropped_files(medium.u.hGlobal.0);
+                ReleaseStgMedium(&mut medium);
+                files
+            };
+            Dragging::receive(&self.context, files);
+            self.answer(effect)
+        }
+    }
+
+    impl Target {
+        fn answer(&self, effect: *mut DROPEFFECT) -> Result<()> {
+            if effect.is_null() {
+                return Err(E_POINTER.into());
+            }
+            // SAFETY: callers give a valid pointer.
+            unsafe { effect.write(self.effect.get()) };
+            Ok(())
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
         use std::{ffi::OsString, os::windows::ffi::OsStringExt};
         use windows::{
             Win32::{
-                System::{
-                    Memory::GlobalSize,
-                    Ole::{CF_UNICODETEXT, ReleaseStgMedium},
-                },
+                System::{Memory::GlobalSize, Ole::CF_UNICODETEXT},
                 UI::Shell::{DragQueryFileW, HDROP},
             },
             core::Interface,
@@ -426,6 +554,50 @@ mod os {
                     [CF_HDROP.0, preferred]
                 );
             }
+        }
+
+        #[test]
+        fn files_from_others_are_taken() {
+            let context = Context::default();
+            Dragging::install(&context);
+            let target: IDropTarget = Target {
+                context: context.clone(),
+                effect: Cell::new(DROPEFFECT_NONE),
+            }
+            .into();
+            let files = vec![PathBuf::from(r"C:\a b\文件.txt")];
+            let data: IDataObject = Files::new(&files).into();
+            let nothing: IDataObject = Files {
+                data: Vec::new(),
+                may_wait: AtomicBool::new(false),
+                is_busy: AtomicBool::new(false),
+            }
+            .into();
+            let place = POINTL { x: 10, y: 20 };
+            let all = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+            // SAFETY: all pointers are valid.
+            unsafe {
+                let mut effect = all;
+                target
+                    .DragEnter(&nothing, MK_LBUTTON, place, &mut effect)
+                    .unwrap();
+                assert_eq!(effect, DROPEFFECT_NONE, "not files");
+                target.DragLeave().unwrap();
+
+                effect = all;
+                target
+                    .DragEnter(&data, MK_LBUTTON, place, &mut effect)
+                    .unwrap();
+                assert_eq!(effect, DROPEFFECT_COPY);
+                effect = all;
+                target.DragOver(MK_LBUTTON, place, &mut effect).unwrap();
+                assert_eq!(effect, DROPEFFECT_COPY);
+                target
+                    .Drop(&data, MODIFIERKEYS_FLAGS(0), place, &mut effect)
+                    .unwrap();
+            }
+            let received = context.with_plugin(|dragging: &mut Dragging| dragging.received.clone());
+            assert_eq!(received, Some(files));
         }
 
         #[test]

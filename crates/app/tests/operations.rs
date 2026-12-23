@@ -4,7 +4,7 @@ mod common;
 
 use common::{CTRL, SHIFT, Window};
 use egui::{Key, pos2};
-use ferro_app::drag_out::End;
+use ferro_app::dragging::End;
 use std::path::PathBuf;
 
 const FILES: &[(&str, &str)] = &[
@@ -453,6 +453,18 @@ fn files_are_dragged_to_other_programs() {
     assert_eq!(window.read("left/sub/a.txt"), "a");
     assert_eq!(window.read("left/sub/b.txt"), "b");
     assert!(!window.path("left/a.txt").exists());
+}
+
+#[test]
+fn files_of_other_programs_are_dropped() {
+    // The second way is that of 32-bit Windows.
+    for drop in [Window::drop_from_outside, Window::drop_through_the_system] {
+        let mut window = Window::new(&[("a.txt", "a")]);
+        window.press(Key::Tab);
+        drop(&mut window, &["left/a.txt"]);
+        window.answer("Copy");
+        assert_eq!(window.read("right/a.txt"), "a");
+    }
 }
 
 #[test]

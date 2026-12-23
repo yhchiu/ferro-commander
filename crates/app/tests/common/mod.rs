@@ -6,7 +6,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
 use ferro_app::{
     App, Options,
-    drag_out::{DragOut, End},
+    dragging::{DragOut, Dragging, End},
     drives::Provider,
     programs::{self, Offer, Registered},
     secrets::Secrets,
@@ -591,6 +591,13 @@ impl Window {
         });
         let files: Vec<_> = files.collect();
         self.harness.input_mut().dropped_files = files;
+        self.settle();
+    }
+
+    /// The same if the library for windows does not see them.
+    pub fn drop_through_the_system(&mut self, names: &[&str]) {
+        let files = names.iter().map(|name| self.path(name)).collect();
+        Dragging::receive(&self.harness.ctx, files);
         self.settle();
     }
 

@@ -5,7 +5,7 @@ use crate::{
     borrowed::Borrowed,
     clipboard::{self, Clipboard, Paste},
     crash,
-    drag_out::{DragOut, Ending},
+    dragging::{DragOut, Dragging},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
     format,
     i18n::{self, fill, t},
@@ -224,7 +224,7 @@ impl App {
         let settings: Settings = options.storage.load(SETTINGS);
         i18n::set_language(settings.language);
         theme::install(context);
-        Ending::install(context);
+        Dragging::install(context);
         context.set_theme(egui::ThemePreference::from(settings.theme));
         context.set_zoom_factor(settings.zoom.clamp(0.5, 3.0));
 
@@ -661,7 +661,7 @@ impl App {
         // Other programs cannot reach files on servers.
         if let Some(files) = native.collect::<Option<Vec<_>>>() {
             let end = system.drag(&files);
-            Ending::tell(context, end, files);
+            Dragging::ended(context, end, files);
         }
     }
 
