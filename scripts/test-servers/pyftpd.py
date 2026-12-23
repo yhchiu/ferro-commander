@@ -2,16 +2,18 @@
 
 Usage: pyftpd.py PORT FIRST_PASSIVE_PORT KIND, where KIND is
 
-  mlsd   machine-readable listings, no TLS
-  big5   file names in Big5
-  tls13  TLS 1.3 and nothing older
+  mlsd    machine-readable listings, no TLS
+  big5    file names in Big5
+  tls13   TLS 1.3 and nothing older
+  strict  renaming never replaces a file
 """
 
+import os
 import sys
 
 from OpenSSL import SSL
 from pyftpdlib.authorizers import DummyAuthorizer
-from pyftpdlib.filesystems import AbstractedFS
+from pyftpdlib.filesystems import AbstractedFS, FilesystemError
 from pyftpdlib.handlers import FTPHandler, TLS_FTPHandler
 from pyftpdlib.servers import FTPServer
 
@@ -34,7 +36,23 @@ class Big5Handler(FTPHandler):
         return data.decode("big5")
 
 
-handler = {"mlsd": FTPHandler, "big5": Big5Handler, "tls13": TLS_FTPHandler}[kind]
+class StrictFS(AbstractedFS):
+    def rename(self, source, target):
+        if os.path.lexists(target):
+            raise FilesystemError("Cannot create a file when that file already exists.")
+        super().rename(source, target)
+
+
+class StrictHandler(FTPHandler):
+    abstracted_fs = StrictFS
+
+
+handler = {
+    "mlsd": FTPHandler,
+    "big5": Big5Handler,
+    "tls13": TLS_FTPHandler,
+    "strict": StrictHandler,
+}[kind]
 if kind == "tls13":
     handler.certfile = "/servers/server.pem"
     context = SSL.Context(SSL.TLS_SERVER_METHOD)

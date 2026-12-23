@@ -13,6 +13,7 @@ const VSFTPD_IMPLICIT: &str = "2990";
 const MLSD: &str = "2122";
 const BIG5: &str = "2123";
 const TLS13: &str = "2124";
+const STRICT: &str = "2125";
 
 fn try_connect(port: &str, extra: &[(&str, &str)]) -> Result<Arc<dyn Vfs>> {
     use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
@@ -98,6 +99,26 @@ fn machine_listings() {
     assert!(fs.label().starts_with("ftp://"));
     assert!(fs.caps().has(Caps::SET_MODIFIED));
     with_folder(&*fs, "mlsd", |folder| conformance::check(&*fs, folder));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn servers_that_do_not_rename_onto_a_file() {
+    let fs = try_connect(STRICT, &[]).unwrap();
+    with_folder(&*fs, "strict", |folder| {
+        conformance::check(&*fs, folder);
+
+        // Without the new file, the old one must stay as it is.
+        let (missing, file) = (folder.child("missing"), folder.child("file"));
+        let options = WriteOptions::new(WriteMode::CreateNew);
+        fs.open_write(&file, &options).unwrap().finish().unwrap();
+        let refusal = fs.rename(&missing, &file, true).unwrap_err();
+        assert_eq!(refusal.kind, ErrorKind::NotFound, "{refusal}");
+        let names: Vec<_> = fs.list(folder).unwrap();
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert_eq!(names[0].name, "file");
+        fs.remove_file(&file).unwrap();
+    });
 }
 
 #[test]

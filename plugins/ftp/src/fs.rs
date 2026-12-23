@@ -2,6 +2,7 @@ use crate::{
     connection::{Connection, Settings, error},
     listing::{format_time, parse_list, parse_mlsx, parse_time},
     pool::Pool,
+    replace,
 };
 use ferro_plugin::vfs::*;
 use std::{
@@ -249,30 +250,33 @@ impl Vfs for FtpFs {
     }
 
     fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
-        if from != to && self.exists(to)? {
-            if !overwrite {
-                return Err(VfsError::new(ErrorKind::AlreadyExists, to.to_string()));
-            }
-            // Servers disagree on whether renaming replaces the target.
-            let renamed = self.pool.with(|connection| {
-                connection
-                    .ftp
-                    .rename(from.as_str(), to.as_str())
-                    .map_err(error)
-            });
-            if renamed.is_ok() {
-                return Ok(());
-            }
-            self.remove_file(to)?;
+        if from == to {
+            return self.stat(from).map(|_| ());
         }
-        self.pool
-            .with(|connection| {
-                connection
-                    .ftp
-                    .rename(from.as_str(), to.as_str())
-                    .map_err(error)
-            })
-            .map_err(|refusal| self.explain(refusal, from, false))
+        let existing = match self.stat(to) {
+            Ok(entry) => Some(entry),
+            Err(error) if error.kind == ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        // Folders are never replaced, because their contents would be lost.
+        if existing
+            .as_ref()
+            .is_some_and(|entry| !overwrite || entry.kind == Kind::Dir)
+        {
+            return Err(VfsError::new(ErrorKind::AlreadyExists, to.to_string()));
+        }
+        // Servers disagree on whether renaming replaces the target.
+        let refusal = match replace::Server::rename(self, from, to) {
+            Ok(()) => return Ok(()),
+            Err(refusal) => self.explain(refusal, from, false),
+        };
+        if existing.is_none()
+            || replace::is_connection_lost(&refusal)
+            || refusal.kind == ErrorKind::NotFound
+        {
+            return Err(refusal);
+        }
+        replace::replace(self, from, to)
     }
 
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
@@ -294,6 +298,25 @@ impl Vfs for FtpFs {
             }
             Ok(())
         })
+    }
+}
+
+impl replace::Server for FtpFs {
+    fn exists(&self, path: &VPath) -> Result<bool> {
+        FtpFs::exists(self, path)
+    }
+
+    fn rename(&self, from: &VPath, to: &VPath) -> Result<()> {
+        self.pool.with(|connection| {
+            connection
+                .ftp
+                .rename(from.as_str(), to.as_str())
+                .map_err(error)
+        })
+    }
+
+    fn remove_file(&self, path: &VPath) -> Result<()> {
+        Vfs::remove_file(self, path)
     }
 }
 

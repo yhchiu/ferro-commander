@@ -5,6 +5,7 @@ mod encoding;
 mod fs;
 mod listing;
 mod pool;
+mod replace;
 mod tls;
 
 use connection::{Security, Settings};
