@@ -206,6 +206,15 @@ texts! {
     overwrite_older: "Overwrite if older", "較舊才覆寫";
     skip: "Skip", "略過";
     keep_both: "Keep both", "兩者都保留";
+    replace_title: "How should “{0}” be overwritten?", "要如何覆寫「{0}」？";
+    safely: "Overwrite safely", "安全覆寫";
+    safely_note: "Safely: the old file stays until the new one is complete. Meanwhile there must be room for both.", "安全覆寫：新檔案完整寫好後才取代舊檔案，過程中需要能同時放下兩者的空間。";
+    directly: "Overwrite directly", "直接覆寫";
+    directly_note: "Directly: this needs no additional room, but the old file is lost right away. If something interrupts it, neither of them is there.", "直接覆寫：不需要額外空間，但舊檔案的內容會立刻消失。中途若中斷，新舊檔案都不會留下。";
+    directly_no_space: "Directly is not possible: the new file does not fit even without the old one.", "無法直接覆寫：即使移除舊檔案，空間仍放不下新檔案。";
+    directly_unsafe: "Directly is not possible: the old file is a link, or both may be the same file.", "無法直接覆寫：舊檔案是連結，或兩者可能是同一個檔案。";
+    check_again: "Check again", "重新檢查";
+    for_all_such: "Do this for all such files", "套用到所有這類檔案";
     for_all: "Do this for all conflicts", "套用到所有衝突";
     skip_all: "Skip all further errors", "略過後續所有錯誤";
     failed_title: "“{0}” failed", "「{0}」處理失敗";

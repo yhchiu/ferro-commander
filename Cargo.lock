@@ -1603,6 +1603,7 @@ dependencies = [
  "jiff 0.2.46",
  "log",
  "regex",
+ "same-file",
  "tempfile",
  "trash",
  "windows-sys 0.61.2",

@@ -1,7 +1,7 @@
 //! The work of a job.
 
-use super::{Action, Answer, Question, Shared, State, Transfer};
-use crate::{Location, location::same_fs, trash::trash};
+use super::{Action, Answer, Direct, Question, Shared, State, Transfer};
+use crate::{location::same_fs, trash::trash};
 use ferro_vfs::*;
 use std::{
     collections::{HashMap, HashSet},
@@ -28,12 +28,20 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         shared,
         ignored: HashSet::new(),
         rule: None,
+        replacing: None,
+        ask_above: None,
         buffer: Vec::new(),
         speed_mark: (Instant::now(), 0),
     };
     match action {
-        Action::Copy(transfer) => runner.copy(transfer),
-        Action::Move(transfer) => runner.move_items(transfer),
+        Action::Copy(transfer) => {
+            runner.ask_above = transfer.ask_above;
+            runner.copy(transfer)
+        }
+        Action::Move(transfer) => {
+            runner.ask_above = transfer.ask_above;
+            runner.move_items(transfer)
+        }
         Action::Delete { fs, items } => runner.delete(fs.as_ref(), items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
     }
@@ -112,6 +120,28 @@ enum Rule {
     Rename,
 }
 
+/// How to replace files without asking again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replacing {
+    Skip,
+    Safely {
+        /// The user knows that there may be too little space.
+        anyway: bool,
+    },
+    Directly,
+}
+
+/// How a file gets to its place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// Nothing is there yet.
+    New,
+    /// The old file goes once the new one is complete.
+    Safely,
+    /// The new data is written over the old one.
+    Directly,
+}
+
 /// What to do with one item.
 enum Decision {
     Skip,
@@ -126,6 +156,8 @@ struct Runner<'a> {
     /// Kinds of errors the user no longer wants to hear about.
     ignored: HashSet<ErrorKind>,
     rule: Option<Rule>,
+    replacing: Option<Replacing>,
+    ask_above: Option<u64>,
     buffer: Vec<u8>,
     speed_mark: (Instant, u64),
 }
@@ -349,9 +381,6 @@ impl Runner<'_> {
         if nodes.is_empty() {
             return Ok(());
         }
-        self.check_space(&transfer.to)?;
-        self.enter(State::Running);
-        self.speed_mark = (Instant::now(), 0);
         let to = &transfer.to;
         let Some(mut listing) = self.attempt(&to.path, |_| {
             Listing::read_or_create(to.fs.as_ref(), &to.path)
@@ -360,6 +389,9 @@ impl Runner<'_> {
             nodes.iter().for_each(|(_, node)| self.skip(node));
             return Ok(());
         };
+        self.check_space(transfer, &nodes, &listing)?;
+        self.enter(State::Running);
+        self.speed_mark = (Instant::now(), 0);
         for (path, node) in &nodes {
             let name = new_name(transfer, &node.entry);
             let copier = Copier {
@@ -375,19 +407,29 @@ impl Runner<'_> {
         Ok(())
     }
 
-    /// Asks before starting something that cannot succeed.
-    fn check_space(&mut self, to: &Location) -> Step<()> {
-        if !to.fs.caps().has(Caps::SPACE) {
+    /// Asks before starting something that cannot succeed. The room that
+    /// replaced files make is taken into account as far as it is known.
+    fn check_space(
+        &mut self,
+        transfer: &Transfer,
+        nodes: &[(VPath, Node)],
+        listing: &Listing,
+    ) -> Step<()> {
+        let to = &transfer.to;
+        let Some(free) = free_space(to.fs.as_ref(), &to.path) else {
             return Ok(());
-        }
-        let needed = self.shared.lock().progress.bytes_total;
-        match to.fs.space(&to.path) {
-            Ok(space) if space.free < needed => {
-                let free = space.free;
-                self.ask(Question::NoSpace { needed, free })?;
-            }
-            Ok(_) => {}
-            Err(error) => log::info!("free space unknown: {error}"),
+        };
+        let replaced = nodes.iter().filter_map(|(path, node)| {
+            let name = new_name(transfer, &node.entry);
+            let is_itself = same_fs(&transfer.from, &to.fs) && to.path.child(&name) == *path;
+            let old = listing.0.get(&name).filter(|_| !is_itself)?;
+            (node.entry.kind == Kind::File && old.kind == Kind::File).then_some(old.size)
+        });
+        let replaced: u64 = replaced.sum();
+        let total = self.shared.lock().progress.bytes_total;
+        let needed = total.saturating_sub(replaced);
+        if free < needed {
+            self.ask(Question::NoSpace { needed, free })?;
         }
         Ok(())
     }
@@ -421,7 +463,7 @@ impl Runner<'_> {
             let target = dir.child(&name);
             let onto_itself = copier.same_fs && target == *path;
             let existing = discovered.take().or_else(|| listing.0.get(&name).cloned());
-            let decision = match existing {
+            let decision = match existing.clone() {
                 None => Decision::Put(name.clone(), false),
                 Some(_) if onto_itself && copier.moving => Decision::Skip,
                 // Copying to the same place asks for a duplicate.
@@ -471,9 +513,19 @@ impl Runner<'_> {
                 listing.insert(&node.entry, &name);
                 return self.put_folder(copier, path, node, &target, true);
             }
+            let way = match existing.filter(|_| replace) {
+                None => Way::New,
+                Some(old) => match self.choose(copier, path, &node.entry, &target, old)? {
+                    Some(way) => way,
+                    None => {
+                        self.skip(node);
+                        return Ok(false);
+                    }
+                },
+            };
             let copied = self.attempt(path, |runner| {
-                match runner.copy_file(copier, path, &node.entry, &target, replace) {
-                    Err(e) if e.kind == ErrorKind::AlreadyExists && !replace => {
+                match runner.copy_file(copier, path, &node.entry, &target, way) {
+                    Err(e) if e.kind == ErrorKind::AlreadyExists && way == Way::New => {
                         copier.to.stat(&target).map(Some)
                     }
                     result => result.map(|()| None),
@@ -595,99 +647,172 @@ impl Runner<'_> {
         })
     }
 
-    /// Copies a file or link. The target appears only once it is complete.
+    /// Finds out how to replace the file `old`. `None` means to leave it.
+    ///
+    /// Both files exist for a while, unless the user prefers to write over the
+    /// old one. That is worth a question if the files are large, or if there is
+    /// too little space.
+    fn choose(
+        &mut self,
+        copier: &Copier,
+        path: &VPath,
+        source: &Entry,
+        target: &VPath,
+        old: Entry,
+    ) -> Step<Option<Way>> {
+        if source.kind != Kind::File {
+            return Ok(Some(Way::Safely));
+        }
+        if !copier.to.caps().has(Caps::RENAME) {
+            return Ok(Some(Way::Directly));
+        }
+        let folder = target.parent().unwrap_or_else(VPath::root);
+        let is_large = self.ask_above.is_some_and(|limit| source.size > limit);
+        loop {
+            let free = free_space(copier.to, &folder);
+            let fits = free.is_none_or(|free| free >= source.size);
+            if fits && !is_large {
+                return Ok(Some(Way::Safely));
+            }
+            let direct = if old.kind != Kind::File
+                || may_be_same_file(copier, (path, source), (target, &old))
+            {
+                Direct::Unsafe
+            } else if free.is_some_and(|free| free.saturating_add(old.size) < source.size) {
+                Direct::NoSpace
+            } else {
+                Direct::Possible
+            };
+            match self.replacing {
+                _ if fits && direct != Direct::Possible => return Ok(Some(Way::Safely)),
+                Some(Replacing::Skip) => return Ok(None),
+                Some(Replacing::Safely { anyway }) if fits || anyway => {
+                    return Ok(Some(Way::Safely));
+                }
+                Some(Replacing::Directly) if direct == Direct::Possible => {
+                    return Ok(Some(Way::Directly));
+                }
+                _ => {}
+            }
+            let answer = self.ask(Question::Replace {
+                source: source.clone(),
+                target: old.clone(),
+                path: target.clone(),
+                free,
+                fits,
+                direct,
+            })?;
+            let is_possible = direct == Direct::Possible;
+            return Ok(match answer {
+                Answer::Retry => continue,
+                Answer::Safely => Some(Way::Safely),
+                Answer::SafelyAll => {
+                    self.replacing = Some(Replacing::Safely { anyway: !fits });
+                    Some(Way::Safely)
+                }
+                Answer::Directly if is_possible => Some(Way::Directly),
+                Answer::DirectlyAll if is_possible => {
+                    self.replacing = Some(Replacing::Directly);
+                    Some(Way::Directly)
+                }
+                Answer::SkipAll => {
+                    self.replacing = Some(Replacing::Skip);
+                    None
+                }
+                _ => None,
+            });
+        }
+    }
+
+    /// Copies a file or link. Unless it goes right over an old file, the target
+    /// appears only once it is complete.
     fn copy_file(
         &mut self,
         copier: &Copier,
         path: &VPath,
         entry: &Entry,
         target: &VPath,
-        replace: bool,
+        way: Way,
     ) -> Result<()> {
-        match entry.kind {
+        let via_part = way != Way::Directly && copier.to.caps().has(Caps::RENAME);
+        let place = if via_part {
+            part_beside(target)
+        } else {
+            target.clone()
+        };
+        let before = self.shared.lock().progress.bytes_done;
+        let mut begun = via_part;
+        let result = match entry.kind {
             Kind::LinkToFile | Kind::LinkToDir => {
                 self.begin(path, 0);
                 let link = entry.link_target.as_deref().filter(|_| copier.same_fs);
                 let link = link.ok_or_else(|| {
                     VfsError::new(ErrorKind::Unsupported, "a link to a folder is not copied")
                 })?;
-                if replace {
+                if way != Way::New && !via_part {
                     copier.to.remove_file(target)?;
                 }
-                return copier.to.create_symlink(target, link);
+                copier.to.create_symlink(&place, link)
             }
-            Kind::File => {}
+            Kind::File => {
+                self.begin(path, entry.size);
+                let mode = if way == Way::New || via_part {
+                    WriteMode::CreateNew
+                } else {
+                    WriteMode::Overwrite
+                };
+                self.copy_contents(copier, path, entry, &place, mode, &mut begun)
+                    .map(|()| keep_attributes(copier.to, &place, entry))
+            }
             Kind::Dir | Kind::Other => return Err(ErrorKind::Unsupported.into()),
-        }
-        self.begin(path, entry.size);
-        let via_part = copier.to.caps().has(Caps::RENAME);
-        let part = if via_part {
-            part_beside(target)
-        } else {
-            target.clone()
         };
-        let before = self.shared.lock().progress.bytes_done;
-        let result = self.copy_contents(copier, path, entry, &part, replace && !via_part);
         let result = result.and_then(|()| {
-            keep_attributes(copier.to, &part, entry);
             if via_part {
-                copier.to.rename(&part, target, replace)
+                copier.to.rename(&place, target, way != Way::New)
             } else {
                 Ok(())
             }
         });
-        if let Err(error) = &result {
-            // Without a part file, an existing target is somebody else's.
-            if (via_part || error.kind != ErrorKind::AlreadyExists)
-                && let Err(leftover) = copier.to.remove_file(&part)
-            {
-                log::info!("cannot remove {part}: {leftover}");
+        if result.is_err() {
+            // Half a file must not look like a whole one. What was never
+            // written to is somebody else's.
+            if begun && let Err(leftover) = copier.to.remove_file(&place) {
+                log::info!("cannot remove {place}: {leftover}");
             }
             self.shared.lock().progress.bytes_done = before;
         }
         result
     }
 
+    /// Sets `begun` as soon as the target is no longer what it was.
     fn copy_contents(
         &mut self,
         copier: &Copier,
         path: &VPath,
         entry: &Entry,
         target: &VPath,
-        replace: bool,
+        mode: WriteMode,
+        begun: &mut bool,
     ) -> Result<()> {
         let mut reader = copier.from.open_read(path, 0)?;
-        let mode = if replace {
-            WriteMode::Overwrite
-        } else {
-            WriteMode::CreateNew
-        };
-        let mut writer = copier.to.open_write(
-            target,
-            &WriteOptions {
-                mode,
-                size: Some(entry.size),
-            },
-        )?;
         let mut buffer = std::mem::take(&mut self.buffer);
         buffer.resize(BUFFER, 0);
-        let result = loop {
-            if self.checkpoint().is_err() {
-                break Err(ErrorKind::Cancelled.into());
-            }
-            let count = match reader.read(&mut buffer) {
-                Ok(0) => break Ok(()),
-                Ok(count) => count,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => break Err(error.into()),
-            };
-            if let Err(error) = writer.write_all(&buffer[..count]) {
-                break Err(error.into());
-            }
+        // Opening an old file for writing empties it. Find out before whether
+        // there is something to put into it.
+        let mut count = read(&mut reader, &mut buffer)?;
+        let size = Some(entry.size);
+        let mut writer = copier.to.open_write(target, &WriteOptions { mode, size })?;
+        *begun = true;
+        while count > 0 {
+            writer.write_all(&buffer[..count])?;
             self.add_bytes(count as u64);
-        };
+            if self.checkpoint().is_err() {
+                return Err(ErrorKind::Cancelled.into());
+            }
+            count = read(&mut reader, &mut buffer)?;
+        }
         self.buffer = buffer;
-        result.and_then(|()| writer.finish())
+        writer.finish()
     }
 
     // --- Moving ---
@@ -930,6 +1055,51 @@ fn totals(nodes: &[Node]) -> (u64, u64) {
         };
         (items + 1 + inner_items, bytes + own + inner_bytes)
     })
+}
+
+fn read(reader: &mut ReadStream, buffer: &mut [u8]) -> Result<usize> {
+    loop {
+        match reader.read(buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            result => return Ok(result?),
+        }
+    }
+}
+
+/// Free bytes on the volume of a folder, if the file system knows them.
+fn free_space(fs: &dyn Vfs, folder: &VPath) -> Option<u64> {
+    if !fs.caps().has(Caps::SPACE) {
+        return None;
+    }
+    match fs.space(folder) {
+        // Some file systems that are programs do not know their size.
+        Ok(space) => (space.total > 0).then_some(space.free),
+        Err(error) => {
+            log::info!("free space unknown: {error}");
+            None
+        }
+    }
+}
+
+/// Whether both could be one file that is reached in different ways, such as a
+/// hard link, or a share that is mounted as well. Writing over such a file
+/// would empty it before it is read.
+fn may_be_same_file(copier: &Copier, source: (&VPath, &Entry), target: (&VPath, &Entry)) -> bool {
+    let native = (
+        copier.from.native_path(source.0),
+        copier.to.native_path(target.0),
+    );
+    if let (Some(source), Some(target)) = native {
+        return same_file::is_same_file(source, target).unwrap_or(true);
+    }
+    if source.1.size != target.1.size {
+        return false;
+    }
+    match (source.1.modified, target.1.modified) {
+        // Servers often know the time in whole seconds only.
+        (Some(a), Some(b)) => a.abs_diff(b) <= 2000,
+        _ => true,
+    }
 }
 
 /// Name for an incomplete file next to its final place. The original name is

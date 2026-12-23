@@ -42,6 +42,7 @@ fn transfer(from: Location, items: &[&str], to: Location) -> Transfer {
         from: from.fs,
         to,
         new_name: None,
+        ask_above: None,
     }
 }
 

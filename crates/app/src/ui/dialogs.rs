@@ -341,6 +341,7 @@ impl TransferForm {
                 items: self.items.clone(),
                 to,
                 new_name: (is_single && self.name != old_name).then(|| self.name.clone()),
+                ask_above: None,
             };
             acts.push(Act::Start(if self.moves {
                 Action::Move(transfer)

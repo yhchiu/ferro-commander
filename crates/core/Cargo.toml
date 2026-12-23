@@ -17,6 +17,7 @@ encoding_rs = "0.8"
 jiff = "0.2"
 log.workspace = true
 regex = "1"
+same-file = "1"
 
 [target.'cfg(unix)'.dependencies]
 trash = "5"

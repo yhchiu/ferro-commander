@@ -937,6 +937,7 @@ impl App {
             items: vec![place.path],
             to,
             new_name: None,
+            ask_above: None,
         });
         let then = target.map_or(Then::Nothing, Then::Open);
         self.jobs.start(action, then, &self.context);
@@ -980,6 +981,7 @@ impl App {
                     items: clip.items,
                     to,
                     new_name: None,
+                    ask_above: None,
                 };
                 let action = if cut {
                     Action::Move(transfer)

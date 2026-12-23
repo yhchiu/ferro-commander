@@ -21,6 +21,8 @@ pub struct Transfer {
     pub to: Location,
     /// Name for the target if there is only one item. Otherwise ignored.
     pub new_name: Option<String>,
+    /// Asks how to replace a file if the new one has more bytes than this.
+    pub ask_above: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -115,6 +117,16 @@ impl Progress {
     }
 }
 
+/// Whether new data can be written right over the old one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direct {
+    Possible,
+    /// There is too little space even without the old file.
+    NoSpace,
+    /// The target is a link to a file elsewhere, or perhaps the source itself.
+    Unsafe,
+}
+
 /// Something only the user can decide.
 #[derive(Debug, Clone)]
 pub enum Question {
@@ -128,6 +140,20 @@ pub enum Question {
         replaceable: bool,
         /// A free name, for [`Answer::Rename`].
         suggestion: String,
+    },
+    /// The target will be replaced, but the new file is large, or there is no
+    /// room for it next to the old one.
+    Replace {
+        source: Entry,
+        target: Entry,
+        path: VPath,
+        /// Free bytes, if known.
+        free: Option<u64>,
+        /// Whether there is room for both. [`Answer::Safely`] is possible in
+        /// any case, because the old file stays if it fails.
+        fits: bool,
+        /// Whether [`Answer::Directly`] is possible.
+        direct: Direct,
     },
     Failed {
         path: VPath,
@@ -149,7 +175,8 @@ pub enum Answer {
     Skip,
     /// Skips this and everything that fails or conflicts for the same reason.
     SkipAll,
-    /// Tries again after an error, or goes on despite too little space.
+    /// Tries again after an error, or goes on despite too little space. For
+    /// [`Question::Replace`], looks again how much space there is.
     Retry,
     Overwrite,
     OverwriteAll,
@@ -160,6 +187,12 @@ pub enum Answer {
     Rename(String),
     /// Keeps both here and in all other conflicts, choosing names.
     RenameAll,
+    /// Replaces the old file once the new one is complete.
+    Safely,
+    SafelyAll,
+    /// Writes over the old file, which is lost if something goes wrong.
+    Directly,
+    DirectlyAll,
 }
 
 #[derive(Debug, Clone)]

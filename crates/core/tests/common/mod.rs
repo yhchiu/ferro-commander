@@ -3,13 +3,67 @@
 
 use ferro_core::Location;
 use ferro_vfs::*;
-use std::{fs, path::Path, sync::Arc};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 use tempfile::TempDir;
 
 /// The local file system in the role of a server: slower paths have to be used,
 /// and operations can be made to fail.
+#[derive(Clone)]
 pub struct Remote {
     pub refuse: fn(&str, &VPath) -> Option<ErrorKind>,
+    pub disk: Option<Arc<Disk>>,
+}
+
+/// A volume on which files take as many bytes as they are long.
+pub struct Disk {
+    folder: PathBuf,
+    pub total: AtomicU64,
+}
+
+impl Disk {
+    fn free(&self) -> u64 {
+        let used: u64 = fs::read_dir(&self.folder)
+            .unwrap()
+            .map(|item| item.unwrap().metadata().unwrap().len())
+            .sum();
+        self.total.load(Ordering::Relaxed).saturating_sub(used)
+    }
+}
+
+struct Writer {
+    path: VPath,
+    remote: Remote,
+    stream: Box<dyn WriteStream>,
+}
+
+impl Write for Writer {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if (self.remote.refuse)("data", &self.path).is_some() {
+            return Err(io::ErrorKind::ConnectionReset.into());
+        }
+        let disk = self.remote.disk.as_ref();
+        if disk.is_some_and(|disk| disk.free() < data.len() as u64) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.stream.write(data)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+impl WriteStream for Writer {
+    fn finish(self: Box<Self>) -> Result<()> {
+        self.stream.finish()
+    }
 }
 
 impl Remote {
@@ -18,7 +72,20 @@ impl Remote {
     }
 
     pub fn refusing(refuse: fn(&str, &VPath) -> Option<ErrorKind>) -> Arc<dyn Vfs> {
-        Arc::new(Self { refuse })
+        Arc::new(Self { refuse, disk: None })
+    }
+
+    /// A tree without folders on a volume of `total` bytes.
+    pub fn with_disk(tree: &Tree, total: u64) -> (Location, Arc<Disk>) {
+        let disk = Arc::new(Disk {
+            folder: tree.native(""),
+            total: total.into(),
+        });
+        let remote = Self {
+            refuse: |_, _| None,
+            disk: Some(disk.clone()),
+        };
+        (Location::new(Arc::new(remote), tree.path("")), disk)
     }
 
     fn check(&self, operation: &str, path: &VPath) -> Result<LocalFs> {
@@ -34,7 +101,11 @@ impl Vfs for Remote {
         "remote://server.example".into()
     }
     fn caps(&self) -> Caps {
-        Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED
+        let caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::SYMLINK;
+        match self.disk {
+            Some(_) => caps | Caps::SPACE,
+            None => caps,
+        }
     }
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
         self.check("list", dir)?.list(dir)
@@ -46,7 +117,12 @@ impl Vfs for Remote {
         self.check("read", path)?.open_read(path, offset)
     }
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
-        self.check("write", path)?.open_write(path, options)
+        let stream = self.check("write", path)?.open_write(path, options)?;
+        Ok(Box::new(Writer {
+            path: path.clone(),
+            remote: self.clone(),
+            stream,
+        }))
     }
     fn create_dir(&self, path: &VPath) -> Result<()> {
         self.check("create_dir", path)?.create_dir(path)
@@ -62,6 +138,16 @@ impl Vfs for Remote {
     }
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
         self.check("set_meta", path)?.set_meta(path, change)
+    }
+    fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
+        self.check("write", path)?.create_symlink(path, target)
+    }
+    fn space(&self, _: &VPath) -> Result<Space> {
+        let disk = self.disk.as_ref().ok_or(ErrorKind::Unsupported)?;
+        Ok(Space {
+            total: disk.total.load(Ordering::Relaxed),
+            free: disk.free(),
+        })
     }
 }
 

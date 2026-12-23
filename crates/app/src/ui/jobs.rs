@@ -15,7 +15,7 @@ use egui::{
     Vec2, vec2,
 };
 use egui_phosphor::regular as icon;
-use ferro_core::jobs::{Action, Answer, Question, Snapshot, State};
+use ferro_core::jobs::{Action, Answer, Direct, Question, Snapshot, State};
 use ferro_vfs::{Entry, VPath};
 use std::time::Duration;
 
@@ -244,6 +244,54 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
                 })
             })
         }
+        Question::Replace {
+            source,
+            target,
+            path,
+            free,
+            fits,
+            direct,
+        } => {
+            let title = fill(t().replace_title, &[&format::name(target)]);
+            let for_all = &mut running.for_all;
+            window(context, id, 560.0, &title, |ui| {
+                note(ui, ferro_vfs::names::display(path.as_str()));
+                versions(ui, source, target);
+                if let Some(free) = free.filter(|_| !fits) {
+                    let sizes = [format::size(source.size), format::size(free)];
+                    let text = fill(t().no_space_note, &[&sizes[0], &sizes[1]]);
+                    super::complaint(ui, &text);
+                }
+                note(ui, t().safely_note);
+                note(
+                    ui,
+                    match direct {
+                        Direct::Possible => t().directly_note,
+                        Direct::NoSpace => t().directly_no_space,
+                        Direct::Unsafe => t().directly_unsafe,
+                    },
+                );
+                ui.checkbox(for_all, t().for_all_such);
+                buttons(ui, |ui| {
+                    let choose = |one, all| Some(if *for_all { all } else { one });
+                    let mut reply = None;
+                    if primary_button(ui, t().safely, false).clicked() {
+                        reply = choose(Answer::Safely, Answer::SafelyAll);
+                    }
+                    let is_possible = *direct == Direct::Possible;
+                    if is_possible && ui.button(t().directly).clicked() {
+                        reply = choose(Answer::Directly, Answer::DirectlyAll);
+                    }
+                    if !fits && ui.button(t().check_again).clicked() {
+                        reply = Some(Answer::Retry);
+                    }
+                    if ui.button(t().skip).clicked() {
+                        reply = choose(Answer::Skip, Answer::SkipAll);
+                    }
+                    reply
+                })
+            })
+        }
         Question::Failed { path, error } => {
             let name = ferro_vfs::names::display(path.name().unwrap_or("/"));
             let for_all = &mut running.for_all;
@@ -299,6 +347,7 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
     };
     if let Some(reply) = reply {
         running.rename = None;
+        running.for_all = false;
         match reply {
             Reply::Answer(answer) => running.job.answer(answer),
             Reply::Stop => running.job.cancel(),
