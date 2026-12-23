@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs the Debian package in a clean system, starts the program there without
-# a graphics card, and copies a file with it. Needs Docker.
+# Installs the Debian package in a clean system, loads its plugins, starts the program
+# there without a graphics card, and copies a file with it. Needs Docker.
 #
 # Usage: test-deb.sh PACKAGE.deb [IMAGE] [FOLDER FOR PICTURES]
 #
@@ -30,11 +30,18 @@ export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
 desktop-file-validate /usr/share/applications/ferro-commander.desktop
 ferrocmd --version
+ferrocmd --plugins | tee /tmp/plugins
+version=$(ferrocmd --version | grep -o '[0-9.]*$')
+for plugin in ftp nfs sftp smb webdav; do
+    grep -q "^$plugin: $version " /tmp/plugins || { echo "$plugin does not work"; exit 1; }
+done
 mkdir -p /tmp/left /tmp/right
 echo content > /tmp/left/file.txt
-Xvfb :9 -screen 0 1280x800x24 > /dev/null 2>&1 &
-export DISPLAY=:9 FERRO_LOG=info
-sleep 1
+# It looks for a free number, since the network is that of the host.
+Xvfb -displayfd 3 -screen 0 1280x800x24 3> /tmp/display > /dev/null 2>&1 &
+while [ ! -s /tmp/display ]; do sleep 0.1; done
+DISPLAY=:$(cat /tmp/display)
+export DISPLAY FERRO_LOG=info
 ferrocmd /tmp/left /tmp/right 2> /tmp/log &
 program=$!
 for _ in $(seq 40); do

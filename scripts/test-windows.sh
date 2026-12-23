@@ -1,7 +1,8 @@
 #!/bin/sh
 # Starts the program of the Windows package in Wine that claims to be Windows 7,
-# copies a file with it, and drags one from one window to another. Needs Wine
-# (with 32-bit support for i686), Xvfb, xdotool, ImageMagick and unzip.
+# loads its plugins, copies a file with it, and drags one from one window to
+# another. Needs Wine (with 32-bit support for i686), Xvfb, xdotool, ImageMagick
+# and unzip.
 #
 # Usage: test-windows.sh PACKAGE.zip [FOLDER FOR PICTURES]
 set -eu
@@ -24,6 +25,14 @@ wine cmd /c ver 2> /dev/null | grep 'Windows 6.1'
 
 unzip -q "$package" -d "$work"
 drive=$WINEPREFIX/drive_c
+wine "$work/$name/ferrocmd.exe" --plugins --config 'C:\config' | tr -d '\r' | tee "$work/plugins"
+version=${name#ferro-commander-}
+for plugin in ftp nfs sftp smb webdav; do
+    grep -q "^$plugin: ${version%%-*} " "$work/plugins" || {
+        echo "$plugin does not work"
+        exit 1
+    }
+done
 mkdir "$drive/left" "$drive/right"
 echo content > "$drive/left/file.txt"
 wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\left' 'C:\right' &

@@ -30,6 +30,7 @@ Options:
       --renderer <gl|software>  How to draw. By default, OpenGL is used and,
                                 where that does not work, software
       --config <FOLDER>         Keep the settings in this folder
+      --plugins                 List the plugins, and fail if one cannot be used
   -h, --help                    Show this text
   -V, --version                 Show the version
 
@@ -47,6 +48,7 @@ struct Arguments {
     renderer: Renderer,
     storage: Storage,
     folders: Vec<PathBuf>,
+    lists_plugins: bool,
 }
 
 /// Returns `None` if there is nothing left to do.
@@ -55,6 +57,7 @@ fn arguments() -> Result<Option<Arguments>, lexopt::Error> {
         renderer: Renderer::Auto,
         storage: Storage::of_the_user(),
         folders: Vec::new(),
+        lists_plugins: false,
     };
     let mut parser = lexopt::Parser::from_env();
     while let Some(argument) = parser.next()? {
@@ -67,6 +70,7 @@ fn arguments() -> Result<Option<Arguments>, lexopt::Error> {
                 }
             }
             Long("config") => result.storage = Storage::new(parser.value()?.into()),
+            Long("plugins") => result.lists_plugins = true,
             Short('h') | Long("help") => {
                 println!("{HELP}");
                 return Ok(None);
@@ -144,8 +148,18 @@ fn main() -> ExitCode {
     };
     ferro_app::crash::install(&arguments.storage);
     let settings: Settings = arguments.storage.load("settings.json");
-    let viewport = viewport(&settings);
     let plugins = plugin_folders(&arguments.storage);
+    if arguments.lists_plugins {
+        let off = settings.plugins_off.into_keys().collect();
+        let (lines, is_fine) = plugins::list(&plugins, &off);
+        println!("{}", lines.join("\n"));
+        return if is_fine {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    let viewport = viewport(&settings);
     let options = Options {
         storage: arguments.storage,
         folders: arguments.folders,

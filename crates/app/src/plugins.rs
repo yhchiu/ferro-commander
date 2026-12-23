@@ -256,6 +256,24 @@ fn find(folders: &Folders, off: &BTreeSet<String>, known: &[Known]) -> Vec<Found
     found
 }
 
+/// A line for each plugin that can be found, and whether all of them can be used.
+pub fn list(folders: &Folders, off: &BTreeSet<String>) -> (Vec<String>, bool) {
+    let found = find(folders, off, &[]);
+    let line = |file: &Found| {
+        let state = match &file.state {
+            State::Loaded(plugin) => plugin.manifest.version.clone(),
+            State::Off => "turned off".to_owned(),
+            State::Failed(error) => format!("cannot be used, {error}"),
+        };
+        format!("{}: {state} ({})", file.name, file.path.display())
+    };
+    let is_usable = |file: &Found| !matches!(file.state, State::Failed(_));
+    (
+        found.iter().map(line).collect(),
+        found.iter().all(is_usable),
+    )
+}
+
 /// Deletes what [`unused`] has named, and nothing else that may be there.
 fn clean(folder: &Path) {
     for file in fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -376,6 +394,15 @@ mod tests {
         let known = [(path.clone(), plugin.clone())];
         let found = find(&folders, &BTreeSet::new(), &known);
         assert_eq!(names(&found), [broken, ("memory", true, "loaded")]);
+        let (lines, is_fine) = list(&folders, &BTreeSet::from(["broken".to_owned()]));
+        let broken_path = shipped.join(host::file_name("broken"));
+        let version = &plugin.manifest.version;
+        let expected = [
+            format!("broken: turned off ({})", broken_path.display()),
+            format!("memory: {version} ({})", path.display()),
+        ];
+        assert_eq!((lines, is_fine), (expected.to_vec(), true));
+        assert!(!list(&folders, &BTreeSet::new()).1);
         let State::Loaded(used) = &found[1].state else {
             unreachable!()
         };

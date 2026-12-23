@@ -17,9 +17,11 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   other programs.
 - **Removable drives** appear when they are plugged in, and can be mounted,
   unmounted and ejected at the side.
-- **Servers through plugins**: FTP (with and without TLS) and Samba or Windows
-  shares (SMB 2 and 3) come with it. Passwords are only kept if you ask for it,
-  in the keyring of the system.
+- **Servers through plugins**: SFTP, FTP (with and without TLS), Samba or Windows
+  shares (SMB 2 and 3), WebDAV and NFS (versions 3 and 4) come with it. SFTP, FTP
+  and WebDAV can go through an HTTP or SOCKS5 proxy server. Passwords are only kept
+  if you ask for it, in the keyring of the system. The settings install, turn off
+  and remove plugins, and say what is wrong with those that cannot be used.
 - **Tools**: search by name, content, size and date, also with regular
   expressions, with results that can be worked with like a folder; renaming many
   files with a preview; comparing two folders; a viewer for text, pictures and
@@ -59,6 +61,10 @@ the folder of its settings, `~/.config/ferro-commander` or
 `%APPDATA%\Ferro Commander`, and says so at the next start. The report contains
 no names of files, folders or servers, and is not sent anywhere.
 
+NFS servers trust the user numbers that computers tell them, and many only listen to
+the ports that Linux reserves for root. For ordinary Linux users, such a server needs
+the option `insecure` for the exported folder. Kerberos is not supported.
+
 ## Building
 
 Install [Rust](https://rustup.rs); the right version is chosen by itself.
@@ -95,11 +101,11 @@ for Windows 7 are possible with a current Rust.
 | Command | What it does | What it needs |
 |---------|--------------|---------------|
 | `scripts/check.sh` | Formatting, lints and all tests that need nothing else, also of the user interface | |
-| `scripts/integration-tests.sh` | FTP and Samba with real servers | Docker |
+| `scripts/integration-tests.sh` | All protocols with real servers, also through proxy servers | Docker |
 | `scripts/volume-tests.sh` | Mounting with a real UDisks2 and disk images | root, udisks2 |
 | `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
-| `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, and copies a file with it | Docker |
-| `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7 and copies a file with it | Wine, Xvfb, xdotool, ImageMagick |
+| `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, loads its plugins and copies a file with it | Docker |
+| `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7, loads its plugins and copies a file with it | Wine, Xvfb, xdotool, ImageMagick |
 
 ## How it is made
 
@@ -110,11 +116,12 @@ for Windows 7 are possible with a current Rust.
 | [`crates/core`](crates/core) | Copying, moving, deleting, searching, comparing, renaming |
 | [`crates/volumes`](crates/volumes) | Drives: listing, mounting, ejecting |
 | [`crates/app`](crates/app) | The window |
-| [`plugins/ftp`](plugins/ftp), [`plugins/smb`](plugins/smb) | The plugins that come with it |
+| [`crates/net`](crates/net) | What several network plugins need: certificates and proxy servers |
+| [`plugins`](plugins) | The plugins that come with it, and an example |
 
 [`docs/adr`](docs/adr) explains the larger decisions and
 [the specification](docs/plans/20261222_ferro-commander-v1/spec.md) the scope of
-the first version. NFS and cloud drives are planned as further plugins.
+the first version. Cloud drives are planned as further plugins.
 
 ### Writing a plugin
 
@@ -125,10 +132,10 @@ connection form is made, and a function that connects. The
 [`plugins/memory`](plugins/memory) is a complete one. Other languages can use the
 [C ABI](crates/plugin/src/abi.rs) directly.
 
-Put the library into the `plugins` folder next to the program, into
-`~/.config/ferro-commander/plugins`, or into `%APPDATA%\Ferro Commander\plugins`
-on Windows. A plugin can do everything the program can, so only install those
-you trust.
+Install the library in the settings, which copy it to
+`~/.config/ferro-commander/plugins`, or `%APPDATA%\Ferro Commander\plugins` on
+Windows. `ferrocmd --plugins` lists all plugins and what is wrong with them. A
+plugin can do everything the program can, so only install those you trust.
 
 ## License
 

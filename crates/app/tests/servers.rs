@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{CTRL, SHIFT, Window};
+use common::{ALT, CTRL, SHIFT, Window};
 use egui::{Key, pos2};
 #[cfg(unix)]
 use ferro_app::settings::Settings;
@@ -366,7 +366,7 @@ fn addresses_can_be_typed() {
 #[test]
 #[ignore = "needs servers"]
 fn ftp_with_tls() {
-    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    let host = server();
     let mut window = Window::new(&[("文件.txt", "over the wire")]);
     window.press_with(CTRL, Key::L);
     window.type_text(&format!("ftp://tester@{host}:2121/"));
@@ -429,7 +429,7 @@ fn ftp_with_tls() {
 #[test]
 #[ignore = "needs servers"]
 fn sftp_asks_what_it_needs() {
-    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    let host = server();
     let mut window = Window::new(&[]);
     window.press_with(CTRL, Key::L);
     window.type_text(&format!("sftp://tester@{host}:2242/"));
@@ -467,7 +467,7 @@ fn sftp_asks_what_it_needs() {
 #[test]
 #[ignore = "needs servers"]
 fn webdav_with_an_unknown_certificate() {
-    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    let host = server();
     let mut window = Window::new(&[("文件.txt", "over the wire")]);
     window.press_with(CTRL, Key::L);
     window.type_text(&format!("https://{host}:8443/dav"));
@@ -513,21 +513,30 @@ fn webdav_with_an_unknown_certificate() {
     assert!(!window.names(1).contains(&"e2e 測試".into()));
 }
 
-#[test]
-#[ignore = "needs servers"]
-fn samba_share() {
-    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
-    let mut window = Window::new(&[("folder/a.txt", "over the wire")]);
+/// Connects to a server, and moves, searches and copies a folder there.
+fn use_server(address: &str, title: &str, password: Option<&str>) {
+    let mut window = Window::new(&[
+        ("folder/a.txt", "over the wire"),
+        ("folder/deep/b.txt", "something else"),
+    ]);
     window.press_with(CTRL, Key::L);
-    window.type_text(&format!("smb://tester@{host}:4455/files"));
+    window.type_text(address);
     window.press(Key::Enter);
-    window.type_text("not-a-secret");
+    let button = format!("Disconnect {title}");
+    if let Some(password) = password {
+        // SFTP looks at the server before it asks for a password.
+        if address.starts_with("sftp") {
+            window.press(Key::Enter);
+            window.answer("Trust and connect");
+        }
+        window.type_text(password);
+    }
     window.press(Key::Enter);
-    let button = format!("Disconnect tester@{host}");
     window.wait("the connection", |w| w.has(&button));
 
+    let folder = format!("e2e {}", address.split(':').next().unwrap());
     window.press(Key::F7);
-    window.type_text("e2e samba");
+    window.type_text(&folder);
     window.press(Key::Enter);
     window.press(Key::Enter);
     window.press_with(CTRL, Key::U);
@@ -542,14 +551,60 @@ fn samba_share() {
     assert!(!window.path("left/folder").exists());
 
     window.press(Key::Tab);
+    window.press_with(ALT, Key::F7);
+    window.type_text("*.txt");
+    window.press(Key::Tab);
+    window.type_text("ELSE");
+    window.press(Key::Enter);
+    window.wait("the result", |w| w.has("b.txt"));
+    assert!(!window.has("a.txt"), "{}", window.text());
+    window.press(Key::Escape);
+
     window.select("folder");
     window.press(Key::F5);
     window.press(Key::Enter);
     assert_eq!(window.read("left/folder/a.txt"), "over the wire");
+    assert_eq!(window.read("left/folder/deep/b.txt"), "something else");
     window.press(Key::Backspace);
     window.press_with(SHIFT, Key::Delete);
     window.press(Key::Enter);
-    assert!(!window.names(1).contains(&"e2e samba".into()));
+    assert!(!window.names(1).contains(&folder));
+}
+
+/// Where the servers of `scripts/test-servers` are.
+fn server() -> String {
+    std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh")
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn samba_share() {
+    let title = format!("tester@{}", server());
+    let address = format!("smb://{title}:4455/files");
+    use_server(&address, &title, Some("not-a-secret"));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn sftp_server() {
+    let title = format!("tester@{}", server());
+    let address = format!("sftp://{title}:2242/home/tester");
+    use_server(&address, &title, Some("not-a-secret"));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn nfs_export() {
+    let title = server();
+    use_server(&format!("nfs://{title}:20490/open"), &title, None);
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn webdav_server() {
+    let title = format!("tester@{}", server());
+    let address = format!("http://{title}:8480/dav");
+    use_server(&address, &title, Some("not-a-secret"));
 }
 
 #[test]
@@ -646,7 +701,7 @@ fn the_password_of_a_proxy_server_is_kept_by_the_system() {
 #[test]
 #[ignore = "needs servers"]
 fn a_server_behind_a_proxy_server() {
-    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    let host = server();
     let mut window = Window::new(&[]);
     let fields = [
         ("Address", &*host),
