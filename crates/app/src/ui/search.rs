@@ -12,8 +12,8 @@ use crate::{
 };
 use egui::{
     Align, CentralPanel, Color32, Context, CornerRadius, EventFilter, FontId, Frame, Id, Key,
-    Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind,
-    Ui, WidgetInfo, WidgetType, pos2, vec2,
+    KeyboardShortcut, Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{
@@ -169,6 +169,9 @@ impl SearchPage {
         }
         if let Some(found) = self.found.get(self.cursor) {
             let place = self.folder(found).child(&found.entry.name);
+            if press(Modifiers::COMMAND, Key::Enter) {
+                return self.send(acts);
+            }
             if !found.entry.kind.is_dir_like() {
                 if press(Modifiers::NONE, Key::F3) {
                     acts.push(Act::View(place.clone(), found.entry.clone()));
@@ -211,6 +214,14 @@ impl SearchPage {
             let name = found.entry.name.clone();
             acts.push(Act::ShowFile(self.folder(found), name));
         }
+    }
+
+    /// Shows the results in the pane, where everything can be done with them.
+    fn send(&mut self, acts: &mut Vec<Act>) {
+        self.stop();
+        let places = self.found.iter();
+        let places = places.map(|found| found.dir.child(&found.entry.name));
+        acts.push(Act::ShowPlaces(self.searched.clone(), places.collect()));
     }
 
     fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
@@ -314,14 +325,33 @@ impl SearchPage {
         }
     }
 
-    fn state(&self, ui: &mut Ui) {
+    fn state(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        if self.status.folders == 0 && self.search.is_none() {
+            ui.horizontal_centered(|ui| note(ui, t().search_note));
+            return;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if !self.found.is_empty() {
+                let text = format!("{}  {}", icon::ARROW_SQUARE_IN, t().results_to_pane);
+                let button = ui.button(text);
+                button.widget_info(|| {
+                    WidgetInfo::labeled(WidgetType::Button, true, t().results_to_pane)
+                });
+                let keys = KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
+                let keys = ui.ctx().format_shortcut(&keys);
+                if button.on_hover_text(keys).clicked() {
+                    self.send(acts);
+                }
+                ui.add_space(8.0);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.counts(ui));
+        });
+    }
+
+    fn counts(&self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
             let status = &self.status;
             let found = self.found.len();
-            if status.folders == 0 && self.search.is_none() {
-                note(ui, t().search_note);
-                return;
-            }
             note(ui, fill(t().found, &[&found, &status.folders]));
             if status.unreadable > 0 {
                 let color = palette(ui).danger;
@@ -460,9 +490,9 @@ impl Page for SearchPage {
                 self.form(ui);
             });
         Panel::bottom("search-status")
-            .exact_size(30.0)
-            .frame(frame(2))
-            .show_inside(ui, |ui| self.state(ui));
+            .exact_size(38.0)
+            .frame(frame(4))
+            .show_inside(ui, |ui| self.state(ui, acts));
         CentralPanel::default()
             .frame(frame(8))
             .show_inside(ui, |ui| self.results(ui, acts));

@@ -8,6 +8,7 @@ use crate::{
     keys::Command,
     pane::Pane,
     settings::{ThumbnailSize, View},
+    source::Source,
     tab::Tab,
     theme::{self, palette},
     thumbnails::Thumbnails,
@@ -170,7 +171,9 @@ fn tabs(
         };
         let mut inner = area.shrink2(vec2(9.0, 0.0));
         let glyph = Rect::from_min_size(inner.min, vec2(16.0, inner.height()));
-        let symbol = if tab.location.fs.caps().has(Caps::LOCAL) {
+        let symbol = if let Some((symbol, _)) = source(tab) {
+            symbol
+        } else if tab.location.fs.caps().has(Caps::LOCAL) {
             icon::FOLDER_SIMPLE
         } else {
             icon::GLOBE_SIMPLE
@@ -222,8 +225,19 @@ fn tabs(
     }
 }
 
+/// Icon and name of a list that is not just a folder.
+fn source(tab: &Tab) -> Option<(&'static str, &'static str)> {
+    match tab.source() {
+        Source::Folder => None,
+        Source::Places(_) => Some((icon::MAGNIFYING_GLASS, t().results)),
+    }
+}
+
 /// Name of the folder, or of the server at its top.
 pub fn title(tab: &Tab) -> String {
+    if let Some((_, name)) = source(tab) {
+        return name.to_owned();
+    }
     match tab.location.path.name() {
         Some(name) => ferro_vfs::names::display(name).into_owned(),
         None if !tab.location.fs.caps().has(Caps::LOCAL) => tab.location.fs.label(),
@@ -407,6 +421,11 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
             path.clone(),
         ));
     }
+    let source = source(pane.tab());
+    // The name is in the tab. The room here is for the path.
+    if let Some((symbol, _)) = source {
+        parts.push((symbol.to_owned(), path.clone()));
+    }
 
     // The last folders matter most.
     let font = FontId::proportional(13.0);
@@ -483,7 +502,7 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
             color,
             Align::Min,
         );
-        if response.clicked() {
+        if response.clicked() && !(is_last && source.is_some()) {
             acts.push(Act::GoToPath(side, path.clone()));
         }
         if let Some(dragged) = response.dnd_release_payload::<files::Dragged>() {

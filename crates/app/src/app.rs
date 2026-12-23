@@ -13,7 +13,7 @@ use crate::{
     pane::{self, Pane},
     secrets::Secrets,
     settings::{Settings, Storage, Theme, ThumbnailSize, View},
-    source::Item,
+    source::{Item, Source},
     system, system_fonts,
     tab::{Arrival, Row, Tab},
     theme,
@@ -88,6 +88,8 @@ pub enum Act {
     OpenEditor(Location, Entry),
     /// Leaves the page and puts the cursor on a file of a folder.
     ShowFile(Location, String),
+    /// Leaves the page and lists items from below a folder.
+    ShowPlaces(Location, Vec<VPath>),
     ClosePage,
     /// A file has other contents.
     Changed(Location),
@@ -784,7 +786,10 @@ impl App {
             Act::Created(folder, name) => {
                 for (side, pane) in self.panes.iter_mut().enumerate() {
                     for tab in pane.tabs.iter_mut().filter(|tab| tab.is_about(&folder)) {
-                        if side == self.active && tab.location == folder {
+                        if side == self.active && tab.is_mixed() {
+                            // The new item may not belong into the list.
+                            tab.go(folder.clone(), Some(name.clone()), &context);
+                        } else if side == self.active {
                             tab.reload_at(name.clone(), &context);
                         } else {
                             tab.reload(&context);
@@ -813,6 +818,11 @@ impl App {
             Act::ShowFile(folder, name) => {
                 self.close_page();
                 self.tab().go(folder, Some(name), &context);
+            }
+            Act::ShowPlaces(base, places) => {
+                self.close_page();
+                let source = Source::Places(Arc::new(places));
+                self.tab().show(base, source, None, &context);
             }
             Act::ClosePage => self.close_page(),
             Act::Changed(place) => {

@@ -40,6 +40,100 @@ fn files_are_found_by_name_and_content() {
     assert!(!window.has("1 found in 3 folders"));
 }
 
+/// Searches for pictures and shows them in the left pane.
+fn found_pictures() -> Window {
+    let mut window = Window::new(&[
+        ("a.png", "top"),
+        ("one/a.png", "one"),
+        ("one/b.png", "one b"),
+        ("two/deep/a.png", "deep"),
+        ("two/c.txt", "no picture"),
+    ]);
+    window.press_with(ALT, Key::F7);
+    window.type_text("*.png");
+    window.press(Key::Enter);
+    window.click("Show in pane");
+    window
+}
+
+#[test]
+fn results_are_worked_with_in_a_pane() {
+    let mut window = found_pictures();
+    assert_eq!(window.names(0), ["a.png", "a.png", "a.png", "b.png"]);
+    assert!(window.has("Results"), "{}", window.text());
+    window.click("Folder");
+    assert_eq!(window.names(0), ["a.png", "a.png", "b.png", "a.png"]);
+    window.picture("results-in-pane");
+
+    // Both are called a.png, and there is place for one.
+    window.select("one/a.png");
+    window.press(Key::Insert);
+    window.select("two/deep/a.png");
+    window.press(Key::Insert);
+    window.press(Key::F5);
+    window.harness_press(Key::Enter);
+    window.wait("a question", |window| window.has("Keep both"));
+    window.answer("Keep both");
+    assert_eq!(window.names(1), ["a (2).png", "a.png"]);
+    let mut contents = [window.read("right/a.png"), window.read("right/a (2).png")];
+    contents.sort();
+    assert_eq!(contents, ["deep", "one"]);
+
+    window.select("one/b.png");
+    window.press(Key::F6);
+    window.press(Key::Enter);
+    assert_eq!(window.read("right/b.png"), "one b");
+    assert_eq!(window.names(0), ["a.png", "a.png", "a.png"]);
+
+    window.select("two/deep/a.png");
+    window.press_with(SHIFT, Key::Delete);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["a.png", "a.png"]);
+    assert!(window.path("left/two/deep").exists());
+    assert!(!window.path("left/two/deep/a.png").exists());
+
+    // Back leads to the folder that was shown before, and forward to the list.
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.names(0), ["one", "two", "a.png"]);
+    window.press_with(ALT, Key::ArrowRight);
+    assert_eq!(window.names(0), ["a.png", "a.png"]);
+    window.press(Key::Backspace);
+    assert_eq!(window.names(0), ["one", "two", "a.png"]);
+}
+
+#[test]
+fn results_are_renamed() {
+    let mut window = found_pictures();
+    window.select("one/b.png");
+    window.press(Key::F2);
+    window.type_text("z");
+    window.press(Key::Enter);
+    assert_eq!(window.read("left/one/z.png"), "one b");
+    assert_eq!(window.cursor(), "z.png");
+    assert_eq!(window.names(0), ["a.png", "a.png", "a.png", "z.png"]);
+
+    // The same new name is possible in different folders.
+    window.press_with(CTRL, Key::A);
+    window.press_with(CTRL, Key::M);
+    window.type_text("new [N]");
+    window.press(Key::Enter);
+    window.picture("rename-results");
+    for name in ["new a", "one/new a", "one/new z", "two/deep/new a"] {
+        assert!(window.path(&format!("left/{name}.png")).exists(), "{name}");
+    }
+    window.click("Undo");
+    assert_eq!(window.read("left/two/deep/a.png"), "deep");
+    window.press(Key::Escape);
+    assert_eq!(window.names(0), ["a.png", "a.png", "a.png", "z.png"]);
+
+    // What is new is shown where it is.
+    window.press(Key::F7);
+    window.type_text("fresh");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["fresh", "one", "two", "a.png"]);
+    assert_eq!(window.cursor(), "fresh");
+}
+
 #[test]
 fn searches_can_be_narrowed() {
     let big = "x".repeat(3000);

@@ -301,6 +301,7 @@ texts! {
     unreadable: "{0} could not be read", "{0} 個無法讀取";
     results: "Results", "搜尋結果";
     nothing_found: "Nothing found", "沒有找到任何項目";
+    results_to_pane: "Show in pane", "送到面板";
 
     // Renaming many files
     rename_name: "Name", "主檔名";

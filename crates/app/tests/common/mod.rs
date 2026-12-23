@@ -529,12 +529,14 @@ impl Window {
         entry.map_or("..".into(), |entry| entry.name.clone())
     }
 
-    /// Puts the cursor on an item of the active pane.
-    pub fn select(&mut self, name: &str) {
+    /// Puts the cursor on an item of the active pane. In lists with items from
+    /// many folders, the name needs the folder in front of it.
+    pub fn select(&mut self, key: &str) {
         let app = self.app();
         let active = app.active;
-        app.panes[active].tab_mut().select(name);
-        assert_eq!(self.cursor(), name);
+        let tab = app.panes[active].tab_mut();
+        tab.select(key);
+        assert!(tab.current().is_some_and(|item| item.has_key(key)), "{key}");
         self.settle();
     }
 

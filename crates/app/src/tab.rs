@@ -485,6 +485,10 @@ impl Tab {
         }
     }
 
+    pub fn source(&self) -> &Source {
+        &self.source
+    }
+
     /// Whether the items can be in different folders.
     pub fn is_mixed(&self) -> bool {
         self.source.is_mixed()
