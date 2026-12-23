@@ -1,32 +1,33 @@
 //! The bars above and below the panes, and the menus.
 
-use super::{icon_button, icon_button_at, line};
+use super::{icon_button, line};
 use crate::{
-    app::{Act, PaneMenu, Shared},
+    app::{Act, PaneMenu},
     i18n::t,
     keys::Command,
     theme::{self, palette},
 };
 use egui::{
-    Align, Button, CornerRadius, FontId, Layout, Rect, RichText, Sense, Ui, Vec2, WidgetInfo,
-    WidgetType, containers::menu::MenuButton, vec2,
+    Align, Button, CornerRadius, FontId, Layout, Rect, Response, RichText, Sense, Ui, WidgetInfo,
+    WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 
 /// An entry of a menu.
 pub fn command_item(ui: &mut Ui, command: Command, acts: &mut Vec<Act>) {
-    let keys = RichText::new(command.keys(ui.ctx()))
-        .color(palette(ui).faint)
-        .size(12.0);
-    let button = Button::new((
-        RichText::new(command.icon()).size(16.0),
-        format!(" {}", command.title()),
-    ))
-    .right_text(keys)
-    .min_size(vec2(230.0, 0.0));
-    if ui.add(button).clicked() {
+    let keys = command.keys(ui.ctx());
+    if entry(ui, command.icon(), command.title(), &keys).clicked() {
         acts.push(Act::Run(command));
     }
+}
+
+/// Anything in a menu, with keys at the right.
+pub fn entry(ui: &mut Ui, symbol: &str, title: &str, keys: &str) -> Response {
+    let keys = RichText::new(keys).color(palette(ui).faint).size(12.0);
+    let button = Button::new((RichText::new(symbol).size(16.0), format!(" {title}")))
+        .right_text(keys)
+        .min_size(vec2(230.0, 0.0));
+    ui.add(button)
 }
 
 /// Commands of a menu. `None` is a line.
@@ -149,6 +150,7 @@ const VIEW: Items = &[
     Some(Command::Refresh),
     Some(Command::Filter),
     Some(Command::Hidden),
+    Some(Command::Toolbar),
     Some(Command::Sidebar),
     Some(Command::Theme),
 ];
@@ -161,7 +163,7 @@ const TOOLS: Items = &[
     Some(Command::Terminal),
 ];
 
-fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
+pub fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let menus = [
         (icon::FILES, t().menu_files, FILES),
@@ -185,56 +187,8 @@ fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
     }
 }
 
-pub fn toolbar(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
-    ui.spacing_mut().item_spacing.x = 2.0;
-    const SIZE: f32 = 32.0;
-    ui.horizontal_centered(|ui| {
-        let symbol = RichText::new(icon::LIST).size(19.0).color(palette(ui).dim);
-        let button = Button::new(symbol)
-            .min_size(Vec2::splat(SIZE))
-            .frame_when_inactive(false);
-        let (menu, _) = MenuButton::from_button(button).ui(ui, |ui| main_menu(ui, acts));
-        menu.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t().menu));
-        let mut button = |ui: &mut Ui, command: Command, on: bool| {
-            if icon_button_at(ui, command.icon(), &hint(ui, command), SIZE, on).clicked() {
-                acts.push(Act::Run(command));
-            }
-        };
-        button(ui, Command::Sidebar, shared.settings.sidebar);
-        separator(ui);
-        for command in LEFT {
-            button(ui, *command, false);
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            for command in RIGHT {
-                let on = *command == Command::Hidden && shared.settings.show_hidden;
-                button(ui, *command, on);
-            }
-        });
-    });
-}
-
-const LEFT: &[Command] = &[
-    Command::NewFolder,
-    Command::NewFile,
-    Command::Swap,
-    Command::SameFolder,
-    Command::Search,
-    Command::MultiRename,
-    Command::Connect,
-    Command::Terminal,
-];
-
-const RIGHT: &[Command] = &[Command::Settings, Command::Theme, Command::Hidden];
-
-fn separator(ui: &mut Ui) {
-    let (area, _) = ui.allocate_exact_size(vec2(13.0, 18.0), Sense::hover());
-    let stroke = egui::Stroke::new(1.0_f32, palette(ui).border);
-    ui.painter().vline(area.center().x, area.y_range(), stroke);
-}
-
 /// Name of a command and its keys.
-fn hint(ui: &Ui, command: Command) -> String {
+pub fn hint(ui: &Ui, command: Command) -> String {
     let keys = command.keys(ui.ctx());
     if keys.is_empty() {
         command.title().to_owned()

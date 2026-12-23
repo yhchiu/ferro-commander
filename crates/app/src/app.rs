@@ -13,10 +13,11 @@ use crate::{
     pane::{self, Pane},
     secrets::Secrets,
     settings::{Settings, Storage, Theme, ThumbnailSize, View},
-    system_fonts,
+    system, system_fonts,
     tab::{Arrival, Row, Tab},
     theme,
     thumbnails::Thumbnails,
+    toolbar::{self, Places, Problem},
     ui,
     ui::{
         Page,
@@ -52,6 +53,8 @@ pub enum Act {
     Activate(usize),
     /// Shows a folder in the active pane.
     GoHere(Location),
+    /// Starts another program, see [`toolbar::arguments`].
+    StartProgram(String),
     NewTabHere(Location),
     /// Another folder of the same file system.
     GoToPath(usize, VPath),
@@ -108,6 +111,8 @@ pub struct Shared<'a> {
     pub active: usize,
     /// Its folder.
     pub here: &'a Location,
+    /// How that is shown.
+    pub view: View,
     /// The pane whose filter has been opened.
     pub filtering: Option<usize>,
 }
@@ -294,6 +299,7 @@ impl App {
             places: &self.places,
             active: self.active,
             here: &self.panes[self.active].tab().location,
+            view: self.panes[self.active].tab().view(),
             filtering: self.filtering,
         }
     }
@@ -301,11 +307,15 @@ impl App {
     fn draw(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let background = theme::palette(ui).background;
         let bar = |margin: Margin| Frame::new().fill(background).inner_margin(margin);
-        Panel::top("toolbar")
-            .exact_size(44.0)
-            .show_separator_line(false)
-            .frame(bar(Margin::symmetric(8, 4)))
-            .show_inside(ui, |ui| ui::bars::toolbar(ui, &self.shared(), acts));
+        if self.settings.toolbar {
+            Panel::top("toolbar")
+                .exact_size(44.0)
+                .show_separator_line(false)
+                .frame(bar(Margin::symmetric(8, 4)))
+                .show_inside(ui, |ui| ui::toolbar::show(ui, &self.shared(), acts));
+        } else {
+            ui.add_space(8.0);
+        }
         if self.settings.function_keys {
             Panel::bottom("function-keys")
                 .exact_size(38.0)
@@ -372,6 +382,7 @@ impl App {
         }
         let areas = [area.with_max_x(middle), area.with_min_x(middle + GAP)];
         let here = self.panes[self.active].tab().location.clone();
+        let view = self.panes[self.active].tab().view();
         let shared = Shared {
             settings: &self.settings,
             drives: &self.drives,
@@ -379,6 +390,7 @@ impl App {
             places: &self.places,
             active: self.active,
             here: &here,
+            view,
             filtering: self.filtering,
         };
         for (side, area) in areas.into_iter().enumerate() {
@@ -698,6 +710,7 @@ impl App {
             Act::Run(command) => self.run(command),
             Act::Activate(side) => self.activate(side),
             Act::GoHere(to) => self.go(self.active, to),
+            Act::StartProgram(line) => self.start_program(&line),
             Act::NewTabHere(at) => self.new_tab(self.active, at),
             Act::GoToPath(side, path) => {
                 let fs = self.panes[side].tab().location.fs.clone();
@@ -949,8 +962,37 @@ impl App {
         }
     }
 
+    /// Starts a program with what is chosen in the panes.
+    fn start_program(&mut self, line: &str) {
+        let native = |place: &Location| place.fs.native_path(&place.path);
+        let tab = self.panes[self.active].tab();
+        let file = |entry: &Entry| native(&tab.location.child(&entry.name));
+        let places = Places {
+            folder: native(&tab.location),
+            other: native(&self.panes[1 - self.active].tab().location),
+            file: tab.current().and_then(file),
+            files: tab.chosen().into_iter().filter_map(file).collect(),
+        };
+        let words = match toolbar::arguments(line, &places) {
+            Ok(words) => words,
+            Err(problem) => {
+                let text = match problem {
+                    Problem::Empty => t().no_program,
+                    Problem::Quote => t().quote_missing,
+                    Problem::NotLocal => t().only_local_files,
+                };
+                let title = fill(t().cannot_run, &[&line]);
+                return self.toasts.bad(title, text.to_owned());
+            }
+        };
+        if let Err(error) = system::start(&words, places.folder.as_deref()) {
+            let title = fill(t().cannot_run, &[&words[0].to_string_lossy()]);
+            self.toasts.bad(title, format::error(&error.into()));
+        }
+    }
+
     fn open_native(&mut self, path: &std::path::Path) {
-        if let Err(error) = crate::system::open(path) {
+        if let Err(error) = system::open(path) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let title = fill(t().cannot_open, &[&name]);
             self.toasts.bad(title, format::error(&error.into()));
@@ -1247,8 +1289,10 @@ impl App {
                 let Some(folder) = location.fs.native_path(&location.path) else {
                     return;
                 };
-                let result = crate::system::open_terminal(&folder, &self.settings.terminal);
-                if let Err((program, error)) = result {
+                if !self.settings.terminal.trim().is_empty() {
+                    return self.start_program(&self.settings.terminal.clone());
+                }
+                if let Err((program, error)) = system::open_terminal(&folder) {
                     let title = fill(t().cannot_run, &[&program]);
                     self.toasts.bad(title, format::error(&error.into()));
                 }
@@ -1262,6 +1306,7 @@ impl App {
                     tab.set_show_hidden(self.settings.show_hidden);
                 }
             }
+            Command::Toolbar => self.settings.toolbar ^= true,
             Command::Sidebar => self.settings.sidebar ^= true,
             Command::Theme => {
                 self.settings.theme = match context.theme() {

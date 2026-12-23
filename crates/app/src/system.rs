@@ -1,19 +1,32 @@
 //! Other programs and the desktop.
 
 use std::{
+    ffi::OsString,
     io,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
 };
 
 /// Starts a program that outlives this one.
+#[cfg(not(windows))]
 fn launch(command: &mut Command) -> io::Result<()> {
+    use std::process::Stdio;
+    let command = command.stdin(Stdio::null());
     let child = command
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
     reap(child);
+    Ok(())
+}
+
+/// Starts a program that outlives this one. If it belongs into a console, it gets
+/// one of its own.
+#[cfg(windows)]
+fn launch(command: &mut Command) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    reap(command.creation_flags(CREATE_NEW_CONSOLE).spawn()?);
     Ok(())
 }
 
@@ -60,38 +73,34 @@ pub fn open(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Opens a terminal in a folder. `custom` is the command of the user, if any.
-/// Returns the name of the program that could not be started.
-pub fn open_terminal(folder: &Path, custom: &str) -> Result<(), (String, io::Error)> {
-    let mut words = custom.split_whitespace();
-    if let Some(program) = words.next() {
-        return launch(Command::new(program).args(words).current_dir(folder))
-            .map_err(|error| (program.to_owned(), error));
+/// Starts a program with arguments in a folder, or in the current one.
+pub fn start(words: &[OsString], folder: Option<&Path>) -> io::Result<()> {
+    let (program, arguments) = words.split_first().ok_or(io::ErrorKind::NotFound)?;
+    let mut command = Command::new(program);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
     }
-    default_terminal(folder)
+    launch(command.args(arguments))
 }
 
+/// Opens the terminal of the system in a folder. Returns the name of the program
+/// if it could not be started.
 #[cfg(windows)]
-fn default_terminal(folder: &Path) -> Result<(), (String, io::Error)> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NEW_CONSOLE: u32 = 0x10;
+pub fn open_terminal(folder: &Path) -> Result<(), (String, io::Error)> {
     let program = std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".to_owned());
-    Command::new(&program)
-        .current_dir(folder)
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map(reap)
-        .map_err(|error| (program, error))
+    launch(Command::new(&program).current_dir(folder)).map_err(|error| (program, error))
 }
 
+/// The same on a Mac.
 #[cfg(target_os = "macos")]
-fn default_terminal(folder: &Path) -> Result<(), (String, io::Error)> {
+pub fn open_terminal(folder: &Path) -> Result<(), (String, io::Error)> {
     launch(Command::new("open").args(["-a", "Terminal"]).arg(folder))
         .map_err(|error| ("Terminal".to_owned(), error))
 }
 
+/// The same on other systems, which have no fixed one.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn default_terminal(folder: &Path) -> Result<(), (String, io::Error)> {
+pub fn open_terminal(folder: &Path) -> Result<(), (String, io::Error)> {
     // The first is what the user or distribution prefers.
     const TERMINALS: [&str; 8] = [
         "x-terminal-emulator",
@@ -111,4 +120,37 @@ fn default_terminal(folder: &Path) -> Result<(), (String, io::Error)> {
     }
     let error = io::Error::from(io::ErrorKind::NotFound);
     Err((TERMINALS[0].to_owned(), error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, thread::sleep, time::Duration};
+
+    #[test]
+    fn programs_are_started_in_a_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let line = if cfg!(windows) {
+            ["cmd", "/c", "echo done > started"]
+        } else {
+            ["sh", "-c", "echo done > started"]
+        };
+        start(&line.map(OsString::from), Some(folder.path())).unwrap();
+        let has_ended = || {
+            let text = fs::read_to_string(folder.path().join("started"));
+            text.is_ok_and(|text| text.trim() == "done")
+        };
+        for _ in 0..1000 {
+            if has_ended() {
+                break;
+            }
+            sleep(Duration::from_millis(10));
+        }
+        assert!(has_ended());
+
+        let missing = [OsString::from("no such program")];
+        let error = start(&missing, None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(start(&[], None).is_err());
+    }
 }

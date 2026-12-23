@@ -241,6 +241,7 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings) {
             settings.zoom = percent as f32 / 100.0;
         }
     });
+    ui.checkbox(&mut settings.toolbar, t().cmd_toolbar);
     ui.checkbox(&mut settings.sidebar, t().cmd_sidebar);
     ui.checkbox(&mut settings.function_keys, t().show_function_keys);
 }

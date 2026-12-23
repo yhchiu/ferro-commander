@@ -47,7 +47,8 @@ pub fn show(
     let ui = &mut ui;
     ui.set_clip_rect(area);
     ui.spacing_mut().item_spacing = Vec2::ZERO;
-    tabs(ui, side, pane, is_active, acts);
+    let has_menu = side == 0 && !shared.settings.toolbar;
+    tabs(ui, side, pane, is_active, has_menu, acts);
     path_bar(ui, side, pane, shared, acts);
     files::header(ui, side, pane.tab(), acts);
 
@@ -115,7 +116,14 @@ fn loading_note(ui: &mut Ui, area: Rect, to: &Location) {
     );
 }
 
-fn tabs(ui: &mut Ui, side: usize, pane: &Pane, is_active: bool, acts: &mut Vec<Act>) {
+fn tabs(
+    ui: &mut Ui,
+    side: usize,
+    pane: &Pane,
+    is_active: bool,
+    has_menu: bool,
+    acts: &mut Vec<Act>,
+) {
     let p = palette(ui);
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
     let radius = CornerRadius {
@@ -125,7 +133,15 @@ fn tabs(ui: &mut Ui, side: usize, pane: &Pane, is_active: bool, acts: &mut Vec<A
     };
     ui.painter()
         .rect_filled(bar, radius, p.raised.gamma_multiply(0.6));
-    let bar = bar.shrink2(vec2(6.0, 5.0));
+    let mut bar = bar.shrink2(vec2(6.0, 5.0));
+    if has_menu {
+        const MENU: f32 = 28.0;
+        let area =
+            Rect::from_center_size(bar.left_center() + vec2(MENU / 2.0, 0.0), Vec2::splat(MENU));
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
+        super::toolbar::menu_button(&mut ui, MENU, acts);
+        bar.min.x += MENU + 4.0;
+    }
     let room = bar.width() - 30.0;
     let count = pane.tabs.len();
     let width = ((room / count as f32) - 4.0).clamp(24.0, 190.0);
@@ -273,14 +289,23 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
             }
             ui.add_space(4.0);
 
+            // The path is more important than buttons, which are also in the menu.
+            const PATH: f32 = 84.0;
+            let room = ((ui.available_width() - PATH) / 30.0).max(0.0) as usize;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                path_button(ui, side, Command::Refresh, acts);
-                path_button(ui, side, Command::Filter, acts);
-                let size = shared.settings.thumbnail_size;
-                view_button(ui, side, pane.tab().view(), size, acts);
+                if room >= 4 {
+                    path_button(ui, side, Command::Refresh, acts);
+                }
+                if room >= 2 {
+                    path_button(ui, side, Command::Filter, acts);
+                }
+                if room >= 1 {
+                    let size = shared.settings.thumbnail_size;
+                    view_button(ui, side, pane.tab().view(), size, acts);
+                }
                 let path = &pane.tab().location.path;
                 let is_local = pane.tab().location.fs.caps().has(Caps::LOCAL);
-                if is_local {
+                if is_local && room >= 3 {
                     let is_favorite = shared.settings.favorites.contains(path);
                     let title = if is_favorite {
                         t().cmd_unfavorite

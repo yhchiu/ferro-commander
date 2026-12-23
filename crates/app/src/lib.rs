@@ -21,6 +21,7 @@ mod system_fonts;
 pub mod tab;
 pub mod theme;
 pub mod thumbnails;
+pub mod toolbar;
 pub mod ui;
 mod watcher;
 

@@ -1,6 +1,9 @@
 //! What the program remembers between runs.
 
-use crate::i18n::Language;
+use crate::{
+    i18n::Language,
+    toolbar::{self, Item},
+};
 use ferro_vfs::VPath;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -82,6 +85,12 @@ pub struct Settings {
     pub zoom: f32,
     pub show_hidden: bool,
     pub compact: bool,
+    /// Whether there is a bar above the panes.
+    pub toolbar: bool,
+    /// What is in it. `None` as long as the user has not changed it, so that new
+    /// versions can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolbar_items: Option<Vec<Item>>,
     pub sidebar: bool,
     pub function_keys: bool,
     /// Jobs that run at the same time.
@@ -108,6 +117,8 @@ impl Default for Settings {
             zoom: 1.0,
             show_hidden: false,
             compact: false,
+            toolbar: true,
+            toolbar_items: None,
             sidebar: true,
             function_keys: true,
             parallel_jobs: 2,
@@ -128,6 +139,10 @@ impl Settings {
     pub fn ask_above(&self) -> Option<u64> {
         self.ask_for_large_files
             .then(|| self.large_file.saturating_mul(1 << 20))
+    }
+
+    pub fn toolbar_items(&self) -> &[Item] {
+        self.toolbar_items.as_deref().unwrap_or(toolbar::usual())
     }
 
     pub fn thumbnail_cache_bytes(&self) -> u64 {
@@ -271,6 +286,16 @@ mod tests {
             ask_for_large_files: false,
             large_file: 5000,
             favorites: vec![VPath::new("/a b")],
+            toolbar: false,
+            toolbar_items: Some(vec![
+                Item::command(crate::keys::Command::Copy),
+                Item::Separator,
+                Item::Program {
+                    line: "x \"{file}\"".into(),
+                    title: "X".into(),
+                    icon: String::new(),
+                },
+            ]),
             ..Default::default()
         };
         storage.save("s.json", &settings).unwrap();

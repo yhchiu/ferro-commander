@@ -6,11 +6,21 @@ use egui_phosphor::regular as icon;
 
 macro_rules! commands {
     ($($command:ident: $text:ident, $icon:expr;)*) => {
+        /// The names are used in the settings, so they must not change.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Command { $($command,)* }
 
         impl Command {
             pub const ALL: &[Command] = &[$(Command::$command,)*];
+
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$command => stringify!($command),)* }
+            }
+
+            /// The command with this name.
+            pub fn named(name: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|command| command.name() == name)
+            }
 
             pub fn title(self) -> &'static str {
                 match self { $(Self::$command => t().$text,)* }
@@ -78,6 +88,7 @@ commands! {
     Thumbnails: cmd_thumbnails, icon::SQUARES_FOUR;
     Hidden: cmd_hidden, icon::EYE_SLASH;
     Sidebar: cmd_sidebar, icon::SIDEBAR_SIMPLE;
+    Toolbar: cmd_toolbar, icon::SQUARE_SPLIT_VERTICAL;
     Theme: cmd_theme, icon::MOON;
     Settings: cmd_settings, icon::GEAR_SIX;
     Keys: cmd_keys, icon::KEYBOARD;

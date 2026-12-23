@@ -6,6 +6,7 @@ mod common;
 
 use common::{CTRL, SHIFT, Window};
 use egui::Key;
+use ferro_app::toolbar::Item;
 use std::fs;
 
 /// Copies the file under the cursor to a server with room for 20 bytes, on which
@@ -330,4 +331,23 @@ fn samba_share() {
     window.press_with(SHIFT, Key::Delete);
     window.press(Key::Enter);
     assert!(!window.names(1).contains(&"e2e samba".into()));
+}
+
+#[test]
+fn other_programs_do_not_see_files_of_servers() {
+    let mut window = Window::new(&[]);
+    window.app().settings.toolbar_items = Some(vec![Item::Program {
+        line: "no-such-program {files}".into(),
+        title: "Show".into(),
+        icon: String::new(),
+    }]);
+    open_form(&mut window);
+    window.type_text("programs");
+    window.press(Key::Enter);
+    window.click("Show");
+    assert!(
+        window.text().contains("not on servers"),
+        "{}",
+        window.text()
+    );
 }

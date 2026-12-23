@@ -62,6 +62,7 @@ texts! {
     cmd_brief: "Brief", "簡潔";
     cmd_thumbnails: "Thumbnails", "縮圖";
     cmd_sidebar: "Sidebar", "側邊欄";
+    cmd_toolbar: "Toolbar", "工具列";
     cmd_theme: "Light or dark", "切換深淺色";
     cmd_settings: "Settings", "設定";
     cmd_keys: "Keyboard shortcuts", "鍵盤快速鍵";
@@ -70,6 +71,7 @@ texts! {
 
     // Menus
     menu: "Menu", "選單";
+    more: "More", "更多";
     menu_files: "Files", "檔案";
     menu_marks: "Marks", "選取";
     menu_go: "Go", "前往";
@@ -236,6 +238,9 @@ texts! {
     // Other messages
     copied_names: "Copied to the clipboard", "已複製到剪貼簿";
     cannot_run: "Cannot start {0}", "無法啟動 {0}";
+    no_program: "There is no program in this command line.", "這行指令沒有指定程式。";
+    quote_missing: "A quotation mark is missing.", "缺少一個引號。";
+    only_local_files: "Programs can only work with files on this computer, not on servers.", "外部程式只能處理這台電腦上的檔案，無法處理伺服器上的檔案。";
     nothing_to_paste: "There are no files in the clipboard", "剪貼簿裡沒有檔案";
     lost_place: "{0} is not available anymore", "{0} 已無法使用";
 
