@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 name=ferro-test-servers
 docker build --quiet --network host --tag "$name" scripts/test-servers
 keys=$(mktemp -d)
-container=$(docker run --detach --rm --network host --env OWNER="$(id -u)" --volume "$keys:/keys" "$name")
+container=$(docker run --detach --rm --network host --env OWNER="$(id -u)" \
+    --volume "$keys:/keys" --tmpfs /srv/small:size=4m "$name")
 trap 'docker stop --time 1 "$container" >/dev/null; rm -rf "$keys"' EXIT
 
 for _ in $(seq 20); do

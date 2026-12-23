@@ -7,7 +7,7 @@ cat /servers/certificate.pem >>/servers/server.pem
 
 mkdir -p /var/run/vsftpd/empty /srv/files /srv/public \
     /srv/ftp-mlsd /srv/ftp-big5 /srv/ftp-tls13 /srv/ftp-strict
-chown tester /srv/files /srv/ftp-*
+chown tester /srv/files /srv/ftp-* /srv/small
 echo hello >/srv/public/readme.txt
 sed 's/^listen_port=.*/listen_port=2990/; s/=21\(0..\)$/=22\1/' /servers/vsftpd.conf \
     >/servers/implicit.conf

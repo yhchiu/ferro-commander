@@ -17,6 +17,7 @@ use russh::{
 use russh_sftp::client::{Config, SftpSession, error::Error as SftpError};
 use std::{
     future::Future,
+    io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -109,17 +110,17 @@ impl Session {
     pub fn run<T>(
         &self,
         repeat: Repeat,
-        operation: impl AsyncFn(&Arc<SftpSession>) -> Result<T, SftpError>,
+        operation: impl AsyncFn(&Arc<Live>) -> Result<T, SftpError>,
     ) -> Result<T> {
         let live = self.live(None)?;
-        let result = self.runtime.block_on(operation(&live.sftp));
+        let result = self.runtime.block_on(operation(&live));
         match result.map_err(convert::sftp_error) {
             Err(failure) if live.is_lost(&failure) => {
                 if repeat == Repeat::Never {
                     return Err(VfsError::new(ErrorKind::ConnectionFailed, failure.message));
                 }
                 let live = self.live(Some(&live))?;
-                let result = self.runtime.block_on(operation(&live.sftp));
+                let result = self.runtime.block_on(operation(&live));
                 result.map_err(convert::sftp_error)
             }
             result => result,
@@ -135,6 +136,20 @@ impl Session {
 impl Live {
     fn is_lost(&self, failure: &VfsError) -> bool {
         failure.kind == ErrorKind::ConnectionFailed || self.server.is_closed()
+    }
+
+    /// Why reading or writing a file failed.
+    pub fn failure(&self, error: io::Error) -> VfsError {
+        let inner = error.get_ref();
+        let known = inner.and_then(|inner| inner.downcast_ref::<SftpError>());
+        let mut failure = match known {
+            Some(error) => convert::sftp_error(error.clone()),
+            None => VfsError::from(error),
+        };
+        if self.is_lost(&failure) {
+            failure.kind = ErrorKind::ConnectionFailed;
+        }
+        failure
     }
 }
 

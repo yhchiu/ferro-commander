@@ -2,7 +2,7 @@
 //! Run with `scripts/integration-tests.sh`.
 
 use ferro_core::{Location, jobs::*};
-use ferro_plugin::{ConnectRequest, Nobody, host::LoadedPlugin};
+use ferro_plugin::{ConnectRequest, User, host::LoadedPlugin};
 use ferro_vfs::*;
 use std::{
     fs,
@@ -133,7 +133,16 @@ impl Relay {
         ] {
             request.values.insert(key.into(), value.into());
         }
-        plugin.connect(&request, &Nobody).unwrap()
+        plugin.connect(&request, &Trusting).unwrap()
+    }
+}
+
+/// Trusts every server.
+struct Trusting;
+
+impl User for Trusting {
+    fn ask(&self, _: &ferro_plugin::Question) -> Result<ferro_plugin::Answer> {
+        Ok(ferro_plugin::Answer::default())
     }
 }
 
@@ -229,6 +238,12 @@ fn ftp_with_list() {
 #[ignore = "needs servers"]
 fn ftp_with_machine_listings() {
     check("ftp", 2122, "resuming");
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn sftp() {
+    check("sftp", 2242, "resuming-sftp");
 }
 
 #[test]

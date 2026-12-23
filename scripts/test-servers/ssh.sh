@@ -32,12 +32,13 @@ done
 ssh-keygen -q -t rsa -b 2048 -N "" -f /servers/ssh/rsa
 
 # serve PORT HOST_KEY OPTION=VALUE...
+sftp=internal-sftp
 serve() {
     port=$1 key=$2
     shift 2
     {
         printf '%s\n' "Port $port" "HostKey /servers/ssh/$key" "PidFile none" "UsePAM yes" \
-            "MaxStartups 100" "LogLevel VERBOSE" "Subsystem sftp internal-sftp"
+            "MaxStartups 100" "LogLevel VERBOSE" "Subsystem sftp $sftp"
         for option in "$@"; do
             echo "$option" | tr = ' '
         done
@@ -50,6 +51,10 @@ serve 2244 first AuthenticationMethods=publickey,password
 serve 2245 second LoginGraceTime=2 MaxAuthTries=2
 serve 2246 rsa HostKeyAlgorithms=ssh-rsa \
     KexAlgorithms=diffie-hellman-group14-sha1 MACs=hmac-sha1 Ciphers=aes128-ctr
+# Without the additions of OpenSSH, like many other servers.
+sftp="internal-sftp -P posix-rename,statvfs,fstatvfs,hardlink,fsync,lsetstat,limits"
+sftp=$sftp,expand-path,copy-data,home-directory,users-groups-by-id
+serve 2247 first
 
 # Agents answer only their own user.
 for name in 1 2 3; do
