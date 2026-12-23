@@ -113,6 +113,7 @@ pub enum Act {
     Complain(String, String),
     Set(Box<Settings>),
     OpenSettings(Category),
+    ChangeKeys(keys::Changes),
     SetThumbnailSize(ThumbnailSize),
     QuitNow,
 }
@@ -967,6 +968,7 @@ impl App {
             }
             Act::Complain(title, text) => self.toasts.bad(title, text),
             Act::Set(settings) => self.set(*settings),
+            Act::ChangeKeys(changes) => self.settings.keys = changes,
             Act::OpenSettings(category) => self.open_dialog(Dialog::Settings(category)),
             Act::SetThumbnailSize(size) => self.settings.thumbnail_size = size,
             Act::QuitNow => {
@@ -1559,7 +1561,7 @@ impl App {
                 context.set_theme(egui::ThemePreference::from(self.settings.theme));
             }
             Command::Settings => self.open_dialog(Dialog::Settings(Category::default())),
-            Command::Keys => self.open_dialog(Dialog::Keys),
+            Command::Keys => self.open_dialog(Dialog::Keys(Box::default())),
             Command::About => self.open_dialog(Dialog::About),
             Command::Quit => context.send_viewport_cmd(ViewportCommand::Close),
         }

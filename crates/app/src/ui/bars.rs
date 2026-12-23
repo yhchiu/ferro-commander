@@ -8,7 +8,7 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, Button, CornerRadius, FontId, Layout, Rect, Response, RichText, Sense, Ui, WidgetInfo,
+    Align, Button, CornerRadius, FontId, Rect, Response, RichText, Sense, Ui, WidgetInfo,
     WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
@@ -260,35 +260,6 @@ pub fn function_keys(ui: &mut Ui, acts: &mut Vec<Act>) {
             acts.push(Act::Run(*command));
         }
     }
-}
-
-/// Everything the keyboard can do.
-pub fn key_list(ui: &mut Ui) {
-    let p = palette(ui);
-    ui.columns(2, |columns| {
-        for (index, (_, title, commands)) in menus().into_iter().enumerate() {
-            let ui = &mut columns[[0, 1, 1, 0, 0][index]];
-            ui.spacing_mut().item_spacing.y = 4.0;
-            ui.label(
-                RichText::new(title)
-                    .font(theme::semibold(13.0))
-                    .color(p.accent_text),
-            );
-            for command in commands.iter().flatten() {
-                let keys = command.keys(ui.ctx());
-                if keys.is_empty() {
-                    continue;
-                }
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(command.title()).size(13.0));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(keys).monospace().size(12.0).color(p.dim));
-                    });
-                });
-            }
-            ui.add_space(12.0);
-        }
-    });
 }
 
 /// A button for a bar inside a page.

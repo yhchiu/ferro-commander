@@ -407,6 +407,14 @@ impl Keymap {
         of_command.map(|(keys, _)| *keys)
     }
 
+    /// Which of these keys belong to other commands now.
+    pub fn taken(&self, command: Command, keys: &[Keys]) -> Vec<(Keys, Command)> {
+        let owner = |&keys: &Keys| Some((keys, self.command(keys)?));
+        let mut taken: Vec<_> = keys.iter().filter_map(owner).collect();
+        taken.retain(|(_, owner)| *owner != command);
+        taken
+    }
+
     /// The command of an event, if it is one. Where the user types text, keys
     /// that belong to text are none.
     pub fn command_of(&self, event: &Event, held: Modifiers, typing: bool) -> Option<Command> {
@@ -439,7 +447,28 @@ fn usual() -> impl Iterator<Item = (Keys, Command)> {
     pressed.chain(typed.map(|&(character, command)| (Keys::Type(character), command)))
 }
 
+/// Gives a command these keys and no others. Commands that had them lose them.
+pub fn change(changes: &mut Changes, command: Command, keys: &[Keys]) {
+    for wanted in changes.values_mut() {
+        let is_free = |text: &String| text.parse().is_ok_and(|other| !keys.contains(&other));
+        let rest = wanted.texts().iter().filter(|text| is_free(text)).cloned();
+        *wanted = Wanted::Several(rest.collect());
+    }
+    if keys == command.usual_keys() {
+        changes.remove(command.name());
+    } else {
+        let texts = keys.iter().map(Keys::to_string).collect();
+        changes.insert(command.name().to_owned(), Wanted::Several(texts));
+    }
+}
+
 impl Command {
+    /// The keys as long as the user has not changed them.
+    pub fn usual_keys(self) -> Vec<Keys> {
+        let of_command = usual().filter(|(_, command)| *command == self);
+        of_command.map(|(keys, _)| keys).collect()
+    }
+
     /// The keys to show next to the command. Empty if there are none.
     pub fn keys(self, context: &Context) -> String {
         let map = Keymap::installed(context);
@@ -580,6 +609,34 @@ mod tests {
         let pressed = map.command_of(&press(REAL_CTRL, Key::T), REAL_CTRL, false);
         assert_eq!(pressed, Some(Command::Copy));
         assert_eq!(map.command_of(&press(NONE, Key::F9), NONE, false), None);
+    }
+
+    #[test]
+    fn keys_go_from_one_command_to_another() {
+        let mut settings = changes(r#"{"Swap": "Alt+U", "FromTheFuture": ["Alt+F"]}"#);
+        let parse = |texts: &[&str]| -> Vec<Keys> {
+            texts.iter().map(|text| text.parse().unwrap()).collect()
+        };
+        let wanted = parse(&["F5", "Alt+U", "Ctrl+T"]);
+        let map = |settings: &Changes| Keymap::new(settings).0;
+        assert_eq!(
+            map(&settings).taken(Command::Copy, &wanted),
+            [(wanted[1], Command::Swap), (wanted[2], Command::NewTab)]
+        );
+        change(&mut settings, Command::Copy, &wanted);
+        let (now, problems) = Keymap::new(&settings);
+        assert_eq!(problems, [Problem::Unknown("FromTheFuture".into())]);
+        assert!(now.keys(Command::Copy).eq(wanted.iter().copied()));
+        assert_eq!(now.keys(Command::Swap).count(), 0);
+        assert_eq!(now.keys(Command::NewTab).count(), 0);
+
+        // The usual keys come back to both.
+        change(&mut settings, Command::Copy, &Command::Copy.usual_keys());
+        assert!(!settings.contains_key("Copy"));
+        let now = map(&settings);
+        assert!(now.keys(Command::NewTab).eq(parse(&["Ctrl+T"])));
+        change(&mut settings, Command::Swap, &Command::Swap.usual_keys());
+        assert_eq!(settings, changes(r#"{"FromTheFuture": ["Alt+F"]}"#));
     }
 
     #[test]

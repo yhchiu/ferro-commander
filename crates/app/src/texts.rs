@@ -250,6 +250,17 @@ texts! {
 
     // Other messages
     copied_names: "Copied to the clipboard", "已複製到剪貼簿";
+    menu_program: "Program", "程式";
+    find_command: "Name of a command, or its keys", "指令名稱或快速鍵";
+    change_keys: "Press to change or remove", "按一下可變更或移除";
+    add_keys: "Add keys for “{0}”", "為「{0}」新增快速鍵";
+    remove_keys: "Remove {0}", "移除 {0}";
+    press_keys: "Press the new keys…", "請按下新的快速鍵…";
+    keys_are_needed: "These are needed for typing or for moving in the list.", "這些按鍵要用來輸入文字或在清單中移動。";
+    keys_are_taken: "{0} belongs to “{1}”.", "{0} 目前用於「{1}」。";
+    take_keys: "Use here instead", "改用在這裡";
+    restore_keys: "Restore the usual keys of “{0}”", "還原「{0}」的預設快速鍵";
+    restore_all_keys: "Restore all usual keys", "全部還原預設";
     keys_have_problems: "Some keys in the settings do not work", "設定中有些快速鍵無法使用";
     unknown_command: "“{0}” is no command of this version.", "這個版本沒有「{0}」這個指令。";
     unknown_keys: "{0}: “{1}” cannot be used.", "{0}：「{1}」不能當快速鍵。";

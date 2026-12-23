@@ -15,7 +15,7 @@ use crate::{
     i18n::{fill, t},
     network::Site,
     theme::{self, palette},
-    ui::{open_with::OpenWith, viewer::Series},
+    ui::{keys::KeyList, open_with::OpenWith, viewer::Series},
 };
 use egui::{
     Align, Context, Frame, Grid, Id, Key, Layout, Margin, Modal, RichText, Stroke, TextEdit, Ui,
@@ -45,7 +45,7 @@ pub enum Dialog {
     /// Asks before a saved server is removed.
     Forget(Site),
     Settings(Category),
-    Keys,
+    Keys(Box<KeyList>),
     About,
     /// Tells where the report about a crash is.
     Crash(PathBuf),
@@ -112,15 +112,7 @@ impl Open {
             Dialog::Settings(category) => {
                 settings::show(context, id, category, is_new, sources, acts)
             }
-            Dialog::Keys => {
-                let choice = window(context, id, 720.0, t().cmd_keys, |ui| {
-                    let height = ui.ctx().content_rect().height() - 220.0;
-                    let area = egui::ScrollArea::vertical().max_height(height);
-                    area.show(ui, super::bars::key_list);
-                    close_footer(ui, is_new)
-                });
-                choice.is_none()
-            }
+            Dialog::Keys(list) => list.show(context, id, is_new, &sources.settings.keys, acts),
             Dialog::About => {
                 let choice = window(context, id, 400.0, "Ferro Commander", |ui| {
                     let version = fill(t().version, &[&env!("CARGO_PKG_VERSION")]);

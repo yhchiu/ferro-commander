@@ -29,7 +29,7 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   Every tab remembers its own. The files of all subfolders can be shown in one
   list.
 - **A toolbar of your own** with commands, folders and other programs, which get
-  the chosen files.
+  the chosen files. The keys of all commands can be changed.
 - **Looks**: light and dark, sharp on every screen, in English and Traditional
   Chinese.
 
