@@ -112,18 +112,22 @@ fn go(window: &mut Window, crowd: Crowd) {
     window.settle();
 }
 
-/// How long it usually takes to draw the window while the list scrolls.
-fn frame(window: &mut Window) -> Duration {
-    let mut times: Vec<_> = (0..40)
-        .map(|_| {
+/// How long it usually takes to draw the windows while their lists scroll. They take
+/// turns, so that whatever else the computer does slows down both of them.
+fn frames(mut windows: [&mut Window; 2]) -> [Duration; 2] {
+    let mut times = [Vec::new(), Vec::new()];
+    for _ in 0..40 {
+        for (window, times) in windows.iter_mut().zip(&mut times) {
             window.queue(Key::PageDown);
             let start = Instant::now();
             window.step();
-            start.elapsed()
-        })
-        .collect();
-    times.sort();
-    times[times.len() / 2]
+            times.push(start.elapsed());
+        }
+    }
+    times.map(|mut times| {
+        times.sort();
+        times[times.len() / 2]
+    })
 }
 
 /// Names of what is chosen in the left pane.
@@ -142,16 +146,15 @@ fn long_lists_scroll_as_fast_as_short_ones() {
             window.app().panes[0].tab_mut().set_view(view);
             window.press(Key::Home);
         }
-        let limit = 2 * frame(&mut short) + Duration::from_millis(5);
-        let time = frame(&mut long);
-        long.press_with(CTRL, Key::A);
-        let marked = frame(&mut long);
-        println!("{view:?}: {time:?}, everything marked {marked:?}, limit {limit:?}");
-        assert!(time < limit, "{time:?} instead of {limit:?}");
-        assert!(
-            marked < limit,
-            "{marked:?} instead of {limit:?}, all marked"
-        );
+        for what in ["", ", everything marked"] {
+            let [few, many] = frames([&mut short, &mut long]);
+            println!("{view:?}{what}: {few:?} and {many:?}");
+            assert!(
+                many < 2 * few + Duration::from_millis(5),
+                "{many:?}, but {few:?} for a short list{what}"
+            );
+            long.press_with(CTRL, Key::A);
+        }
     }
 }
 
