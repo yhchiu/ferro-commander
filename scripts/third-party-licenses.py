@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Prints the licenses of everything that is in the packages.
+
+Usage: third-party-licenses.py TARGET
+"""
+
+import json
+import pathlib
+import subprocess
+import sys
+
+OURS = ["ferro-commander", "ferro-plugin-ftp", "ferro-plugin-smb"]
+NAMES = ("licen", "copying", "copyright", "notice", "unlicense")
+
+
+def main():
+    command = ["cargo", "metadata", "--format-version", "1", "--locked"]
+    output = subprocess.check_output(command + ["--filter-platform", sys.argv[1]])
+    metadata = json.loads(output)
+    packages = {package["id"]: package for package in metadata["packages"]}
+    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+
+    waiting = [key for key, package in packages.items() if package["name"] in OURS]
+    found = set()
+    while waiting:
+        key = waiting.pop()
+        if key in found:
+            continue
+        found.add(key)
+        for dependency in nodes[key]["deps"]:
+            # Tools and tests do not end up in the packages.
+            if any(kind["kind"] is None for kind in dependency["dep_kinds"]):
+                waiting.append(dependency["pkg"])
+
+    print("Ferro Commander contains the following software and fonts.\n")
+    texts = {}
+    for package in sorted((packages[key] for key in found), key=lambda p: p["name"]):
+        folder = pathlib.Path(package["manifest_path"]).parent
+        if package["source"]:
+            print("{name} {version}: {license}, {repository}".format(**package))
+            files = [
+                path
+                for path in folder.glob("*")
+                if path.is_file() and path.name.lower().startswith(NAMES)
+            ]
+        else:
+            files = []
+        for path in sorted([*files, *folder.glob("**/fonts/*.txt")]):
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+            names = texts.setdefault(text, [])
+            name = package["name"] if package["source"] else path.stem
+            if name not in names:
+                names.append(name)
+    for text, names in texts.items():
+        print("\n" + "=" * 80)
+        print(", ".join(names) + "\n")
+        print(text)
+
+
+main()

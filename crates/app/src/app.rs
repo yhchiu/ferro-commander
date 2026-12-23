@@ -949,6 +949,7 @@ impl App {
             None => {
                 let name = format!("ferro-commander-{}", std::process::id());
                 let root = std::env::temp_dir().join(name);
+                #[cfg_attr(windows, expect(unused_mut))]
                 let mut builder = std::fs::DirBuilder::new();
                 #[cfg(unix)]
                 std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

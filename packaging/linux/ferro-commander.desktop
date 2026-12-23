@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Ferro Commander
+GenericName=File Manager
+GenericName[zh_TW]=檔案管理員
+Comment=Manage files in two panes, on this computer and on servers
+Comment[zh_TW]=以雙面板管理本機與伺服器上的檔案
+Exec=ferrocmd %f
+Icon=ferro-commander
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;ftp;samba;commander;
+StartupWMClass=ferro-commander
+StartupNotify=true

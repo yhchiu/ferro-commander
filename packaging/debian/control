@@ -1,0 +1,15 @@
+Package: ferro-commander
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Arthur Chiu <me@artchiu.org>
+Installed-Size: @SIZE@
+Section: utils
+Priority: optional
+Depends: @DEPENDS@, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0
+Recommends: libegl1, libgl1, libgl1-mesa-dri, udisks2, xdg-utils
+Suggests: fonts-noto-cjk, gnome-keyring
+Description: modern dual-pane file manager
+ Ferro Commander shows two folders side by side and copies, moves, compares,
+ searches and renames files between them, with the keyboard or the mouse. It
+ mounts and ejects removable drives, and opens FTP servers and Samba shares
+ through plugins.

@@ -108,8 +108,11 @@ impl egui_software_backend::App for Window {
 
 fn viewport(settings: &Settings) -> egui::ViewportBuilder {
     let [width, height] = settings.window.size;
+    let icon = include_bytes!("../../../packaging/icons/128.png");
+    let icon = eframe::icon_data::from_png_bytes(icon).expect("the icon is a picture");
     egui::ViewportBuilder::default()
         .with_title(TITLE)
+        .with_icon(icon)
         // Connects the window with its desktop entry.
         .with_app_id("ferro-commander")
         .with_inner_size([width.max(640.0), height.max(400.0)])

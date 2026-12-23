@@ -59,6 +59,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 egui_kittest = { version = "0.34", default-features = false, features = ["snapshot"] }
 egui_software_backend = { version = "0.0.3", features = ["test_render"] }

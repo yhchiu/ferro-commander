@@ -1,0 +1,58 @@
+#!/bin/sh
+# Installs the Debian package in a clean Debian 10, starts the program there
+# without a graphics card, and copies a file with it. Needs Docker.
+#
+# Usage: test-deb.sh PACKAGE.deb [FOLDER FOR PICTURES]
+set -eu
+package=$(realpath "$1")
+pictures=$(realpath "${2:-$(mktemp -d)}")
+
+docker run --rm --interactive --network host \
+    --volume "$package:/package.deb:ro" --volume "$pictures:/pictures" \
+    debian:10 sh -eu <<'INSIDE'
+printf 'deb http://archive.debian.org/%s main\n' \
+    'debian buster' 'debian-security buster/updates' > /etc/apt/sources.list
+export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+{
+    apt-get -o Acquire::Check-Valid-Until=false update
+    # Recommended packages are left out, so this shows that the program can do
+    # without them. The second line is for looking at it.
+    apt-get install -y --no-install-recommends /package.deb
+    apt-get install -y --no-install-recommends xvfb xdotool imagemagick desktop-file-utils
+} > /tmp/apt.log 2>&1 || { tail -n 20 /tmp/apt.log; exit 1; }
+
+desktop-file-validate /usr/share/applications/ferro-commander.desktop
+ferrocmd --version
+mkdir -p /tmp/left /tmp/right
+echo content > /tmp/left/file.txt
+Xvfb :9 -screen 0 1280x800x24 > /dev/null 2>&1 &
+export DISPLAY=:9 FERRO_LOG=info
+sleep 1
+ferrocmd /tmp/left /tmp/right 2> /tmp/log &
+program=$!
+for _ in $(seq 40); do
+    window=$(xdotool search --onlyvisible --name 'Ferro Commander' || true)
+    [ -n "$window" ] && break
+    sleep 0.25
+done
+[ -n "$window" ] || { cat /tmp/log; echo 'there is no window'; exit 1; }
+press() {
+    for key in "$@"; do
+        xdotool key "$key"
+        sleep 0.4
+    done
+}
+sleep 1
+xdotool windowfocus "$window"
+press ctrl+comma
+import -window root /pictures/debian-10-settings.png
+press Escape ctrl+a F5 Return
+sleep 1
+import -window root /pictures/debian-10.png
+press ctrl+h ctrl+q
+wait $program
+cat /tmp/log
+[ "$(cat /tmp/right/file.txt)" = content ]
+grep -q '"show_hidden": true' "$HOME/.config/ferro-commander/settings.json"
+echo 'The package works.'
+INSIDE
