@@ -90,6 +90,7 @@ pub enum Act {
     Changed(Location),
     Complain(String, String),
     Set(Box<Settings>),
+    OpenSettings(Category),
     SetThumbnailSize(ThumbnailSize),
     QuitNow,
 }
@@ -258,7 +259,11 @@ impl App {
         let is_asking = ui::jobs::question(&context, &mut self.jobs);
         let mut dialogs = std::mem::take(&mut self.dialogs);
         if !is_asking {
+            let here = &self.panes[self.active].tab().location;
+            let is_local = here.fs.caps().has(Caps::LOCAL);
+            let here = is_local.then(|| format::location(here));
             let sources = Sources {
+                here: here.as_deref(),
                 settings: &self.settings,
                 network: &self.network,
             };
@@ -802,6 +807,7 @@ impl App {
             }
             Act::Complain(title, text) => self.toasts.bad(title, text),
             Act::Set(settings) => self.set(*settings),
+            Act::OpenSettings(category) => self.open_dialog(Dialog::Settings(category)),
             Act::SetThumbnailSize(size) => self.settings.thumbnail_size = size,
             Act::QuitNow => {
                 self.may_quit = true;

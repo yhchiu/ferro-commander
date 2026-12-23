@@ -15,6 +15,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod toasts;
 pub mod toolbar;
+mod toolbar_editor;
 pub mod viewer;
 
 use crate::{

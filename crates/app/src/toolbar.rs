@@ -2,7 +2,7 @@
 
 use crate::keys::Command;
 use egui_phosphor::regular as icon;
-use ferro_vfs::VPath;
+use ferro_vfs::{LocalFs, VPath};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
@@ -20,9 +20,9 @@ pub enum Item {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         icon: String,
     },
-    /// A folder of this computer.
+    /// A folder of this computer, the way the user writes it.
     Folder {
-        path: VPath,
+        path: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         title: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -79,9 +79,9 @@ impl Item {
                 let known = Command::named(name).map(Command::title);
                 known.unwrap_or(name).to_owned()
             }
-            Self::Folder { path, .. } => match path.name() {
+            Self::Folder { path, .. } => match folder(path).name() {
                 Some(name) => ferro_vfs::names::display(name).into_owned(),
-                None => path.to_string(),
+                None => path.clone(),
             },
             Self::Program { line, .. } => {
                 let program = words(line).and_then(|words| words.into_iter().next());
@@ -92,6 +92,11 @@ impl Item {
             Self::Separator | Self::Space | Self::Unknown(_) => String::new(),
         }
     }
+}
+
+/// The folder that a text means.
+pub fn folder(path: &str) -> VPath {
+    LocalFs::parse(path.trim(), &VPath::root())
 }
 
 /// The bar as long as the user has not changed it.

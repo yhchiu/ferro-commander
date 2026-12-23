@@ -23,6 +23,8 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   editor.
 - **Views**: with details, names only in several columns, or with thumbnails.
   Every tab remembers its own.
+- **A toolbar of your own** with commands, folders and other programs, which get
+  the chosen files.
 - **Looks**: light and dark, sharp on every screen, in English and Traditional
   Chinese.
 

@@ -31,7 +31,7 @@ pub fn entry(ui: &mut Ui, symbol: &str, title: &str, keys: &str) -> Response {
 }
 
 /// Commands of a menu. `None` is a line.
-type Items = &'static [Option<Command>];
+pub type Items = &'static [Option<Command>];
 
 const ITEM: Items = &[
     Some(Command::Open),
@@ -163,26 +163,33 @@ const TOOLS: Items = &[
     Some(Command::Terminal),
 ];
 
-pub fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
-    ui.spacing_mut().item_spacing.y = 2.0;
-    let menus = [
+/// The menus inside the menu of the program: icon, title and commands.
+pub fn menus() -> [(&'static str, &'static str, Items); 5] {
+    [
         (icon::FILES, t().menu_files, FILES),
         (icon::CHECK_SQUARE, t().menu_marks, MARKS),
         (icon::SIGNPOST, t().menu_go, GO),
         (icon::LAYOUT, t().menu_view, VIEW),
         (icon::WRENCH, t().menu_tools, TOOLS),
-    ];
-    for (symbol, title, entries) in menus {
+    ]
+}
+
+/// Commands that are about the program itself.
+pub const PROGRAM: [Command; 4] = [
+    Command::Settings,
+    Command::Keys,
+    Command::About,
+    Command::Quit,
+];
+
+pub fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for (symbol, title, entries) in menus() {
         let label = (RichText::new(symbol).size(16.0), format!(" {title}"));
         ui.menu_button(label, |ui| items(ui, entries, acts));
     }
     ui.separator();
-    for command in [
-        Command::Settings,
-        Command::Keys,
-        Command::About,
-        Command::Quit,
-    ] {
+    for command in PROGRAM {
         command_item(ui, command, acts);
     }
 }
@@ -254,15 +261,8 @@ pub fn function_keys(ui: &mut Ui, acts: &mut Vec<Act>) {
 /// Everything the keyboard can do.
 pub fn key_list(ui: &mut Ui) {
     let p = palette(ui);
-    let titles = [
-        (t().menu_files, FILES),
-        (t().menu_marks, MARKS),
-        (t().menu_go, GO),
-        (t().menu_view, VIEW),
-        (t().menu_tools, TOOLS),
-    ];
     ui.columns(2, |columns| {
-        for (index, (title, commands)) in titles.into_iter().enumerate() {
+        for (index, (_, title, commands)) in menus().into_iter().enumerate() {
             let ui = &mut columns[[0, 1, 1, 0, 0][index]];
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(

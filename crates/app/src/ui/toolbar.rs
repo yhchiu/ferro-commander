@@ -1,6 +1,6 @@
 //! The bar above the panes.
 
-use super::{bars, icon_button_at};
+use super::{bars, icon_button_at, settings::Category};
 use crate::{
     app::{Act, Shared},
     i18n::t,
@@ -8,7 +8,7 @@ use crate::{
     pane,
     settings::View,
     theme::palette,
-    toolbar::Item,
+    toolbar::{self, Item},
 };
 use egui::{
     Button, Popup, RichText, Sense, Ui, Vec2, WidgetInfo, WidgetType, containers::menu::MenuButton,
@@ -33,6 +33,8 @@ pub fn menu_button(ui: &mut Ui, size: f32, acts: &mut Vec<Act>) {
 
 pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
     ui.spacing_mut().item_spacing.x = GAP;
+    let background = ui.interact(ui.max_rect(), ui.id().with("free"), Sense::click());
+    background.context_menu(|ui| own_menu(ui, acts));
     ui.horizontal_centered(|ui| {
         menu_button(ui, BUTTON, acts);
         let items: Vec<&Item> = shared
@@ -99,8 +101,9 @@ fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) {
             (hint, String::new(), is_on(command, shared))
         }
         Item::Folder { path, .. } => {
-            let is_here = shared.here.fs.label().is_empty() && shared.here.path == *path;
-            (title, path.to_string(), is_here)
+            let is_here =
+                shared.here.fs.label().is_empty() && shared.here.path == toolbar::folder(path);
+            (title, path.clone(), is_here)
         }
         Item::Program { line, .. } => (title, line.clone(), false),
         _ => return,
@@ -114,10 +117,21 @@ fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) {
     if response.clicked() {
         acts.extend(act(item));
     }
+    response.context_menu(|ui| own_menu(ui, acts));
     if response.middle_clicked()
         && let Item::Folder { path, .. } = item
     {
-        acts.push(Act::NewTabHere(pane::local(path.clone())));
+        acts.push(Act::NewTabHere(pane::local(toolbar::folder(path))));
+    }
+}
+
+/// What can be done with the bar itself.
+fn own_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
+    if bars::entry(ui, icon::SLIDERS, t().change_toolbar, "").clicked() {
+        acts.push(Act::OpenSettings(Category::Toolbar));
+    }
+    if bars::entry(ui, icon::EYE_SLASH, t().hide_toolbar, "").clicked() {
+        acts.push(Act::Run(Command::Toolbar));
     }
 }
 
@@ -144,7 +158,7 @@ fn entry(ui: &mut Ui, item: &Item, acts: &mut Vec<Act>) {
 fn act(item: &Item) -> Option<Act> {
     match item {
         Item::Command { name, .. } => Command::named(name).map(Act::Run),
-        Item::Folder { path, .. } => Some(Act::GoHere(pane::local(path.clone()))),
+        Item::Folder { path, .. } => Some(Act::GoHere(pane::local(toolbar::folder(path)))),
         Item::Program { line, .. } => Some(Act::StartProgram(line.clone())),
         _ => None,
     }

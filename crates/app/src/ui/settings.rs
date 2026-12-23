@@ -2,7 +2,7 @@
 
 use super::{
     dialogs::{Choice, buttons, field, window},
-    dropdown, line, note,
+    dropdown, line, note, toolbar_editor,
 };
 use crate::{
     app::Act,
@@ -23,6 +23,8 @@ use egui_phosphor::regular as icon;
 pub struct Sources<'a> {
     pub settings: &'a Settings,
     pub network: &'a Network,
+    /// The folder of the active pane, if it is on this computer.
+    pub here: Option<&'a str>,
 }
 
 /// Settings that are shown together.
@@ -31,15 +33,17 @@ pub enum Category {
     #[default]
     Appearance,
     List,
+    Toolbar,
     Operations,
     Programs,
     Plugins,
 }
 
 impl Category {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Appearance,
         Self::List,
+        Self::Toolbar,
         Self::Operations,
         Self::Programs,
         Self::Plugins,
@@ -49,6 +53,7 @@ impl Category {
         match self {
             Self::Appearance => t().appearance,
             Self::List => t().file_list,
+            Self::Toolbar => t().cmd_toolbar,
             Self::Operations => t().file_operations,
             Self::Programs => t().external_programs,
             Self::Plugins => t().plugins,
@@ -59,6 +64,7 @@ impl Category {
         match self {
             Self::Appearance => icon::PALETTE,
             Self::List => icon::LIST_BULLETS,
+            Self::Toolbar => icon::SQUARE_SPLIT_VERTICAL,
             Self::Operations => icon::COPY,
             Self::Programs => icon::TERMINAL_WINDOW,
             Self::Plugins => icon::PLUGS,
@@ -93,7 +99,7 @@ pub fn show(
             dropdown(ui, id.with("category"), t().category, category, options);
             let area = place(ui, height - 60.0);
             let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
-            content(&mut ui, id, *category, &mut settings, sources.network);
+            content(&mut ui, id, *category, &mut settings, sources);
         } else {
             let area = place(ui, height);
             let (side, rest) = area.split_left_right_at_x(area.left() + SIDE);
@@ -103,7 +109,7 @@ pub fn show(
             ui.painter().vline(rest.left() + 12.0, area.y_range(), edge);
             let rest = rest.with_min_x(rest.left() + 32.0);
             let mut right = ui.new_child(UiBuilder::new().max_rect(rest));
-            content(&mut right, id, *category, &mut settings, sources.network);
+            content(&mut right, id, *category, &mut settings, sources);
         }
         let close = buttons(ui, |ui| ui.button(t().close).clicked());
         close.then_some(Choice::Leave)
@@ -193,7 +199,12 @@ fn categories(ui: &mut Ui, id: Id, chosen: &mut Category, is_new: bool) {
     }
 }
 
-fn content(ui: &mut Ui, id: Id, category: Category, settings: &mut Settings, network: &Network) {
+fn content(ui: &mut Ui, id: Id, category: Category, settings: &mut Settings, sources: Sources) {
+    // Has a list that scrolls below its buttons.
+    if category == Category::Toolbar {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
+        return toolbar_editor::show(ui, id, settings, sources.here);
+    }
     ScrollArea::vertical()
         .id_salt(category as usize)
         .auto_shrink(false)
@@ -202,9 +213,10 @@ fn content(ui: &mut Ui, id: Id, category: Category, settings: &mut Settings, net
             match category {
                 Category::Appearance => appearance(ui, id, settings),
                 Category::List => list(ui, id, settings),
+                Category::Toolbar => {}
                 Category::Operations => operations(ui, id, settings),
                 Category::Programs => programs(ui, id, settings),
-                Category::Plugins => plugins(ui, network),
+                Category::Plugins => plugins(ui, sources.network),
             }
         });
 }
@@ -241,7 +253,6 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings) {
             settings.zoom = percent as f32 / 100.0;
         }
     });
-    ui.checkbox(&mut settings.toolbar, t().cmd_toolbar);
     ui.checkbox(&mut settings.sidebar, t().cmd_sidebar);
     ui.checkbox(&mut settings.function_keys, t().show_function_keys);
 }

@@ -132,7 +132,9 @@ impl Window {
     }
 
     pub fn with_settings(files: &[(&str, &str)], mut settings: Settings) -> Self {
-        let folder = tempfile::tempdir().unwrap();
+        // The name is short, so that paths always fit above the panes.
+        let mut folder = tempfile::Builder::new();
+        let folder = folder.prefix("t").rand_bytes(5).tempdir().unwrap();
         for side in ["left", "right", "config"] {
             fs::create_dir(folder.path().join(side)).unwrap();
         }
@@ -322,16 +324,9 @@ impl Window {
     }
 
     pub fn drag(&mut self, from: &str, to: &str) {
-        let start = self.harness.get_by_label(from).rect().center();
         let end = self.harness.get_by_label(to).rect().center();
-        self.harness.drag_at(start);
-        self.step();
-        for part in [0.3, 0.6, 1.0] {
-            self.harness.hover_at(start + (end - start) * part);
-            self.step();
-        }
-        self.harness.drop_at(end);
-        self.settle();
+        self.hold(from, end, 0);
+        self.drop_at(end);
     }
 
     pub fn event(&mut self, event: egui::Event) {
@@ -383,9 +378,15 @@ impl Window {
 
     /// Clicks an entry of a menu, whose text also has an icon and keys.
     pub fn click_menu(&mut self, label: &str) {
+        use egui_kittest::kittest::NodeT;
         let label = format!(" {label}");
+        // “Copy” is also part of “Copy names”.
         let nodes = self.harness.query_all_by_label_contains(&label);
-        nodes.last().unwrap().click();
+        let length = |node: &egui_kittest::Node<'_>| {
+            let text = node.accesskit_node().label();
+            text.map_or(0, |text| text.chars().count())
+        };
+        nodes.min_by_key(length).unwrap().click();
         self.settle();
     }
 
@@ -443,6 +444,28 @@ impl Window {
         });
     }
 
+    /// Drags something somewhere and keeps it there for some frames.
+    pub fn hold(&mut self, from: &str, at: egui::Pos2, frames: usize) {
+        let start = self.place_of(from).center();
+        self.harness.drag_at(start);
+        self.step();
+        for part in [0.3, 0.6, 1.0] {
+            self.harness.hover_at(start + (at - start) * part);
+            self.step();
+        }
+        for _ in 0..frames {
+            self.step();
+        }
+    }
+
+    /// Lets go of what was dragged.
+    pub fn drop_at(&mut self, at: egui::Pos2) {
+        self.harness.hover_at(at);
+        self.step();
+        self.harness.drop_at(at);
+        self.settle();
+    }
+
     /// Where something is on the screen.
     pub fn place_of(&self, label: &str) -> egui::Rect {
         self.harness.get_by_label(label).rect()
@@ -463,6 +486,13 @@ impl Window {
     fn button<'a>(&'a self, label: &'a str) -> egui_kittest::Node<'a> {
         let buttons = self.harness.get_all_by_role_and_label(Role::Button, label);
         buttons.last().unwrap()
+    }
+
+    /// What has the keyboard, as far as it has a name.
+    pub fn focused(&self) -> Option<String> {
+        use egui_kittest::kittest::NodeT;
+        let all = self.harness.query_all_by(|node| node.is_focused());
+        all.last().and_then(|node| node.accesskit_node().label())
     }
 
     pub fn has(&self, label: &str) -> bool {
