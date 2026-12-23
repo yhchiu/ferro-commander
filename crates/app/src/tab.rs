@@ -894,7 +894,12 @@ mod tests {
         assert!(Arc::strong_count(&server) > 1);
         tab.forget(&server, home.clone(), &context);
         arrive(&mut tab);
-        assert_eq!(Arc::strong_count(&server), 1);
+        // The list that nobody needs any more may still be on its way.
+        let start = std::time::Instant::now();
+        while Arc::strong_count(&server) > 1 {
+            assert!(start.elapsed().as_secs() < 10, "still in use");
+            std::thread::yield_now();
+        }
         assert_eq!(names(&tab), ["sub"]);
         assert!(tab.can_go_back() && !tab.can_go_forward());
         tab.back(&context);
