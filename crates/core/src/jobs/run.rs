@@ -37,6 +37,7 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         ask_above: None,
         buffer: Vec::new(),
         speed_mark: (Instant::now(), 0),
+        kept: 0,
     };
     match action {
         Action::Copy(transfer) => {
@@ -180,6 +181,8 @@ struct Runner<'a> {
     ask_above: Option<u64>,
     buffer: Vec<u8>,
     speed_mark: (Instant, u64),
+    /// Bytes that stay after an error, so that the next attempt goes on there.
+    kept: u64,
 }
 
 impl Runner<'_> {
@@ -286,6 +289,7 @@ impl Runner<'_> {
     ) -> Step<Option<T>> {
         loop {
             self.checkpoint()?;
+            self.kept = 0;
             let error = match work(self) {
                 Ok(value) => return Ok(Some(value)),
                 Err(error) => error,
@@ -297,7 +301,8 @@ impl Runner<'_> {
             }
             let kind = error.kind;
             let path = path.clone();
-            match self.ask(Question::Failed { path, error })? {
+            let done = self.kept;
+            match self.ask(Question::Failed { path, error, done })? {
                 Answer::Retry => {}
                 Answer::SkipAll => {
                     self.ignored.insert(kind);
@@ -829,6 +834,9 @@ impl Runner<'_> {
             }
             Kind::Dir | Kind::Other => Err(ErrorKind::Unsupported.into()),
         };
+        if result.is_err() && (unfinished.is_some() || way == Way::Resuming) {
+            self.kept = self.shared.lock().progress.current_done;
+        }
         if !matches!(result, Ok(true)) {
             self.rewind(before);
         }

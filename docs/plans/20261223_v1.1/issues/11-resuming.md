@@ -24,8 +24,11 @@ written so far stays while the question about the error waits.
 - The size is checked at the end: a server that has not noticed the end of the first
   connection can still write what came over it
 - Skipping or stopping removes what was written
+- The question tells how much is there already
 
 Tests
 - Contents after going on from several lengths, and how much was read and written
 - An original that changed, a file that is something else, one with a hole
 - A connection that breaks in both directions, with and without an old file
+- The same with vsftpd, an FTP server with machine listings, and Samba, behind a
+  relay that breaks all connections after 20 MB

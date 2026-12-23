@@ -218,6 +218,7 @@ texts! {
     overwrite_older: "Overwrite if older", "較舊才覆寫";
     skip: "Skip", "略過";
     keep_both: "Keep both", "兩者都保留";
+    done_so_far: "About {0} were copied. Trying again goes on from there.", "大約已複製 {0}。再試一次會從該處繼續。";
     add_missing: "Resume", "續傳";
     add_missing_hint: "Keeps what is there and adds the rest of the file.", "保留已有的部分，只補上檔案其餘的內容。";
     add_missing_all_hint: "Adds the rest of every incomplete file, and leaves files that are complete.", "補上每個不完整檔案其餘的內容，已完整的檔案不動。";

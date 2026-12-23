@@ -1,0 +1,238 @@
+//! Going on after the connection to a real server broke in the middle of a copy.
+//! Run with `scripts/integration-tests.sh`.
+
+use ferro_core::{Location, jobs::*};
+use ferro_plugin::{ConnectRequest, host::LoadedPlugin};
+use ferro_vfs::*;
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+const SIZE: usize = 48 << 20;
+/// Where the connection breaks.
+const CUT: u64 = 20 << 20;
+
+/// Forwards connections to a server, and breaks all of them at once after a
+/// number of bytes.
+#[derive(Clone)]
+struct Relay {
+    open: Arc<Mutex<Vec<TcpStream>>>,
+    left: Arc<AtomicU64>,
+    forwarded: Arc<AtomicU64>,
+    is_ftp: bool,
+}
+
+impl Relay {
+    fn new(is_ftp: bool) -> Self {
+        Self {
+            open: Arc::default(),
+            left: Arc::new(u64::MAX.into()),
+            forwarded: Arc::default(),
+            is_ftp,
+        }
+    }
+
+    /// Returns the port that leads to `port` of the server.
+    fn listen(&self, port: u16, is_control: bool) -> u16 {
+        let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let own_port = listener.local_addr().unwrap().port();
+        let relay = self.clone();
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let client = client.unwrap();
+                let server = TcpStream::connect((&*host, port)).unwrap();
+                let clone = |stream: &TcpStream| stream.try_clone().unwrap();
+                relay
+                    .open
+                    .lock()
+                    .unwrap()
+                    .extend([clone(&client), clone(&server)]);
+                let (there, back) = (relay.clone(), relay.clone());
+                let streams = (clone(&client), clone(&server));
+                std::thread::spawn(move || there.forward(streams.0, streams.1));
+                std::thread::spawn(move || {
+                    if is_control {
+                        back.forward_replies(server, client);
+                    } else {
+                        back.forward(server, client);
+                    }
+                });
+            }
+        });
+        own_port
+    }
+
+    fn forward(&self, mut from: TcpStream, mut to: TcpStream) {
+        let mut block = [0; 16 << 10];
+        while let Ok(count @ 1..) = from.read(&mut block) {
+            self.forwarded.fetch_add(count as u64, Ordering::Relaxed);
+            let left = self.left.load(Ordering::Relaxed);
+            if left < count as u64 {
+                self.left.store(u64::MAX, Ordering::Relaxed);
+                for socket in self.open.lock().unwrap().drain(..) {
+                    let _ = socket.shutdown(Shutdown::Both);
+                }
+                return;
+            }
+            if left != u64::MAX {
+                self.left.fetch_sub(count as u64, Ordering::Relaxed);
+            }
+            if to.write_all(&block[..count]).is_err() {
+                return;
+            }
+        }
+        let _ = to.shutdown(Shutdown::Write);
+    }
+
+    /// Changes the port for data in the replies of an FTP server.
+    fn forward_replies(&self, from: TcpStream, mut to: TcpStream) {
+        for line in BufReader::new(from).lines() {
+            let Ok(mut line) = line else { break };
+            if line.starts_with("227 ") {
+                let start = line.find('(').unwrap() + 1;
+                let numbers: Vec<u16> = line[start..line.find(')').unwrap()]
+                    .split(',')
+                    .map(|number| number.parse().unwrap())
+                    .collect();
+                let port = self.listen(numbers[4] * 256 + numbers[5], false);
+                line = format!("227 Passive (127,0,0,1,{},{})", port / 256, port % 256);
+            } else if line.starts_with("229 ") {
+                let port = line.split('|').nth(3).unwrap().parse().unwrap();
+                line = format!("229 Passive (|||{}|)", self.listen(port, false));
+            }
+            if to.write_all(format!("{line}\r\n").as_bytes()).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(Shutdown::Both);
+    }
+
+    fn connect(&self, protocol: &str, port: u16) -> Arc<dyn Vfs> {
+        use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+        let program = std::env::current_exe().unwrap();
+        let name = format!("{DLL_PREFIX}ferro_plugin_{protocol}{DLL_SUFFIX}");
+        let library = program.parent().unwrap().join(name);
+        // SAFETY: the library was built from this repository.
+        let plugin = unsafe { LoadedPlugin::load(&library) }.unwrap();
+        let mut request = ConnectRequest::default();
+        let port = self.listen(port, self.is_ftp).to_string();
+        for (key, value) in [
+            ("host", "127.0.0.1"),
+            ("port", &*port),
+            ("user", "tester"),
+            ("password", "not-a-secret"),
+            ("security", "none"),
+        ] {
+            request.values.insert(key.into(), value.into());
+        }
+        plugin.connect(&request).unwrap()
+    }
+}
+
+/// Copies one file while the connection breaks, and tries again once.
+fn copy(relay: &Relay, from: Location, to: Location) {
+    relay.left.store(CUT, Ordering::Relaxed);
+    let before = relay.forwarded.load(Ordering::Relaxed);
+    let transfer = Transfer {
+        from: from.fs,
+        items: vec![from.path],
+        to,
+        new_name: None,
+        ask_above: None,
+    };
+    let job = Job::start(Action::Copy(transfer), &Queue::new(1), || {});
+    let start = Instant::now();
+    let mut errors = 0;
+    loop {
+        let snapshot = job.snapshot();
+        if snapshot.state.is_over() {
+            assert_eq!(snapshot.progress.skipped, 0);
+            break;
+        }
+        match snapshot.question {
+            Some(Question::Failed { error, done, .. }) => {
+                errors += 1;
+                assert_eq!(errors, 1, "{error}");
+                assert_eq!(error.kind, ErrorKind::ConnectionFailed, "{error}");
+                // Some of it was still on its way.
+                assert!((1..2 * CUT).contains(&done), "{done} bytes");
+                job.answer(Answer::Retry);
+            }
+            Some(question) => panic!("{question:?}"),
+            None => {}
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "stuck");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(errors, 1);
+    // What was compared, and what was lost on its way, goes twice.
+    let forwarded = relay.forwarded.load(Ordering::Relaxed) - before;
+    let most = SIZE as u64 + (14 << 20);
+    assert!(
+        (SIZE as u64..most).contains(&forwarded),
+        "{forwarded} bytes"
+    );
+}
+
+fn check(protocol: &str, port: u16, folder: &str) {
+    let relay = Relay::new(protocol == "ftp");
+    let fs = relay.connect(protocol, port);
+    let mut state = u32::from(port);
+    let data = std::iter::repeat_with(|| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 24) as u8
+    });
+    let data: Vec<u8> = data.take(SIZE).collect();
+    let local = tempfile::tempdir().unwrap();
+    fs::write(local.path().join("film"), &data).unwrap();
+    let here = |name: &str| {
+        let path = LocalFs::from_native(local.path()).resolve(name);
+        Location::new(Arc::new(LocalFs), path)
+    };
+    let folder = fs.home().resolve(folder);
+    fs.create_dir(&folder).unwrap();
+    copy(
+        &relay,
+        here("film"),
+        Location::new(fs.clone(), folder.clone()),
+    );
+    let names: Vec<_> = fs.list(&folder).unwrap();
+    assert_eq!(names.len(), 1, "nothing else is left: {names:?}");
+
+    let film = folder.child("film");
+    copy(
+        &relay,
+        Location::new(fs.clone(), film.clone()),
+        here("back"),
+    );
+    let back = fs::read(local.path().join("back/film")).unwrap();
+    assert!(back == data, "it is the same after both ways");
+    fs.remove_file(&film).unwrap();
+    fs.remove_dir(&folder).unwrap();
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn ftp_with_list() {
+    check("ftp", 2121, "resuming");
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn ftp_with_machine_listings() {
+    check("ftp", 2122, "resuming");
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn samba() {
+    check("smb", 4455, "/files/resuming");
+}

@@ -303,7 +303,7 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
                 })
             })
         }
-        Question::Failed { path, error } => {
+        Question::Failed { path, error, done } => {
             let name = ferro_vfs::names::display(path.name().unwrap_or("/"));
             let for_all = &mut running.for_all;
             window(
@@ -314,6 +314,9 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
                 |ui| {
                     super::complaint(ui, &format::error(error));
                     note(ui, ferro_vfs::names::display(path.as_str()));
+                    if *done > 0 {
+                        note(ui, fill(t().done_so_far, &[&format::size(*done)]));
+                    }
                     ui.checkbox(for_all, t().skip_all);
                     buttons(ui, |ui| {
                         let mut reply = None;

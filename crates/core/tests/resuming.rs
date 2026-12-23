@@ -232,7 +232,10 @@ fn trying_again_goes_on_where_it_stopped() {
             answers.insert(0, Answer::Overwrite);
         }
         let (asked, end) = run(Action::Copy, from, to, &answers);
-        assert!(matches!(asked.last(), Some(Question::Failed { .. })));
+        let Some(Question::Failed { done, .. }) = asked.last() else {
+            panic!("{asked:?}");
+        };
+        assert!((4 * MB as u64..=6 * MB as u64).contains(done), "{done}");
         assert!(fs::read(target.native("film")).unwrap() == whole);
         assert_eq!(fs::read_dir(target.native("")).unwrap().count(), 1);
         assert_eq!(end.progress.bytes_done, end.progress.bytes_total);

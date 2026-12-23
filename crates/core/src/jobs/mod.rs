@@ -161,16 +161,14 @@ pub enum Question {
     Failed {
         path: VPath,
         error: VfsError,
+        /// Bytes that were copied so far, and need not be copied again with
+        /// [`Answer::Retry`].
+        done: u64,
     },
     /// A folder cannot be put into itself.
-    IntoItself {
-        path: VPath,
-    },
+    IntoItself { path: VPath },
     /// The target has less room than needed.
-    NoSpace {
-        needed: u64,
-        free: u64,
-    },
+    NoSpace { needed: u64, free: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

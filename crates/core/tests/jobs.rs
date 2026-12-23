@@ -319,7 +319,7 @@ fn errors_can_be_retried_and_skipped() {
     let paths: Vec<_> = asked
         .iter()
         .map(|question| match question {
-            Question::Failed { path, error } => {
+            Question::Failed { path, error, .. } => {
                 assert_eq!(error.kind, ErrorKind::PermissionDenied);
                 path.name().unwrap()
             }
