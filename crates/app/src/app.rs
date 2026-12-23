@@ -15,7 +15,9 @@ use crate::{
     settings::{Settings, Storage, Theme, View},
     system_fonts,
     tab::{Arrival, Row, Tab},
-    theme, ui,
+    theme,
+    thumbnails::Thumbnails,
+    ui,
     ui::{
         Page,
         connect::ConnectForm,
@@ -134,6 +136,7 @@ pub struct App {
     /// Letters of all drives that were there at some time. Only for Windows.
     seen_drives: HashSet<String>,
     watcher: Watcher,
+    thumbnails: Thumbnails,
     clipboard: Clipboard,
     pub jobs: Jobs,
     dialogs: Vec<Open>,
@@ -185,6 +188,14 @@ impl App {
             places: ui::sidebar::places(),
             seen_drives: HashSet::new(),
             watcher: Watcher::new(context),
+            thumbnails: Thumbnails::new(
+                context,
+                options
+                    .storage
+                    .cache()
+                    .map(|cache| cache.join("thumbnails")),
+                &settings,
+            ),
             clipboard: Clipboard::new(options.desktop),
             jobs: Jobs::new(settings.parallel_jobs),
             dialogs: Vec::new(),
@@ -233,6 +244,8 @@ impl App {
             self.dropped_files(ui);
             self.draw(ui, &mut acts);
         }
+
+        self.thumbnails.end_frame();
 
         let is_asking = ui::jobs::question(&context, &mut self.jobs);
         let mut dialogs = std::mem::take(&mut self.dialogs);
@@ -792,6 +805,9 @@ impl App {
     fn set(&mut self, settings: Settings) {
         let old = std::mem::replace(&mut self.settings, settings);
         let new = &self.settings;
+        if new.thumbnail_cache != old.thumbnail_cache {
+            self.thumbnails.set_limit(new);
+        }
         if new.language != old.language {
             i18n::set_language(new.language);
             self.places = ui::sidebar::places();
@@ -1156,6 +1172,7 @@ impl App {
             Command::Refresh => {
                 self.tab().reload(&context);
                 self.drives.refresh();
+                self.thumbnails.retry();
             }
             Command::Filter => {
                 self.filtering = Some(side);
@@ -1321,6 +1338,7 @@ impl App {
             && self.measures.is_empty()
             && self.dialogs.iter().all(Open::is_idle)
             && self.network.is_idle()
+            && self.thumbnails.is_idle()
             && self.pages.iter().all(|page| page.is_idle())
     }
 }

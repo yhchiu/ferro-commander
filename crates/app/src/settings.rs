@@ -53,6 +53,10 @@ pub struct Settings {
     /// Asks how to overwrite files with more than `large_file` megabytes.
     pub ask_for_large_files: bool,
     pub large_file: u64,
+    /// Megabytes of thumbnails to keep on the disk.
+    pub thumbnail_cache: u64,
+    /// Files have to be fetched for that.
+    pub server_thumbnails: bool,
     /// Command line of the terminal program. Empty for the usual one.
     pub terminal: String,
     pub favorites: Vec<VPath>,
@@ -72,6 +76,8 @@ impl Default for Settings {
             parallel_jobs: 2,
             ask_for_large_files: true,
             large_file: 100,
+            thumbnail_cache: 200,
+            server_thumbnails: false,
             terminal: String::new(),
             favorites: Vec::new(),
             window: Window::default(),
@@ -84,6 +90,10 @@ impl Settings {
     pub fn ask_above(&self) -> Option<u64> {
         self.ask_for_large_files
             .then(|| self.large_file.saturating_mul(1 << 20))
+    }
+
+    pub fn thumbnail_cache_bytes(&self) -> u64 {
+        self.thumbnail_cache.saturating_mul(1 << 20)
     }
 }
 
@@ -123,11 +133,18 @@ pub struct Tabs {
 
 /// The folder with the files of the program. Tests keep nothing.
 #[derive(Debug, Clone, Default)]
-pub struct Storage(Option<PathBuf>);
+pub struct Storage {
+    folder: Option<PathBuf>,
+    /// For what can be made again at any time.
+    cache: Option<PathBuf>,
+}
 
 impl Storage {
     pub fn new(folder: PathBuf) -> Self {
-        Self(Some(folder))
+        Self {
+            cache: Some(folder.join("cache")),
+            folder: Some(folder),
+        }
     }
 
     pub fn of_the_user() -> Self {
@@ -136,17 +153,24 @@ impl Storage {
         } else {
             "ferro-commander"
         };
-        Self(dirs::config_dir().map(|folder| folder.join(name)))
+        Self {
+            folder: dirs::config_dir().map(|folder| folder.join(name)),
+            cache: dirs::cache_dir().map(|folder| folder.join(name)),
+        }
     }
 
     pub fn folder(&self) -> Option<&Path> {
-        self.0.as_deref()
+        self.folder.as_deref()
+    }
+
+    pub fn cache(&self) -> Option<&Path> {
+        self.cache.as_deref()
     }
 
     /// Reads a file. One that is broken is kept under another name, because the
     /// next save would destroy it.
     pub fn load<T: DeserializeOwned + Default>(&self, name: &str) -> T {
-        let Some(path) = self.0.as_ref().map(|folder| folder.join(name)) else {
+        let Some(path) = self.folder.as_ref().map(|folder| folder.join(name)) else {
             return T::default();
         };
         let text = match fs::read_to_string(&path) {
@@ -167,7 +191,7 @@ impl Storage {
 
     /// Replaces a file in one step, so that a crash leaves the old one.
     pub fn save(&self, name: &str, value: &impl Serialize) -> io::Result<()> {
-        let Some(folder) = &self.0 else {
+        let Some(folder) = &self.folder else {
             return Ok(());
         };
         fs::create_dir_all(folder)?;

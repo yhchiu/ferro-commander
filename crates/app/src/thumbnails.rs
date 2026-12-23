@@ -1,0 +1,606 @@
+//! Small pictures of files. They are made in the background, only for files
+//! that are visible, and kept on the disk for the next time.
+
+mod store;
+
+use crate::{
+    picture::{self, is_picture},
+    settings::Settings,
+};
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use ferro_core::Location;
+use ferro_vfs::{Caps, Entry};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    io::Read,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, channel},
+    },
+    thread,
+};
+use store::Store;
+
+/// Longest sides in pixels. Others are scaled from the next larger one.
+const SIZES: [u32; 3] = [128, 256, 512];
+/// Larger files are not read, since that would take too long.
+const LARGEST_FILE: u64 = 128 << 20;
+const LARGEST_FILE_OF_SERVER: u64 = 24 << 20;
+/// For one picture. Programs with 32 bits have little in all.
+const MEMORY: u64 = if cfg!(target_pointer_width = "32") {
+    128 << 20
+} else {
+    384 << 20
+};
+const WORKERS: usize = if cfg!(target_pointer_width = "32") {
+    2
+} else {
+    4
+};
+/// For all pictures that are not visible, in bytes.
+const KEPT: usize = 96 << 20;
+/// Files that are known to have no picture, or whose picture is kept.
+const REMEMBERED: usize = 20_000;
+
+/// One version of a file, in one size.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
+    /// Server and path
+    place: String,
+    size: u64,
+    modified: Option<i64>,
+    pixels: u32,
+}
+
+/// What there is to show for a file.
+#[derive(Clone)]
+pub enum Thumbnail {
+    Picture(TextureHandle),
+    /// There will be one.
+    Waiting,
+    /// The file is no picture or cannot be read.
+    None,
+}
+
+struct Known {
+    texture: Option<TextureHandle>,
+    /// The last frame that showed it.
+    used: u64,
+}
+
+impl Known {
+    fn bytes(&self) -> usize {
+        let size = |texture: &TextureHandle| texture.size()[0] * texture.size()[1] * 4;
+        self.texture.as_ref().map_or(0, size)
+    }
+}
+
+struct Job {
+    key: Key,
+    file: Location,
+}
+
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    /// Jobs that are being done, and how to stop them.
+    running: Vec<(Key, Arc<AtomicBool>)>,
+    is_over: bool,
+}
+
+struct Work {
+    queue: Mutex<Queue>,
+    is_waiting: Condvar,
+    store: Store,
+}
+
+impl Work {
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+type Made = (Key, Option<ColorImage>);
+
+pub struct Thumbnails {
+    context: Context,
+    work: Arc<Work>,
+    sender: Sender<Made>,
+    receiver: Receiver<Made>,
+    has_workers: bool,
+    known: HashMap<Key, Known>,
+    /// What this frame needs and does not have.
+    wanted: Vec<Job>,
+    frame: u64,
+}
+
+impl Thumbnails {
+    /// `folder` is where they are kept, if they are.
+    pub fn new(context: &Context, folder: Option<PathBuf>, settings: &Settings) -> Self {
+        let (sender, receiver) = channel();
+        Self {
+            context: context.clone(),
+            work: Arc::new(Work {
+                queue: Mutex::default(),
+                is_waiting: Condvar::new(),
+                store: Store::new(folder, settings.thumbnail_cache_bytes()),
+            }),
+            sender,
+            receiver,
+            has_workers: false,
+            known: HashMap::new(),
+            wanted: Vec::new(),
+            frame: 0,
+        }
+    }
+
+    /// The picture of a file, for an area whose longer side has that many
+    /// pixels. Has to be called again in every frame that shows the file.
+    pub fn get(
+        &mut self,
+        folder: &Location,
+        entry: &Entry,
+        pixels: f32,
+        settings: &Settings,
+    ) -> Thumbnail {
+        let is_local = folder.fs.caps().has(Caps::LOCAL);
+        let limit = if is_local {
+            LARGEST_FILE
+        } else {
+            LARGEST_FILE_OF_SERVER
+        };
+        if entry.kind.is_dir_like()
+            || !is_picture(entry)
+            || entry.size > limit
+            || !is_local && !settings.server_thumbnails
+        {
+            return Thumbnail::None;
+        }
+        let file = folder.child(&entry.name);
+        let fits = SIZES.into_iter().find(|&size| size as f32 >= pixels);
+        let mut key = Key {
+            place: format!("{}{}", file.fs.label(), file.path),
+            size: entry.size,
+            modified: entry.modified,
+            pixels: fits.unwrap_or(SIZES[SIZES.len() - 1]),
+        };
+        if let Some(known) = self.known.get_mut(&key) {
+            known.used = self.frame;
+            return match &known.texture {
+                Some(texture) => Thumbnail::Picture(texture.clone()),
+                None => Thumbnail::None,
+            };
+        }
+        let job = Job {
+            key: key.clone(),
+            file,
+        };
+        self.wanted.push(job);
+        // Better than nothing until then, for example while the size changes.
+        for size in SIZES {
+            key.pixels = size;
+            if let Some(known) = self.known.get_mut(&key)
+                && let Some(texture) = &known.texture
+            {
+                known.used = self.frame;
+                return Thumbnail::Picture(texture.clone());
+            }
+        }
+        Thumbnail::Waiting
+    }
+
+    /// Ends a frame. Work goes on only for what this frame wanted.
+    pub fn end_frame(&mut self) {
+        for (key, image) in self.receiver.try_iter() {
+            let options = TextureOptions::LINEAR;
+            let load = |image| self.context.load_texture("thumbnail", image, options);
+            let known = Known {
+                texture: image.map(load),
+                used: self.frame,
+            };
+            self.known.insert(key, known);
+            // Whoever wants it has asked too early.
+            self.context.request_repaint();
+        }
+        let known = &self.known;
+        self.wanted.retain(|job| !known.contains_key(&job.key));
+        self.forget_some();
+        self.frame += 1;
+
+        let mut queue = self.work.queue();
+        let keys: HashSet<&Key> = self.wanted.iter().map(|job| &job.key).collect();
+        for (key, stop) in &queue.running {
+            stop.store(!keys.contains(key), Ordering::Relaxed);
+        }
+        let running: HashSet<Key> = queue.running.iter().map(|(key, _)| key.clone()).collect();
+        let jobs = std::mem::take(&mut self.wanted).into_iter();
+        queue.jobs = jobs.filter(|job| !running.contains(&job.key)).collect();
+        if queue.jobs.is_empty() {
+            return;
+        }
+        drop(queue);
+        self.work.is_waiting.notify_all();
+        if !self.has_workers {
+            self.has_workers = true;
+            let processors = thread::available_parallelism().map_or(1, usize::from);
+            for _ in 0..(processors / 2).clamp(1, WORKERS) {
+                let (work, sender) = (self.work.clone(), self.sender.clone());
+                let context = self.context.clone();
+                let run = move || run(&work, &sender, &context);
+                let thread = thread::Builder::new().name("thumbnails".to_owned());
+                if let Err(error) = thread.spawn(run) {
+                    log::error!("cannot start a thread: {error}");
+                }
+            }
+        }
+    }
+
+    /// Drops what was not used for the longest time.
+    fn forget_some(&mut self) {
+        let mut bytes = 0;
+        let mut old = Vec::new();
+        for (key, known) in &self.known {
+            if known.used < self.frame {
+                bytes += known.bytes();
+                old.push((known.used, key));
+            }
+        }
+        if bytes <= KEPT && old.len() <= REMEMBERED {
+            return;
+        }
+        old.sort_unstable_by_key(|(used, _)| *used);
+        let mut count = old.len();
+        let mut gone = Vec::new();
+        for (_, key) in old {
+            // Some room, so that this does not happen in every frame.
+            if bytes <= KEPT / 4 * 3 && count <= REMEMBERED / 4 * 3 {
+                break;
+            }
+            bytes -= self.known[key].bytes();
+            count -= 1;
+            gone.push(key.clone());
+        }
+        for key in gone {
+            self.known.remove(&key);
+        }
+    }
+
+    /// Files without a picture get another chance.
+    pub fn retry(&mut self) {
+        self.known.retain(|_, known| known.texture.is_some());
+    }
+
+    /// Keeps less or more on the disk from now on.
+    pub fn set_limit(&self, settings: &Settings) {
+        let (work, limit) = (self.work.clone(), settings.thumbnail_cache_bytes());
+        thread::spawn(move || work.store.set_limit(limit));
+    }
+
+    /// For tests: whether nothing is being made.
+    pub fn is_idle(&self) -> bool {
+        let queue = self.work.queue();
+        queue.jobs.is_empty() && queue.running.is_empty()
+    }
+}
+
+impl Drop for Thumbnails {
+    fn drop(&mut self) {
+        let mut queue = self.work.queue();
+        queue.is_over = true;
+        queue.jobs.clear();
+        for (_, stop) in &queue.running {
+            stop.store(true, Ordering::Relaxed);
+        }
+        drop(queue);
+        self.work.is_waiting.notify_all();
+    }
+}
+
+/// What a thread does until the program ends.
+fn run(work: &Work, sender: &Sender<Made>, context: &Context) {
+    let mut queue = work.queue();
+    while !queue.is_over {
+        let Some(job) = queue.jobs.pop_front() else {
+            let waiting = work.is_waiting.wait(queue);
+            queue = waiting.unwrap_or_else(PoisonError::into_inner);
+            continue;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        queue.running.push((job.key.clone(), stop.clone()));
+        drop(queue);
+
+        // Files from anywhere may show errors of the library for pictures.
+        let made = catch_unwind(AssertUnwindSafe(|| make(&job, &work.store, &stop)));
+        let made = made.unwrap_or(Ok(None));
+
+        queue = work.queue();
+        queue.running.retain(|(key, _)| *key != job.key);
+        if let Ok(image) = made {
+            // Fails if the program ends.
+            let _ = sender.send((job.key, image));
+        }
+        context.request_repaint();
+    }
+}
+
+/// Nobody wants to know anymore.
+struct Stopped;
+
+/// Makes the picture of a file, or fetches it if there is one already.
+fn make(job: &Job, store: &Store, stop: &AtomicBool) -> Result<Option<ColorImage>, Stopped> {
+    if let Some(pixels) = store.read(&job.key) {
+        return Ok(Some(picture::to_egui(&pixels)));
+    }
+    let Some(data) = read(&job.file, job.key.size, stop)? else {
+        return Ok(None);
+    };
+    let picture = match picture::decode(&data, job.key.pixels, MEMORY) {
+        Ok(picture) => picture,
+        Err(error) => {
+            log::info!("no thumbnail: {error}");
+            return Ok(None);
+        }
+    };
+    store.write(&job.key, &picture.pixels);
+    Ok(Some(picture::to_egui(&picture.pixels)))
+}
+
+/// Reads a file, unless it is stopped or not as long as expected.
+fn read(file: &Location, size: u64, stop: &AtomicBool) -> Result<Option<Vec<u8>>, Stopped> {
+    const BLOCK: u64 = 256 << 10;
+    let Ok(mut stream) = file.fs.open_read(&file.path, 0) else {
+        return Ok(None);
+    };
+    let mut data = Vec::new();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Stopped);
+        }
+        match stream.by_ref().take(BLOCK).read_to_end(&mut data) {
+            Ok(0) => break,
+            Ok(_) if data.len() as u64 > size => return Ok(None),
+            Ok(_) => {}
+            Err(_) => return Ok(None),
+        }
+    }
+    Ok((data.len() as u64 == size).then_some(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{pane::local, picture::tests::png};
+    use ferro_vfs::{
+        ErrorKind, Kind, LocalFs, ReadStream, Result, VPath, Vfs, WriteOptions, WriteStream,
+    };
+    use std::{fs, io, path::Path, time::Duration};
+
+    fn folder_with(files: &[(&str, &[u8])]) -> (tempfile::TempDir, Location) {
+        let folder = tempfile::tempdir().unwrap();
+        for (name, data) in files {
+            fs::write(folder.path().join(name), data).unwrap();
+        }
+        let place = local(LocalFs::from_native(folder.path()));
+        (folder, place)
+    }
+
+    fn entry(folder: &Location, name: &str) -> Entry {
+        folder.fs.stat(&folder.path.child(name)).unwrap()
+    }
+
+    /// Asks in every frame until all of them are done.
+    fn wait(thumbnails: &mut Thumbnails, folder: &Location, names: &[&str]) -> Vec<Thumbnail> {
+        for _ in 0..2000 {
+            let settings = Settings::default();
+            let get = |name: &&str| thumbnails.get(folder, &entry(folder, name), 100.0, &settings);
+            let found: Vec<_> = names.iter().map(get).collect();
+            thumbnails.end_frame();
+            if !found.iter().any(|one| matches!(one, Thumbnail::Waiting)) {
+                return found;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        panic!("no thumbnails");
+    }
+
+    fn size(thumbnail: &Thumbnail) -> [usize; 2] {
+        match thumbnail {
+            Thumbnail::Picture(texture) => texture.size(),
+            _ => panic!("no picture"),
+        }
+    }
+
+    fn thumbnails(folder: Option<&Path>) -> Thumbnails {
+        let folder = folder.map(Path::to_owned);
+        Thumbnails::new(&Context::default(), folder, &Settings::default())
+    }
+
+    #[test]
+    fn thumbnails_are_made_once_for_each_version() {
+        let wide = png(3000, 1500);
+        let (folder, place) = folder_with(&[("a.png", &wide), ("b.png", b"broken")]);
+        let store = tempfile::tempdir().unwrap();
+        let mut first = thumbnails(Some(store.path()));
+        let found = wait(&mut first, &place, &["a.png", "b.png"]);
+        assert_eq!(size(&found[0]), [128, 64]);
+        assert!(matches!(found[1], Thumbnail::None));
+        assert_eq!(fs::read_dir(store.path()).unwrap().count(), 1);
+
+        // The next run finds it on the disk, even if the file has become
+        // unreadable without a change that shows.
+        let path = folder.path().join("a.png");
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        fs::write(&path, vec![b'x'; wide.len()]).unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        let mut second = thumbnails(Some(store.path()));
+        assert_eq!(size(&wait(&mut second, &place, &["a.png"])[0]), [128, 64]);
+
+        // A new version gets a new one.
+        fs::write(&path, png(50, 500)).unwrap();
+        assert_eq!(size(&wait(&mut second, &place, &["a.png"])[0]), [13, 128]);
+
+        // Another try after an error, once the user wants it.
+        assert_eq!(second.known.len(), 2);
+        second
+            .known
+            .values_mut()
+            .for_each(|known| known.texture = None);
+        second.retry();
+        assert!(second.known.is_empty());
+    }
+
+    #[test]
+    fn some_files_get_none() {
+        let huge = crate::picture::tests::bitmap_header(60_000, 60_000);
+        let (_folder, place) = folder_with(&[("a.txt", b"text"), ("huge.bmp", &huge)]);
+        fs::create_dir(_folder.path().join("folder.png")).unwrap();
+        let mut thumbnails = thumbnails(None);
+        let found = wait(
+            &mut thumbnails,
+            &place,
+            &["a.txt", "huge.bmp", "folder.png"],
+        );
+        assert!(found.iter().all(|one| matches!(one, Thumbnail::None)));
+        // Such a file is not even opened.
+        let large = Entry {
+            size: LARGEST_FILE + 1,
+            ..Entry::new("large.png", Kind::File)
+        };
+        let found = thumbnails.get(&place, &large, 100.0, &Settings::default());
+        assert!(matches!(found, Thumbnail::None) && thumbnails.wanted.is_empty());
+    }
+
+    /// A server whose files never end, until they are given up.
+    struct Endless {
+        opened: Arc<Mutex<Vec<String>>>,
+        given_up: Arc<Mutex<usize>>,
+    }
+
+    struct Stream(Arc<Mutex<usize>>);
+
+    impl Read for Stream {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            thread::sleep(Duration::from_millis(1));
+            buffer.fill(0);
+            Ok(buffer.len())
+        }
+    }
+
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            *self.0.lock().unwrap() += 1;
+        }
+    }
+
+    impl Vfs for Endless {
+        fn label(&self) -> String {
+            "endless".into()
+        }
+        fn caps(&self) -> Caps {
+            Caps::default()
+        }
+        fn list(&self, _: &VPath) -> Result<Vec<Entry>> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn stat(&self, _: &VPath) -> Result<Entry> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn open_read(&self, path: &VPath, _: u64) -> Result<ReadStream> {
+            self.opened.lock().unwrap().push(path.to_string());
+            Ok(Box::new(Stream(self.given_up.clone())))
+        }
+        fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn create_dir(&self, _: &VPath) -> Result<()> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn remove_file(&self, _: &VPath) -> Result<()> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn remove_dir(&self, _: &VPath) -> Result<()> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn rename(&self, _: &VPath, _: &VPath, _: bool) -> Result<()> {
+            Err(ErrorKind::Unsupported.into())
+        }
+    }
+
+    #[test]
+    fn work_that_nobody_wants_is_given_up() {
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let given_up = Arc::new(Mutex::new(0));
+        let fs = Endless {
+            opened: opened.clone(),
+            given_up: given_up.clone(),
+        };
+        let place = Location::new(Arc::new(fs), VPath::root());
+        // Never read to the end, since it is much longer than what is read here
+        let file = |n: usize| Entry {
+            size: LARGEST_FILE_OF_SERVER,
+            ..Entry::new(format!("{n:03}.jpg"), Kind::File)
+        };
+        let mut thumbnails = thumbnails(None);
+
+        // Files of servers are only read if the user wants that.
+        let mut settings = Settings::default();
+        let found = thumbnails.get(&place, &file(0), 100.0, &settings);
+        assert!(matches!(found, Thumbnail::None));
+        settings.server_thumbnails = true;
+
+        // Scrolls through 500 files, 10 of which are visible at a time.
+        for first in 0..490 {
+            for n in first..first + 10 {
+                let found = thumbnails.get(&place, &file(n), 100.0, &settings);
+                assert!(matches!(found, Thumbnail::Waiting));
+            }
+            thumbnails.end_frame();
+            assert!(thumbnails.work.queue().jobs.len() <= 10);
+            thread::sleep(Duration::from_micros(100));
+        }
+        // Then another folder is shown.
+        thumbnails.end_frame();
+        for _ in 0..2000 {
+            if thumbnails.is_idle() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(thumbnails.is_idle());
+        let opened = opened.lock().unwrap();
+        assert_eq!(opened.len(), *given_up.lock().unwrap(), "all are closed");
+        assert!(!opened.is_empty() && opened.len() < 400, "{}", opened.len());
+        assert!(thumbnails.known.is_empty(), "nothing is known of them");
+    }
+
+    #[test]
+    fn little_is_kept_of_what_is_not_visible() {
+        let mut thumbnails = thumbnails(None);
+        let image = || ColorImage::filled([512, 512], egui::Color32::RED);
+        let key = |n: i64| Key {
+            place: n.to_string(),
+            size: 1,
+            modified: None,
+            pixels: 512,
+        };
+        // 1 MB each
+        for n in 0..200 {
+            thumbnails.sender.send((key(n), Some(image()))).unwrap();
+            thumbnails.end_frame();
+        }
+        let count = thumbnails.known.len();
+        assert!((72..=97).contains(&count), "{count}");
+        assert!(thumbnails.known.contains_key(&key(199)));
+        assert!(!thumbnails.known.contains_key(&key(0)));
+        // Everything that is visible stays, however much that is.
+        for n in 200..400 {
+            thumbnails.sender.send((key(n), Some(image()))).unwrap();
+        }
+        thumbnails.end_frame();
+        assert!((200..400).all(|n| thumbnails.known.contains_key(&key(n))));
+    }
+}

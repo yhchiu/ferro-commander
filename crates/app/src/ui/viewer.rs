@@ -7,12 +7,13 @@ use crate::{
     content::{self, Blocks, ENCODINGS, Text},
     format,
     i18n::{fill, t},
+    picture::{self, is_picture},
     theme::{self, palette},
 };
 use egui::{
-    Align, Color32, ComboBox, Event, FontId, Frame, Id, Key, Label, Layout, Margin, Panel, Rect,
-    RichText, ScrollArea, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo,
-    WidgetType, vec2,
+    Align, Color32, ColorImage, ComboBox, Event, FontId, Frame, Id, Key, Label, Layout, Margin,
+    Panel, Rect, RichText, ScrollArea, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2,
+    WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
@@ -21,6 +22,7 @@ use ferro_vfs::{Entry, VfsError};
 /// More than anybody reads. Bytes can be seen up to the end.
 const TEXT_LIMIT: u64 = 32 << 20;
 const PICTURE_LIMIT: u64 = 256 << 20;
+const PICTURE_MEMORY: u64 = 1 << 30;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -51,7 +53,7 @@ impl<T: Send + 'static> Part<T> {
 }
 
 struct Picture {
-    image: egui::ColorImage,
+    image: ColorImage,
     /// Before it was made smaller to fit into the memory of the graphics card.
     size: [u32; 2],
 }
@@ -75,14 +77,6 @@ pub struct Viewer {
     rest: f32,
     find: FindBar,
     found: Option<usize>,
-}
-
-fn is_picture(entry: &Entry) -> bool {
-    let extension = entry.split_name().1.to_ascii_lowercase();
-    [
-        "png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "tif", "tiff",
-    ]
-    .contains(&extension.as_str())
 }
 
 impl Viewer {
@@ -119,7 +113,12 @@ impl Viewer {
         let largest = ui.input(|input| input.max_texture_side).min(8192) as u32;
         let load = move || {
             let (data, _) = content::read_start(&place, PICTURE_LIMIT)?;
-            decode(&data, largest).map_err(|error| VfsError::other(error.to_string()))
+            let picture = picture::decode(&data, largest, PICTURE_MEMORY);
+            let picture = picture.map_err(|error| VfsError::other(error.to_string()))?;
+            Ok(Picture {
+                image: picture::to_egui(&picture.pixels),
+                size: picture.size,
+            })
         };
         self.picture = Part::Loading(Task::start(ui.ctx(), load));
     }
@@ -581,27 +580,4 @@ fn scroll_bar(ui: &mut Ui, top: &mut u64, rest: &mut f32, last: u64, height: f32
     }
     *top = (*top).min(last);
     content.with_max_x(content.right() - 4.0)
-}
-
-fn decode(data: &[u8], largest: u32) -> image::ImageResult<Picture> {
-    use image::{DynamicImage, ImageDecoder, ImageReader, Limits, imageops::FilterType};
-    let mut reader = ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(1 << 30);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder()?;
-    // Cameras note how they were held instead of turning the picture.
-    let orientation = decoder.orientation();
-    let mut picture = DynamicImage::from_decoder(decoder)?;
-    if let Ok(orientation) = orientation {
-        picture.apply_orientation(orientation);
-    }
-    let size = [picture.width(), picture.height()];
-    if size[0] > largest || size[1] > largest {
-        picture = picture.resize(largest, largest, FilterType::Triangle);
-    }
-    let pixels = picture.to_rgba8();
-    let dimensions = [pixels.width() as usize, pixels.height() as usize];
-    let image = egui::ColorImage::from_rgba_unmultiplied(dimensions, pixels.as_raw());
-    Ok(Picture { image, size })
 }

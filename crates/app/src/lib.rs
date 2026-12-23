@@ -13,12 +13,14 @@ pub mod jobs;
 pub mod keys;
 pub mod network;
 pub mod pane;
+mod picture;
 pub mod secrets;
 pub mod settings;
 mod system;
 mod system_fonts;
 pub mod tab;
 pub mod theme;
+pub mod thumbnails;
 pub mod ui;
 mod watcher;
 
