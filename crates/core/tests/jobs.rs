@@ -1,40 +1,9 @@
 mod common;
 
-use common::{Remote, Tree};
+use common::{Remote, Tree, run, wait_until};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
-use std::time::{Duration, Instant};
-
-fn wait_until(job: &Job, condition: impl Fn(&Snapshot) -> bool) -> Snapshot {
-    let start = Instant::now();
-    loop {
-        let snapshot = job.snapshot();
-        if condition(&snapshot) {
-            return snapshot;
-        }
-        assert!(
-            start.elapsed() < Duration::from_secs(20),
-            "stuck: {snapshot:?}"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// Runs an action, answering its questions, and returns the end and what was
-/// asked.
-fn run(action: Action, answers: &[Answer]) -> (Snapshot, Vec<Question>) {
-    let job = Job::start(action, &Queue::new(1), || {});
-    let mut asked = Vec::new();
-    for answer in answers {
-        let snapshot = wait_until(&job, |s| s.question.is_some() || s.state.is_over());
-        asked.push(snapshot.question.expect("the job ended early"));
-        job.answer(answer.clone());
-    }
-    let end = wait_until(&job, |s| s.question.is_some() || s.state.is_over());
-    assert!(end.question.is_none(), "unexpected {:?}", end.question);
-    assert_eq!(end.state, State::Finished);
-    (end, asked)
-}
+use std::time::Duration;
 
 fn transfer(from: Location, items: &[&str], to: Location) -> Transfer {
     Transfer {
@@ -42,7 +11,7 @@ fn transfer(from: Location, items: &[&str], to: Location) -> Transfer {
         from: from.fs,
         to,
         new_name: None,
-        ask_above: None,
+        options: CopyOptions::default(),
     }
 }
 

@@ -146,7 +146,7 @@ fn copy(relay: &Relay, from: Location, to: Location) {
         items: vec![from.path],
         to,
         new_name: None,
-        ask_above: None,
+        options: CopyOptions::default(),
     };
     let job = Job::start(Action::Copy(transfer), &Queue::new(1), || {});
     let start = Instant::now();

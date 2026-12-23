@@ -145,6 +145,9 @@ fn job(ui: &mut Ui, running: &Running) -> bool {
             if let Some(left) = progress.time_left() {
                 parts.push(fill(t().time_left, &[&format::duration(left.as_secs())]));
             }
+            if progress.is_checking {
+                parts.insert(0, t().verifying.to_owned());
+            }
             parts.join(" · ")
         }
         _ => fill(t().of, &[&progress.items_done, &progress.items_total]),

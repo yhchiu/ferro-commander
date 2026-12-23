@@ -143,6 +143,7 @@ texts! {
     err_timeout: "No answer in time.", "等候回應逾時。";
     err_unsupported: "This is not supported here.", "這裡不支援此操作。";
     err_cancelled: "Cancelled.", "已取消。";
+    err_damaged: "The copy is not the same as the original, and was deleted. The drive or the connection may be faulty.", "複本與原檔不同，已刪除。磁碟或連線可能有問題。";
     err_certificate: "The certificate of the server is not trusted.", "不信任伺服器的憑證。";
 
     // Dialogs
@@ -201,6 +202,7 @@ texts! {
     deleting: "Deleting {0}", "正在刪除{0}";
     queued: "Waiting for other work", "等待其他工作";
     scanning: "Counting files", "計算檔案數量";
+    verifying: "Verifying", "驗證中";
     finishing: "Writing to the device", "寫入裝置中";
     paused: "Paused", "已暫停";
     pause: "Pause", "暫停";
@@ -389,6 +391,8 @@ texts! {
     show_function_keys: "Buttons of the function keys", "顯示功能鍵按鈕列";
     parallel_jobs: "Jobs at the same time", "同時執行的工作數";
     ask_for_large_files: "Ask how to overwrite files larger than", "覆寫大檔案前先詢問方式，門檻為";
+    verify_copies: "Verify copies", "複製後驗證";
+    verify_note: "Every copy is read again from the drive or the server and compared with the original. This takes about twice as long.", "每個複本寫完後，會從磁碟或伺服器重新讀取，與原檔比對。大約需要兩倍時間。";
     terminal_program: "Terminal program", "終端機程式";
     terminal_note: "Leave the terminal empty to use the one of the system.", "終端機留空時使用系統預設的程式。";
     plugins: "Plugins", "外掛";

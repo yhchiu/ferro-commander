@@ -107,6 +107,20 @@ fn incomplete_files_are_completed() {
     assert_eq!(window.read("right/c.txt"), "new c");
 }
 
+#[test]
+fn copies_are_verified_if_wanted() {
+    let settings = ferro_app::settings::Settings {
+        verify_copies: true,
+        ..Default::default()
+    };
+    let mut window = Window::with_settings(FILES, settings);
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["folder", "a.txt", "b.txt", "c.txt"]);
+    assert_eq!(window.read("right/a.txt"), "new a");
+}
+
 /// Three files that exist on both sides. The user decides how to overwrite those
 /// above `limit` megabytes, and has chosen to overwrite all.
 fn overwriting(limit: u64) -> Window {

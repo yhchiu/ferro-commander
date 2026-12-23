@@ -4,6 +4,7 @@ use crate::{
     i18n::Language,
     toolbar::{self, Item},
 };
+use ferro_core::jobs::CopyOptions;
 use ferro_vfs::VPath;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -98,6 +99,8 @@ pub struct Settings {
     /// Asks how to overwrite files with more than `large_file` megabytes.
     pub ask_for_large_files: bool,
     pub large_file: u64,
+    /// Reads every copy again to compare it with the original.
+    pub verify_copies: bool,
     pub thumbnail_size: ThumbnailSize,
     /// Megabytes of thumbnails to keep on the disk.
     pub thumbnail_cache: u64,
@@ -124,6 +127,7 @@ impl Default for Settings {
             parallel_jobs: 2,
             ask_for_large_files: true,
             large_file: 100,
+            verify_copies: false,
             thumbnail_size: ThumbnailSize::default(),
             thumbnail_cache: 200,
             server_thumbnails: false,
@@ -135,10 +139,13 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Files with more bytes than this are overwritten the way the user says.
-    pub fn ask_above(&self) -> Option<u64> {
-        self.ask_for_large_files
-            .then(|| self.large_file.saturating_mul(1 << 20))
+    pub fn copying(&self) -> CopyOptions {
+        CopyOptions {
+            ask_above: self
+                .ask_for_large_files
+                .then(|| self.large_file.saturating_mul(1 << 20)),
+            verify: self.verify_copies,
+        }
     }
 
     pub fn toolbar_items(&self) -> &[Item] {
@@ -266,10 +273,10 @@ mod tests {
             large_file,
             ..Default::default()
         };
-        assert_eq!(Settings::default().ask_above(), Some(104_857_600));
-        assert_eq!(settings(true, 0).ask_above(), Some(0));
-        assert_eq!(settings(true, u64::MAX).ask_above(), Some(u64::MAX));
-        assert_eq!(settings(false, 1).ask_above(), None);
+        assert_eq!(Settings::default().copying().ask_above, Some(104_857_600));
+        assert_eq!(settings(true, 0).copying().ask_above, Some(0));
+        assert_eq!(settings(true, u64::MAX).copying().ask_above, Some(u64::MAX));
+        assert_eq!(settings(false, 1).copying().ask_above, None);
         // Files of older versions do not mention it.
         let old: Settings = serde_json::from_str(r#"{"zoom": 1.0}"#).unwrap();
         assert_eq!(old, Settings::default());

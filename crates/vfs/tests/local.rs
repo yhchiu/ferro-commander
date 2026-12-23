@@ -174,3 +174,18 @@ fn keeps_the_promises_of_the_trait() {
     let (_guard, dir) = setup();
     conformance::check(&LocalFs, &dir);
 }
+
+#[test]
+fn what_was_written_can_be_read_from_the_drive() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = LocalFs::from_native(folder.path()).child("file");
+    // Whole blocks, whole sectors and less
+    for length in [0, 1, 4096, 4097, 1 << 20, (1 << 20) + 5, 3 << 20] {
+        let data: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
+        write(&file, WriteMode::Overwrite, &data).unwrap();
+        let mut back = Vec::new();
+        let mut stream = LocalFs.open_check(&file).unwrap();
+        stream.read_to_end(&mut back).unwrap();
+        assert!(back == data, "{length}");
+    }
+}

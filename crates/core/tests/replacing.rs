@@ -2,26 +2,10 @@
 
 mod common;
 
-use common::{Remote, Tree};
+use common::{Remote, Tree, wait_until};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
-use std::{
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
-
-fn wait_until(job: &Job, condition: impl Fn(&Snapshot) -> bool) -> Snapshot {
-    let start = Instant::now();
-    loop {
-        let snapshot = job.snapshot();
-        if condition(&snapshot) {
-            return snapshot;
-        }
-        let waited = start.elapsed();
-        assert!(waited < Duration::from_secs(20), "stuck: {snapshot:?}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
+use std::sync::atomic::Ordering;
 
 /// Copies everything from one folder to another, and always wants to replace
 /// what is there. Returns the other questions, one for each answer.
@@ -46,7 +30,10 @@ fn replace_by(
         from: from.fs,
         to,
         new_name: None,
-        ask_above: limit,
+        options: CopyOptions {
+            ask_above: limit,
+            ..Default::default()
+        },
     });
     let job = Job::start(action, &Queue::new(1), || {});
     let mut answers = answers.iter();
@@ -132,7 +119,7 @@ fn space_can_be_made_while_the_question_waits() {
         from: source.local().fs,
         to,
         new_name: None,
-        ask_above: None,
+        options: CopyOptions::default(),
     });
     let job = Job::start(action, &Queue::new(1), || {});
     wait_until(&job, |s| {
@@ -269,7 +256,10 @@ fn cancelling_leaves_no_half_file() {
         from: source.local().fs,
         to: remote(&target),
         new_name: None,
-        ask_above: Some(100 << 20),
+        options: CopyOptions {
+            ask_above: Some(100 << 20),
+            ..Default::default()
+        },
     });
     let job = Job::start(action, &Queue::new(1), || {});
     for answer in [Answer::Overwrite, Answer::Directly] {

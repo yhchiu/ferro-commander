@@ -168,6 +168,10 @@ impl Vfs for LocalFs {
         Ok(Box::new(file))
     }
 
+    fn open_check(&self, path: &VPath) -> Result<ReadStream> {
+        os::open_uncached(&native(path)?)
+    }
+
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
         let mut open = OpenOptions::new();
         match options.mode {

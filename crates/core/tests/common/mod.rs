@@ -1,7 +1,7 @@
 //! Helpers for the tests of this crate.
 #![allow(dead_code, reason = "not every test uses everything")]
 
-use ferro_core::Location;
+use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
 use std::{
     fs,
@@ -11,6 +11,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
@@ -21,6 +22,8 @@ pub struct Remote {
     pub refuse: fn(&str, &VPath) -> Option<ErrorKind>,
     pub disk: Option<Arc<Disk>>,
     pub line: Option<Arc<Line>>,
+    /// Changes the byte at this position of the next file that is long enough.
+    pub damage: Option<Arc<AtomicU64>>,
 }
 
 /// A connection that breaks.
@@ -91,6 +94,7 @@ impl Disk {
 }
 
 struct Writer {
+    position: u64,
     path: VPath,
     remote: Remote,
     stream: Box<dyn WriteStream>,
@@ -109,7 +113,21 @@ impl Write for Writer {
         if let Some(line) = &self.remote.line {
             length = line.take(length, &line.written)?;
         }
-        self.stream.write(&data[..length])
+        let start = self.position;
+        self.position += length as u64;
+        let damage = self.remote.damage.as_ref();
+        if let Some(damage) = damage
+            && let Some(index) = damage.load(Ordering::Relaxed).checked_sub(start)
+            && index < length as u64
+        {
+            damage.store(u64::MAX, Ordering::Relaxed);
+            let mut data = data[..length].to_vec();
+            data[index as usize] ^= 1;
+            self.stream.write_all(&data)?;
+            return Ok(length);
+        }
+        self.stream.write_all(&data[..length])?;
+        Ok(length)
     }
     fn flush(&mut self) -> io::Result<()> {
         self.stream.flush()
@@ -132,6 +150,17 @@ impl Remote {
             refuse,
             disk: None,
             line: None,
+            damage: None,
+        })
+    }
+
+    /// Writes something else to one position of one file.
+    pub fn with_damage(position: &Arc<AtomicU64>) -> Arc<dyn Vfs> {
+        Arc::new(Self {
+            refuse: |_, _| None,
+            disk: None,
+            line: None,
+            damage: Some(position.clone()),
         })
     }
 
@@ -140,6 +169,7 @@ impl Remote {
             refuse: |_, _| None,
             disk: None,
             line: Some(line.clone()),
+            damage: None,
         })
     }
 
@@ -153,6 +183,7 @@ impl Remote {
             refuse: |_, _| None,
             disk: Some(disk.clone()),
             line: None,
+            damage: None,
         };
         (Location::new(Arc::new(remote), tree.path("")), disk)
     }
@@ -191,7 +222,12 @@ impl Vfs for Remote {
     }
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
         let stream = self.check("write", path)?.open_write(path, options)?;
+        let position = match options.mode {
+            WriteMode::Append => LocalFs.stat(path)?.size,
+            _ => 0,
+        };
         Ok(Box::new(Writer {
+            position,
             path: path.clone(),
             remote: self.clone(),
             stream,
@@ -316,4 +352,35 @@ fn describe(dir: &Path, prefix: &str, lines: &mut Vec<String>) {
     if empty && !prefix.is_empty() {
         lines.push(prefix.to_owned());
     }
+}
+
+pub fn wait_until(job: &Job, condition: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    let start = Instant::now();
+    loop {
+        let snapshot = job.snapshot();
+        if condition(&snapshot) {
+            return snapshot;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "stuck: {snapshot:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Runs an action, answering its questions, and returns the end and what was
+/// asked.
+pub fn run(action: Action, answers: &[Answer]) -> (Snapshot, Vec<Question>) {
+    let job = Job::start(action, &Queue::new(1), || {});
+    let mut asked = Vec::new();
+    for answer in answers {
+        let snapshot = wait_until(&job, |s| s.question.is_some() || s.state.is_over());
+        asked.push(snapshot.question.expect("the job ended early"));
+        job.answer(answer.clone());
+    }
+    let end = wait_until(&job, |s| s.question.is_some() || s.state.is_over());
+    assert!(end.question.is_none(), "unexpected {:?}", end.question);
+    assert_eq!(end.state, State::Finished);
+    (end, asked)
 }

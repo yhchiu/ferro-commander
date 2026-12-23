@@ -2,14 +2,10 @@
 
 mod common;
 
-use common::{Line, Remote, Tree};
+use common::{Line, Remote, Tree, run, wait_until};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
-use std::{
-    fs,
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
+use std::{fs, sync::atomic::Ordering};
 
 const MB: usize = 1 << 20;
 
@@ -28,42 +24,22 @@ fn write(tree: &Tree, name: &str, data: &[u8], time: i64) {
     tree.set_time(name, time);
 }
 
-/// Runs a job and returns its questions, one for each answer.
-fn run(
-    action: fn(Transfer) -> Action,
-    from: Location,
-    to: Location,
-    answers: &[Answer],
-) -> (Vec<Question>, Snapshot) {
+/// Transfers everything from one folder to another.
+fn transfer(from: Location, to: Location) -> Transfer {
     let mut items: Vec<_> = from.fs.list(&from.path).unwrap();
     items.sort_by(|a, b| a.name.cmp(&b.name));
     let items = items.iter().map(|item| from.path.child(&item.name));
-    let action = action(Transfer {
+    Transfer {
         items: items.collect(),
         from: from.fs,
         to,
         new_name: None,
-        ask_above: None,
-    });
-    let job = Job::start(action, &Queue::new(1), || {});
-    let mut answers = answers.iter();
-    let mut asked = Vec::new();
-    let start = Instant::now();
-    let end = loop {
-        let snapshot = job.snapshot();
-        if snapshot.state.is_over() {
-            break snapshot;
-        }
-        if let Some(question) = snapshot.question {
-            let answer = answers.next();
-            job.answer(answer.unwrap_or_else(|| panic!("{question:?}")).clone());
-            asked.push(question);
-        }
-        assert!(start.elapsed() < Duration::from_secs(20), "stuck");
-        std::thread::sleep(Duration::from_millis(1));
-    };
-    assert_eq!(answers.count(), 0, "answers are left: {asked:?}");
-    (asked, end)
+        options: CopyOptions::default(),
+    }
+}
+
+fn copy(from: Location, to: Location, answers: &[Answer]) -> (Snapshot, Vec<Question>) {
+    run(Action::Copy(transfer(from, to)), answers)
 }
 
 #[track_caller]
@@ -84,7 +60,7 @@ fn what_is_missing_is_added() {
         write(&target, "film", &whole[..there], 2_000);
         let line = Line::new();
         let to = Location::new(Remote::with_line(&line), target.path(""));
-        let (asked, end) = run(Action::Copy, source.local(), to, &[Answer::Resume]);
+        let (end, asked) = copy(source.local(), to, &[Answer::Resume]);
         assert!(is_resumable(&asked[0]));
         assert!(fs::read(target.native("film")).unwrap() == whole, "{there}");
         let written = line.written.load(Ordering::Relaxed) as usize;
@@ -108,13 +84,13 @@ fn something_else_is_not_continued() {
     write(&source, "film", &whole, 1_000);
     write(&target, "film", &other, 1_000);
     let answers = [Answer::Resume, Answer::Skip];
-    let (asked, end) = run(Action::Copy, source.local(), target.local(), &answers);
+    let (end, asked) = copy(source.local(), target.local(), &answers);
     assert!(is_resumable(&asked[0]) && !is_resumable(&asked[1]));
     assert!(fs::read(target.native("film")).unwrap() == other);
     assert_eq!((end.progress.bytes_done, end.progress.skipped), (0, 1));
     // The other answers still work.
     let answers = [Answer::Resume, Answer::Overwrite];
-    run(Action::Copy, source.local(), target.local(), &answers);
+    copy(source.local(), target.local(), &answers);
     assert!(fs::read(target.native("film")).unwrap() == whole);
 }
 
@@ -138,7 +114,7 @@ fn a_changed_source_is_not_continued() {
         } else {
             Answer::ResumeAll
         };
-        let (asked, _) = run(Action::Copy, from.local(), to.local(), &[answer]);
+        let (_, asked) = copy(from.local(), to.local(), &[answer]);
         assert_eq!(is_resumable(&asked[0]), expected, "{target:?}");
         let expected = if expected { "abcdef" } else { target };
         to.expect(&format!("a={expected}"));
@@ -159,7 +135,7 @@ fn a_whole_batch_goes_on() {
         Answer::Skip,
         Answer::Overwrite,
     ];
-    let (asked, _) = run(Action::Copy, source.local(), target.local(), &answers);
+    let (_, asked) = copy(source.local(), target.local(), &answers);
     let names: Vec<_> = asked
         .iter()
         .map(|question| match question {
@@ -179,7 +155,7 @@ fn a_whole_batch_goes_on() {
         Answer::Skip,
         Answer::ResumeAll,
     ];
-    run(Action::Copy, source.local(), target.local(), &answers);
+    copy(source.local(), target.local(), &answers);
     target.expect("a=1234\nb=1234\nc/d=1234\ne=other\nf=1234\ng=1234");
 }
 
@@ -197,7 +173,7 @@ fn moving_compares_everything_before_the_original_goes() {
         let mut answers = vec![Answer::Resume];
         answers.extend(damage.map(|_| Answer::Skip));
         let from = Location::new(Remote::working(), source.path(""));
-        run(Action::Move, from, target.local(), &answers);
+        run(Action::Move(transfer(from, target.local())), &answers);
         assert_eq!(source.native("film").exists(), damage.is_some());
         let expected = if damage.is_some() { &part } else { &whole };
         assert!(fs::read(target.native("film")).unwrap() == *expected);
@@ -231,7 +207,7 @@ fn trying_again_goes_on_where_it_stopped() {
         if old.is_some() {
             answers.insert(0, Answer::Overwrite);
         }
-        let (asked, end) = run(Action::Copy, from, to, &answers);
+        let (end, asked) = copy(from, to, &answers);
         let Some(Question::Failed { done, .. }) = asked.last() else {
             panic!("{asked:?}");
         };
@@ -255,28 +231,16 @@ fn trying_again_starts_over_if_the_source_changed() {
     write(&source, "film", &whole, 1_000);
     let line = Line::new();
     line.left.store(2 * MB as u64, Ordering::Relaxed);
-    let transfer = Transfer {
-        items: vec![source.path("film")],
-        from: Remote::with_line(&line),
-        to: target.local(),
-        new_name: None,
-        ask_above: None,
-    };
-    let job = Job::start(Action::Copy(transfer), &Queue::new(1), || {});
-    let start = Instant::now();
-    while job.snapshot().question.is_none() {
-        assert!(start.elapsed() < Duration::from_secs(20), "stuck");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    let from = Location::new(Remote::with_line(&line), source.path(""));
+    let action = Action::Copy(transfer(from, target.local()));
+    let job = Job::start(action, &Queue::new(1), || {});
+    wait_until(&job, |snapshot| snapshot.question.is_some());
     // The end of what was copied is still the same.
     let mut changed = whole;
     changed[5] ^= 1;
     write(&source, "film", &changed, 1_500);
     job.answer(Answer::Retry);
-    while !job.snapshot().state.is_over() {
-        assert!(start.elapsed() < Duration::from_secs(20), "stuck");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_until(&job, |snapshot| snapshot.state.is_over());
     assert!(fs::read(target.native("film")).unwrap() == changed);
     assert_eq!(fs::read_dir(target.native("")).unwrap().count(), 1);
 }
@@ -289,7 +253,7 @@ fn nothing_is_left_of_a_copy_that_is_given_up() {
         let line = Line::new();
         line.left.store(3, Ordering::Relaxed);
         let to = Location::new(Remote::with_line(&line), target.path(""));
-        run(Action::Copy, source.local(), to, &answers);
+        copy(source.local(), to, &answers);
         target.expect(expected);
     }
 }

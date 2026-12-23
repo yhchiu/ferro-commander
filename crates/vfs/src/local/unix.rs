@@ -1,4 +1,4 @@
-use crate::{Caps, Entry, ErrorKind, Result, Space, VPath, VfsError, names};
+use crate::{Caps, Entry, ErrorKind, ReadStream, Result, Space, VPath, VfsError, names};
 use std::{
     ffi::CString,
     fs::{self, File, Metadata},
@@ -154,4 +154,22 @@ pub fn sync(path: &Path) -> io::Result<()> {
 #[cfg(not(target_os = "linux"))]
 pub fn sync(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
+}
+
+/// Opens a file so that reading it shows what the drive has.
+pub fn open_uncached(path: &Path) -> Result<ReadStream> {
+    let file = File::open(path)?;
+    // Only what has been written can be forgotten.
+    file.sync_all()?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor is open for the duration of the call.
+        let error =
+            unsafe { libc::posix_fadvise64(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        if error != 0 {
+            return Err(io::Error::from_raw_os_error(error).into());
+        }
+    }
+    Ok(Box::new(file))
 }

@@ -1,6 +1,6 @@
 //! The work of a job.
 
-use super::{Action, Answer, Direct, Question, Shared, State, Transfer};
+use super::{Action, Answer, CopyOptions, Direct, Progress, Question, Shared, State, Transfer};
 use crate::{location::same_fs, trash::trash};
 use ferro_vfs::*;
 use std::{
@@ -12,6 +12,7 @@ use std::{
     },
     time::Instant,
 };
+use xxhash_rust::xxh3::Xxh3;
 
 /// Bytes to move at once.
 const BUFFER: usize = 1 << 20;
@@ -34,18 +35,19 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         ignored: HashSet::new(),
         rule: None,
         replacing: None,
-        ask_above: None,
+        options: CopyOptions::default(),
         buffer: Vec::new(),
         speed_mark: (Instant::now(), 0),
         kept: 0,
+        digest: Xxh3::new(),
     };
     match action {
         Action::Copy(transfer) => {
-            runner.ask_above = transfer.ask_above;
+            runner.use_options(transfer.options);
             runner.copy(transfer)
         }
         Action::Move(transfer) => {
-            runner.ask_above = transfer.ask_above;
+            runner.use_options(transfer.options);
             runner.move_items(transfer)
         }
         Action::Delete { fs, items } => runner.delete(fs.as_ref(), items),
@@ -178,14 +180,21 @@ struct Runner<'a> {
     ignored: HashSet<ErrorKind>,
     rule: Option<Rule>,
     replacing: Option<Replacing>,
-    ask_above: Option<u64>,
+    options: CopyOptions,
     buffer: Vec<u8>,
     speed_mark: (Instant, u64),
     /// Bytes that stay after an error, so that the next attempt goes on there.
     kept: u64,
+    /// Tells what was read from the original of the current file.
+    digest: Xxh3,
 }
 
 impl Runner<'_> {
+    fn use_options(&mut self, options: CopyOptions) {
+        self.options = options;
+        self.shared.lock().progress.verifies = options.verify;
+    }
+
     // --- Talking to the user interface ---
 
     /// Waits while the job is paused, and ends it when it was cancelled.
@@ -231,6 +240,7 @@ impl Runner<'_> {
         progress.current = Some(path.clone());
         progress.current_done = 0;
         progress.current_size = size;
+        progress.is_checking = false;
     }
 
     fn item_done(&self) {
@@ -253,17 +263,27 @@ impl Runner<'_> {
         progress.bytes_done += count;
     }
 
-    /// Forgets the progress of the current item.
-    fn rewind(&self, bytes_done: u64) {
+    fn progress(&self) -> Progress {
+        self.shared.lock().progress.clone()
+    }
+
+    /// Forgets the progress of the current item, which was not there `before`.
+    fn rewind(&self, before: &Progress) {
         let progress = &mut self.shared.lock().progress;
         progress.current_done = 0;
-        progress.bytes_done = bytes_done;
+        progress.bytes_done = before.bytes_done;
+        progress.bytes_checked = before.bytes_checked;
+        progress.is_checking = false;
     }
 
     fn add_bytes(&mut self, count: u64) {
         let progress = &mut self.shared.lock().progress;
-        progress.current_done += count;
-        progress.bytes_done += count;
+        if progress.is_checking {
+            progress.bytes_checked += count;
+        } else {
+            progress.current_done += count;
+            progress.bytes_done += count;
+        }
         let (since, bytes) = &mut self.speed_mark;
         *bytes += count;
         let elapsed = since.elapsed().as_secs_f64();
@@ -744,7 +764,10 @@ impl Runner<'_> {
             return Ok(Some(Way::Directly));
         }
         let folder = target.parent().unwrap_or_else(VPath::root);
-        let is_large = self.ask_above.is_some_and(|limit| source.size > limit);
+        let is_large = self
+            .options
+            .ask_above
+            .is_some_and(|limit| source.size > limit);
         loop {
             let free = free_space(copier.to, &folder);
             let fits = free.is_none_or(|free| free >= source.size);
@@ -816,7 +839,8 @@ impl Runner<'_> {
         way: Way,
         unfinished: &mut Option<VPath>,
     ) -> Result<bool> {
-        let before = self.shared.lock().progress.bytes_done;
+        let before = self.progress();
+        self.digest.reset();
         let result = match entry.kind {
             Kind::LinkToFile | Kind::LinkToDir => {
                 self.begin(path, 0);
@@ -827,6 +851,7 @@ impl Runner<'_> {
                 if way == Way::Resuming {
                     // The target is not ours, and stays whatever happens.
                     self.resume(copier, path, entry, target, copier.moving)
+                        .and_then(|is_whole| Ok(is_whole && self.is_intact(copier.to, target)?))
                 } else {
                     self.write_file(copier, path, entry, target, way, unfinished)
                         .map(|()| true)
@@ -838,7 +863,7 @@ impl Runner<'_> {
             self.kept = self.shared.lock().progress.current_done;
         }
         if !matches!(result, Ok(true)) {
-            self.rewind(before);
+            self.rewind(&before);
         }
         result
     }
@@ -855,13 +880,14 @@ impl Runner<'_> {
         let via_part = way != Way::Directly && copier.to.caps().has(Caps::RENAME);
         let mut complete = None;
         if let Some(place) = unfinished.as_ref() {
-            let before = self.shared.lock().progress.bytes_done;
+            let before = self.progress();
             if is_unchanged(copier.from, path, entry)?
                 && self.resume(copier, path, entry, place, false)?
             {
                 complete = Some(place.clone());
             } else {
-                self.rewind(before);
+                self.rewind(&before);
+                self.digest.reset();
                 remove_leftover(copier.to, place);
                 *unfinished = None;
             }
@@ -892,6 +918,12 @@ impl Runner<'_> {
                 place
             }
         };
+        if !self.is_intact(copier.to, &place)? {
+            // Going on with it would be of no use.
+            remove_leftover(copier.to, &place);
+            *unfinished = None;
+            return Err(ErrorKind::Damaged.into());
+        }
         if via_part {
             copier.to.rename(&place, target, way != Way::New)?;
         }
@@ -901,7 +933,7 @@ impl Runner<'_> {
 
     /// Adds what is missing to an incomplete copy. Returns `false` if `place` is
     /// something else. Only the end of it is compared, unless `completely` is
-    /// set.
+    /// set or copies are verified.
     fn resume(
         &mut self,
         copier: &Copier,
@@ -918,7 +950,7 @@ impl Runner<'_> {
         if !(1..=entry.size).contains(&there) {
             return Ok(false);
         }
-        let start = if completely {
+        let start = if completely || self.options.verify {
             0
         } else {
             there.saturating_sub(COMPARED)
@@ -926,8 +958,9 @@ impl Runner<'_> {
         self.add_known(start);
         let mut original = copier.from.open_read(path, start)?;
         let mut copy = copier.to.open_read(place, start)?;
-        let is_beginning = is_same(&mut original, &mut copy, there - start, |count| {
-            self.add_known(count);
+        let is_beginning = is_same(&mut original, &mut copy, there - start, |data| {
+            self.add_known(data.len() as u64);
+            self.digest.update(data);
             self.checkpoint()
                 .map_err(|Stop| ErrorKind::Cancelled.into())
         })?;
@@ -971,6 +1004,9 @@ impl Runner<'_> {
         while count > 0 {
             writer.write_all(&buffer[..count])?;
             written += count as u64;
+            if self.options.verify {
+                self.digest.update(&buffer[..count]);
+            }
             self.add_bytes(count as u64);
             if self.checkpoint().is_err() {
                 return Err(ErrorKind::Cancelled.into());
@@ -980,6 +1016,30 @@ impl Runner<'_> {
         self.buffer = buffer;
         writer.finish()?;
         Ok(written)
+    }
+
+    /// Reads a copy again if the user wants that. Returns whether it is what was
+    /// read from the original.
+    fn is_intact(&mut self, to: &dyn Vfs, place: &VPath) -> Result<bool> {
+        if !self.options.verify {
+            return Ok(true);
+        }
+        self.shared.lock().progress.is_checking = true;
+        let mut reader = to.open_check(place)?;
+        let mut digest = Xxh3::new();
+        let mut buffer = std::mem::take(&mut self.buffer);
+        buffer.resize(BUFFER, 0);
+        loop {
+            let count = read(&mut reader, &mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            digest.update(&buffer[..count]);
+            self.add_bytes(count as u64);
+            self.checkpoint().map_err(|Stop| ErrorKind::Cancelled)?;
+        }
+        self.buffer = buffer;
+        Ok(digest.digest128() == self.digest.digest128())
     }
 
     // --- Moving ---
@@ -1271,12 +1331,12 @@ fn is_unchanged(fs: &dyn Vfs, path: &VPath, before: &Entry) -> Result<bool> {
 }
 
 /// Whether both streams go on with the same `count` bytes, and the second one
-/// ends there. `progress` is told about every block.
+/// ends there. `progress` gets every block.
 fn is_same(
     original: &mut ReadStream,
     copy: &mut ReadStream,
     mut count: u64,
-    mut progress: impl FnMut(u64) -> Result<()>,
+    mut progress: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<bool> {
     let mut blocks = [vec![0; COMPARED_BLOCK], vec![0; COMPARED_BLOCK]];
     let [first, second] = &mut blocks;
@@ -1290,7 +1350,7 @@ fn is_same(
             return Ok(false);
         }
         count -= length as u64;
-        progress(length as u64)?;
+        progress(first)?;
     }
     Ok(read(copy, &mut second[..1])? == 0)
 }

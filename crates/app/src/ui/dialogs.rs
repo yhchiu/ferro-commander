@@ -22,7 +22,7 @@ use egui::{
 };
 use ferro_core::{
     Location,
-    jobs::{Action, Transfer},
+    jobs::{Action, CopyOptions, Transfer},
     pattern::Pattern,
     rename,
     search::Measure,
@@ -318,7 +318,7 @@ pub struct TransferForm {
     to: Location,
     folder: String,
     name: String,
-    ask_above: Option<u64>,
+    options: CopyOptions,
 }
 
 impl TransferForm {
@@ -327,7 +327,7 @@ impl TransferForm {
         from: Location,
         items: Vec<VPath>,
         to: Location,
-        ask_above: Option<u64>,
+        options: CopyOptions,
     ) -> Self {
         let name = match &items[..] {
             [item] => item.name().unwrap_or_default().to_owned(),
@@ -340,7 +340,7 @@ impl TransferForm {
             folder: format::location(&to),
             to,
             name,
-            ask_above,
+            options,
         }
     }
 
@@ -380,7 +380,7 @@ impl TransferForm {
                 items: self.items.clone(),
                 to,
                 new_name: (is_single && self.name != old_name).then(|| self.name.clone()),
-                ask_above: self.ask_above,
+                options: self.options,
             };
             acts.push(Act::Start(if self.moves {
                 Action::Move(transfer)

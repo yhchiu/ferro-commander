@@ -113,6 +113,7 @@ pub fn error(error: &VfsError) -> String {
         ErrorKind::ConnectionFailed => t.err_connection,
         ErrorKind::Timeout => t.err_timeout,
         ErrorKind::Cancelled => t.err_cancelled,
+        ErrorKind::Damaged => t.err_damaged,
         ErrorKind::Other if error.message.is_empty() => t.err_other,
         ErrorKind::Other => return error.message.clone(),
     };

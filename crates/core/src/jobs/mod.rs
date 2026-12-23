@@ -21,8 +21,16 @@ pub struct Transfer {
     pub to: Location,
     /// Name for the target if there is only one item. Otherwise ignored.
     pub new_name: Option<String>,
+    pub options: CopyOptions,
+}
+
+/// How the user wants files to be copied.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CopyOptions {
     /// Asks how to replace a file if the new one has more bytes than this.
     pub ask_above: Option<u64>,
+    /// Reads every copy again and compares it with the original.
+    pub verify: bool,
 }
 
 #[derive(Clone)]
@@ -93,6 +101,12 @@ pub struct Progress {
     pub items_total: u64,
     pub bytes_done: u64,
     pub bytes_total: u64,
+    /// Whether every byte is read again after it was written.
+    pub verifies: bool,
+    /// Bytes that were read again so far.
+    pub bytes_checked: u64,
+    /// Whether this is what happens to the current item right now.
+    pub is_checking: bool,
     /// Items left out because of an answer.
     pub skipped: u64,
     /// Recent speed in bytes per second.
@@ -104,14 +118,23 @@ impl Progress {
     pub fn fraction(&self) -> f32 {
         let part = |done: u64, total: u64| (done as f64 / total.max(1) as f64).min(1.0);
         if self.bytes_total > 0 {
-            part(self.bytes_done, self.bytes_total) as f32
+            let (done, total) = self.work();
+            part(done, total) as f32
         } else {
             part(self.items_done, self.items_total) as f32
         }
     }
 
+    /// Bytes that were written or read again, and how many there will be.
+    fn work(&self) -> (u64, u64) {
+        let times = 1 + u64::from(self.verifies);
+        let total = self.bytes_total.saturating_mul(times);
+        (self.bytes_done + self.bytes_checked, total)
+    }
+
     pub fn time_left(&self) -> Option<Duration> {
-        let left = self.bytes_total.saturating_sub(self.bytes_done);
+        let (done, total) = self.work();
+        let left = total.saturating_sub(done);
         (self.speed >= 1.0 && left > 0)
             .then(|| Duration::from_secs_f64((left as f64 / self.speed).min(1e8)))
     }

@@ -1,8 +1,8 @@
-use crate::{Caps, Entry, ErrorKind, Kind, Result, Space, VPath, VfsError, names};
+use crate::{Caps, Entry, ErrorKind, Kind, ReadStream, Result, Space, VPath, VfsError, names};
 use std::{
     ffi::OsString,
-    fs::{self, Metadata, OpenOptions},
-    io,
+    fs::{self, File, Metadata, OpenOptions},
+    io::{self, Read},
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
@@ -12,7 +12,8 @@ use std::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_WRITE_ATTRIBUTES, GetDiskFreeSpaceExW, GetLogicalDrives, MoveFileExW,
+    FILE_FLAG_NO_BUFFERING, FILE_WRITE_ATTRIBUTES, GetDiskFreeSpaceExW, GetLogicalDrives,
+    MoveFileExW,
 };
 
 /// Creating symbolic links needs a privilege that ordinary accounts lack, so
@@ -218,6 +219,66 @@ pub fn space(path: &Path) -> Result<Space> {
 /// caching, in which case ejecting the drive flushes it.
 pub fn sync(_path: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Opens a file so that reading it shows what the drive has. The system writes
+/// what it still has in memory first.
+pub fn open_uncached(path: &Path) -> Result<ReadStream> {
+    let mut options = OpenOptions::new();
+    options.read(true).custom_flags(FILE_FLAG_NO_BUFFERING);
+    match options.open(path) {
+        Ok(file) => Ok(Box::new(Uncached::new(file))),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+            // Not every file system can do that.
+            Ok(Box::new(File::open(path)?))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Places in the file, places in memory and lengths have to be multiples of
+/// this, which is the largest sector there is.
+const SECTOR: usize = 4096;
+const UNCACHED_BLOCK: usize = 1 << 20;
+
+struct Uncached {
+    file: File,
+    buffer: Vec<u8>,
+    /// Where the block begins in the buffer.
+    start: usize,
+    /// The part of the block that was not handed out yet.
+    unread: std::ops::Range<usize>,
+    is_over: bool,
+}
+
+impl Uncached {
+    fn new(file: File) -> Self {
+        let buffer = vec![0; UNCACHED_BLOCK + SECTOR];
+        Self {
+            file,
+            start: buffer.as_ptr().align_offset(SECTOR),
+            buffer,
+            unread: 0..0,
+            is_over: false,
+        }
+    }
+}
+
+impl Read for Uncached {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        if self.unread.is_empty() && !self.is_over {
+            let block = &mut self.buffer[self.start..][..UNCACHED_BLOCK];
+            let count = self.file.read(block)?;
+            self.unread = 0..count;
+            // Only the last sector is incomplete.
+            self.is_over = count % SECTOR != 0 || count == 0;
+        }
+        let count = data.len().min(self.unread.len());
+        let from = self.start + self.unread.start;
+        data[..count].copy_from_slice(&self.buffer[from..from + count]);
+        self.unread.start += count;
+        Ok(count)
+    }
 }
 
 #[cfg(test)]

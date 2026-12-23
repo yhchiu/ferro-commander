@@ -57,6 +57,12 @@ pub trait Vfs: Send + Sync {
     /// Opens a file for reading, starting at `offset`.
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream>;
 
+    /// Opens a file that was just written, to find out whether that worked. The
+    /// data comes from the drive or the server if possible, not from memory.
+    fn open_check(&self, path: &VPath) -> Result<ReadStream> {
+        self.open_read(path, 0)
+    }
+
     /// Opens a file for writing.
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>>;
 

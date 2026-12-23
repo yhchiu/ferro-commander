@@ -302,6 +302,9 @@ fn operations(ui: &mut Ui, id: Id, settings: &mut Settings) {
     });
     note(ui, t().safely_note);
     note(ui, t().directly_note);
+    ui.add_space(6.0);
+    ui.checkbox(&mut settings.verify_copies, t().verify_copies);
+    note(ui, t().verify_note);
 }
 
 fn programs(ui: &mut Ui, id: Id, settings: &mut Settings) {
