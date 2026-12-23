@@ -5,7 +5,7 @@ mod fs;
 mod session;
 
 use ferro_plugin::{
-    ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, keys,
+    ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, User, keys,
     vfs::{Result, VPath, Vfs, VfsError},
 };
 use session::{Session, Settings};
@@ -47,10 +47,11 @@ impl Plugin for SmbPlugin {
                 .default_value("false")
                 .advanced(),
             ],
+            asks_for_password: false,
         }
     }
 
-    fn connect(request: &ConnectRequest) -> Result<Box<dyn Vfs>> {
+    fn connect(request: &ConnectRequest, _user: &dyn User) -> Result<Box<dyn Vfs>> {
         // People paste `\\server\share` as they know it from Windows.
         let address = request.get(keys::HOST).replace('\\', "/");
         let mut address = address.trim_matches('/').splitn(2, '/');

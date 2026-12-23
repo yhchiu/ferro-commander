@@ -1,10 +1,12 @@
 //! What a plugin written in Rust needs: the [`Plugin`] trait and
 //! [`export_plugin!`](crate::export_plugin).
 
-use crate::{ConnectRequest, Info, Manifest, OpenRequest, Request, abi};
-use abi::{Buffer, HostTable, PluginTable, Slice, Status};
-use ferro_vfs::{ErrorKind, ReadStream, Result, Vfs, VfsError, WriteStream};
-use serde::{Serialize, de::DeserializeOwned};
+use crate::{
+    Answer, ConnectRequest, Info, Manifest, Nobody, OpenRequest, Question, Request, User, abi,
+    ffi::{self, guard, parse, respond},
+};
+use abi::{Buffer, HostTable, PluginTable, Slice, Status, UserTable};
+use ferro_vfs::{ErrorKind, ReadStream, Result, Vfs, WriteStream};
 use std::{
     ffi::c_void,
     io::{self, Read, Write},
@@ -16,8 +18,9 @@ use std::{
 pub trait Plugin: 'static {
     fn manifest() -> Manifest;
 
-    /// Opens a session. Dropping the returned value closes it.
-    fn connect(request: &ConnectRequest) -> Result<Box<dyn Vfs>>;
+    /// Opens a session. Dropping the returned value closes it. Until this returns,
+    /// the user can be asked.
+    fn connect(request: &ConnectRequest, user: &dyn User) -> Result<Box<dyn Vfs>>;
 }
 
 /// Makes a [`Plugin`] available to the program. Use it once, in a library with
@@ -85,55 +88,27 @@ impl log::Log for HostLogger {
     fn flush(&self) {}
 }
 
-enum Stream {
-    Read(ReadStream),
-    Write(Box<dyn WriteStream>),
-}
+/// The user, as far as the host can reach them.
+struct HostUser<'a>(&'a UserTable);
 
-fn into_buffer(bytes: Vec<u8>) -> Buffer {
-    let mut bytes = std::mem::ManuallyDrop::new(bytes);
-    Buffer {
-        data: bytes.as_mut_ptr(),
-        len: bytes.len(),
-        capacity: bytes.capacity(),
+// SAFETY: the host allows questions from any thread.
+unsafe impl Send for HostUser<'_> {}
+// SAFETY: as above.
+unsafe impl Sync for HostUser<'_> {}
+
+impl User for HostUser<'_> {
+    fn ask(&self, question: &Question) -> Result<Answer> {
+        let json = ffi::to_json(question)?;
+        let mut result = Buffer::EMPTY;
+        // SAFETY: the table is valid while connecting, and so are the pointers.
+        let status = unsafe { (self.0.ask)(self.0.context, Slice::new(&json), &mut result) };
+        ffi::take_result(self.0.free, status, result)
     }
 }
 
-/// Runs the body of an exported function: errors and panics end up in `out`.
-///
-/// # Safety
-/// `out` must be valid for writing.
-unsafe fn guard(out: *mut Buffer, body: impl FnOnce() -> Result<()>) -> Status {
-    let error = match catch_unwind(AssertUnwindSafe(body)) {
-        Ok(Ok(())) => return abi::OK,
-        Ok(Err(error)) => error,
-        Err(panic) => {
-            let message = panic
-                .downcast_ref::<&str>()
-                .map(|text| text.to_string())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_default();
-            VfsError::other(format!("the plugin failed unexpectedly: {message}"))
-        }
-    };
-    let json = serde_json::to_vec(&error).unwrap_or_default();
-    // SAFETY: promised by the caller.
-    unsafe { out.write(into_buffer(json)) };
-    abi::ERROR
-}
-
-/// # Safety
-/// `request` must be valid.
-unsafe fn parse<T: DeserializeOwned>(request: Slice) -> Result<T> {
-    // SAFETY: promised by the caller.
-    serde_json::from_slice(unsafe { request.as_bytes() })
-        .map_err(|error| VfsError::new(ErrorKind::Unsupported, error.to_string()))
-}
-
-fn respond(value: &impl Serialize) -> Result<Buffer> {
-    serde_json::to_vec(value)
-        .map(into_buffer)
-        .map_err(|error| VfsError::other(error.to_string()))
+enum Stream {
+    Read(ReadStream),
+    Write(Box<dyn WriteStream>),
 }
 
 fn perform(fs: &dyn Vfs, request: Request) -> Result<Buffer> {
@@ -176,7 +151,8 @@ impl<P: Plugin> Exports<P> {
         read: Self::read,
         write: Self::write,
         close: Self::close,
-        free: Self::free,
+        free: ffi::free,
+        connect_asking: Some(Self::connect_asking),
     };
 
     unsafe extern "C" fn manifest(result: *mut Buffer) -> Status {
@@ -194,10 +170,22 @@ impl<P: Plugin> Exports<P> {
         session: *mut *mut c_void,
         error: *mut Buffer,
     ) -> Status {
+        // SAFETY: promised by the host.
+        unsafe { Self::connect_asking(request, std::ptr::null(), session, error) }
+    }
+
+    unsafe extern "C" fn connect_asking(
+        request: Slice,
+        user: *const UserTable,
+        session: *mut *mut c_void,
+        error: *mut Buffer,
+    ) -> Status {
         // SAFETY: all pointers are valid for the call.
         unsafe {
             guard(error, || {
-                let fs: Box<dyn Vfs> = P::connect(&parse(request)?)?;
+                let host = user.as_ref().map(HostUser);
+                let user = host.as_ref().map_or(&Nobody as &dyn User, |user| user);
+                let fs: Box<dyn Vfs> = P::connect(&parse(request)?, user)?;
                 session.write(Box::into_raw(Box::new(fs)).cast());
                 Ok(())
             })
@@ -297,13 +285,6 @@ impl<P: Plugin> Exports<P> {
                     Ok(())
                 }
             })
-        }
-    }
-
-    unsafe extern "C" fn free(buffer: Buffer) {
-        if !buffer.data.is_null() {
-            // SAFETY: the buffer was made by `into_buffer`.
-            drop(unsafe { Vec::from_raw_parts(buffer.data, buffer.len, buffer.capacity) });
         }
     }
 }

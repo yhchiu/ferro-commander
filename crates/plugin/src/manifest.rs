@@ -51,6 +51,10 @@ pub struct Manifest {
     pub schemes: Vec<String>,
     /// The connection form, in display order.
     pub fields: Vec<Field>,
+    /// Whether the plugin asks for a missing password itself, if one is needed at
+    /// all. Otherwise the form insists on it before connecting.
+    #[serde(default)]
+    pub asks_for_password: bool,
 }
 
 /// One input of the connection form.

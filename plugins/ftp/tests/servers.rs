@@ -1,7 +1,7 @@
 //! Uses the plugin like the program does, against real servers. Run with
 //! `scripts/integration-tests.sh`.
 
-use ferro_plugin::{ConnectRequest, host::LoadedPlugin};
+use ferro_plugin::{ConnectRequest, Nobody, host::LoadedPlugin};
 use ferro_vfs::*;
 use std::{
     io::{Read, Write},
@@ -36,7 +36,7 @@ fn try_connect(port: &str, extra: &[(&str, &str)]) -> Result<Arc<dyn Vfs>> {
         request.values.insert(key.to_string(), value.to_string());
     }
     request.values.insert("host".into(), host);
-    plugin.connect(&request)
+    plugin.connect(&request, &Nobody)
 }
 
 /// Connects with TLS, confirming the certificate of the server like a user.

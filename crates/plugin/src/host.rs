@@ -1,9 +1,12 @@
 //! Loads plugins and presents their sessions as ordinary [`Vfs`] objects.
 
-use crate::{ConnectRequest, Info, Manifest, OpenRequest, Request, abi};
-use abi::{Buffer, HostTable, PluginTable, Slice, Status};
+use crate::{
+    ConnectRequest, Info, Manifest, OpenRequest, Request, User, abi,
+    ffi::{self, check, take_result, to_json},
+};
+use abi::{Buffer, HostTable, PluginTable, Slice, Status, UserTable};
 use ferro_vfs::*;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use std::{
     ffi::c_void,
     io::{self, Read, Write},
@@ -28,6 +31,19 @@ unsafe extern "C" fn log(level: u32, message: Slice) {
     // SAFETY: the plugin passes memory that is valid for the call.
     let message = String::from_utf8_lossy(unsafe { message.as_bytes() });
     log::log!(target: "plugin", level, "{message}");
+}
+
+/// Passes a question on to the [`User`] that `context` points to.
+unsafe extern "C" fn ask(context: *mut c_void, question: Slice, result: *mut Buffer) -> Status {
+    // SAFETY: the plugin asks only while connecting, when `context` is valid, and
+    // the other pointers are valid for the call.
+    unsafe {
+        ffi::guard(result, || {
+            let user = *context.cast::<&dyn User>();
+            result.write(ffi::respond(&user.ask(&ffi::parse(question)?)?)?);
+            Ok(())
+        })
+    }
 }
 
 /// A plugin that has been loaded. It stays loaded until the program ends.
@@ -57,40 +73,47 @@ impl LoadedPlugin {
             // Rust plugins may have thread-local data with destructors, so
             // unloading them could crash the program later.
             std::mem::forget(library);
-            table.as_ref()
+            PluginTable::read(table)
         };
-        let table = table
-            .filter(|table| {
-                table.abi_version == abi::ABI_VERSION
-                    && table.size as usize >= size_of::<PluginTable>()
-            })
-            .ok_or_else(|| {
-                VfsError::new(
-                    ErrorKind::Unsupported,
-                    format!(
-                        "{} was made for another version of this program",
-                        path.display()
-                    ),
-                )
-            })?;
+        let table = table.ok_or_else(|| {
+            VfsError::new(
+                ErrorKind::Unsupported,
+                format!(
+                    "{} was made for another version of this program",
+                    path.display()
+                ),
+            )
+        })?;
         let mut result = Buffer::EMPTY;
         // SAFETY: the result pointer is valid.
         let status = unsafe { (table.manifest)(&mut result) };
-        let manifest = take_result(table, status, result)?;
+        let manifest = take_result(table.free, status, result)?;
         Ok(Arc::new(Self {
             manifest,
             path: path.to_owned(),
-            table,
+            // As long-lived as the library.
+            table: Box::leak(Box::new(table)),
         }))
     }
 
-    /// Opens a session.
-    pub fn connect(&self, request: &ConnectRequest) -> Result<Arc<dyn Vfs>> {
+    /// Opens a session. The plugin may have questions for the user meanwhile.
+    pub fn connect(&self, request: &ConnectRequest, user: &dyn User) -> Result<Arc<dyn Vfs>> {
         let json = to_json(request)?;
         let (mut session, mut error) = (std::ptr::null_mut(), Buffer::EMPTY);
+        let user = UserTable {
+            size: size_of::<UserTable>() as u32,
+            context: (&raw const user).cast_mut().cast(),
+            ask,
+            free: ffi::free,
+        };
         // SAFETY: all pointers are valid for the call.
-        let status = unsafe { (self.table.connect)(Slice::new(&json), &mut session, &mut error) };
-        check(self.table, status, error)?;
+        let status = unsafe {
+            match self.table.connect_asking {
+                Some(connect) => connect(Slice::new(&json), &user, &mut session, &mut error),
+                None => (self.table.connect)(Slice::new(&json), &mut session, &mut error),
+            }
+        };
+        check(self.table.free, status, error)?;
         let session = Session {
             table: self.table,
             handle: session,
@@ -139,49 +162,6 @@ fn is_plugin_file(path: &Path) -> bool {
     stem.starts_with("ferro_plugin_") && name.ends_with(std::env::consts::DLL_SUFFIX)
 }
 
-fn to_json(value: &impl Serialize) -> Result<Vec<u8>> {
-    serde_json::to_vec(value).map_err(|error| VfsError::other(error.to_string()))
-}
-
-fn take_bytes(table: &PluginTable, buffer: Buffer) -> Vec<u8> {
-    let slice = Slice {
-        data: buffer.data,
-        len: buffer.len,
-    };
-    // SAFETY: the plugin filled the buffer, and it is released exactly once.
-    unsafe {
-        let bytes = if buffer.data.is_null() {
-            Vec::new()
-        } else {
-            slice.as_bytes().to_vec()
-        };
-        (table.free)(buffer);
-        bytes
-    }
-}
-
-fn check(table: &PluginTable, status: Status, error: Buffer) -> Result<()> {
-    if status == abi::OK {
-        return Ok(());
-    }
-    let json = take_bytes(table, error);
-    Err(serde_json::from_slice(&json)
-        .unwrap_or_else(|_| VfsError::other("the plugin reported an unreadable error")))
-}
-
-fn take_result<T: DeserializeOwned>(
-    table: &PluginTable,
-    status: Status,
-    result: Buffer,
-) -> Result<T> {
-    if status != abi::OK {
-        check(table, status, result)?;
-        unreachable!("check fails for a status other than OK");
-    }
-    serde_json::from_slice(&take_bytes(table, result))
-        .map_err(|error| VfsError::other(format!("the plugin gave an unreadable answer: {error}")))
-}
-
 struct Session {
     table: &'static PluginTable,
     handle: *mut c_void,
@@ -198,7 +178,7 @@ impl Session {
         let mut result = Buffer::EMPTY;
         // SAFETY: the session is open and all pointers are valid for the call.
         let status = unsafe { (self.table.call)(self.handle, Slice::new(&json), &mut result) };
-        take_result(self.table, status, result)
+        take_result(self.table.free, status, result)
     }
 
     fn open(self: &Arc<Self>, request: &OpenRequest) -> Result<PluginStream> {
@@ -207,7 +187,7 @@ impl Session {
         // SAFETY: as in `call`.
         let status =
             unsafe { (self.table.open)(self.handle, Slice::new(&json), &mut stream, &mut error) };
-        check(self.table, status, error)?;
+        check(self.table.free, status, error)?;
         Ok(PluginStream {
             session: self.clone(),
             handle: stream,
@@ -240,7 +220,7 @@ impl PluginStream {
         let mut error = Buffer::EMPTY;
         // SAFETY: the handle was open and is not used again.
         let status = unsafe { (self.session.table.close)(handle, commit.into(), &mut error) };
-        check(self.session.table, status, error)
+        check(self.session.table.free, status, error)
     }
 }
 
@@ -264,7 +244,7 @@ impl Read for PluginStream {
                 &mut error,
             )
         };
-        check(table, status, error)?;
+        check(table.free, status, error)?;
         if done > data.len() {
             Err(misbehaved())
         } else {
@@ -287,7 +267,7 @@ impl Write for PluginStream {
                 &mut error,
             )
         };
-        check(table, status, error)?;
+        check(table.free, status, error)?;
         if done > data.len() {
             Err(misbehaved())
         } else {

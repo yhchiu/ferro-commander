@@ -2,7 +2,7 @@
 //! Run with `scripts/integration-tests.sh`.
 
 use ferro_core::{Location, jobs::*};
-use ferro_plugin::{ConnectRequest, host::LoadedPlugin};
+use ferro_plugin::{ConnectRequest, Nobody, host::LoadedPlugin};
 use ferro_vfs::*;
 use std::{
     fs,
@@ -133,7 +133,7 @@ impl Relay {
         ] {
             request.values.insert(key.into(), value.into());
         }
-        plugin.connect(&request).unwrap()
+        plugin.connect(&request, &Nobody).unwrap()
     }
 }
 

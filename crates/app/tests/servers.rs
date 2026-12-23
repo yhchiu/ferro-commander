@@ -245,6 +245,73 @@ fn connections_and_passwords_are_kept() {
 }
 
 #[test]
+fn plugins_ask_before_they_go_on() {
+    const WORDS: &str = "There is nothing with this name yet:";
+    let connect = |window: &mut Window| {
+        open_form(window);
+        window.type_text("questions");
+        window.click("More options");
+        window.click("Ask before creating it");
+        window.click("Connect");
+        assert!(window.has("Unknown name"), "{}", window.text());
+        assert!(window.has(WORDS) && window.has("questions"));
+        assert!(!window.has("Name (optional)"));
+    };
+    let mut window = Window::new(&[]);
+    connect(&mut window);
+    window.picture("question");
+    // This needs more than Enter.
+    window.press(Key::Enter);
+    assert!(window.has(WORDS));
+    window.answer("Cancel");
+    assert!(!window.has(WORDS) && !window.has("Disconnect Network"));
+    assert!(!window.has("Connect to a server"));
+
+    // Nothing was created, so the same question comes again, but only once.
+    connect(&mut window);
+    window.answer("Create it");
+    window.wait("the connection", |w| w.has("Disconnect Network"));
+    let sites = window.read("config/sites.json");
+    assert!(sites.contains(r#""confirmed": "questions""#), "{sites}");
+}
+
+#[test]
+fn passwords_are_asked_for_when_they_are_needed() {
+    let mut window = Window::new(&[]);
+    open_form(&mut window);
+    window.type_text("asking");
+    window.press(Key::Tab);
+    window.type_text("geheim");
+    window.click_field("Name (optional)");
+    window.type_text("My server");
+    window.press(Key::Enter);
+    window.click("Disconnect My server");
+
+    // The password was not kept.
+    window.click("My server");
+    assert!(window.has("Password needed"), "{}", window.text());
+    window.type_text("wrong");
+    window.press(Key::Enter);
+    assert!(window.has("User name or password is wrong."));
+    // The form shows what was typed.
+    window.press_with(CTRL, Key::A);
+    window.press(Key::Delete);
+    window.press(Key::Enter);
+    assert!(window.has("Password needed"), "{}", window.text());
+    window.type_text("geheim");
+    window.click("Keep the password in the keyring of the system");
+    window.picture("question-password");
+    window.answer("Continue");
+    window.wait("the connection", |w| w.has("Disconnect My server"));
+    let kept = window.secrets.0.lock().unwrap().values().next().cloned();
+    assert_eq!(kept.as_deref(), Some(r#"{"password":"geheim"}"#));
+
+    let mut window = window.restart();
+    window.click("My server");
+    window.wait("the connection", |w| w.has("Disconnect My server"));
+}
+
+#[test]
 fn servers_are_edited_and_removed() {
     let mut window = Window::new(&[]);
     open_form(&mut window);

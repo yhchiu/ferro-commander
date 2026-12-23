@@ -5,7 +5,7 @@
 //! language. Plugins written in Rust use [`sdk`] and never see the ABI:
 //!
 //! ```
-//! use ferro_plugin::{ConnectRequest, Manifest, Plugin, Text};
+//! use ferro_plugin::{ConnectRequest, Manifest, Plugin, Text, User};
 //! use ferro_vfs::{LocalFs, Result, Vfs};
 //!
 //! struct MyPlugin;
@@ -18,10 +18,11 @@
 //!             version: env!("CARGO_PKG_VERSION").into(),
 //!             schemes: vec!["my".into()],
 //!             fields: vec![],
+//!             asks_for_password: false,
 //!         }
 //!     }
 //!
-//!     fn connect(_request: &ConnectRequest) -> Result<Box<dyn Vfs>> {
+//!     fn connect(_request: &ConnectRequest, _user: &dyn User) -> Result<Box<dyn Vfs>> {
 //!         Ok(Box::new(LocalFs))
 //!     }
 //! }
@@ -31,13 +32,16 @@
 //! ```
 
 pub mod abi;
+mod ffi;
 #[cfg(feature = "host")]
 pub mod host;
 mod manifest;
 mod protocol;
+mod question;
 pub mod sdk;
 
 pub use ferro_vfs as vfs;
 pub use manifest::{Choice, ConnectRequest, Field, FieldKind, Manifest, Text, keys};
 pub use protocol::{Info, OpenRequest, Request};
+pub use question::{Answer, Nobody, Question, User};
 pub use sdk::Plugin;

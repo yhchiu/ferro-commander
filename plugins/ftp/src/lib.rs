@@ -11,7 +11,7 @@ mod tls;
 use connection::{Security, Settings};
 use encoding::NameEncoding;
 use ferro_plugin::{
-    Choice, ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, keys,
+    Choice, ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, User, keys,
     vfs::{Result, Vfs, VfsError},
 };
 
@@ -74,10 +74,11 @@ impl Plugin for FtpPlugin {
                     .default_value("false")
                     .advanced(),
             ],
+            asks_for_password: false,
         }
     }
 
-    fn connect(request: &ConnectRequest) -> Result<Box<dyn Vfs>> {
+    fn connect(request: &ConnectRequest, _user: &dyn User) -> Result<Box<dyn Vfs>> {
         let host = request.get(keys::HOST).to_owned();
         if host.is_empty() {
             return Err(VfsError::other("no server was given"));

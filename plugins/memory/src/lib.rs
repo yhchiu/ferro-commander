@@ -3,7 +3,9 @@
 //! It is the smallest complete plugin, meant as a starting point for new ones.
 //! It is also what the tests of the plugin interface load.
 
-use ferro_plugin::{ConnectRequest, Field, FieldKind, Manifest, Plugin, Text, keys, vfs::*};
+use ferro_plugin::{
+    ConnectRequest, Field, FieldKind, Manifest, Plugin, Question, Text, User, keys, vfs::*,
+};
 use std::{
     collections::BTreeMap,
     io::{self, Cursor, Write},
@@ -40,11 +42,18 @@ impl Plugin for MemoryPlugin {
                     Text::new("Size in bytes, or empty").with("zh-TW", "容量（位元組），可留空"),
                     FieldKind::Number,
                 ),
+                Field::new(
+                    "careful",
+                    Text::new("Ask before creating it").with("zh-TW", "建立前先詢問"),
+                    FieldKind::Toggle,
+                )
+                .advanced(),
             ],
+            asks_for_password: true,
         }
     }
 
-    fn connect(request: &ConnectRequest) -> Result<Box<dyn Vfs>> {
+    fn connect(request: &ConnectRequest, user: &dyn User) -> Result<Box<dyn Vfs>> {
         let name = request.get("name");
         if name.is_empty() {
             return Err(VfsError::new(ErrorKind::AuthFailed, "a name is required"));
@@ -56,13 +65,43 @@ impl Plugin for MemoryPlugin {
                 Some(size.map_err(|error| VfsError::other(format!("size: {error}")))?)
             }
         };
-        let password = request.raw(keys::PASSWORD);
-        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut password = request.raw(keys::PASSWORD).to_owned();
+        let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let expected = known().get(name).map(|(password, _)| password.clone());
+        match expected {
+            None if request.is_on("careful") && request.get("confirmed") != name => {
+                user.ask(&Question {
+                    title: Text::new("Unknown name").with("zh-TW", "未知的名稱"),
+                    text: Text::new("There is nothing with this name yet:")
+                        .with("zh-TW", "還沒有這個名稱的內容："),
+                    detail: name.to_owned(),
+                    is_risky: true,
+                    // Do not ask again next time.
+                    remember: [("confirmed".to_owned(), name.to_owned())].into(),
+                    accept: Text::new("Create it").with("zh-TW", "建立"),
+                    ..Default::default()
+                })?;
+            }
+            Some(expected) if password.is_empty() && !expected.is_empty() => {
+                let answer = user.ask(&Question {
+                    title: Text::new("Password needed").with("zh-TW", "需要密碼"),
+                    fields: vec![Field::new(
+                        keys::PASSWORD,
+                        Text::new("Password").with("zh-TW", "密碼"),
+                        FieldKind::Password,
+                    )],
+                    ..Default::default()
+                })?;
+                password = answer.get(keys::PASSWORD).to_owned();
+            }
+            _ => {}
+        }
+        let mut known = known();
         let (expected, nodes) = known.entry(name.to_owned()).or_insert_with(|| {
             log::info!("created {name}");
-            (password.to_owned(), Nodes::default())
+            (password.clone(), Nodes::default())
         });
-        if password != expected {
+        if password != *expected {
             return Err(ErrorKind::AuthFailed.into());
         }
         Ok(Box::new(MemoryFs {

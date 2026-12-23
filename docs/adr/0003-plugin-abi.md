@@ -30,6 +30,13 @@ in `open`, `read`, `write` and `close`.
 Memory is always freed by the side that allocated it. Tables start with their
 own size, so later versions can append members. Panics never cross the boundary.
 
+The first member added this way, in version 1.2, is `connect_asking`. It gives the
+plugin a second table with which it can ask the user something while it connects,
+such as whether to trust a server or for a code from a phone. A question carries its
+texts and fields, so the host still knows nothing about protocols. Plugins without
+the member are connected with `connect`, and a new plugin in an old host finds
+nobody to ask, which it must treat like an answer of "no".
+
 A plugin declares the fields of its connection form in its manifest. The host
 has no knowledge of any specific protocol.
 

@@ -1,12 +1,12 @@
 //! Loads the example plugin as a real shared library and uses it through the
 //! C ABI, the way the program does.
 
-use ferro_plugin::{ConnectRequest, host::LoadedPlugin};
+use ferro_plugin::{Answer, ConnectRequest, Nobody, Question, User, host::LoadedPlugin, keys};
 use ferro_vfs::*;
 use std::{
     io::{Read, Write},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 /// Cargo builds the library next to the test because it is a dev-dependency.
@@ -28,7 +28,7 @@ fn plugin() -> Arc<LoadedPlugin> {
 fn connect(name: &str) -> Result<Arc<dyn Vfs>> {
     let mut request = ConnectRequest::default();
     request.values.insert("name".into(), name.into());
-    plugin().connect(&request)
+    plugin().connect(&request, &Nobody)
 }
 
 fn write(fs: &dyn Vfs, path: &str, mode: WriteMode, data: &[u8]) -> Result<()> {
@@ -60,13 +60,68 @@ fn sessions_share_what_the_plugin_keeps() {
     let mut request = ConnectRequest::default();
     request.values.insert("name".into(), "shared".into());
     request.values.insert("password".into(), " p ".into());
-    let first = plugin().connect(&request).unwrap();
+    let first = plugin().connect(&request, &Nobody).unwrap();
     first.create_dir(&VPath::new("/a")).unwrap();
-    let second = plugin().connect(&request).unwrap();
+    let second = plugin().connect(&request, &Nobody).unwrap();
     assert_eq!(second.list(&VPath::root()).unwrap()[0].name, "a");
     request.values.insert("password".into(), "p".into());
-    let error = plugin().connect(&request).err().unwrap();
+    let error = plugin().connect(&request, &Nobody).err().unwrap();
     assert_eq!(error.kind, ErrorKind::AuthFailed);
+}
+
+/// Gives the same answer to every question.
+struct Someone {
+    answer: Result<Answer>,
+    asked: Mutex<Vec<Question>>,
+}
+
+impl Someone {
+    fn new(answer: Result<Answer>) -> Self {
+        Self {
+            answer,
+            asked: Mutex::default(),
+        }
+    }
+}
+
+impl User for Someone {
+    fn ask(&self, question: &Question) -> Result<Answer> {
+        self.asked.lock().unwrap().push(question.clone());
+        self.answer.clone()
+    }
+}
+
+#[test]
+fn questions_reach_the_user_and_answers_the_plugin() {
+    let mut request = ConnectRequest::default();
+    let mut set = |key: &str, value: &str| {
+        request.values.insert(key.into(), value.into());
+        request.clone()
+    };
+    set("name", "asking");
+    let first = set(keys::PASSWORD, "geheim 密碼");
+    plugin().connect(&first, &Nobody).unwrap();
+    let without = set(keys::PASSWORD, "");
+
+    let answer = |password: &str| {
+        let values = [(keys::PASSWORD.to_owned(), password.to_owned())];
+        Someone::new(Ok(Answer {
+            values: values.into(),
+        }))
+    };
+    let user = answer("geheim 密碼");
+    plugin().connect(&without, &user).unwrap();
+    let asked = user.asked.into_inner().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].title.get("zh-TW"), "需要密碼");
+    assert_eq!(asked[0].fields[0].key, keys::PASSWORD);
+
+    let kind = |user: &dyn User| plugin().connect(&without, user).err().unwrap().kind;
+    assert_eq!(kind(&answer("wrong")), ErrorKind::AuthFailed);
+    assert_eq!(kind(&Nobody), ErrorKind::Cancelled);
+    let failing = Someone::new(Err(VfsError::other("no window")));
+    let error = plugin().connect(&without, &failing).err().unwrap();
+    assert_eq!(error.message, "no window");
 }
 
 #[test]
@@ -121,7 +176,7 @@ fn space_is_reported_and_runs_out() {
     let mut request = ConnectRequest::default();
     request.values.insert("name".into(), "small".into());
     request.values.insert("size".into(), "5".into());
-    let fs = plugin().connect(&request).unwrap();
+    let fs = plugin().connect(&request, &Nobody).unwrap();
     assert!(fs.caps().has(Caps::SPACE));
     write(&*fs, "/a", WriteMode::CreateNew, b"123").unwrap();
     let space = fs.space(&VPath::root()).unwrap();

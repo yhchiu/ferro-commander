@@ -8,6 +8,7 @@
 | **Entry** | One item of a folder listing: name, kind, size, time, attributes |
 | **Plugin** | A shared library that provides one or more kinds of VFS. See [ADR 0003](docs/adr/0003-plugin-abi.md) |
 | **Manifest** | What a plugin declares about itself, including the fields of its connection form |
+| **Question** | What a plugin asks the user while it connects. No answer ends the attempt |
 | **Site** | A saved connection: a plugin plus the values of its form fields, without the password |
 | **Session** | An open connection to a site |
 | **Volume** | A partition or disc known to the operating system, mounted or not |

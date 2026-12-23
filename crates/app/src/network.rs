@@ -4,13 +4,18 @@
 use crate::{background::Task, i18n::t, secrets::Secrets, settings::Storage};
 use egui::Context;
 use ferro_core::Location;
-use ferro_plugin::{ConnectRequest, FieldKind, Manifest, host::LoadedPlugin, keys};
-use ferro_vfs::{VPath, Vfs, VfsError};
+use ferro_plugin::{
+    Answer, ConnectRequest, FieldKind, Manifest, Question, User, host::LoadedPlugin, keys,
+};
+use ferro_vfs::{ErrorKind, Result, VPath, Vfs, VfsError};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{Receiver, Sender, channel},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -74,8 +79,63 @@ impl Session {
 
 /// A connection that has just been made.
 pub struct Connected {
-    pub session: Session,
+    pub fs: Arc<dyn Vfs>,
+    /// The secret that was used, without answers to questions.
     pub secret: Secret,
+}
+
+/// A connection that is being made. Dropping it leaves questions unanswered, which
+/// ends the attempt.
+pub struct Connecting {
+    work: Task<Connected>,
+    questions: Receiver<Asked>,
+}
+
+impl Connecting {
+    /// The result, once, as soon as there is one.
+    pub fn poll(&self) -> Option<Result<Connected>> {
+        self.work.poll()
+    }
+
+    /// The next question of the plugin, which waits for the answer.
+    pub fn question(&self) -> Option<Asked> {
+        self.questions.try_recv().ok()
+    }
+}
+
+pub struct Asked {
+    pub question: Question,
+    reply: Sender<Answer>,
+}
+
+impl Asked {
+    pub fn answer(self, values: BTreeMap<String, String>) {
+        // Fails if the plugin has given up.
+        let _ = self.reply.send(Answer { values });
+    }
+}
+
+/// Passes questions on to the window.
+struct Window {
+    questions: Mutex<Sender<Asked>>,
+    context: Context,
+}
+
+impl User for Window {
+    fn ask(&self, question: &Question) -> Result<Answer> {
+        let (reply, answer) = channel();
+        let question = question.clone();
+        let questions = self
+            .questions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Neither works anymore once the form is closed.
+        let sent = questions.send(Asked { question, reply });
+        drop(questions);
+        self.context.request_repaint();
+        let answer = sent.ok().and_then(|()| answer.recv().ok());
+        answer.ok_or_else(|| ErrorKind::Cancelled.into())
+    }
 }
 
 type Loaded = (Vec<Arc<LoadedPlugin>>, Vec<(PathBuf, VfsError)>);
@@ -158,10 +218,15 @@ impl Network {
         site: &Site,
         secret: Option<Secret>,
         context: &Context,
-    ) -> Option<Task<Connected>> {
+    ) -> Option<Connecting> {
         let plugin = self.plugin(&site.plugin)?.clone();
         let (site, secrets) = (site.clone(), self.secrets.clone());
-        Some(Task::start(context, move || {
+        let (sender, questions) = channel();
+        let user = Window {
+            questions: Mutex::new(sender),
+            context: context.clone(),
+        };
+        let work = Task::start(context, move || {
             let secret = match secret {
                 Some(secret) => secret,
                 None if site.has_secret => {
@@ -170,12 +235,12 @@ impl Network {
                 }
                 None => Secret::new(),
             };
-            let mut values = site.values.clone();
+            let mut values = site.values;
             values.extend(secret.clone());
-            let fs = plugin.connect(&ConnectRequest { values })?;
-            let session = Session { site, fs };
-            Ok(Connected { session, secret })
-        }))
+            let fs = plugin.connect(&ConnectRequest { values }, &user)?;
+            Ok(Connected { fs, secret })
+        });
+        Some(Connecting { work, questions })
     }
 
     /// Adds a session, in place of an older one with the same site.
@@ -358,6 +423,7 @@ mod tests {
                 field(keys::PASSWORD, FieldKind::Password),
                 field(keys::PATH, FieldKind::Text),
             ],
+            asks_for_password: false,
         }
     }
 

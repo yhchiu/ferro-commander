@@ -16,7 +16,7 @@
 //! - A session may be used by several threads at once, a stream by one thread
 //!   at a time. All streams of a session are closed before it is disconnected.
 
-use std::ffi::c_void;
+use std::{ffi::c_void, mem::offset_of};
 
 /// Raised when existing members of the tables change. Appending members does
 /// not change it; `size` tells which ones exist.
@@ -84,8 +84,27 @@ pub struct HostTable {
     pub log: unsafe extern "C" fn(level: u32, message: Slice),
 }
 
+/// Lets a plugin ask the user while it connects.
+#[repr(C)]
+pub struct UserTable {
+    /// Size of this table in bytes.
+    pub size: u32,
+    /// To be passed to `ask`.
+    pub context: *mut c_void,
+
+    /// Shows a [`crate::Question`] and waits for the [`crate::Answer`]. Fails with
+    /// [`ferro_vfs::ErrorKind::Cancelled`] if there will be none. The plugin may
+    /// call it from any thread, but only until connecting is over.
+    pub ask:
+        unsafe extern "C" fn(context: *mut c_void, question: Slice, result: *mut Buffer) -> Status,
+
+    /// Releases what `ask` returned.
+    pub free: unsafe extern "C" fn(buffer: Buffer),
+}
+
 /// Functions a plugin offers to the host.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct PluginTable {
     /// Size of this table in bytes.
     pub size: u32,
@@ -138,4 +157,149 @@ pub struct PluginTable {
     pub close: unsafe extern "C" fn(stream: *mut c_void, commit: u8, error: *mut Buffer) -> Status,
 
     pub free: unsafe extern "C" fn(buffer: Buffer),
+
+    /// Like `connect`, with somebody to ask. Used instead of it if it exists; it
+    /// does not in plugins made for version 1.1 and before.
+    pub connect_asking: Option<
+        unsafe extern "C" fn(
+            request: Slice,
+            user: *const UserTable,
+            session: *mut *mut c_void,
+            error: *mut Buffer,
+        ) -> Status,
+    >,
+}
+
+impl PluginTable {
+    /// The size without members that were added later. Those are all optional.
+    pub const MIN_SIZE: usize = offset_of!(PluginTable, connect_asking);
+
+    /// Copies the table of a plugin, which can be an older or newer one.
+    /// Returns `None` if it cannot be used.
+    ///
+    /// # Safety
+    /// `table` must be null or point to a table with the size it claims.
+    pub unsafe fn read(table: *const PluginTable) -> Option<PluginTable> {
+        if table.is_null() {
+            return None;
+        }
+        // SAFETY: these two members exist in every version.
+        let (size, version) = unsafe {
+            (
+                (&raw const (*table).size).read(),
+                (&raw const (*table).abi_version).read(),
+            )
+        };
+        if version != ABI_VERSION || (size as usize) < Self::MIN_SIZE {
+            return None;
+        }
+        let mut copy = std::mem::MaybeUninit::<PluginTable>::zeroed();
+        let known = size_of::<PluginTable>().min(size as usize);
+        // SAFETY: both sides are at least that large. What stays zero is an
+        // optional function, for which that means `None`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(table.cast::<u8>(), copy.as_mut_ptr().cast(), known);
+            Some(copy.assume_init())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn manifest(_: *mut Buffer) -> Status {
+        7
+    }
+    unsafe extern "C" fn connect(_: Slice, _: *mut *mut c_void, _: *mut Buffer) -> Status {
+        ERROR
+    }
+    unsafe extern "C" fn asking(
+        _: Slice,
+        _: *const UserTable,
+        _: *mut *mut c_void,
+        _: *mut Buffer,
+    ) -> Status {
+        ERROR
+    }
+    unsafe extern "C" fn disconnect(_: *mut c_void) {}
+    unsafe extern "C" fn call(_: *mut c_void, _: Slice, _: *mut Buffer) -> Status {
+        ERROR
+    }
+    unsafe extern "C" fn open(
+        _: *mut c_void,
+        _: Slice,
+        _: *mut *mut c_void,
+        _: *mut Buffer,
+    ) -> Status {
+        ERROR
+    }
+    unsafe extern "C" fn read(
+        _: *mut c_void,
+        _: *mut u8,
+        _: usize,
+        _: *mut usize,
+        _: *mut Buffer,
+    ) -> Status {
+        ERROR
+    }
+    unsafe extern "C" fn write(
+        _: *mut c_void,
+        _: *const u8,
+        _: usize,
+        _: *mut usize,
+        _: *mut Buffer,
+    ) -> Status {
+        ERROR
+    }
+    unsafe extern "C" fn close(_: *mut c_void, _: u8, _: *mut Buffer) -> Status {
+        ERROR
+    }
+    unsafe extern "C" fn free(_: Buffer) {}
+
+    /// Reads a table of which only the first `size` bytes exist.
+    fn read_part(size: usize, claimed: usize, abi_version: u32) -> Option<PluginTable> {
+        let table = PluginTable {
+            size: claimed as u32,
+            abi_version,
+            manifest,
+            connect,
+            disconnect,
+            call,
+            open,
+            read,
+            write,
+            close,
+            free,
+            connect_asking: Some(asking),
+        };
+        // Exactly as large, so that tools for finding wrong reads notice one more.
+        let mut memory = vec![0u64; size.div_ceil(8)];
+        let len = size.min(size_of::<PluginTable>());
+        // SAFETY: both sides have `len` bytes.
+        unsafe {
+            let from = (&raw const table).cast::<u8>();
+            std::ptr::copy_nonoverlapping(from, memory.as_mut_ptr().cast(), len);
+            PluginTable::read(memory.as_ptr().cast())
+        }
+    }
+
+    #[test]
+    fn older_and_newer_plugins_are_understood() {
+        let (old, now) = (PluginTable::MIN_SIZE, size_of::<PluginTable>());
+        assert!(old < now);
+        let plugin = read_part(old, old, ABI_VERSION).unwrap();
+        assert!(plugin.connect_asking.is_none());
+        // SAFETY: the function ignores its parameter.
+        assert_eq!(unsafe { (plugin.manifest)(std::ptr::null_mut()) }, 7);
+
+        for size in [now, now + 64] {
+            let plugin = read_part(size, size, ABI_VERSION).unwrap();
+            assert!(plugin.connect_asking.is_some());
+        }
+        assert!(read_part(now, now, ABI_VERSION + 1).is_none());
+        assert!(read_part(now, old - 8, ABI_VERSION).is_none());
+        // SAFETY: null is allowed.
+        assert!(unsafe { PluginTable::read(std::ptr::null()) }.is_none());
+    }
 }

@@ -7,15 +7,15 @@ use super::{
 };
 use crate::{
     app::Act,
-    background::Task,
     format,
     i18n::{fill, t},
-    network::{Connected, Network, Secret, Site},
+    network::{Asked, Connected, Connecting, Network, Secret, Session, Site},
     theme::palette,
 };
 use egui::{CollapsingHeader, ComboBox, Context, Frame, Id, Margin, RichText, Ui, vec2};
 use ferro_plugin::{Field, FieldKind, Manifest, keys};
 use ferro_vfs::{ErrorKind, VfsError};
+use std::collections::BTreeMap;
 
 pub struct ConnectForm {
     site: Site,
@@ -31,13 +31,18 @@ pub struct ConnectForm {
     is_quick: bool,
     /// Whether the field that needs attention shall get the keyboard.
     wants_keyboard: bool,
-    work: Option<Task<Connected>>,
+    work: Option<Connecting>,
+    /// What the plugin wants to know before it goes on, and what was filled in.
+    asked: Option<(Asked, BTreeMap<String, String>)>,
+    /// Passwords that were asked for.
+    answered: Secret,
     error: Option<VfsError>,
 }
 
 enum Step {
     Connect,
     Trust,
+    Answer,
     Save,
     Leave,
 }
@@ -62,6 +67,8 @@ impl ConnectForm {
             is_quick: false,
             wants_keyboard: true,
             work: None,
+            asked: None,
+            answered: Secret::new(),
             error: None,
         }
     }
@@ -76,12 +83,12 @@ impl ConnectForm {
 
     /// Connects at once if nothing is missing.
     pub fn quick(site: Site, manifest: Option<&Manifest>) -> Self {
-        let has_password = manifest.is_some_and(|manifest| {
+        let needs_password = manifest.is_some_and(|manifest| {
             let mut fields = manifest.fields.iter();
-            fields.any(|field| field.kind == FieldKind::Password)
+            fields.any(|field| field.kind == FieldKind::Password) && !manifest.asks_for_password
         });
         let user = site.values.get(keys::USER).map_or("", String::as_str);
-        let is_quick = site.has_secret || !has_password || user.trim().is_empty();
+        let is_quick = site.has_secret || !needs_password || user.trim().is_empty();
         Self {
             is_quick,
             ..Self::edit(site)
@@ -89,7 +96,7 @@ impl ConnectForm {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.work.is_none()
+        self.work.is_none() || self.asked.is_some()
     }
 
     /// Draws the form. Returns whether it stays.
@@ -101,14 +108,29 @@ impl ConnectForm {
         network: &Network,
         acts: &mut Vec<Act>,
     ) -> bool {
-        if let Some(result) = self.work.as_ref().and_then(Task::poll) {
+        if self.asked.is_none()
+            && let Some(asked) = self.work.as_ref().and_then(Connecting::question)
+        {
+            let fields = asked.question.fields.iter();
+            let defaults = fields.map(|field| (field.key.clone(), field.default.clone()));
+            let values = defaults.collect();
+            self.asked = Some((asked, values));
+            self.wants_keyboard = true;
+        }
+        if let Some(result) = self.work.as_ref().and_then(Connecting::poll) {
             self.work = None;
+            self.asked = None;
             match result {
                 Ok(connected) => {
                     self.done(connected, acts);
                     return false;
                 }
                 Err(error) => {
+                    let answered = std::mem::take(&mut self.answered);
+                    if !answered.is_empty() && !self.uses_kept_secret() {
+                        self.secret.extend(answered);
+                        self.is_secret_typed = true;
+                    }
                     self.error = Some(error);
                     self.wants_keyboard = true;
                 }
@@ -118,12 +140,17 @@ impl ConnectForm {
             self.start(network, context);
         }
 
-        let title = if self.work.is_some() {
+        let title = if let Some((asked, _)) = &self.asked {
+            asked.question.title.get(t().code).to_owned()
+        } else if self.work.is_some() {
             fill(t().connecting_to, &[&self.site.title()])
         } else {
             t().connect_title.to_owned()
         };
         let step = window(context, id, 460.0, &title, |ui| {
+            if self.asked.is_some() {
+                return self.question(ui, id, network);
+            }
             let is_busy = self.work.is_some();
             ui.add_enabled_ui(!is_busy, |ui| self.fields(ui, id, network))
                 .inner
@@ -131,6 +158,7 @@ impl ConnectForm {
         });
         match step {
             Some(Step::Connect) => self.start(network, context),
+            Some(Step::Answer) => self.answer(network),
             Some(Step::Trust) => {
                 let fingerprint = self.error.take().and_then(|error| error.detail);
                 let key = keys::TRUSTED_CERTIFICATE.to_owned();
@@ -158,14 +186,23 @@ impl ConnectForm {
         self.is_secret_typed || self.original.has_secret
     }
 
+    /// Whether the secret in the keyring is the one to connect with.
+    fn uses_kept_secret(&self) -> bool {
+        self.site.has_secret && !self.is_secret_typed
+    }
+
     fn done(&mut self, connected: Connected, acts: &mut Vec<Act>) {
-        let Connected {
-            mut session,
-            secret,
-        } = connected;
+        let Connected { fs, mut secret } = connected;
+        // It may have changed because of answers.
+        let mut session = Session {
+            site: self.site.clone(),
+            fs,
+        };
         if self.save {
-            session.site.has_secret = self.keep_secret && self.has_secret();
-            let is_secret_new = self.is_secret_typed || !self.original.has_secret;
+            let is_answered = !self.answered.is_empty();
+            secret.append(&mut self.answered);
+            session.site.has_secret = self.keep_secret && (self.has_secret() || is_answered);
+            let is_secret_new = self.is_secret_typed || is_answered || !self.original.has_secret;
             if !self.is_saved || session.site != self.original || is_secret_new {
                 let secret = is_secret_new.then_some(secret);
                 acts.push(Act::SaveSite(session.site.clone(), secret));
@@ -186,14 +223,78 @@ impl ConnectForm {
                 self.is_secret_typed = true;
             }
         }
-        let uses_kept = self.site.has_secret && !self.is_secret_typed;
-        let secret = (!uses_kept).then(|| self.secret.clone());
+        let secret = (!self.uses_kept_secret()).then(|| self.secret.clone());
         self.error = None;
+        self.answered.clear();
         self.work = network.connect(&self.site, secret, context);
         if self.work.is_none() {
             let message = fill(t().no_plugin, &[&self.site.plugin]);
             self.error = Some(VfsError::other(message));
         }
+    }
+
+    /// Draws the question of the plugin.
+    fn question(&mut self, ui: &mut Ui, id: Id, network: &Network) -> Option<Step> {
+        let mut take_keyboard = std::mem::take(&mut self.wants_keyboard);
+        let plugin = network.plugin(&self.site.plugin);
+        let is_kept = |field: &Field| {
+            let mut known = plugin.iter().flat_map(|plugin| &plugin.manifest.fields);
+            field.kind == FieldKind::Password && known.any(|known| known.key == field.key)
+        };
+        let (asked, values) = self.asked.as_mut()?;
+        let question = &asked.question;
+        let text = question.text.get(t().code);
+        if !text.is_empty() {
+            ui.label(text);
+        }
+        if !question.detail.is_empty() {
+            to_compare(ui, None, &question.detail);
+        }
+        let mut submitted = false;
+        for field in &question.fields {
+            let value = values.entry(field.key.clone()).or_default();
+            let id = id.with(("answer", &field.key));
+            submitted |= input(ui, id, field, value, "", std::mem::take(&mut take_keyboard));
+        }
+        if self.save && question.fields.iter().any(is_kept) {
+            ui.checkbox(&mut self.keep_secret, t().keep_password);
+        }
+        // What could do harm is not done by pressing Enter once too often.
+        submitted |= !question.is_risky && is_confirmed(ui);
+        let accept = match question.accept.get(t().code) {
+            "" => t().resume,
+            text => text,
+        };
+        buttons(ui, |ui| {
+            if primary_button(ui, accept, question.is_risky).clicked() || submitted {
+                Some(Step::Answer)
+            } else if ui.button(t().cancel).clicked() {
+                Some(Step::Leave)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Lets the plugin go on, and keeps what is part of the form.
+    fn answer(&mut self, network: &Network) {
+        let Some((asked, values)) = self.asked.take() else {
+            return;
+        };
+        self.site.values.extend(asked.question.remember.clone());
+        let plugin = network.plugin(&self.site.plugin);
+        for field in plugin.iter().flat_map(|plugin| &plugin.manifest.fields) {
+            let Some(value) = values.get(&field.key) else {
+                continue;
+            };
+            let kept = if field.kind == FieldKind::Password {
+                &mut self.answered
+            } else {
+                &mut self.site.values
+            };
+            kept.insert(field.key.clone(), value.clone());
+        }
+        asked.answer(values);
     }
 
     /// Key of the field that needs attention.
@@ -305,63 +406,27 @@ impl ConnectForm {
 
     /// Draws a field. Returns whether Enter was pressed in it.
     fn field(&mut self, ui: &mut Ui, id: Id, field: &Field, take_keyboard: bool) -> bool {
-        let label = field.label.get(t().code);
         let id = id.with(&field.key);
         if field.kind == FieldKind::Password {
-            let text = self.secret.entry(field.key.clone()).or_default();
-            let hint = if self.site.has_secret && !self.is_secret_typed {
+            let hint = if self.uses_kept_secret() {
                 t().kept_password
             } else {
                 ""
             };
+            let text = self.secret.entry(field.key.clone()).or_default();
             let before = text.clone();
-            let submitted = field_with(ui, id, label, text, take_keyboard, None, |edit| {
-                edit.password(true).hint_text(hint)
-            });
+            let submitted = input(ui, id, field, text, hint, take_keyboard);
             self.is_secret_typed |= *text != before;
             return submitted;
         }
         let value = self.site.values.entry(field.key.clone()).or_default();
-        match &field.kind {
-            FieldKind::Toggle => {
-                let mut is_on = value == "true";
-                ui.checkbox(&mut is_on, label);
-                *value = is_on.to_string();
-                false
-            }
-            FieldKind::Choice { options } => {
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    note(ui, label);
-                    let chosen = options.iter().find(|option| option.value == *value);
-                    let chosen = chosen.map_or("", |option| option.label.get(t().code));
-                    ComboBox::from_id_salt(id)
-                        .selected_text(chosen)
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            for option in options {
-                                let name = option.label.get(t().code);
-                                ui.selectable_value(value, option.value.clone(), name);
-                            }
-                        });
-                });
-                false
-            }
-            FieldKind::Number => {
-                let submitted = super::dialogs::field(ui, id, label, value, take_keyboard, None);
-                value.retain(|character| character.is_ascii_digit());
-                submitted
-            }
-            _ => {
-                let before = value.clone();
-                let submitted = super::dialogs::field(ui, id, label, value, take_keyboard, None);
-                if field.key == keys::HOST && *value != before {
-                    // Another server must be judged anew.
-                    self.site.values.remove(keys::TRUSTED_CERTIFICATE);
-                }
-                submitted
-            }
+        let before = value.clone();
+        let submitted = input(ui, id, field, value, "", take_keyboard);
+        if field.key == keys::HOST && *value != before {
+            // Another server must be judged anew.
+            self.site.values.remove(keys::TRUSTED_CERTIFICATE);
         }
+        submitted
     }
 
     fn footer(&mut self, ui: &mut Ui, is_busy: bool) -> Option<Step> {
@@ -379,13 +444,7 @@ impl ConnectForm {
             None => {}
         }
         if let Some(fingerprint) = &untrusted {
-            let frame = Frame::new().fill(palette(ui).raised).corner_radius(8);
-            frame.inner_margin(Margin::same(12)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                note(ui, t().fingerprint_note);
-                let text = RichText::new(fingerprint).monospace().size(11.5);
-                ui.label(text);
-            });
+            to_compare(ui, Some(t().fingerprint_note), fingerprint);
         }
         buttons(ui, |ui| {
             let mut step = None;
@@ -406,6 +465,65 @@ impl ConnectForm {
             }
             step
         })
+    }
+}
+
+/// Something the user should compare letter by letter.
+fn to_compare(ui: &mut Ui, explanation: Option<&str>, text: &str) {
+    let frame = Frame::new().fill(palette(ui).raised).corner_radius(8);
+    frame.inner_margin(Margin::same(12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if let Some(explanation) = explanation {
+            note(ui, explanation);
+        }
+        ui.label(RichText::new(text).monospace().size(11.5));
+    });
+}
+
+/// Draws a field for any kind of value. Returns whether Enter was pressed in it.
+fn input(
+    ui: &mut Ui,
+    id: Id,
+    field: &Field,
+    value: &mut String,
+    hint: &str,
+    take_keyboard: bool,
+) -> bool {
+    let label = field.label.get(t().code);
+    match &field.kind {
+        FieldKind::Password => field_with(ui, id, label, value, take_keyboard, None, |edit| {
+            edit.password(true).hint_text(hint)
+        }),
+        FieldKind::Toggle => {
+            let mut is_on = value == "true";
+            ui.checkbox(&mut is_on, label);
+            *value = is_on.to_string();
+            false
+        }
+        FieldKind::Choice { options } => {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                note(ui, label);
+                let chosen = options.iter().find(|option| option.value == *value);
+                let chosen = chosen.map_or("", |option| option.label.get(t().code));
+                ComboBox::from_id_salt(id)
+                    .selected_text(chosen)
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for option in options {
+                            let name = option.label.get(t().code);
+                            ui.selectable_value(value, option.value.clone(), name);
+                        }
+                    });
+            });
+            false
+        }
+        FieldKind::Number => {
+            let submitted = super::dialogs::field(ui, id, label, value, take_keyboard, None);
+            value.retain(|character| character.is_ascii_digit());
+            submitted
+        }
+        FieldKind::Text => super::dialogs::field(ui, id, label, value, take_keyboard, None),
     }
 }
 

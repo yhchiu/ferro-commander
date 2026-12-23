@@ -1,7 +1,7 @@
 //! Uses the plugin like the program does, against a real Samba server. Run with
 //! `scripts/integration-tests.sh`.
 
-use ferro_plugin::{ConnectRequest, host::LoadedPlugin};
+use ferro_plugin::{ConnectRequest, Nobody, host::LoadedPlugin};
 use ferro_vfs::*;
 use std::{
     io::{Read, Write},
@@ -27,7 +27,7 @@ fn connect(values: &[(&str, &str)]) -> Result<Arc<dyn Vfs>> {
     for (key, value) in values {
         request.values.insert(key.to_string(), value.to_string());
     }
-    plugin.connect(&request)
+    plugin.connect(&request, &Nobody)
 }
 
 const TESTER: [(&str, &str); 2] = [("user", "tester"), ("password", "not-a-secret")];
