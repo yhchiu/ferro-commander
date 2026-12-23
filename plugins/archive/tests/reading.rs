@@ -6,14 +6,15 @@ use ferro_plugin::{
     keys,
 };
 use ferro_vfs::*;
+use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader};
 use std::{
     io::{Read, Write},
     sync::{Arc, Mutex},
 };
 use tar::{Builder, EntryType, Header};
 
-const ENDINGS: [&str; 7] = [
-    "zip", "tar", "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tar.lz",
+const ENDINGS: [&str; 8] = [
+    "zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tar.lz",
 ];
 const TIME: u64 = 1_234_567_890;
 
@@ -139,6 +140,43 @@ fn sample_zip(method: zip::CompressionMethod, password: Option<&str>) -> Vec<u8>
     zip.finish().unwrap().into_inner()
 }
 
+/// Puts all files into one block each, or into a single one.
+fn sample_7z(is_solid: bool, password: Option<&str>, has_hidden_names: bool) -> Vec<u8> {
+    use sevenz_rust2::encoder_options::{AesEncoderOptions, Lzma2Options};
+    let mut writer = ArchiveWriter::new(std::io::Cursor::new(Vec::new())).unwrap();
+    let mut methods = vec![Lzma2Options::from_level(1).into()];
+    if let Some(password) = password {
+        methods.insert(0, AesEncoderOptions::new(password.into()).into());
+    }
+    writer.set_content_methods(methods);
+    writer.set_encrypt_header(has_hidden_names);
+    let (mut entries, mut data) = (Vec::new(), Vec::new());
+    for (path, contents) in conformance::sample() {
+        let mut entry = match contents {
+            Some(_) => ArchiveEntry::new_file(path),
+            None => ArchiveEntry::new_directory(path),
+        };
+        entry.has_last_modified_date = true;
+        entry.last_modified_date = ((TIME + 11_644_473_600) * 10_000_000).into();
+        entry.has_windows_attributes = true;
+        entry.windows_attributes = 0o640 << 16 | 0x8000;
+        match contents.filter(|contents| !contents.is_empty()) {
+            Some(contents) if is_solid => {
+                entries.push(entry);
+                data.push(SourceReader::new(std::io::Cursor::new(contents)));
+            }
+            contents => {
+                let contents = contents.map(std::io::Cursor::new);
+                writer.push_archive_entry(entry, contents).unwrap();
+            }
+        }
+    }
+    if is_solid {
+        writer.push_archive_entries(entries, data).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
 #[test]
 fn every_type_keeps_the_promises_of_the_trait() {
     let place = Place::new();
@@ -150,6 +188,7 @@ fn every_type_keeps_the_promises_of_the_trait() {
                 let name = format!("sample.{ending}");
                 let data = match ending.strip_prefix("tar.") {
                     _ if ending == "zip" => sample_zip(zip::CompressionMethod::Deflated, None),
+                    _ if ending == "7z" => sample_7z(true, None, false),
                     None => tar.clone(),
                     Some(ending) => compress(ending, tar),
                 };
@@ -251,6 +290,66 @@ fn encrypted_files_need_the_password() {
 
     let cancelled = open(request.clone(), &Typist::new(&["wrong"]));
     assert_eq!(kind(cancelled), ErrorKind::Cancelled);
+}
+
+#[test]
+fn encrypted_7z_archives_need_the_password() {
+    let place = Place::new();
+    let request = place.file("sample.7z", &sample_7z(true, Some("正確"), false));
+    let user = Typist::new(&["wrong", "正確"]);
+    let fs = open(request.clone(), &user).unwrap();
+    conformance::check_reading(&fs, &VPath::root());
+    assert_eq!(user.asked().len(), 2);
+    let fs = open(request, &Typist::new(&[""])).unwrap();
+    assert_eq!(names(&fs, "/folder").len(), 3);
+    assert_eq!(kind(read(&fs, "/block")), ErrorKind::AuthFailed);
+
+    // Nothing can be seen if the names are encrypted.
+    let request = place.file("hidden.7z", &sample_7z(false, Some("正確"), true));
+    let user = Typist::new(&["", "wrong", "正確"]);
+    let fs = open(request.clone(), &user).unwrap();
+    conformance::check_reading(&fs, &VPath::root());
+    let asked = user.asked();
+    assert_eq!(asked.len(), 3);
+    assert!(asked[0].contains("names") && asked[1].contains("names"));
+    assert!(asked[2].contains("not the right"), "{asked:?}");
+    assert_eq!(kind(open(request, &Nobody)), ErrorKind::Cancelled);
+}
+
+#[test]
+fn archives_can_be_split_into_several_files() {
+    let place = Place::new();
+    for (name, data) in [
+        ("sample.7z", sample_7z(true, None, false)),
+        (
+            "sample.zip",
+            sample_zip(zip::CompressionMethod::Stored, None),
+        ),
+    ] {
+        let size = data.len().div_ceil(4);
+        for (index, part) in data.chunks(size).enumerate() {
+            place.file(&format!("{name}.{:03}", index + 1), part);
+        }
+        let first = format!("{name}.001");
+        let fs = place.open(&first, &data[..size]).unwrap();
+        conformance::check_reading(&fs, &VPath::root());
+        // Windows would only remove it once nobody uses it anymore.
+        drop(fs);
+        std::fs::remove_file(place.0.path().join(format!("{name}.004"))).unwrap();
+        let error = place.open(&first, &data[..size]).err().unwrap();
+        assert_eq!(error.kind, ErrorKind::Damaged, "{error}");
+    }
+}
+
+#[test]
+fn programs_that_unpack_themselves_are_archives() {
+    let place = Place::new();
+    let zip = sample_zip(zip::CompressionMethod::Deflated, None);
+    let program = [b"MZ some program".as_slice(), &zip].concat();
+    let fs = place.open("setup.exe", &program).unwrap();
+    conformance::check_reading(&fs, &VPath::root());
+    let other = place.open("other.exe", b"MZ some program");
+    assert_eq!(kind(other), ErrorKind::Unsupported);
 }
 
 #[test]
@@ -443,11 +542,17 @@ fn bombs_do_no_harm() {
 fn damaged_archives_show_what_is_left() {
     let place = Place::new();
     let tar = sample_tar();
-    // The large file is at the beginning, and the small ones are after it.
+    // The large file is near the beginning.
     let cut = &tar[..tar.len() - 600_000];
     for (name, data) in [
         ("cut.tar", cut.to_vec()),
         ("cut.tar.gz", compress("gz", cut)),
+        ("changed.tar.gz", {
+            let mut packed = compress("gz", &tar);
+            let checksum = packed.len() - 8;
+            packed[checksum] ^= 1;
+            packed
+        }),
         ("cut.tar.zst", {
             let mut packed = compress("zst", &tar);
             packed.truncate(packed.len() - 20);
@@ -470,6 +575,15 @@ fn damaged_archives_show_what_is_left() {
     let error = read(&fs, "/folder/deep/large.bin").unwrap_err();
     assert_eq!(error.kind, ErrorKind::Damaged, "the checksum is wrong");
     assert_eq!(read(&fs, "/block").unwrap().len(), 512);
+    // Whoever opens a file in the middle learns that it is damaged, too.
+    let mut solid = sample_7z(true, None, false);
+    let middle = solid.len() / 2;
+    solid[middle] ^= 1;
+    let fs = place.open("changed.7z", &solid).unwrap();
+    let error = read(&fs, "/folder/deep/large.bin").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Damaged, "{error}");
+    let half = &solid[..solid.len() / 2];
+    assert_eq!(kind(place.open("half.7z", half)), ErrorKind::Damaged);
     let half = &zip[..zip.len() / 2];
     assert_eq!(kind(place.open("half.zip", half)), ErrorKind::Damaged);
     let other = place.open("text.zip", b"this is no archive");
@@ -501,6 +615,13 @@ fn random_damage_does_no_harm() {
     zip.start_file("b", options).unwrap();
     zip.write_all(b"encrypted").unwrap();
     let mut subjects = vec![("zip", zip.finish().unwrap().into_inner())];
+    let mut sevenz = ArchiveWriter::new(std::io::Cursor::new(Vec::new())).unwrap();
+    for (name, size) in [("a", 10), ("folder/b", 3000)] {
+        let entry = ArchiveEntry::new_file(name);
+        let data = vec![b'x'; size];
+        sevenz.push_archive_entry(entry, Some(&*data)).unwrap();
+    }
+    subjects.push(("7z", sevenz.finish().unwrap().into_inner()));
     for ending in ["tar", "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tar.lz"] {
         let method = ending.strip_prefix("tar.").unwrap_or_default();
         subjects.push((ending, compress(method, &tar)));

@@ -103,6 +103,21 @@ fn archives_of_the_usual_programs_can_be_read() {
         ("lzma.zip", "7z a -tzip -mm=LZMA {} * >&2"),
         ("ppmd.zip", "7z a -tzip -mm=PPMd {} * >&2"),
         ("bzip2.zip", "7z a -tzip -mm=BZip2 {} * >&2"),
+        ("solid.7z", "7z a {} * >&2"),
+        ("fast.7z", "7z a -mx=1 -ms=off {} * >&2"),
+        ("copy.7z", "7z a -mx=0 {} * >&2"),
+        ("ppmd.7z", "7z a -m0=PPMd {} * >&2"),
+        ("bzip2.7z", "7z a -m0=BZip2 {} * >&2"),
+        ("deflate.7z", "7z a -m0=Deflate {} * >&2"),
+        ("lzma.7z", "7z a -m0=LZMA {} * >&2"),
+        (
+            "filters.7z",
+            "7z a -m0=BCJ2 -m1=LZMA -m2=LZMA -m3=LZMA {} * >&2",
+        ),
+        ("delta.7z", "7z a -m0=Delta:4 -m1=LZMA2 {} * >&2"),
+        ("secret.7z", "7z a -psecret {} * >&2"),
+        ("hidden.7z", "7z a -psecret -mhe {} * >&2"),
+        ("parts.7z.001", "7z a -mx=0 -v1m ../parts.7z * >&2"),
         ("aes.zip", "7z a -tzip -mem=AES256 -psecret {} * >&2"),
         (
             "aes-lzma.zip",
@@ -150,6 +165,20 @@ fn times_and_links_are_read() {
         stream.read_to_string(&mut text).unwrap();
         assert_eq!(text, "one", "{path}");
     }
+
+    let line = "touch -d '2020-02-03 04:05:06.7 UTC' one
+        7z a -snl {} one sub folder >&2";
+    place.run(&folder, "links.7z", line);
+    let fs = place.open("links.7z", "");
+    let one = fs.stat(&VPath::new("one")).unwrap();
+    assert_eq!(
+        (one.modified, one.mode),
+        (Some(1_580_702_706_700), Some(0o750))
+    );
+    let link = fs.stat(&VPath::new("sub/up")).unwrap();
+    assert_eq!(link.link_target.as_deref(), Some("../one"));
+    let link = fs.stat(&VPath::new("folder")).unwrap();
+    assert_eq!(link.kind, Kind::LinkToDir);
 
     let line = "TZ=Asia/Taipei touch -d '2020-02-03 04:05:07' one
         TZ=Asia/Taipei zip -qy {} one sub/up";

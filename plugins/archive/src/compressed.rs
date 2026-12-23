@@ -6,7 +6,7 @@ use std::io::{self, BufReader, Read};
 
 /// KiB that an unpacker may need. The best compression that xz offers needs 64 MiB, and
 /// a file can demand anything.
-const MEMORY: u32 = if cfg!(target_pointer_width = "64") {
+pub const MEMORY: u32 = if cfg!(target_pointer_width = "64") {
     2 << 20
 } else {
     256 << 10

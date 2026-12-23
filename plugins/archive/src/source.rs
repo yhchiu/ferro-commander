@@ -16,32 +16,76 @@ const KEPT: usize = 8;
 /// else.
 const SKIPPED: u64 = 256 << 10;
 
-/// A file that is read from wherever it is needed.
+/// A file that is read from wherever it is needed. It may consist of several ones, which
+/// end with `.001`, `.002` and so on.
 #[derive(Clone)]
 pub struct File(Arc<Inner>);
 
 struct Inner {
     fs: Arc<dyn Vfs>,
-    path: VPath,
-    len: u64,
+    parts: Arc<[Part]>,
     modified: Option<i64>,
     idle: Idle<Source>,
+}
+
+struct Part {
+    path: VPath,
+    start: u64,
+    end: u64,
+}
+
+/// Finds the other parts of a file. A missing one in the middle is an error, but nobody
+/// knows whether there should be more at the end.
+fn parts(fs: &dyn Vfs, path: &VPath, len: u64) -> Result<Vec<Part>> {
+    let mut parts = vec![Part {
+        path: path.clone(),
+        start: 0,
+        end: len,
+    }];
+    let name = path.name().unwrap_or_default();
+    let (Some(name), Some(folder)) = (name.strip_suffix(".001"), path.parent()) else {
+        return Ok(parts);
+    };
+    let mut others: Vec<_> = fs
+        .list(&folder)?
+        .into_iter()
+        .filter_map(|entry| {
+            let number = entry.name.strip_prefix(name)?.strip_prefix('.')?;
+            let number = number.parse::<usize>().ok().filter(|_| number.len() == 3)?;
+            Some((number, entry))
+        })
+        .collect();
+    others.sort_unstable_by_key(|(number, _)| *number);
+    let mut start = len;
+    for (number, entry) in others {
+        if number < 2 {
+            continue;
+        }
+        if number != parts.len() + 1 {
+            let text = format!("the part {name}.{:03} is missing", parts.len() + 1);
+            return Err(VfsError::new(ErrorKind::NotFound, text));
+        }
+        let end = start.saturating_add(entry.size);
+        let path = folder.child(&entry.name);
+        parts.push(Part { path, start, end });
+        start = end;
+    }
+    Ok(parts)
 }
 
 impl File {
     pub fn new(fs: Arc<dyn Vfs>, path: VPath) -> Result<Self> {
         let entry = fs.stat(&path)?;
         Ok(Self(Arc::new(Inner {
+            parts: parts(&*fs, &path, entry.size)?.into(),
             fs,
-            path,
-            len: entry.size,
             modified: entry.modified,
             idle: Idle::new(),
         })))
     }
 
     pub fn len(&self) -> u64 {
-        self.0.len
+        self.0.parts.last().map_or(0, |part| part.end)
     }
 
     /// Milliseconds since the Unix epoch.
@@ -55,8 +99,8 @@ impl File {
         let mut source = source.unwrap_or_else(|| Source {
             file: Arc::downgrade(&self.0),
             fs: self.0.fs.clone(),
-            path: self.0.path.clone(),
-            len: self.0.len,
+            parts: self.0.parts.clone(),
+            len: self.len(),
             position: 0,
             stream: None,
             blocks: VecDeque::new(),
@@ -108,11 +152,11 @@ impl Drop for Slice {
 pub struct Source {
     file: std::sync::Weak<Inner>,
     fs: Arc<dyn Vfs>,
-    path: VPath,
+    parts: Arc<[Part]>,
     len: u64,
     position: u64,
-    /// An open file, and where it is.
-    stream: Option<(u64, ReadStream)>,
+    /// The end of an open part, and where it is.
+    stream: Option<(u64, u64, ReadStream)>,
     /// What was read last, by the number of the block.
     blocks: VecDeque<(u64, Vec<u8>)>,
 }
@@ -129,9 +173,26 @@ impl Source {
         self.len.saturating_sub(self.position)
     }
 
-    /// Reads one block with a stream that is open already, if possible.
-    fn load(&mut self, start: u64, block: &mut [u8]) -> Result<()> {
-        if let Some((position, mut stream)) = self.stream.take()
+    fn load(&mut self, mut start: u64, mut block: &mut [u8]) -> Result<()> {
+        while !block.is_empty() {
+            let index = self.parts.partition_point(|part| part.end <= start);
+            let end = self.parts[index].end;
+            let count = block
+                .len()
+                .min((end - start).try_into().unwrap_or(usize::MAX));
+            let (now, later) = block.split_at_mut(count);
+            self.load_from(index, start, now)?;
+            start += count as u64;
+            block = later;
+        }
+        Ok(())
+    }
+
+    /// Reads from one part, with a stream that is open already if possible.
+    fn load_from(&mut self, index: usize, start: u64, block: &mut [u8]) -> Result<()> {
+        let part = &self.parts[index];
+        if let Some((end, position, mut stream)) = self.stream.take()
+            && end == part.end
             && (position..=position + SKIPPED).contains(&start)
         {
             // The server may have given up on the connection.
@@ -139,11 +200,11 @@ impl Source {
             if skipped.is_ok_and(|count| count == start - position)
                 && stream.read_exact(block).is_ok()
             {
-                self.stream = Some((start + block.len() as u64, stream));
+                self.stream = Some((end, start + block.len() as u64, stream));
                 return Ok(());
             }
         }
-        let mut stream = self.fs.open_read(&self.path, start)?;
+        let mut stream = self.fs.open_read(&part.path, start - part.start)?;
         stream.read_exact(block).map_err(|error| {
             if error.kind() == io::ErrorKind::UnexpectedEof {
                 VfsError::new(ErrorKind::Damaged, "the file has become shorter")
@@ -151,7 +212,7 @@ impl Source {
                 error.into()
             }
         })?;
-        self.stream = Some((start + block.len() as u64, stream));
+        self.stream = Some((part.end, start + block.len() as u64, stream));
         Ok(())
     }
 }
@@ -203,16 +264,52 @@ mod tests {
     use super::*;
     use ferro_plugin::vfs::LocalFs;
 
+    fn data() -> Vec<u8> {
+        let numbers = 0..1_000_000u32;
+        numbers.map(|i| (i.wrapping_mul(7919) >> 7) as u8).collect()
+    }
+
     #[test]
     fn every_place_can_be_read_in_any_order() {
         let folder = tempfile::tempdir().unwrap();
-        let data: Vec<u8> = (0..1_000_000u32)
-            .map(|i| (i.wrapping_mul(7919) >> 7) as u8)
-            .collect();
+        let data = data();
         std::fs::write(folder.path().join("a"), &data).unwrap();
         let path = LocalFs::from_native(folder.path()).child("a");
         let file = File::new(Arc::new(LocalFs), path).unwrap();
-        assert_eq!(file.len(), 1_000_000);
+        check(&file, &data);
+        let mut end = file.read_at(0);
+        assert_eq!(end.seek(SeekFrom::End(-5)).unwrap(), 999_995);
+        assert_eq!(end.seek(SeekFrom::Current(-5)).unwrap(), 999_990);
+        assert!(end.seek(SeekFrom::Current(-1_000_000)).is_err());
+        std::fs::write(folder.path().join("a"), b"short").unwrap();
+        let error = file.read_at(500_000).read(&mut [0; 9]).unwrap_err();
+        assert_eq!(VfsError::from(error).kind, ErrorKind::Damaged);
+    }
+
+    #[test]
+    fn parts_are_put_together() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = data();
+        let write = |number: usize, data: &[u8]| {
+            let name = format!("a.b.{number:03}");
+            std::fs::write(folder.path().join(name), data).unwrap();
+        };
+        // An empty one, and one that is smaller than a block.
+        let ends = [0, 300_001, 300_001, 310_000, 999_000, 1_000_000];
+        for (index, ends) in ends.windows(2).enumerate() {
+            write(index + 1, &data[ends[0]..ends[1]]);
+        }
+        std::fs::write(folder.path().join("a.b.1000"), b"no part").unwrap();
+        let path = LocalFs::from_native(folder.path()).child("a.b.001");
+        let open = || File::new(Arc::new(LocalFs), path.clone());
+        check(&open().unwrap(), &data);
+        std::fs::remove_file(folder.path().join("a.b.003")).unwrap();
+        let error = open().err().unwrap();
+        assert!(error.to_string().contains("a.b.003"), "{error}");
+    }
+
+    fn check(file: &File, data: &[u8]) {
+        assert_eq!(file.len(), data.len() as u64);
         let mut state = 1u64;
         for _ in 0..500 {
             state = state
@@ -231,12 +328,5 @@ mod tests {
             assert!(found == expected[..len.min(expected.len())]);
             source.rest();
         }
-        let mut end = file.read_at(0);
-        assert_eq!(end.seek(SeekFrom::End(-5)).unwrap(), 999_995);
-        assert_eq!(end.seek(SeekFrom::Current(-5)).unwrap(), 999_990);
-        assert!(end.seek(SeekFrom::Current(-1_000_000)).is_err());
-        std::fs::write(folder.path().join("a"), b"short").unwrap();
-        let error = file.read_at(500_000).read(&mut [0; 9]).unwrap_err();
-        assert_eq!(VfsError::from(error).kind, ErrorKind::Damaged);
     }
 }

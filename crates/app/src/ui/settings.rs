@@ -479,7 +479,10 @@ fn plugin(
     let (name, about) = match &file.state {
         State::Loaded(plugin) => {
             let manifest = &plugin.manifest;
-            let endings = manifest.files.iter().filter_map(|file| file.endings.first());
+            let endings = manifest
+                .files
+                .iter()
+                .filter_map(|file| file.endings.first());
             let subjects: Vec<_> = manifest.schemes.iter().chain(endings).cloned().collect();
             let about = format!("{} · {}", manifest.version, subjects.join(", "));
             (manifest.name.get(t().code).to_owned(), about)

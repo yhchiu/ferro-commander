@@ -1,6 +1,6 @@
 [package]
 name = "ferro-plugin-archive"
-description = "Archives for Ferro Commander: zip, tar and compressed files"
+description = "Archives for Ferro Commander: zip, 7z, tar and compressed files"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,12 +18,22 @@ crate-type = ["cdylib", "rlib"]
 ferro-plugin.workspace = true
 bzip2 = "0.6"
 chardetng = "1"
+crc32fast = "1"
 encoding_rs = "0.8"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 indexmap = "2"
 jiff = "0.2"
 log.workspace = true
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "optimization", "xz", "lzip"] }
+sevenz-rust2 = { version = "0.30", default-features = false, features = [
+    "aes256",
+    "brotli",
+    "bzip2",
+    "deflate",
+    "lz4",
+    "ppmd",
+    "zstd",
+] }
 tar = { version = "0.4", default-features = false }
 tempfile.workspace = true
 zip = { version = "9", default-features = false, features = [
@@ -42,3 +52,4 @@ zstd = { version = "0.14", default-features = false }
 ferro-plugin = { workspace = true, features = ["host"] }
 ferro-vfs = { workspace = true, features = ["conformance"] }
 lzma-rust2 = { version = "0.27", default-features = false, features = ["encoder"] }
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress"] }

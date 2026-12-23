@@ -7,6 +7,13 @@ pub fn unpacking_failed(error: io::Error) -> io::Error {
     explain(error).into()
 }
 
+pub fn needs_password() -> VfsError {
+    VfsError::new(
+        ErrorKind::AuthFailed,
+        "this can only be read with the password",
+    )
+}
+
 pub fn explain(error: io::Error) -> VfsError {
     let inner = error.get_ref();
     if inner.is_some_and(|inner| inner.is::<VfsError>()) {

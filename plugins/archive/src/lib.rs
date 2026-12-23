@@ -1,4 +1,4 @@
-//! Archives as file systems: zip, tar with every usual compression, and single
+//! Archives as file systems: zip, 7z, tar with every usual compression, and single
 //! compressed files.
 
 mod compressed;
@@ -6,6 +6,8 @@ mod error;
 mod idle;
 mod names;
 mod password;
+mod pipe;
+mod sevenz;
 mod solid;
 mod source;
 mod tar;
@@ -61,10 +63,15 @@ impl Plugin for ArchivePlugin {
     fn manifest() -> Manifest {
         Manifest {
             id: "archive".into(),
-            name: Text::new("Archives (zip, tar)").with("zh-TW", "壓縮檔（zip、tar）"),
+            name: Text::new("Archives (zip, 7z, tar)").with("zh-TW", "壓縮檔（zip、7z、tar）"),
             version: env!("CARGO_PKG_VERSION").into(),
             files: vec![
-                file_type("zip", "Zip", "Zip", &["zip", "zipx", "jar"]),
+                file_type("zip", "Zip", "Zip", &["zip", "zipx", "jar", "zip.001"]),
+                FileType {
+                    // The names are always in UTF-16.
+                    fields: Vec::new(),
+                    ..file_type("7z", "7z", "7z", &["7z", "7z.001"])
+                },
                 file_type("tar", "Tar", "Tar", &["tar"]),
                 file_type("tar.gz", "Tar with gzip", "Tar 加 gzip", &["tar.gz", "tgz"]),
                 file_type(
@@ -106,10 +113,15 @@ impl Plugin for ArchivePlugin {
         first.rest();
         let listing = if zip::is_zip(&start) {
             zip::open(file, request, user)?
+        } else if start.starts_with(sevenz::SIGNATURE) {
+            sevenz::open(file, request, user)?
         } else if tar::is_tar(&start) {
             tar::open_plain(file, request)?
         } else if let Some(method) = Method::of(&start) {
             tar::open_packed(method, file, request)?
+        } else if zip::has_list(&file).map_err(explain)? {
+            // A program that unpacks itself.
+            zip::open(file, request, user)?
         } else {
             return Err(ErrorKind::Unsupported.into());
         };

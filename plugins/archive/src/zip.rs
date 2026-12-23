@@ -2,7 +2,7 @@
 
 use crate::{
     Contents, Listing,
-    error::{explain, unpacking_failed},
+    error::{explain, needs_password, unpacking_failed},
     names::Names,
     password,
     source::{File, Source},
@@ -33,6 +33,15 @@ pub fn is_zip(start: &[u8]) -> bool {
         .any(|magic| start.starts_with(*magic))
 }
 
+/// Whether there is a list of files at the end, which is where it belongs.
+pub fn has_list(file: &File) -> io::Result<bool> {
+    // It is followed by a comment only, which cannot be longer than this.
+    let start = file.len().saturating_sub(65_535 + 22);
+    let mut end = Vec::new();
+    file.slice(start, file.len()).read_to_end(&mut end)?;
+    Ok(end.windows(4).any(|window| window == b"PK\x05\x06"))
+}
+
 fn explain_zip(error: ZipError) -> VfsError {
     match error {
         ZipError::Io(error) => explain(error),
@@ -40,10 +49,7 @@ fn explain_zip(error: ZipError) -> VfsError {
         ZipError::InvalidPassword => {
             VfsError::new(ErrorKind::AuthFailed, "the password is not right")
         }
-        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => VfsError::new(
-            ErrorKind::AuthFailed,
-            "this file can only be read with the password",
-        ),
+        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => needs_password(),
         ZipError::CompressionMethodNotSupported(method) => VfsError::new(
             ErrorKind::Unsupported,
             format!("this is compressed with an unknown method, number {method}"),
@@ -65,7 +71,7 @@ pub fn open(file: File, request: &FileRequest, user: &dyn User) -> Result<Listin
         password: None,
     };
     if zip.entries.iter().any(|entry| entry.encrypted()) {
-        zip.password = password::find(request, user, |password| zip.is_right(password))?;
+        zip.password = password::find(request, user, false, |password| zip.is_right(password))?;
     }
 
     let old = zip.entries.iter().map(|entry| entry.name_raw());

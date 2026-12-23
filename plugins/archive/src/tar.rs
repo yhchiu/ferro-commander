@@ -154,7 +154,10 @@ pub fn open_packed(method: Method, file: File, request: &FileRequest) -> Result<
     let mut damage = None;
     let mut is_complete = true;
     if is_tar(&start) {
-        damage = found.read(&mut start.as_slice().chain(&mut pass)).err();
+        let result = found.read(&mut start.as_slice().chain(&mut pass));
+        // The checksum comes at the very end.
+        let rest = result.and_then(|()| io::copy(&mut pass, &mut io::sink()).map_err(explain));
+        damage = rest.err();
     } else {
         let known = method.known_size(&file).map_err(explain)?;
         let size = match known {
