@@ -405,6 +405,25 @@ fn jobs_wait_for_their_turn() {
 }
 
 #[test]
+fn the_limit_of_a_queue_can_change() {
+    let (source, target) = (Tree::new("a=new\nb=B"), Tree::new("a=old"));
+    let queue = Queue::new(1);
+    let copy = |name| Action::Copy(transfer(source.local(), &[name], target.local()));
+    let first = Job::start(copy("a"), &queue, || {});
+    wait_until(&first, |s| s.question.is_some());
+    let second = Job::start(copy("b"), &queue, || {});
+    queue.set_parallel(2);
+    wait_until(&second, |s| s.state == State::Finished);
+    // Less than what is running already.
+    queue.set_parallel(0);
+    first.answer(Answer::Skip);
+    wait_until(&first, |s| s.state == State::Finished);
+    let third = Job::start(copy("b"), &queue, || {});
+    wait_until(&third, |s| s.question.is_some());
+    third.cancel();
+}
+
+#[test]
 fn touched_folders_are_known() {
     let tree = Tree::new("");
     let action = Action::Move(transfer(tree.local(), &["x/1", "x/2", "y/3"], tree.local()));

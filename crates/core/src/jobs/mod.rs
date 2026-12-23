@@ -200,34 +200,52 @@ impl Shared {
 
 /// Limits how many jobs run at the same time.
 pub struct Queue {
-    free: Mutex<usize>,
+    turns: Mutex<Turns>,
     released: Condvar,
+}
+
+struct Turns {
+    taken: usize,
+    limit: usize,
 }
 
 impl Queue {
     pub fn new(parallel: usize) -> Arc<Self> {
         Arc::new(Self {
-            free: Mutex::new(parallel.max(1)),
+            turns: Mutex::new(Turns {
+                taken: 0,
+                limit: parallel.max(1),
+            }),
             released: Condvar::new(),
         })
     }
 
+    /// Changes the limit. Jobs that are running already go on.
+    pub fn set_parallel(&self, parallel: usize) {
+        self.lock().limit = parallel.max(1);
+        self.released.notify_all();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Turns> {
+        self.turns.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Waits for a turn. Gives up when `cancelled` says so.
     fn enter(self: Arc<Self>, cancelled: impl Fn() -> bool) -> Option<Turn> {
-        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut turns = self.lock();
         loop {
             if cancelled() {
                 return None;
             }
-            if *free > 0 {
-                *free -= 1;
-                drop(free);
+            if turns.taken < turns.limit {
+                turns.taken += 1;
+                drop(turns);
                 return Some(Turn(self));
             }
             // Being cancelled is noticed after this time at the latest.
-            (free, _) = self
+            (turns, _) = self
                 .released
-                .wait_timeout(free, Duration::from_millis(100))
+                .wait_timeout(turns, Duration::from_millis(100))
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }
@@ -237,7 +255,7 @@ struct Turn(Arc<Queue>);
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        *self.0.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.0.lock().taken -= 1;
         self.0.released.notify_one();
     }
 }

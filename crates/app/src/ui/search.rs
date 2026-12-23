@@ -1,0 +1,478 @@
+//! Looks for files in a folder and everything below it.
+
+use super::{
+    Page, bars::close_button, dialogs::field, dropdown, files::file_icon, line, note,
+    primary_button,
+};
+use crate::{
+    app::Act,
+    format,
+    i18n::{fill, t},
+    theme::{self, palette},
+};
+use egui::{
+    Align, CentralPanel, Color32, Context, CornerRadius, EventFilter, FontId, Frame, Id, Key,
+    Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind,
+    Ui, WidgetInfo, WidgetType, pos2, vec2,
+};
+use egui_phosphor::regular as icon;
+use ferro_core::{
+    Location,
+    pattern::Pattern,
+    search::{Found, Query, Search, Status},
+};
+use ferro_vfs::Vfs;
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// What the user filled in.
+struct Form {
+    name: String,
+    text: String,
+    match_case: bool,
+    hidden: bool,
+    subfolders: bool,
+    min_size: String,
+    max_size: String,
+    /// Changed within this many days.
+    days: Option<i64>,
+}
+
+pub struct SearchPage {
+    /// Where to look next time.
+    place: Location,
+    form: Form,
+    search: Option<Search>,
+    /// Where the results come from.
+    searched: Location,
+    found: Vec<Found>,
+    status: Status,
+    cursor: usize,
+    reveal: bool,
+    /// Rows that fit on the screen.
+    room: usize,
+    /// The first field gets the keyboard when the page is drawn next.
+    is_new: bool,
+}
+
+impl SearchPage {
+    pub fn new(place: Location, hidden: bool) -> Self {
+        Self {
+            searched: place.clone(),
+            place,
+            form: Form {
+                name: String::new(),
+                text: String::new(),
+                match_case: false,
+                hidden,
+                subfolders: true,
+                min_size: String::new(),
+                max_size: String::new(),
+                days: None,
+            },
+            search: None,
+            found: Vec::new(),
+            status: Status::default(),
+            cursor: 0,
+            reveal: false,
+            room: 1,
+            is_new: true,
+        }
+    }
+
+    /// Shows the page again. The results are still there.
+    pub fn reopen(&mut self, place: Location) {
+        self.place = place;
+        self.is_new = self.found.is_empty();
+    }
+
+    pub fn is_on(&self, fs: &Arc<dyn Vfs>) -> bool {
+        Arc::ptr_eq(&self.place.fs, fs) || Arc::ptr_eq(&self.searched.fs, fs)
+    }
+
+    fn query(&self) -> Option<Query> {
+        let form = &self.form;
+        let size = |text: &str| match text.trim() {
+            "" => Some(None),
+            text => format::parse_size(text).map(Some),
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        Some(Query {
+            name: Pattern::new(&form.name),
+            text: form.text.clone(),
+            match_case: form.match_case,
+            min_size: size(&form.min_size)?,
+            max_size: size(&form.max_size)?,
+            modified_after: form.days.map(|days| now.as_millis() as i64 - days * DAY),
+            modified_before: None,
+            skip_hidden: !form.hidden,
+            max_depth: (!form.subfolders).then_some(0),
+        })
+    }
+
+    fn start(&mut self, context: &Context) {
+        let Some(query) = self.query() else { return };
+        self.searched = self.place.clone();
+        self.found.clear();
+        self.status = Status::default();
+        self.cursor = 0;
+        self.reveal = true;
+        let repaint = context.clone();
+        let notify = move || repaint.request_repaint();
+        self.search = Some(Search::start(self.place.clone(), query, notify));
+        context.memory_mut(|memory| memory.request_focus(list_id()));
+    }
+
+    fn stop(&mut self) -> bool {
+        let Some(search) = self.search.take() else {
+            return false;
+        };
+        self.found.extend(search.take());
+        self.status.over = true;
+        true
+    }
+
+    fn poll(&mut self, context: &Context) {
+        let Some(search) = &self.search else { return };
+        // The status comes first: once the search is over, nothing is added.
+        self.status = search.status();
+        self.found.extend(search.take());
+        if self.status.over {
+            self.search = None;
+        } else {
+            context.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn folder(&self, found: &Found) -> Location {
+        Location::new(self.searched.fs.clone(), found.dir.clone())
+    }
+
+    fn keys(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let context = ui.ctx().clone();
+        if egui::Popup::is_any_open(&context) {
+            return;
+        }
+        let press = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        if press(Modifiers::NONE, Key::Escape) {
+            if !self.stop() {
+                acts.push(Act::ClosePage);
+            }
+            return;
+        }
+        if press(Modifiers::NONE, Key::F10) {
+            acts.push(Act::ClosePage);
+        }
+        if let Some(found) = self.found.get(self.cursor) {
+            let place = self.folder(found).child(&found.entry.name);
+            if !found.entry.kind.is_dir_like() {
+                if press(Modifiers::NONE, Key::F3) {
+                    acts.push(Act::View(place.clone(), found.entry.clone()));
+                }
+                if press(Modifiers::NONE, Key::F4) {
+                    acts.push(Act::OpenEditor(place, found.entry.clone()));
+                }
+            }
+        }
+        let focused = context.memory(|memory| memory.focused());
+        if focused.is_some() && focused != Some(list_id()) {
+            // Arrows lead from the fields into the list.
+            if !self.found.is_empty() && press(Modifiers::NONE, Key::ArrowDown) {
+                context.memory_mut(|memory| memory.request_focus(list_id()));
+            }
+            return;
+        }
+        let steps = [
+            (Key::ArrowUp, -1),
+            (Key::ArrowDown, 1),
+            (Key::PageUp, -(self.room as isize)),
+            (Key::PageDown, self.room as isize),
+            (Key::Home, isize::MIN),
+            (Key::End, isize::MAX),
+        ];
+        for (key, step) in steps {
+            if press(Modifiers::NONE, key) {
+                let last = self.found.len().saturating_sub(1);
+                self.cursor = self.cursor.saturating_add_signed(step).min(last);
+                self.reveal = true;
+            }
+        }
+        if press(Modifiers::NONE, Key::Enter) {
+            self.go_to(self.cursor, acts);
+        }
+    }
+
+    fn go_to(&self, index: usize, acts: &mut Vec<Act>) {
+        if let Some(found) = self.found.get(index) {
+            let name = found.entry.name.clone();
+            acts.push(Act::ShowFile(self.folder(found), name));
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        ui.horizontal_centered(|ui| {
+            let color = palette(ui).accent_text;
+            let symbol = RichText::new(icon::MAGNIFYING_GLASS).size(18.0);
+            ui.label(symbol.color(color));
+            ui.label(RichText::new(t().cmd_search).font(theme::semibold(14.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if close_button(ui) {
+                    acts.push(Act::ClosePage);
+                }
+                ui.add_space(8.0);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let place = RichText::new(format::location(&self.place));
+                    let color = palette(ui).dim;
+                    ui.add(Label::new(place.color(color)).truncate());
+                });
+            });
+        });
+    }
+
+    fn form(&mut self, ui: &mut Ui) {
+        let id = Id::new("search");
+        let is_new = std::mem::take(&mut self.is_new);
+        let is_running = self.search.is_some();
+        let form = &mut self.form;
+        let (mut start, mut stop) = (false, false);
+        let mut submitted = false;
+        let mut wrong_size = false;
+        ui.columns(2, |columns| {
+            let name = id.with("name");
+            submitted |= field(
+                &mut columns[0],
+                name,
+                t().search_name,
+                &mut form.name,
+                is_new,
+                None,
+            );
+            let text = id.with("text");
+            submitted |= field(
+                &mut columns[1],
+                text,
+                t().search_text,
+                &mut form.text,
+                false,
+                None,
+            );
+        });
+        ui.horizontal(|ui| {
+            let mut size = |ui: &mut Ui, label, text: &mut String| {
+                ui.vertical(|ui| {
+                    ui.set_width(110.0);
+                    submitted |= field(ui, id.with(label), label, text, false, None);
+                });
+                wrong_size |= !text.trim().is_empty() && format::parse_size(text).is_none();
+            };
+            size(ui, t().min_size, &mut form.min_size);
+            size(ui, t().max_size, &mut form.max_size);
+            ui.vertical(|ui| {
+                ui.set_width(170.0);
+                let options = [
+                    (None, t().any_time),
+                    (Some(1), t().last_day),
+                    (Some(7), t().last_week),
+                    (Some(31), t().last_month),
+                    (Some(366), t().last_year),
+                ];
+                dropdown(ui, id.with("days"), t().changed_in, &mut form.days, options);
+            });
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.add_space(20.0);
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut form.subfolders, t().subfolders);
+                    ui.checkbox(&mut form.hidden, t().also_hidden);
+                    ui.checkbox(&mut form.match_case, t().match_case);
+                });
+            });
+            ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
+                if is_running {
+                    stop = ui.button(t().stop_job).clicked();
+                    ui.spinner();
+                } else {
+                    let enabled = !wrong_size;
+                    let button = ui
+                        .add_enabled_ui(enabled, |ui| primary_button(ui, t().start_search, false));
+                    start = enabled && (button.inner.clicked() || submitted);
+                }
+            });
+        });
+        if wrong_size {
+            super::complaint(ui, t().wrong_size);
+        }
+        if start {
+            self.start(&ui.ctx().clone());
+        }
+        if stop {
+            self.stop();
+        }
+    }
+
+    fn state(&self, ui: &mut Ui) {
+        ui.horizontal_centered(|ui| {
+            let status = &self.status;
+            let found = self.found.len();
+            if status.folders == 0 && self.search.is_none() {
+                note(ui, t().search_note);
+                return;
+            }
+            note(ui, fill(t().found, &[&found, &status.folders]));
+            if status.unreadable > 0 {
+                let color = palette(ui).danger;
+                let text = fill(t().unreadable, &[&status.unreadable]);
+                ui.label(RichText::new(text).size(12.5).color(color));
+            }
+            if let (Some(_), Some(folder)) = (&self.search, &status.current) {
+                let folder = Location::new(self.searched.fs.clone(), folder.clone());
+                let text = RichText::new(format::location(&folder)).size(12.5);
+                let color = palette(ui).faint;
+                ui.add(Label::new(text.color(color)).truncate());
+            }
+        });
+    }
+
+    fn results(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        const HEIGHT: f32 = 27.0;
+        let area = ui.available_rect_before_wrap();
+        let list = ui.interact(area, list_id(), Sense::click());
+        let nothing = self.found.is_empty() && self.status.over;
+        let label = if nothing {
+            t().nothing_found
+        } else {
+            t().results
+        };
+        list.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, label));
+        ui.memory_mut(|memory| {
+            let filter = EventFilter {
+                vertical_arrows: true,
+                ..Default::default()
+            };
+            memory.set_focus_lock_filter(list_id(), filter);
+        });
+        if self.found.is_empty() {
+            if nothing {
+                let place = Rect::from_center_size(area.center(), vec2(area.width(), 20.0));
+                let (font, color) = (FontId::proportional(13.5), palette(ui).faint);
+                line(ui, place, label, font, color, Align::Center);
+            }
+            return;
+        }
+        self.room = ((area.height() / HEIGHT) as usize).max(2) - 1;
+        let scroll = ScrollArea::vertical().auto_shrink(false);
+        scroll.show_viewport(ui, |ui, viewport| {
+            ui.set_height(HEIGHT * self.found.len() as f32);
+            let start = ui.max_rect().min;
+            let width = ui.max_rect().width();
+            let row_area = |index: usize| {
+                let min = pos2(start.x, start.y + HEIGHT * index as f32);
+                Rect::from_min_size(min, vec2(width, HEIGHT))
+            };
+            let first = (viewport.top() / HEIGHT).max(0.0) as usize;
+            let last = ((viewport.bottom() / HEIGHT).ceil() as usize).min(self.found.len());
+            for index in first..last {
+                self.row(ui, row_area(index), index, acts);
+            }
+            if std::mem::take(&mut self.reveal) {
+                ui.scroll_to_rect(row_area(self.cursor), None);
+            }
+        });
+    }
+
+    fn row(&mut self, ui: &mut Ui, area: Rect, index: usize, acts: &mut Vec<Act>) {
+        let p = palette(ui);
+        let Found { dir, entry } = &self.found[index];
+        let name = format::name(entry);
+        let response = ui.interact(area, Id::new(("found", index)), Sense::click());
+        let is_cursor = index == self.cursor;
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_cursor, &name)
+        });
+        let shape = area.shrink2(vec2(0.0, 0.5));
+        let radius = CornerRadius::same(theme::RADIUS);
+        if is_cursor || response.hovered() {
+            let fill = p.hover.gamma_multiply(if is_cursor { 1.0 } else { 0.5 });
+            ui.painter().rect_filled(shape, radius, fill);
+        }
+        if is_cursor {
+            let has_keyboard = ui.memory(|memory| memory.has_focus(list_id()));
+            let color = if has_keyboard { p.accent } else { p.border };
+            let stroke = Stroke::new(1.0_f32, color);
+            ui.painter()
+                .rect_stroke(shape, radius, stroke, StrokeKind::Inside);
+        }
+
+        let write = |ui: &Ui, from: f32, to: f32, text: &str, color: Color32, align| {
+            let area = Rect::from_x_y_ranges(from..=to, area.y_range());
+            line(ui, area, text, FontId::proportional(13.0), color, align);
+        };
+        let (left, right) = (area.left() + 10.0, area.right() - 10.0);
+        let middle = left + (right - left - 210.0) * 0.45;
+        let symbol = Rect::from_min_size(pos2(left, area.top()), vec2(18.0, area.height()));
+        file_icon(ui, symbol, entry);
+        write(ui, left + 26.0, middle - 12.0, &name, p.text, Align::Min);
+        let depth = self.searched.path.segments().count();
+        let folder: Vec<_> = dir.segments().skip(depth).collect();
+        let folder = ferro_vfs::names::display(&folder.join("/")).into_owned();
+        write(ui, middle, right - 210.0, &folder, p.dim, Align::Min);
+        if !entry.kind.is_dir_like() {
+            let size = format::size(entry.size);
+            write(ui, right - 200.0, right - 126.0, &size, p.dim, Align::Max);
+        }
+        if let Some(time) = entry.modified {
+            let time = format::time(time);
+            write(ui, right - 112.0, right, &time, p.dim, Align::Max);
+        }
+
+        if response.clicked() {
+            self.cursor = index;
+            ui.memory_mut(|memory| memory.request_focus(list_id()));
+        }
+        if response.double_clicked() {
+            self.go_to(index, acts);
+        }
+    }
+}
+
+fn list_id() -> Id {
+    Id::new("found files")
+}
+
+impl Page for SearchPage {
+    fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let context = ui.ctx().clone();
+        self.poll(&context);
+        self.keys(ui, acts);
+        let frame = |vertical: i8| Frame::new().inner_margin(Margin::symmetric(14, vertical));
+        Panel::top("search-header")
+            .exact_size(44.0)
+            .frame(frame(4))
+            .show_inside(ui, |ui| self.header(ui, acts));
+        Panel::top("search-form")
+            .frame(frame(12))
+            .show_inside(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                self.form(ui);
+            });
+        Panel::bottom("search-status")
+            .exact_size(30.0)
+            .frame(frame(2))
+            .show_inside(ui, |ui| self.state(ui));
+        CentralPanel::default()
+            .frame(frame(8))
+            .show_inside(ui, |ui| self.results(ui, acts));
+    }
+
+    fn is_idle(&self) -> bool {
+        self.search.is_none()
+    }
+
+    fn keep(self: Box<Self>) -> Option<Box<SearchPage>> {
+        Some(self)
+    }
+}

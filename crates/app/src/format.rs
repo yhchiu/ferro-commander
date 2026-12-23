@@ -128,6 +128,23 @@ pub fn error(error: &VfsError) -> String {
     }
 }
 
+/// A size as the user writes it, such as `10 MB`, `1.5g` or `300`.
+pub fn parse_size(text: &str) -> Option<u64> {
+    let text = text.trim().to_ascii_lowercase();
+    let end = text.find(|c: char| !c.is_ascii_digit() && c != '.');
+    let (number, unit) = text.split_at(end.unwrap_or(text.len()));
+    let power = match unit.trim() {
+        "" | "b" => 0,
+        "k" | "kb" | "kib" => 1,
+        "m" | "mb" | "mib" => 2,
+        "g" | "gb" | "gib" => 3,
+        "t" | "tb" | "tib" => 4,
+        _ => return None,
+    };
+    let number: f64 = number.parse().ok()?;
+    Some((number * 1024_f64.powi(power)) as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +163,25 @@ mod tests {
         ];
         for (bytes, text) in cases {
             assert_eq!(size(bytes), text);
+        }
+    }
+
+    #[test]
+    fn sizes_can_be_typed() {
+        let cases = [
+            ("300", Some(300)),
+            (" 1 KB ", Some(1024)),
+            ("1.5m", Some(1_572_864)),
+            ("2GiB", Some(2 << 30)),
+            ("0", Some(0)),
+            ("", None),
+            ("MB", None),
+            ("1.2.3", None),
+            ("-1", None),
+            ("5 miles", None),
+        ];
+        for (text, bytes) in cases {
+            assert_eq!(parse_size(text), bytes, "{text}");
         }
     }
 

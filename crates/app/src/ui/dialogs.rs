@@ -6,13 +6,14 @@ use super::{
     note,
     pane::select,
     primary_button,
+    settings::{self, Sources},
 };
 use crate::{
     app::Act,
     background::Task,
     format,
     i18n::{fill, t},
-    network::{Network, Site},
+    network::Site,
     theme::{self, palette},
 };
 use egui::{
@@ -40,6 +41,7 @@ pub enum Dialog {
     Connect(Box<ConnectForm>),
     /// Asks before a saved server is removed.
     Forget(Site),
+    Settings,
     Keys,
     About,
     Quit,
@@ -55,7 +57,7 @@ pub struct Open {
 
 /// What the user decided.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Choice {
+pub enum Choice {
     Go,
     Leave,
 }
@@ -72,7 +74,7 @@ impl Open {
     }
 
     /// Draws the dialog. Returns whether it stays.
-    pub fn show(&mut self, context: &Context, network: &Network, acts: &mut Vec<Act>) -> bool {
+    pub fn show(&mut self, context: &Context, sources: Sources, acts: &mut Vec<Act>) -> bool {
         let is_new = std::mem::take(&mut self.is_new);
         let id = Id::new(("dialog", self.id));
         match &mut self.dialog {
@@ -96,8 +98,9 @@ impl Open {
                 }
                 choice.is_none()
             }
-            Dialog::Connect(form) => form.show(context, id, is_new, network, acts),
+            Dialog::Connect(form) => form.show(context, id, is_new, sources.network, acts),
             Dialog::Forget(site) => connect::forget(context, id, site, acts),
+            Dialog::Settings => settings::show(context, id, sources, acts),
             Dialog::Keys => {
                 let choice = window(context, id, 720.0, t().cmd_keys, |ui| {
                     let height = ui.ctx().content_rect().height() - 220.0;

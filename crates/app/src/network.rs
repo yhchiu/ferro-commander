@@ -85,6 +85,8 @@ pub struct Network {
     secrets: Arc<dyn Secrets>,
     loading: Option<Task<Loaded>>,
     pub plugins: Vec<Arc<LoadedPlugin>>,
+    /// Where the user can put more plugins.
+    pub plugin_folder: Option<PathBuf>,
     /// Files that are no usable plugins, and why.
     pub failed: Vec<(PathBuf, VfsError)>,
     pub sites: Vec<Site>,
@@ -102,6 +104,7 @@ impl Network {
     ) -> Self {
         Self {
             sites: storage.load(SITES),
+            plugin_folder: folders.first().cloned(),
             storage,
             secrets,
             loading: Some(Task::start(context, move || Ok(load(&folders)))),

@@ -9,6 +9,9 @@ pub mod files;
 pub mod find;
 pub mod jobs;
 pub mod pane;
+pub mod rename;
+pub mod search;
+pub mod settings;
 pub mod sidebar;
 pub mod toasts;
 pub mod viewer;
@@ -18,8 +21,8 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, Align2, Button, Color32, CornerRadius, FontId, Rect, Response, RichText, Sense, Stroke,
-    Ui, Vec2, WidgetInfo, WidgetType,
+    Align, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Id, Rect, Response, RichText,
+    Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
     text::{LayoutJob, TextWrapping},
 };
 
@@ -33,6 +36,11 @@ pub trait Page {
     /// Whether closing it now would lose something.
     fn has_changes(&self) -> bool {
         false
+    }
+
+    /// What to keep of the page when it closes.
+    fn keep(self: Box<Self>) -> Option<Box<search::SearchPage>> {
+        None
     }
 
     /// The user wants to close the page or the window.
@@ -96,6 +104,36 @@ pub fn icon_button_at(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool)
     } else {
         response.on_hover_text(label)
     }
+}
+
+/// A labelled choice of one among several.
+pub fn dropdown<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    value: &mut T,
+    options: impl IntoIterator<Item = (T, &'static str)>,
+) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        note(ui, label);
+        let options: Vec<_> = options.into_iter().collect();
+        let chosen = options.iter().find(|(option, _)| option == value);
+        let chosen = chosen.map_or("", |(_, name)| name);
+        let shown = ComboBox::from_id_salt(id)
+            .selected_text(chosen)
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for (option, name) in options {
+                    ui.selectable_value(value, option, name);
+                }
+            });
+        shown.response.widget_info(|| {
+            let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, label);
+            info.current_text_value = Some(chosen.to_owned());
+            info
+        });
+    });
 }
 
 /// The button that does what the dialog is for.

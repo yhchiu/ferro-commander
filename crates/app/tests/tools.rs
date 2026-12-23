@@ -1,0 +1,154 @@
+//! Searching, renaming many files, comparing folders and the settings.
+
+mod common;
+
+use common::{ALT, CTRL, SHIFT, Window};
+use egui::Key;
+use ferro_app::settings::{Settings, Theme};
+use std::fs;
+
+#[test]
+fn files_are_found_by_name_and_content() {
+    let mut window = Window::new(&[
+        ("notes.txt", "nothing of interest"),
+        ("deep/er/letter.txt", "Dear Reader"),
+        ("deep/letter.png", "dear reader"),
+        ("deep/list.txt", "one\ntwo"),
+    ]);
+    window.press_with(ALT, Key::F7);
+    window.type_text("*.txt");
+    window.press(Key::Tab);
+    window.type_text("dear");
+    window.press(Key::Enter);
+    assert!(window.has("letter.txt"), "{}", window.text());
+    assert!(!window.has("list.txt") && !window.has("letter.png"));
+    assert!(window.has("1 found in 3 folders"));
+    window.picture("search");
+
+    // The file can be looked at without losing the results.
+    window.press(Key::F3);
+    assert!(window.has("Dear Reader"));
+    window.press(Key::Escape);
+    assert!(window.has("letter.txt"));
+
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["letter.txt"]);
+    assert_eq!(window.cursor(), "letter.txt");
+    window.press_with(CTRL, Key::F);
+    assert!(window.has("1 found in 3 folders"), "the results are kept");
+    window.press(Key::Escape);
+    assert!(!window.has("1 found in 3 folders"));
+}
+
+#[test]
+fn searches_can_be_narrowed() {
+    let big = "x".repeat(3000);
+    let mut window = Window::new(&[("small", "x"), ("big", &big), ("sub/big too", &big)]);
+    window.press_with(ALT, Key::F7);
+    window.click_field("Not smaller than");
+    window.type_text("2 bananas");
+    window.press(Key::Enter);
+    assert!(window.has("Write sizes like 300 KB, 10 MB or 1.5 GB."));
+    window.press_with(CTRL, Key::A);
+    window.type_text("2 KB");
+    window.press(Key::Enter);
+    assert!(window.has("big") && window.has("big too") && !window.has("small"));
+    window.click("Subfolders too");
+    window.answer("Search");
+    assert!(window.has("big") && !window.has("big too"));
+
+    window.click_field("Not smaller than");
+    window.press_with(CTRL, Key::A);
+    window.type_text("5 GB");
+    window.press(Key::Enter);
+    assert!(window.has("Nothing found"), "{}", window.text());
+}
+
+#[test]
+fn many_files_are_renamed_and_back() {
+    let mut window = Window::new(&[("b.JPG", "b"), ("a.JPG", "a"), ("c.txt", "c"), ("x-1", "")]);
+    window.type_text("+");
+    window.press_with(CTRL, Key::A);
+    window.type_text("*.jpg; c*");
+    window.press(Key::Enter);
+    window.press_with(CTRL, Key::M);
+    window.press_with(CTRL, Key::A);
+    window.type_text("photo [C]");
+    assert!(window.has("→ photo 1.JPG") && window.has("→ photo 3.txt"));
+    window.click_field("Extension");
+    window.press_with(CTRL, Key::A);
+    window.type_text("jpeg");
+    window.picture("rename-many");
+    window.press(Key::Enter);
+    assert_eq!(window.read("left/photo 1.jpeg"), "a");
+    assert_eq!(window.read("left/photo 2.jpeg"), "b");
+    assert!(window.has("→ photo 1.jpeg"), "{}", window.text());
+
+    window.click("Undo");
+    assert_eq!(window.read("left/b.JPG"), "b");
+    assert!(!window.path("left/photo 1.jpeg").exists());
+
+    // Names that are not possible.
+    window.click_field("Name");
+    window.press_with(CTRL, Key::A);
+    window.type_text("same");
+    assert!(window.has("3 names are not possible"), "{}", window.text());
+    window.press(Key::Enter);
+    assert!(window.path("left/b.JPG").exists());
+    window.press(Key::Escape);
+    assert_eq!(window.names(0), ["a.JPG", "b.JPG", "c.txt", "x-1"]);
+}
+
+#[test]
+fn folders_are_compared() {
+    let mut window = Window::new(&[("same", "1"), ("other", "22"), ("left only", "")]);
+    for (name, content) in [("same", "1"), ("other", "1"), ("right only", "")] {
+        fs::write(window.path("right").join(name), content).unwrap();
+    }
+    window.press_with(CTRL, Key::R);
+    window.press(Key::Tab);
+    window.press_with(CTRL, Key::R);
+    window.press_with(SHIFT, Key::F2);
+    assert!(window.has("Marked what is new or newer: 2 left, 2 right"));
+    let marked = |window: &mut Window, side: usize| {
+        let tab = window.app().panes[side].tab();
+        let chosen = tab.chosen().into_iter().map(|entry| entry.name.clone());
+        chosen.collect::<Vec<_>>()
+    };
+    let mut left = marked(&mut window, 0);
+    left.sort();
+    assert_eq!(left, ["left only", "other"]);
+    assert_eq!(marked(&mut window, 1).len(), 2);
+}
+
+#[test]
+fn settings_take_effect_and_are_kept() {
+    let mut window = Window::new(&[(".hidden", "")]);
+    window.press_with(CTRL, Key::Comma);
+    window.picture("settings");
+    assert!(window.has("FTP") && window.has("Samba / Windows share"));
+    window.click_combo("Language");
+    window.click("繁體中文");
+    assert!(window.has("設定"), "{}", window.text());
+    window.click_combo("配色");
+    window.click("淺色");
+    window.click("顯示隱藏檔");
+    window.click_combo("縮放");
+    window.click("125 %");
+    window.picture("settings-zoomed");
+    window.answer("關閉");
+    assert_eq!(window.names(0), [".hidden"]);
+
+    let mut window = window.restart();
+    let settings = &window.app().settings;
+    let expected = Settings {
+        language: ferro_app::i18n::Language::TraditionalChinese,
+        theme: Theme::Light,
+        zoom: 1.25,
+        show_hidden: true,
+        window: settings.window.clone(),
+        ..Default::default()
+    };
+    assert_eq!(*settings, expected);
+    assert_eq!(window.names(0), [".hidden"]);
+}

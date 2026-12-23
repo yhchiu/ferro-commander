@@ -323,6 +323,14 @@ impl Window {
         self.settle();
     }
 
+    /// Opens a list to choose from.
+    pub fn click_combo(&mut self, label: &str) {
+        self.harness
+            .get_by_role_and_label(Role::ComboBox, label)
+            .click();
+        self.settle();
+    }
+
     pub fn right_click_last(&mut self, label: &str) {
         let node = self.harness.query_all_by_label(label).last().unwrap();
         node.click_secondary();

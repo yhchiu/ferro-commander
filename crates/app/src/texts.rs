@@ -258,4 +258,76 @@ texts! {
     forget_title: "Remove {0} from the list?", "要從清單移除 {0} 嗎？";
     no_plugin: "The plugin “{0}” is not installed.", "未安裝外掛「{0}」。";
     password_problem: "The password could not be kept", "無法保存密碼";
+
+    // Search
+    search_name: "Name, such as *.txt; report", "名稱，例如 *.txt; 報告";
+    search_text: "Text in the file", "檔案內含的文字";
+    min_size: "Not smaller than", "不小於";
+    max_size: "Not larger than", "不大於";
+    wrong_size: "Write sizes like 300 KB, 10 MB or 1.5 GB.", "大小請寫成 300 KB、10 MB 或 1.5 GB。";
+    changed_in: "Changed", "修改時間";
+    any_time: "at any time", "不限";
+    last_day: "in the last day", "最近一天";
+    last_week: "in the last week", "最近一週";
+    last_month: "in the last month", "最近一個月";
+    last_year: "in the last year", "最近一年";
+    subfolders: "Subfolders too", "包含子資料夾";
+    also_hidden: "Hidden files too", "包含隱藏檔";
+    match_case: "Match case", "區分大小寫";
+    start_search: "Search", "搜尋";
+    search_note: "Enter starts the search. In the results, Enter shows the file in its folder, F3 views and F4 edits it.", "按 Enter 開始搜尋。在結果中，按 Enter 前往檔案所在的資料夾，F3 檢視，F4 編輯。";
+    found: "{0} found in {1} folders", "在 {1} 個資料夾中找到 {0} 個";
+    unreadable: "{0} could not be read", "{0} 個無法讀取";
+    results: "Results", "搜尋結果";
+    nothing_found: "Nothing found", "沒有找到任何項目";
+
+    // Renaming many files
+    rename_name: "Name", "主檔名";
+    rename_extension: "Extension", "副檔名";
+    placeholders: "Insert", "插入";
+    token_name: "Old name", "原主檔名";
+    token_part: "First to third character of it", "原主檔名的第 1 到 3 個字";
+    token_extension: "Old extension", "原副檔名";
+    token_counter: "Counter", "流水號";
+    token_folder: "Name of the folder", "資料夾名稱";
+    token_date: "Date of the last change", "修改日期";
+    token_time: "Time of the last change", "修改時刻";
+    replace_this: "Replace", "尋找";
+    replace_by: "By", "取代為";
+    regular_expression: "Regular expression", "正規表示式";
+    letters: "Letters", "大小寫";
+    case_keep: "as they are", "不變";
+    case_lower: "all small", "全部小寫";
+    case_upper: "ALL CAPITALS", "全部大寫";
+    case_title: "Capital At The Start", "字首大寫";
+    counter_start: "Counter from", "流水號起始";
+    counter_step: "Step", "間隔";
+    counter_digits: "Digits", "位數";
+    old_name: "Old name", "原檔名";
+    names_change: "{0} names change", "將變更 {0} 個名稱";
+    names_impossible: "{0} names are not possible", "{0} 個名稱無法使用";
+    not_renamed: "{0} items kept their names", "{0} 個項目未能重新命名";
+    name_twice: "Several items would have this name.", "會有多個項目同名。";
+    undo: "Undo", "復原";
+
+    // Comparing folders
+    no_differences: "Both folders have the same files", "兩側資料夾的檔案相同";
+    differences: "Marked what is new or newer: {0} left, {1} right", "已選取較新或只在一側的項目：左 {0} 個，右 {1} 個";
+
+    // Settings
+    appearance: "Appearance", "外觀";
+    language: "Language", "語言";
+    theme: "Colours", "配色";
+    zoom: "Size", "縮放";
+    like_system: "Like the system", "跟隨系統";
+    light: "Light", "淺色";
+    dark: "Dark", "深色";
+    compact: "Narrow rows", "緊湊的列高";
+    show_function_keys: "Buttons of the function keys", "顯示功能鍵按鈕列";
+    parallel_jobs: "Jobs at the same time", "同時執行的工作數";
+    terminal_program: "Terminal program", "終端機程式";
+    terminal_note: "Leave the terminal empty to use the one of the system.", "終端機留空時使用系統預設的程式。";
+    plugins: "Plugins", "外掛";
+    no_plugins: "There are no plugins.", "沒有外掛。";
+    plugin_folder: "More plugins are loaded from here at the start:", "啟動時也會從此資料夾載入外掛：";
 }

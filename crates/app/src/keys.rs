@@ -30,6 +30,7 @@ commands! {
     Copy: cmd_copy, icon::COPY;
     Move: cmd_move, icon::ARROW_FAT_RIGHT;
     Rename: cmd_rename, icon::TEXTBOX;
+    MultiRename: cmd_multi_rename, icon::TEXT_AA;
     NewFolder: cmd_new_folder, icon::FOLDER_PLUS;
     NewFile: cmd_new_file, icon::FILE_PLUS;
     Trash: cmd_trash, icon::TRASH;
@@ -47,6 +48,7 @@ commands! {
     InvertMarks: cmd_invert_marks, icon::SELECTION_INVERSE;
     MarkPattern: cmd_mark_pattern, icon::SELECTION_PLUS;
     UnmarkPattern: cmd_unmark_pattern, icon::SELECTION_SLASH;
+    Compare: cmd_compare, icon::GIT_DIFF;
     Sizes: cmd_sizes, icon::RULER;
 
     Parent: cmd_parent, icon::ARROW_UP;
@@ -68,11 +70,13 @@ commands! {
     NextTab: cmd_next_tab, icon::CARET_RIGHT;
     PreviousTab: cmd_previous_tab, icon::CARET_LEFT;
 
+    Search: cmd_search, icon::MAGNIFYING_GLASS;
     Connect: cmd_connect, icon::PLUGS_CONNECTED;
     Terminal: cmd_terminal, icon::TERMINAL_WINDOW;
     Hidden: cmd_hidden, icon::EYE_SLASH;
     Sidebar: cmd_sidebar, icon::SIDEBAR_SIMPLE;
     Theme: cmd_theme, icon::MOON;
+    Settings: cmd_settings, icon::GEAR_SIX;
     Keys: cmd_keys, icon::KEYBOARD;
     About: cmd_about, icon::INFO;
     Quit: cmd_quit, icon::SIGN_OUT;
@@ -94,6 +98,7 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (NONE, Key::F6, Command::Move),
     (NONE, Key::F2, Command::Rename),
     (SHIFT, Key::F6, Command::Rename),
+    (CTRL, Key::M, Command::MultiRename),
     (NONE, Key::F7, Command::NewFolder),
     (SHIFT, Key::F4, Command::NewFile),
     (NONE, Key::F8, Command::Trash),
@@ -111,6 +116,7 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::A, Command::MarkAll),
     (CTRL, Key::D, Command::UnmarkAll),
     (CTRL, Key::I, Command::InvertMarks),
+    (SHIFT, Key::F2, Command::Compare),
     (ALT, Key::S, Command::Sizes),
     (NONE, Key::Backspace, Command::Parent),
     (CTRL, Key::PageUp, Command::Parent),
@@ -132,10 +138,13 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::W, Command::CloseTab),
     (CTRL, Key::Tab, Command::NextTab),
     (CTRL_SHIFT, Key::Tab, Command::PreviousTab),
+    (ALT, Key::F7, Command::Search),
+    (CTRL, Key::F, Command::Search),
     (CTRL, Key::N, Command::Connect),
     (NONE, Key::F9, Command::Terminal),
     (CTRL, Key::H, Command::Hidden),
     (CTRL, Key::E, Command::Sidebar),
+    (CTRL, Key::Comma, Command::Settings),
     (NONE, Key::F1, Command::Keys),
     (CTRL, Key::Q, Command::Quit),
 ];

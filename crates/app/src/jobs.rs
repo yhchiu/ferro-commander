@@ -47,6 +47,10 @@ impl Jobs {
         }
     }
 
+    pub fn set_parallel(&self, parallel: usize) {
+        self.queue.set_parallel(parallel);
+    }
+
     pub fn start(&mut self, action: Action, then: Then, context: &Context) {
         self.last_id += 1;
         let context = context.clone();

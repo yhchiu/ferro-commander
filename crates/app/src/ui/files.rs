@@ -237,31 +237,7 @@ fn row(
             line(ui, name_area, "..", font, p.dim, Align::Min);
         }
         Row::Entry(entry) => {
-            let faded = if entry.hidden { 0.65 } else { 1.0 };
-            let (glyph, color, is_solid) = entry_icon(entry, p);
-            let glyph_font = if is_solid {
-                theme::filled(17.0)
-            } else {
-                FontId::proportional(17.0)
-            };
-            let color = color.gamma_multiply(faded);
-            line(ui, icon_area, glyph, glyph_font, color, Align::Center);
-            if entry.kind.is_link() {
-                let corner = Rect::from_center_size(
-                    icon_area.center() + Vec2::new(6.0, 5.0),
-                    Vec2::splat(10.0),
-                );
-                ui.painter().circle_filled(corner.center(), 5.0, p.surface);
-                let glyph = FontId::proportional(9.0);
-                line(
-                    ui,
-                    corner,
-                    icon::ARROW_BEND_UP_RIGHT,
-                    glyph,
-                    p.text,
-                    Align::Center,
-                );
-            }
+            let faded = file_icon(ui, icon_area, entry);
             let (color, font) = if is_marked {
                 (p.accent_text, theme::medium(13.5))
             } else {
@@ -414,6 +390,29 @@ fn item_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
 
 fn folder_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
     super::bars::menu_items(ui, PaneMenu::Folder, acts);
+}
+
+/// Draws the icon of an entry. Returns how visible its name should be.
+pub fn file_icon(ui: &Ui, area: Rect, entry: &Entry) -> f32 {
+    let p = palette(ui);
+    let faded = if entry.hidden { 0.65 } else { 1.0 };
+    let (glyph, color, is_solid) = entry_icon(entry, p);
+    let font = if is_solid {
+        theme::filled(17.0)
+    } else {
+        FontId::proportional(17.0)
+    };
+    let color = color.gamma_multiply(faded);
+    line(ui, area, glyph, font, color, Align::Center);
+    if entry.kind.is_link() {
+        let center = area.center() + Vec2::new(6.0, 5.0);
+        let corner = Rect::from_center_size(center, Vec2::splat(10.0));
+        ui.painter().circle_filled(center, 5.0, p.surface);
+        let font = FontId::proportional(9.0);
+        let arrow = icon::ARROW_BEND_UP_RIGHT;
+        line(ui, corner, arrow, font, p.text, Align::Center);
+    }
+    faded
 }
 
 /// Icon, colour, and whether the icon is a filled one.

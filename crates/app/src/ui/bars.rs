@@ -41,6 +41,7 @@ const ITEM: Items = &[
     Some(Command::Copy),
     Some(Command::Move),
     Some(Command::Rename),
+    Some(Command::MultiRename),
     Some(Command::Trash),
     Some(Command::Delete),
     None,
@@ -93,6 +94,7 @@ const FILES: Items = &[
     Some(Command::Copy),
     Some(Command::Move),
     Some(Command::Rename),
+    Some(Command::MultiRename),
     Some(Command::NewFolder),
     Some(Command::NewFile),
     Some(Command::Trash),
@@ -114,6 +116,7 @@ const MARKS: Items = &[
     Some(Command::InvertMarks),
     Some(Command::MarkPattern),
     Some(Command::UnmarkPattern),
+    Some(Command::Compare),
     None,
     Some(Command::Sizes),
 ];
@@ -146,7 +149,13 @@ const VIEW: Items = &[
     Some(Command::Theme),
 ];
 
-const TOOLS: Items = &[Some(Command::Connect), Some(Command::Terminal)];
+const TOOLS: Items = &[
+    Some(Command::Search),
+    Some(Command::MultiRename),
+    Some(Command::Compare),
+    Some(Command::Connect),
+    Some(Command::Terminal),
+];
 
 fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
     ui.spacing_mut().item_spacing.y = 2.0;
@@ -162,7 +171,12 @@ fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
         ui.menu_button(label, |ui| items(ui, entries, acts));
     }
     ui.separator();
-    for command in [Command::Keys, Command::About, Command::Quit] {
+    for command in [
+        Command::Settings,
+        Command::Keys,
+        Command::About,
+        Command::Quit,
+    ] {
         command_item(ui, command, acts);
     }
 }
@@ -201,11 +215,13 @@ const LEFT: &[Command] = &[
     Command::NewFile,
     Command::Swap,
     Command::SameFolder,
+    Command::Search,
+    Command::MultiRename,
     Command::Connect,
     Command::Terminal,
 ];
 
-const RIGHT: &[Command] = &[Command::Theme, Command::Hidden];
+const RIGHT: &[Command] = &[Command::Settings, Command::Theme, Command::Hidden];
 
 fn separator(ui: &mut Ui) {
     let (area, _) = ui.allocate_exact_size(vec2(13.0, 18.0), Sense::hover());

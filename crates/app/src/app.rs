@@ -20,6 +20,9 @@ use crate::{
         connect::ConnectForm,
         dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
         editor::Editor,
+        rename::RenamePage,
+        search::SearchPage,
+        settings::Sources,
         sidebar::Place,
         toasts::Toasts,
         viewer::Viewer,
@@ -29,6 +32,7 @@ use crate::{
 use egui::{CentralPanel, Context, Event, Frame, Key, Margin, Panel, Rect, Ui, ViewportCommand};
 use ferro_core::{
     Location,
+    compare::compare,
     jobs::{Action, Transfer},
     pattern::Pattern,
     search::Measure,
@@ -71,11 +75,15 @@ pub enum Act {
     Start(Action),
     /// A folder has something new.
     Created(Location, String),
+    View(Location, Entry),
     OpenEditor(Location, Entry),
+    /// Leaves the page and puts the cursor on a file of a folder.
+    ShowFile(Location, String),
     ClosePage,
     /// A file has other contents.
     Changed(Location),
     Complain(String, String),
+    Set(Box<Settings>),
     QuitNow,
 }
 
@@ -128,8 +136,10 @@ pub struct App {
     dialogs: Vec<Open>,
     last_dialog: u64,
     toasts: Toasts,
-    /// Covers everything else.
-    page: Option<Box<dyn Page>>,
+    /// The last one covers everything else.
+    pages: Vec<Box<dyn Page>>,
+    /// The last search, to look at its results again.
+    search: Option<Box<SearchPage>>,
     filtering: Option<usize>,
     /// Folders whose size is being counted: pane, folder, name.
     measures: Vec<(usize, Location, String, Measure)>,
@@ -174,7 +184,8 @@ impl App {
             dialogs: Vec::new(),
             last_dialog: 0,
             toasts: Toasts::default(),
-            page: None,
+            pages: Vec::new(),
+            search: None,
             filtering: None,
             measures: Vec::new(),
             fonts: options
@@ -194,9 +205,11 @@ impl App {
     /// Draws the window and does what the user wants.
     pub fn show(&mut self, ui: &mut Ui) {
         let context = self.context.clone();
+        // The keys for this belong to the library for windows.
+        self.settings.zoom = context.zoom_factor();
         self.poll();
         let mut acts = Vec::new();
-        if let Some(page) = &mut self.page {
+        if let Some(page) = self.pages.last_mut() {
             let color = theme::palette(ui).surface;
             let frame = Frame::new().fill(color);
             let panel = CentralPanel::default().frame(frame);
@@ -210,8 +223,11 @@ impl App {
         let is_asking = ui::jobs::question(&context, &mut self.jobs);
         let mut dialogs = std::mem::take(&mut self.dialogs);
         if !is_asking {
-            let network = &self.network;
-            dialogs.retain_mut(|open| open.show(&context, network, &mut acts));
+            let sources = Sources {
+                settings: &self.settings,
+                network: &self.network,
+            };
+            dialogs.retain_mut(|open| open.show(&context, sources, &mut acts));
         }
         dialogs.append(&mut self.dialogs);
         self.dialogs = dialogs;
@@ -722,10 +738,16 @@ impl App {
                     }
                 }
             }
+            Act::View(place, entry) => self.pages.push(Box::new(Viewer::new(place, entry))),
             Act::OpenEditor(place, entry) => {
-                self.page = Some(Box::new(Editor::new(place, entry, &context)));
+                let editor = Editor::new(place, entry, &context);
+                self.pages.push(Box::new(editor));
             }
-            Act::ClosePage => self.page = None,
+            Act::ShowFile(folder, name) => {
+                self.close_page();
+                self.tab().go(folder, Some(name), &context);
+            }
+            Act::ClosePage => self.close_page(),
             Act::Changed(place) => {
                 if let Some(folder) = place.path.parent() {
                     let folder = Location::new(place.fs, folder);
@@ -733,6 +755,7 @@ impl App {
                 }
             }
             Act::Complain(title, text) => self.toasts.bad(title, text),
+            Act::Set(settings) => self.set(*settings),
             Act::QuitNow => {
                 self.may_quit = true;
                 context.send_viewport_cmd(ViewportCommand::Close);
@@ -742,6 +765,29 @@ impl App {
 
     fn tab(&mut self) -> &mut Tab {
         self.panes[self.active].tab_mut()
+    }
+
+    fn close_page(&mut self) {
+        if let Some(search) = self.pages.pop().and_then(Page::keep) {
+            self.search = Some(search);
+        }
+    }
+
+    /// Takes over changed settings.
+    fn set(&mut self, settings: Settings) {
+        let old = std::mem::replace(&mut self.settings, settings);
+        let new = &self.settings;
+        if new.language != old.language {
+            i18n::set_language(new.language);
+            self.places = ui::sidebar::places();
+        }
+        self.context
+            .set_theme(egui::ThemePreference::from(new.theme));
+        self.context.set_zoom_factor(new.zoom);
+        self.jobs.set_parallel(new.parallel_jobs);
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            tab.set_show_hidden(new.show_hidden);
+        }
     }
 
     fn activate(&mut self, side: usize) {
@@ -780,6 +826,7 @@ impl App {
             tab.forget(&session.fs, pane::local(pane::home()), &self.context);
         }
         self.clipboard.forget(&session.fs);
+        self.search.take_if(|search| search.is_on(&session.fs));
     }
 
     fn report(&mut self, result: std::io::Result<()>) {
@@ -976,7 +1023,7 @@ impl App {
                         self.measure(side, entry.name);
                     }
                 } else if command == Command::View {
-                    self.page = Some(Box::new(Viewer::new(place, entry)));
+                    self.act(Act::View(place, entry));
                 } else {
                     self.act(Act::OpenEditor(place, entry));
                 }
@@ -990,6 +1037,14 @@ impl App {
                 if let Some(entry) = tab.current().cloned() {
                     let form = NameForm::new(NameKind::Rename(entry), tab.location.clone());
                     self.open_dialog(Dialog::Name(form));
+                }
+            }
+            Command::MultiRename => {
+                let tab = self.tab();
+                let entries: Vec<_> = tab.chosen().into_iter().cloned().collect();
+                if !entries.is_empty() {
+                    let page = RenamePage::new(tab.location.clone(), entries, tab.entries());
+                    self.pages.push(Box::new(page));
                 }
             }
             Command::NewFolder | Command::NewFile => {
@@ -1036,6 +1091,20 @@ impl App {
                 self.open_dialog(Dialog::Pattern {
                     text: "*".to_owned(),
                     set: command == Command::MarkPattern,
+                });
+            }
+            Command::Compare => {
+                let [left, right] = &mut self.panes;
+                let (left, right) = (left.tab_mut(), right.tab_mut());
+                let shown = |tab: &Tab| tab.shown().cloned().collect::<Vec<_>>();
+                let differences = compare(&shown(left), &shown(right));
+                let counts = (differences.left.len(), differences.right.len());
+                left.set_marks(differences.left);
+                right.set_marks(differences.right);
+                self.toasts.good(if counts == (0, 0) {
+                    t().no_differences.to_owned()
+                } else {
+                    fill(t().differences, &[&counts.0, &counts.1])
                 });
             }
             Command::Sizes => {
@@ -1111,6 +1180,17 @@ impl App {
             Command::NextTab => self.panes[side].cycle(true),
             Command::PreviousTab => self.panes[side].cycle(false),
 
+            Command::Search => {
+                let here = self.tab().location.clone();
+                let page = match self.search.take() {
+                    Some(mut page) => {
+                        page.reopen(here);
+                        page
+                    }
+                    None => Box::new(SearchPage::new(here, self.settings.show_hidden)),
+                };
+                self.pages.push(page);
+            }
             Command::Connect => {
                 let Some(plugin) = self.network.plugins.first() else {
                     let title = fill(t().no_plugin, &[&"FTP"]);
@@ -1144,6 +1224,7 @@ impl App {
                 };
                 context.set_theme(egui::ThemePreference::from(self.settings.theme));
             }
+            Command::Settings => self.open_dialog(Dialog::Settings),
             Command::Keys => self.open_dialog(Dialog::Keys),
             Command::About => self.open_dialog(Dialog::About),
             Command::Quit => context.send_viewport_cmd(ViewportCommand::Close),
@@ -1163,7 +1244,7 @@ impl App {
         if self.may_quit {
             return;
         }
-        if let Some(page) = self.page.as_mut().filter(|page| page.has_changes()) {
+        if let Some(page) = self.pages.last_mut().filter(|page| page.has_changes()) {
             self.context.send_viewport_cmd(ViewportCommand::CancelClose);
             page.want_to_leave(&mut Vec::new());
             return;
@@ -1218,7 +1299,7 @@ impl App {
             && self.measures.is_empty()
             && self.dialogs.iter().all(Open::is_idle)
             && self.network.is_idle()
-            && self.page.as_ref().is_none_or(|page| page.is_idle())
+            && self.pages.iter().all(|page| page.is_idle())
     }
 }
 

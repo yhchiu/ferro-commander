@@ -167,7 +167,7 @@ impl Viewer {
             match key {
                 Key::Escape if self.find.close() => {}
                 Key::Escape | Key::F10 => acts.push(Act::ClosePage),
-                Key::F4 => acts.push(Act::OpenEditor(self.place.clone(), self.entry.clone())),
+                Key::F4 => self.edit(acts),
                 Key::F if modifiers.command => self.open_find(),
                 Key::F3 => self.find_next(modifiers.shift),
                 _ if is_typing => {}
@@ -228,7 +228,7 @@ impl Viewer {
                     acts.push(Act::ClosePage);
                 }
                 if icon_button(ui, icon::PENCIL_SIMPLE, t().cmd_edit, 28.0).clicked() {
-                    acts.push(Act::OpenEditor(self.place.clone(), self.entry.clone()));
+                    self.edit(acts);
                 }
                 if icon_button(ui, icon::MAGNIFYING_GLASS, t().find, 28.0).clicked() {
                     self.open_find();
@@ -255,6 +255,12 @@ impl Viewer {
                 }
             });
         });
+    }
+
+    /// Lets the editor take the place of the viewer.
+    fn edit(&self, acts: &mut Vec<Act>) {
+        acts.push(Act::ClosePage);
+        acts.push(Act::OpenEditor(self.place.clone(), self.entry.clone()));
     }
 
     fn text_options(&mut self, ui: &mut Ui) {
