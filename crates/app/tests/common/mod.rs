@@ -110,6 +110,11 @@ fn write(path: &Path, content: &str) {
     file.write_all(content.as_bytes()).unwrap();
 }
 
+fn file_name_of_library(library: &str) -> String {
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+    format!("{DLL_PREFIX}{library}{DLL_SUFFIX}")
+}
+
 pub struct Window {
     harness: Harness<'static, Option<App>>,
     /// Contains `left` and `right`, which the panes show.
@@ -148,22 +153,51 @@ impl Window {
     }
 
     fn open(folder: TempDir, secrets: Arc<FakeSecrets>) -> Self {
+        Self::open_as(folder, secrets, ["left", "right"], None)
+    }
+
+    /// Opens a window for pictures: with the fonts of the system, in the
+    /// resolution of a modern screen.
+    pub fn open_for_pictures(folder: TempDir, sides: [&str; 2], size: [f32; 2]) -> Self {
+        let mut window = Self::open_as(folder, Arc::default(), sides, Some(size));
+        // Reading the fonts takes a moment.
+        let start = Instant::now();
+        window.wait("fonts", |_| start.elapsed() > Duration::from_secs(3));
+        window
+    }
+
+    fn open_as(
+        folder: TempDir,
+        secrets: Arc<FakeSecrets>,
+        sides: [&str; 2],
+        picture: Option<[f32; 2]>,
+    ) -> Self {
         let drives = Arc::new(FakeDrives::default());
         let provider = drives.clone();
         // Cargo puts the libraries of plugins next to the tests.
         let program = std::env::current_exe().unwrap();
+        let mut plugins = program.parent().unwrap().to_owned();
+        if picture.is_some() {
+            // Only those that are in the packages.
+            let packaged = folder.path().join("plugins");
+            fs::create_dir(&packaged).unwrap();
+            for name in ["ferro_plugin_ftp", "ferro_plugin_smb"] {
+                let file = file_name_of_library(name);
+                fs::copy(plugins.join(&file), packaged.join(&file)).unwrap();
+            }
+            plugins = packaged;
+        }
         let mut options = Some(Options {
             storage: Storage::new(folder.path().join("config")),
-            folders: ["left", "right"]
-                .map(|side| folder.path().join(side))
-                .to_vec(),
+            folders: sides.map(|side| folder.path().join(side)).to_vec(),
             drives: Box::new(move |_| provider),
-            plugins: vec![program.parent().unwrap().to_owned()],
+            plugins: vec![plugins],
             secrets: secrets.clone(),
-            desktop: false,
+            desktop: picture.is_some(),
         });
         let harness = Harness::builder()
-            .with_size([1200.0, 760.0])
+            .with_size(picture.unwrap_or([1200.0, 760.0]))
+            .with_pixels_per_point(if picture.is_some() { 2.0 } else { 1.0 })
             .with_max_steps(200)
             .renderer(EguiSoftwareRender::new(ColorFieldOrder::Rgba))
             .build_ui_state(
@@ -409,10 +443,16 @@ impl Window {
     /// Saves a picture if a folder for them is given.
     pub fn picture(&mut self, name: &str) {
         if let Some(folder) = std::env::var_os("FERRO_PICTURES") {
-            let image = self.harness.render().unwrap();
-            image
-                .save(Path::new(&folder).join(format!("{name}.png")))
-                .unwrap();
+            self.save_picture(&Path::new(&folder).join(format!("{name}.png")));
         }
+    }
+
+    pub fn save_picture(&mut self, path: &Path) {
+        let image = self.harness.render().unwrap();
+        // The harness leaves a margin around everything.
+        let edge = (8.0 * self.harness.ctx.pixels_per_point()) as u32;
+        let (width, height) = (image.width() - 2 * edge, image.height() - 2 * edge);
+        let image = image::imageops::crop_imm(&image, edge, edge, width, height);
+        image.to_image().save(path).unwrap();
     }
 }

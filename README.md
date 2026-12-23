@@ -2,12 +2,117 @@
 
 A modern, cross-platform, dual-pane file manager written in Rust, in the spirit
 of [Double Commander](https://github.com/doublecmd/doublecmd).
+[正體中文說明](README.zh-TW.md)
 
-Under construction. See the [v1 specification](docs/plans/20261222_ferro-commander-v1/spec.md).
+![Two panes with files, and drives and servers at the side](docs/images/main-en.png)
+
+## What it does
+
+- **Two panes** with tabs, history, favourites, a path bar and a quick filter,
+  and the keys that Commander users know. <kbd>F1</kbd> lists them all.
+- **Copies, moves and deletes in the background**, with progress, pausing and a
+  question when a file already exists, between any two places: also from one
+  server to another.
+- **Removable drives** appear when they are plugged in, and can be mounted,
+  unmounted and ejected at the side.
+- **Servers through plugins**: FTP (with and without TLS) and Samba or Windows
+  shares (SMB 2 and 3) come with it. Passwords are only kept if you ask for it,
+  in the keyring of the system.
+- **Tools**: search by name, content, size and date; renaming many files with a
+  preview; comparing two folders; a viewer for text, pictures and bytes; a text
+  editor.
+- **Looks**: light and dark, sharp on every screen, in English and Traditional
+  Chinese.
+
+![Renaming many files with a preview](docs/images/rename-en.png)
+
+## Systems
+
+| System | Oldest version | Package |
+|--------|----------------|---------|
+| Debian, Ubuntu and relatives, 64 bit | Debian 10 | `ferro-commander_*_amd64.deb` |
+| Windows, 64 bit | Windows 7 | `ferro-commander-*-windows-x86_64.zip`, needs no installation |
+
+The Windows version was tested with Wine set to Windows 7, and each function it
+asks for is known to exist there, but nobody has tried it on a real Windows 7
+yet.
+
+OpenGL draws the window. Where it is missing, as in many virtual machines, the
+program draws without it. `ferrocmd --renderer software` asks for that.
+
+On Linux, UDisks2 does the mounting, and a Secret Service such as GNOME Keyring
+keeps passwords. Neither is required for the rest.
+
+## Building
+
+Install [Rust](https://rustup.rs); the right version is chosen by itself.
+
+```bash
+cargo build --workspace
+```
+
+```bash
+FERRO_PLUGINS=target/debug cargo run -p ferro-commander
+```
+
+Packages end up in `dist`:
+
+```bash
+scripts/build-deb.sh
+```
+
+```bash
+scripts/build-windows.sh
+```
+
+The first needs Docker, as it builds in Debian 10. The second runs on Linux and
+needs MinGW-w64, curl, zip, unzip and `pip install pefile`.
+[ADR 0002](docs/adr/0002-windows-7-through-win7-targets.md) tells how programs
+for Windows 7 are possible with a current Rust.
+
+## Checks
+
+| Command | What it does | What it needs |
+|---------|--------------|---------------|
+| `scripts/check.sh` | Formatting, lints and all tests that need nothing else, also of the user interface | |
+| `scripts/integration-tests.sh` | FTP and Samba with real servers | Docker |
+| `scripts/volume-tests.sh` | Mounting with a real UDisks2 and disk images | root, udisks2 |
+| `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
+| `scripts/test-deb.sh PACKAGE` | Installs the package in a clean Debian 10 and copies a file with it | Docker |
+
+## How it is made
+
+| Crate | Task |
+|-------|------|
+| [`crates/vfs`](crates/vfs) | What a file system is, and the one of this computer |
+| [`crates/plugin`](crates/plugin) | The interface for plugins: C ABI, and tools for both sides |
+| [`crates/core`](crates/core) | Copying, moving, deleting, searching, comparing, renaming |
+| [`crates/volumes`](crates/volumes) | Drives: listing, mounting, ejecting |
+| [`crates/app`](crates/app) | The window |
+| [`plugins/ftp`](plugins/ftp), [`plugins/smb`](plugins/smb) | The plugins that come with it |
+
+[`docs/adr`](docs/adr) explains the larger decisions and
+[the specification](docs/plans/20261222_ferro-commander-v1/spec.md) the scope of
+the first version. NFS and cloud drives are planned as further plugins.
+
+### Writing a plugin
+
+A plugin is a shared library that adds a kind of file system. With Rust it is a
+type that implements `ferro_plugin::Plugin`: a description, from which the
+connection form is made, and a function that connects. The
+[documentation of the crate](crates/plugin/src/lib.rs) has an example, and
+[`plugins/memory`](plugins/memory) is a complete one. Other languages can use the
+[C ABI](crates/plugin/src/abi.rs) directly.
+
+Put the library into the `plugins` folder next to the program, into
+`~/.config/ferro-commander/plugins`, or into `%APPDATA%\Ferro Commander\plugins`
+on Windows. A plugin can do everything the program can, so only install those
+you trust.
 
 ## License
 
 Copyright (C) 2026 Arthur Chiu
 
 Ferro Commander is free software: you can redistribute it and/or modify it under
-the terms of the [GNU General Public License, version 3](LICENSE).
+the terms of the [GNU General Public License, version 3](LICENSE). It comes with
+absolutely no warranty.

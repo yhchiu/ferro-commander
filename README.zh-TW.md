@@ -1,0 +1,76 @@
+# Ferro Commander
+
+以 Rust 撰寫、外觀現代的跨平台雙面板檔案管理員，參考對象是
+[Double Commander](https://github.com/doublecmd/doublecmd)。[English](README.md)
+
+![兩個面板與側邊的磁碟、伺服器](docs/images/main-zh-TW.png)
+
+## 功能
+
+- **雙面板**：分頁、瀏覽記錄、我的最愛、路徑列與快速篩選，並沿用 Commander
+  系列的按鍵；按 <kbd>F1</kbd> 可查看全部按鍵。
+- **背景複製、移動、刪除**：可看進度、可暫停，檔案已存在時會詢問；任意兩處之間
+  都可以，包括從一台伺服器到另一台。
+- **抽換式磁碟**：隨身碟、行動硬碟插上就會出現，可在側邊欄掛載、卸載與退出。
+- **以外掛連線伺服器**：內附 FTP（可用 TLS）與 Samba／Windows 共用資料夾
+  （SMB 2、3）。只有您要求時才會儲存密碼，而且是存在系統的密碼管理員。
+- **工具**：依名稱、內容、大小、日期搜尋；可預覽的批次改名；比較兩個資料夾；
+  文字、圖片、位元組檢視器；文字編輯器。
+- **外觀**：淺色與深色、任何解析度都清晰，介面有正體中文與英文。
+
+| 連線到伺服器 | 搜尋 |
+|---|---|
+| ![連線視窗](docs/images/connect-zh-TW.png) | ![搜尋頁面](docs/images/search-zh-TW.png) |
+
+## 支援的系統
+
+| 系統 | 最舊版本 | 套件 |
+|------|----------|------|
+| Debian、Ubuntu 及其衍生版，64 位元 | Debian 10 | `ferro-commander_*_amd64.deb` |
+| Windows，64 位元 | Windows 7 | `ferro-commander-*-windows-x86_64.zip`，免安裝 |
+
+Windows 版以設定成 Windows 7 的 Wine 測試過，也逐一確認了它用到的系統函式在
+Windows 7 都存在，但還沒有人在真正的 Windows 7 上試過。
+
+畫面以 OpenGL 繪製；沒有 OpenGL 時（許多虛擬機器如此）會自動改用軟體繪製，也可用
+`ferrocmd --renderer software` 指定。
+
+在 Linux 上，掛載由 UDisks2 負責，密碼由 GNOME Keyring 等 Secret Service 保管；
+沒有它們時，其他功能仍可使用。
+
+## 建置
+
+安裝 [Rust](https://rustup.rs) 後（會自動選用正確版本）：
+
+```bash
+cargo build --workspace
+```
+
+```bash
+FERRO_PLUGINS=target/debug cargo run -p ferro-commander
+```
+
+以下指令把套件放進 `dist`：
+
+```bash
+scripts/build-deb.sh
+```
+
+```bash
+scripts/build-windows.sh
+```
+
+前者在 Debian 10 容器中建置，需要 Docker。後者在 Linux 上執行，需要 MinGW-w64、
+curl、zip、unzip 與 `pip install pefile`。
+
+測試方式、程式架構與外掛的寫法請見[英文說明](README.md#checks)。NFS 與雲端硬碟
+預計日後以外掛加入。
+
+外掛能做的事與程式本身一樣多，請只安裝您信任的外掛。
+
+## 授權
+
+Copyright (C) 2026 Arthur Chiu
+
+Ferro Commander 是自由軟體，您可以依
+[GNU 通用公共授權條款第 3 版](LICENSE)散布與修改。本程式不附帶任何擔保。
