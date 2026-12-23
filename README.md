@@ -18,9 +18,10 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **Servers through plugins**: FTP (with and without TLS) and Samba or Windows
   shares (SMB 2 and 3) come with it. Passwords are only kept if you ask for it,
   in the keyring of the system.
-- **Tools**: search by name, content, size and date, with results that can be
-  worked with like a folder; renaming many files with a preview; comparing two
-  folders; a viewer for text, pictures and bytes; a text editor.
+- **Tools**: search by name, content, size and date, also with regular
+  expressions, with results that can be worked with like a folder; renaming many
+  files with a preview; comparing two folders; a viewer for text, pictures and
+  bytes; a text editor.
 - **Views**: with details, names only in several columns, or with thumbnails.
   Every tab remembers its own. The files of all subfolders can be shown in one
   list.

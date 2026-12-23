@@ -1,8 +1,12 @@
 //! Looks for files in a folder and everything below it.
 
 use super::{
-    Page, bars::close_button, dialogs::field, dropdown, files::file_icon, line, note,
-    primary_button,
+    Page,
+    bars::close_button,
+    dialogs::{field, field_with},
+    dropdown,
+    files::file_icon,
+    line, note, primary_button,
 };
 use crate::{
     app::Act,
@@ -18,8 +22,8 @@ use egui::{
 use egui_phosphor::regular as icon;
 use ferro_core::{
     Location,
-    pattern::Pattern,
-    search::{Found, Query, Search, Status},
+    pattern::{Names, Pattern},
+    search::{Found, Needle, Query, Search, Status},
 };
 use ferro_vfs::Vfs;
 use std::{
@@ -32,7 +36,11 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 /// What the user filled in.
 struct Form {
     name: String,
+    name_is_regex: bool,
     text: String,
+    text_is_regex: bool,
+    /// Names of folders.
+    skip: String,
     match_case: bool,
     hidden: bool,
     subfolders: bool,
@@ -66,7 +74,10 @@ impl SearchPage {
             place,
             form: Form {
                 name: String::new(),
+                name_is_regex: false,
                 text: String::new(),
+                text_is_regex: false,
+                skip: String::new(),
                 match_case: false,
                 hidden,
                 subfolders: true,
@@ -94,28 +105,44 @@ impl SearchPage {
         Arc::ptr_eq(&self.place.fs, fs) || Arc::ptr_eq(&self.searched.fs, fs)
     }
 
-    fn query(&self) -> Option<Query> {
+    /// What to look for, or what is wrong with the form.
+    fn query(&self) -> Result<Query, String> {
         let form = &self.form;
         let size = |text: &str| match text.trim() {
-            "" => Some(None),
-            text => format::parse_size(text).map(Some),
+            "" => Ok(None),
+            text => match format::parse_size(text) {
+                Some(size) => Ok(Some(size)),
+                None => Err(t().wrong_size.to_owned()),
+            },
         };
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-        Some(Query {
-            name: Pattern::new(&form.name),
-            text: form.text.clone(),
-            match_case: form.match_case,
+        let explain = |reason: String| fill(t().wrong_regex, &[&reason]);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |now| now.as_millis() as i64);
+        Ok(Query {
+            name: if form.name_is_regex {
+                Pattern::regex(&form.name).map_err(explain)?
+            } else {
+                Pattern::new(&form.name)
+            },
+            text: match &*form.text {
+                "" => None,
+                text if form.text_is_regex => {
+                    Some(Needle::regex(text, form.match_case).map_err(explain)?)
+                }
+                text => Some(Needle::new(text, form.match_case)),
+            },
             min_size: size(&form.min_size)?,
             max_size: size(&form.max_size)?,
-            modified_after: form.days.map(|days| now.as_millis() as i64 - days * DAY),
+            modified_after: form.days.map(|days| now - days * DAY),
             modified_before: None,
             skip_hidden: !form.hidden,
+            skip: Names::new(&form.skip),
             max_depth: (!form.subfolders).then_some(0),
         })
     }
 
     fn start(&mut self, context: &Context) {
-        let Some(query) = self.query() else { return };
+        let Ok(query) = self.query() else { return };
         self.searched = self.place.clone();
         self.found.clear();
         self.status = Status::default();
@@ -248,11 +275,11 @@ impl SearchPage {
         let id = Id::new("search");
         let is_new = std::mem::take(&mut self.is_new);
         let is_running = self.search.is_some();
+        let problem = self.query().err();
         let form = &mut self.form;
         let (mut start, mut stop) = (false, false);
         let mut submitted = false;
-        let mut wrong_size = false;
-        ui.columns(2, |columns| {
+        ui.columns(3, |columns| {
             let name = id.with("name");
             submitted |= field(
                 &mut columns[0],
@@ -271,6 +298,16 @@ impl SearchPage {
                 false,
                 None,
             );
+            let skip = id.with("skip");
+            submitted |= field_with(
+                &mut columns[2],
+                skip,
+                t().skip_folders,
+                &mut form.skip,
+                false,
+                None,
+                |edit| edit.hint_text(".git; node_modules"),
+            );
         });
         ui.horizontal(|ui| {
             let mut size = |ui: &mut Ui, label, text: &mut String| {
@@ -278,7 +315,6 @@ impl SearchPage {
                     ui.set_width(110.0);
                     submitted |= field(ui, id.with(label), label, text, false, None);
                 });
-                wrong_size |= !text.trim().is_empty() && format::parse_size(text).is_none();
             };
             size(ui, t().min_size, &mut form.min_size);
             size(ui, t().max_size, &mut form.max_size);
@@ -295,11 +331,15 @@ impl SearchPage {
             });
             ui.add_space(8.0);
             ui.vertical(|ui| {
-                ui.add_space(20.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut form.subfolders, t().subfolders);
                     ui.checkbox(&mut form.hidden, t().also_hidden);
                     ui.checkbox(&mut form.match_case, t().match_case);
+                });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut form.name_is_regex, t().name_is_regex);
+                    ui.checkbox(&mut form.text_is_regex, t().text_is_regex);
                 });
             });
             ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
@@ -307,15 +347,15 @@ impl SearchPage {
                     stop = ui.button(t().stop_job).clicked();
                     ui.spinner();
                 } else {
-                    let enabled = !wrong_size;
+                    let enabled = problem.is_none();
                     let button = ui
                         .add_enabled_ui(enabled, |ui| primary_button(ui, t().start_search, false));
                     start = enabled && (button.inner.clicked() || submitted);
                 }
             });
         });
-        if wrong_size {
-            super::complaint(ui, t().wrong_size);
+        if let Some(problem) = problem {
+            super::complaint(ui, &problem);
         }
         if start {
             self.start(&ui.ctx().clone());

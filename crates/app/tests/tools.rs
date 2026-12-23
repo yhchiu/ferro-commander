@@ -40,6 +40,50 @@ fn files_are_found_by_name_and_content() {
     assert!(!window.has("1 found in 3 folders"));
 }
 
+#[test]
+fn regular_expressions_and_folders_to_leave_out() {
+    let mut window = Window::new(&[
+        ("IMG_01.txt", "price: 100"),
+        ("my IMG_02.txt", "price: 20"),
+        ("node_modules/IMG_03.txt", "price: 300"),
+        ("notes.txt", "no price: 400"),
+    ]);
+    window.press_with(ALT, Key::F7);
+    window.type_text(r"^img_\d+");
+    window.press(Key::Enter);
+    assert!(window.has("Nothing found"), "not yet a regular expression");
+    window.click("Name is a regular expression");
+    window.answer("Search");
+    assert!(window.has("IMG_01.txt") && window.has("IMG_03.txt"));
+    assert!(!window.has("my IMG_02.txt"));
+
+    window.click_field("Folders to leave out");
+    window.type_text("node_modules");
+    window.press(Key::Enter);
+    assert!(window.has("IMG_01.txt") && !window.has("IMG_03.txt"));
+
+    // What is wrong is said while typing.
+    window.click_field("Text in the file");
+    window.type_text("^price: (");
+    let is_wrong = |window: &Window| window.text().contains("The regular expression is not");
+    assert!(!is_wrong(&window));
+    window.click("Text is a regular expression");
+    assert!(is_wrong(&window), "{}", window.text());
+    window.click_field("Text in the file");
+    window.press(Key::Enter);
+    assert!(window.has("IMG_01.txt"), "nothing was started");
+    window.picture("search-regex");
+    window.type_text(r"\d{3})$");
+    assert!(!is_wrong(&window));
+    window.click("Name is a regular expression");
+    window.click_field("Name, such as *.txt; report");
+    window.press_with(CTRL, Key::A);
+    window.type_text("*.txt");
+    window.press(Key::Enter);
+    assert!(window.has("IMG_01.txt"), "{}", window.text());
+    assert!(!window.has("notes.txt") && !window.has("my IMG_02.txt"));
+}
+
 /// Searches for pictures and shows them in the left pane.
 fn found_pictures() -> Window {
     let mut window = Window::new(&[

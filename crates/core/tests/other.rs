@@ -1,7 +1,11 @@
 mod common;
 
 use common::Tree;
-use ferro_core::{pattern::Pattern, rename, search::*};
+use ferro_core::{
+    pattern::{Names, Pattern},
+    rename,
+    search::*,
+};
 use ferro_vfs::*;
 use std::sync::mpsc;
 
@@ -63,20 +67,115 @@ fn text_is_found_in_every_encoding() {
     long.extend_from_slice("檔案管理".as_bytes());
     std::fs::write(tree.native("long"), long).unwrap();
     let query = Query {
-        text: "檔案管理".into(),
-        match_case: true,
+        text: Some(Needle::new("檔案管理", true)),
         ..Default::default()
     };
     assert_eq!(search(&tree, query), ["big5", "long", "utf8", "utf16"]);
 
     let tree = Tree::new("a=Hello World\nb=hello world");
     let query = |match_case| Query {
-        text: "hello w".into(),
-        match_case,
+        text: Some(Needle::new("hello w", match_case)),
         ..Default::default()
     };
     assert_eq!(search(&tree, query(false)), ["a", "b"]);
     assert_eq!(search(&tree, query(true)), ["b"]);
+}
+
+/// Files with a line that matches a regular expression.
+fn matching(tree: &Tree, regex: &str) -> Vec<String> {
+    let query = Query {
+        text: Some(Needle::regex(regex, true).unwrap()),
+        ..Default::default()
+    };
+    search(tree, query)
+}
+
+#[test]
+fn regular_expressions_work_in_every_encoding() {
+    let text = "第一行\r\n價格：NT$1234 元整\r\n這是一份以傳統編碼儲存的繁體中文文件。\r\n";
+    let tree = Tree::new("other=price: NT$12 only");
+    let write = |name: &str, data: &[u8]| std::fs::write(tree.native(name), data).unwrap();
+    write("utf8", text.as_bytes());
+    write("utf8 mark", "\u{feff}價格：NT$5678 元\r\n".as_bytes());
+    write("big5", &encoding_rs::BIG5.encode(text).0);
+    let units = |unit: fn(u16) -> [u8; 2]| text.encode_utf16().flat_map(unit).collect::<Vec<_>>();
+    write(
+        "utf16 le",
+        &[vec![0xFF, 0xFE], units(u16::to_le_bytes)].concat(),
+    );
+    write(
+        "utf16 be",
+        &[vec![0xFE, 0xFF], units(u16::to_be_bytes)].concat(),
+    );
+    let all = ["big5", "utf8", "utf8 mark", "utf16 be", "utf16 le"];
+    assert_eq!(matching(&tree, r"^價格：.*\d{4} 元"), all);
+    assert_eq!(
+        matching(&tree, r"整$"),
+        ["big5", "utf8", "utf16 be", "utf16 le"]
+    );
+    assert_eq!(matching(&tree, r"^NT|\d{5}"), Vec::<String>::new());
+    assert_eq!(matching(&tree, r"NT\$\d\d\b"), ["other"]);
+    // Text around bytes that are none is still found.
+    write("binary", b"\0\x01\xff\xfe\x80key=42;\0\0\xff");
+    assert_eq!(matching(&tree, r"key=\d+"), ["binary"]);
+    assert!(Needle::regex("a(", true).is_err());
+}
+
+#[test]
+fn regular_expressions_see_over_the_borders_of_blocks() {
+    const BLOCK: usize = 256 << 10;
+    let tree = Tree::new("");
+    // The words begin before the first border, on it or after it.
+    for (name, distance) in [("before", 6), ("on", 0), ("half", 3)] {
+        let mut data = vec![b'-'; BLOCK - distance];
+        data.extend_from_slice(b"foobar baz\n");
+        data.extend_from_slice(&vec![b'-'; BLOCK]);
+        std::fs::write(tree.native(name), data).unwrap();
+    }
+    let all = ["before", "half", "on"];
+    assert_eq!(matching(&tree, r"fo+bar\s\w+$"), all);
+    assert_eq!(matching(&tree, r"-foobar"), all);
+    let nothing: [&str; 0] = [];
+    for not_there in [
+        r"^foobar",
+        r"\Boobar\b baz-",
+        r"foobar$",
+        r"foo\b",
+        r"^oobar",
+    ] {
+        assert_eq!(matching(&tree, not_there), nothing, "{not_there}");
+    }
+    // A line that ends exactly at the border, and one that fills two blocks
+    let mut data = vec![b'-'; BLOCK - 5];
+    data.extend_from_slice(b"\nend\nnext");
+    std::fs::write(tree.native("line"), data).unwrap();
+    assert_eq!(matching(&tree, r"^end$"), ["line"]);
+    assert_eq!(matching(&tree, r"^next$"), ["line"]);
+}
+
+#[test]
+fn folders_can_be_left_out() {
+    let tree = Tree::new(
+        ".git/a=1\n.github/a=1\nsrc/a=1\nsrc/target/a=1\nsrc/targets/a=1\ntarget/deep/a=1\n.b=1",
+    );
+    let query = |skip: &str, skip_hidden| Query {
+        skip: Names::new(skip),
+        skip_hidden,
+        name: Pattern::new("|src"),
+        ..Default::default()
+    };
+    let found = search(&tree, query(".git; Target", false));
+    let expected = [
+        ".b",
+        ".github",
+        ".github/a",
+        "src/a",
+        "src/targets",
+        "src/targets/a",
+    ];
+    assert_eq!(found, expected);
+    let found = search(&tree, query("targ*", true));
+    assert_eq!(found, ["src/a"], "nothing from hidden folders");
 }
 
 #[test]

@@ -1,7 +1,13 @@
 //! Searching for files, and measuring folders, in the background.
 
-use crate::{Location, pattern::Pattern, walk::walk};
-use encoding_rs::{BIG5, CoderResult, Decoder, Encoding, GBK, SHIFT_JIS, UTF_16BE, UTF_16LE};
+use crate::{
+    Location, encoding,
+    pattern::{self, Names, Pattern},
+    walk::walk,
+};
+use encoding_rs::{
+    BIG5, CoderResult, Decoder, Encoding, GBK, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE,
+};
 use ferro_vfs::{Entry, Kind, Result, VPath, Vfs};
 use regex::bytes::{Regex, RegexBuilder};
 use std::{
@@ -15,15 +21,17 @@ use std::{
 #[derive(Debug, Clone, Default)]
 pub struct Query {
     pub name: Pattern,
-    /// Text the file has to contain. Empty for any.
-    pub text: String,
-    pub match_case: bool,
+    /// What the file has to contain, if that matters.
+    pub text: Option<Needle>,
     pub min_size: Option<u64>,
     pub max_size: Option<u64>,
     /// Milliseconds since the Unix epoch.
     pub modified_after: Option<i64>,
     pub modified_before: Option<i64>,
+    /// Whether to leave out hidden files, and what is in hidden folders.
     pub skip_hidden: bool,
+    /// Folders to leave out with everything in them.
+    pub skip: Names,
     /// How many levels of folders to enter. All if `None`.
     pub max_depth: Option<usize>,
 }
@@ -93,9 +101,12 @@ impl Drop for Search {
 }
 
 fn run(place: &Location, query: &Query, shared: &Mutex<Shared>) {
-    let needle = (!query.text.is_empty()).then(|| Needle::new(&query.text, query.match_case));
     let max_depth = query.max_depth.unwrap_or(usize::MAX);
-    walk(&*place.fs, &place.path, max_depth, |dir, listing| {
+    let is_skipped = |entry: &Entry| {
+        query.skip_hidden && entry.hidden || entry.kind == Kind::Dir && query.skip.have(&entry.name)
+    };
+    let enter = |entry: &Entry| !is_skipped(entry);
+    walk(&*place.fs, &place.path, max_depth, enter, |dir, listing| {
         {
             let mut shared = lock(shared);
             shared.status.current = Some(dir.clone());
@@ -106,10 +117,10 @@ fn run(place: &Location, query: &Query, shared: &Mutex<Shared>) {
             if lock(shared).cancelled {
                 return ControlFlow::Break(());
             }
-            if !matches(query, &entry) {
+            if is_skipped(&entry) || !matches(query, &entry) {
                 continue;
             }
-            if let Some(needle) = &needle {
+            if let Some(needle) = &query.text {
                 if !matches!(entry.kind, Kind::File | Kind::LinkToFile) {
                     continue;
                 }
@@ -133,7 +144,6 @@ fn run(place: &Location, query: &Query, shared: &Mutex<Shared>) {
 fn matches(query: &Query, entry: &Entry) -> bool {
     let sized = query.min_size.is_some() || query.max_size.is_some();
     query.name.matches(&entry.name)
-        && !(query.skip_hidden && entry.hidden)
         && !(sized && entry.kind.is_dir_like())
         && query.min_size.is_none_or(|min| entry.size >= min)
         && query.max_size.is_none_or(|max| entry.size <= max)
@@ -146,14 +156,18 @@ fn matches(query: &Query, entry: &Entry) -> bool {
 }
 
 /// Text to find in files, in any of the encodings it may be stored in.
-struct Needle {
+#[derive(Debug, Clone)]
+pub struct Needle {
     regex: Regex,
     /// Bytes that may belong to a match which is cut off at the end of a block.
     overlap: usize,
+    /// Whether this is a regular expression. Files have to be decoded for that:
+    /// without it, a character of some other encoding is not a character.
+    is_regex: bool,
 }
 
 impl Needle {
-    fn new(text: &str, match_case: bool) -> Self {
+    pub fn new(text: &str, match_case: bool) -> Self {
         let mut pattern = regex::escape(text);
         if !text.is_ascii() {
             // Files from the time before Unicode.
@@ -177,39 +191,97 @@ impl Needle {
             regex,
             // A different case can take more bytes, but never this many.
             overlap: text.len() * 4,
+            is_regex: false,
         }
     }
 
+    /// A regular expression, in which `^` and `$` stand for the start and the
+    /// end of a line. Matches that are longer than 64 KB may be missed. Fails
+    /// with the reason if it is not valid.
+    pub fn regex(text: &str, match_case: bool) -> Result<Self, String> {
+        let regex = RegexBuilder::new(text)
+            .case_insensitive(!match_case)
+            .multi_line(true)
+            .crlf(true)
+            .build()
+            .map_err(|error| pattern::reason(&error))?;
+        Ok(Self {
+            regex,
+            overlap: 64 << 10,
+            is_regex: true,
+        })
+    }
+
+    /// What is needed to read a file that starts like this as UTF-8.
+    fn decoder(&self, start: &[u8]) -> Option<Decoder> {
+        let marked = Encoding::for_bom(start).map(|(encoding, _)| encoding);
+        let encoding = match marked {
+            None if self.is_regex && !encoding::is_binary(start) => encoding::detect(start).0,
+            marked => marked?,
+        };
+        let is_needed =
+            encoding != UTF_8 && (self.is_regex || [UTF_16LE, UTF_16BE].contains(&encoding));
+        is_needed.then(|| encoding.new_decoder())
+    }
+
     fn is_in_file(&self, fs: &dyn Vfs, path: &VPath, stop: impl Fn() -> bool) -> Result<bool> {
+        /// Tells what `^` and similar signs mean where the last block ended.
+        const CONTEXT: usize = 8;
         let mut reader = fs.open_read(path, 0)?;
         let mut block = vec![0; 256 << 10];
         let mut text: Vec<u8> = Vec::new();
+        // Where matches can begin
+        let mut from = 0;
         let mut decoder: Option<Decoder> = None;
         let mut first = true;
         loop {
-            let count = reader.read(&mut block)?;
-            let data = &block[..count];
+            let count = fill(&mut *reader, &mut block)?;
+            let mut data = &block[..count];
             if first {
                 first = false;
-                decoder = Encoding::for_bom(data)
-                    .map(|(encoding, _)| encoding)
-                    .filter(|encoding| [UTF_16LE, UTF_16BE].contains(encoding))
-                    .map(Encoding::new_decoder);
+                decoder = self.decoder(data);
+                // Lines start after the mark.
+                data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
             }
             match &mut decoder {
                 Some(decoder) => decode(decoder, data, count == 0, &mut text),
                 None => text.extend_from_slice(data),
             }
-            if self.regex.is_match(&text) {
-                return Ok(true);
+            let is_over = count == 0;
+            if let Some(found) = self.regex.find_at(&text, from) {
+                // More text can change what matches at the end, for example
+                // because it is not the end of a line.
+                let is_open = self.is_regex
+                    && !is_over
+                    && found.end() == text.len()
+                    && found.len() < self.overlap;
+                if !is_open {
+                    return Ok(true);
+                }
             }
-            if count == 0 || stop() {
+            if is_over || stop() {
                 return Ok(false);
             }
-            let done = text.len().saturating_sub(self.overlap);
+            from = text.len().saturating_sub(self.overlap).max(from);
+            let done = from.saturating_sub(CONTEXT);
             text.drain(..done);
+            from -= done;
         }
     }
+}
+
+/// Reads until the buffer is full or the file ends.
+fn fill(reader: &mut dyn Read, buffer: &mut [u8]) -> std::io::Result<usize> {
+    let mut count = 0;
+    while count < buffer.len() {
+        match reader.read(&mut buffer[count..]) {
+            Ok(0) => break,
+            Ok(more) => count += more,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(count)
 }
 
 fn decode(decoder: &mut Decoder, mut data: &[u8], last: bool, text: &mut Vec<u8>) {
@@ -242,25 +314,32 @@ impl Measure {
         let shared = Arc::new(Mutex::new((Size::default(), false)));
         let measure = Self(shared.clone());
         std::thread::spawn(move || {
-            walk(&*place.fs, &place.path, usize::MAX, |_, listing| {
-                let mut shared = lock(&shared);
-                let (size, cancelled) = &mut *shared;
-                for entry in listing.unwrap_or_default() {
-                    if entry.kind == Kind::Dir {
-                        size.folders += 1;
+            let everything = |_: &Entry| true;
+            walk(
+                &*place.fs,
+                &place.path,
+                usize::MAX,
+                everything,
+                |_, listing| {
+                    let mut shared = lock(&shared);
+                    let (size, cancelled) = &mut *shared;
+                    for entry in listing.unwrap_or_default() {
+                        if entry.kind == Kind::Dir {
+                            size.folders += 1;
+                        } else {
+                            size.files += 1;
+                        }
+                        if entry.kind == Kind::File {
+                            size.bytes += entry.size;
+                        }
+                    }
+                    if *cancelled {
+                        ControlFlow::Break(())
                     } else {
-                        size.files += 1;
+                        ControlFlow::Continue(())
                     }
-                    if entry.kind == Kind::File {
-                        size.bytes += entry.size;
-                    }
-                }
-                if *cancelled {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            });
+                },
+            );
             lock(&shared).0.complete = true;
             notify();
         });

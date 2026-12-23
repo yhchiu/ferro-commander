@@ -185,35 +185,42 @@ fn below(base: &Location, progress: &Progress) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     let mut hidden = HashSet::new();
     let mut failure = None;
-    walk(&*base.fs, &base.path, usize::MAX, |dir, listing| {
-        if progress.is_unwanted.load(Ordering::Relaxed) {
-            failure = Some(ErrorKind::Cancelled.into());
-            return ControlFlow::Break(());
-        }
-        let mut entries = match listing {
-            Ok(entries) => entries,
-            Err(error) if *dir == base.path => {
-                failure = Some(error);
+    let everything = |_: &Entry| true;
+    walk(
+        &*base.fs,
+        &base.path,
+        usize::MAX,
+        everything,
+        |dir, listing| {
+            if progress.is_unwanted.load(Ordering::Relaxed) {
+                failure = Some(ErrorKind::Cancelled.into());
                 return ControlFlow::Break(());
             }
-            Err(error) => {
-                log::warn!("{dir}: {error}");
-                progress.unreadable.fetch_add(1, Ordering::Relaxed);
-                return ControlFlow::Continue(());
-            }
-        };
-        let is_hidden = hidden.contains(dir);
-        entries.retain(|entry| {
-            let is_folder = entry.kind == Kind::Dir;
-            if is_folder && (is_hidden || entry.hidden) {
-                hidden.insert(dir.child(&entry.name));
-            }
-            !is_folder
-        });
-        add(&mut items, base, dir, entries, is_hidden);
-        progress.items.store(items.len(), Ordering::Relaxed);
-        ControlFlow::Continue(())
-    });
+            let mut entries = match listing {
+                Ok(entries) => entries,
+                Err(error) if *dir == base.path => {
+                    failure = Some(error);
+                    return ControlFlow::Break(());
+                }
+                Err(error) => {
+                    log::warn!("{dir}: {error}");
+                    progress.unreadable.fetch_add(1, Ordering::Relaxed);
+                    return ControlFlow::Continue(());
+                }
+            };
+            let is_hidden = hidden.contains(dir);
+            entries.retain(|entry| {
+                let is_folder = entry.kind == Kind::Dir;
+                if is_folder && (is_hidden || entry.hidden) {
+                    hidden.insert(dir.child(&entry.name));
+                }
+                !is_folder
+            });
+            add(&mut items, base, dir, entries, is_hidden);
+            progress.items.store(items.len(), Ordering::Relaxed);
+            ControlFlow::Continue(())
+        },
+    );
     match failure {
         Some(error) => Err(error),
         None => Ok(items),

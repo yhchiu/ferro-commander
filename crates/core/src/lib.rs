@@ -4,6 +4,7 @@
 //! whether a folder is local or on a server.
 
 pub mod compare;
+pub mod encoding;
 pub mod jobs;
 mod location;
 pub mod pattern;

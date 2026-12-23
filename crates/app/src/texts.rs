@@ -296,6 +296,10 @@ texts! {
     last_month: "in the last month", "最近一個月";
     last_year: "in the last year", "最近一年";
     subfolders: "Subfolders too", "包含子資料夾";
+    name_is_regex: "Name is a regular expression", "名稱是正規表示式";
+    text_is_regex: "Text is a regular expression", "內容是正規表示式";
+    skip_folders: "Folders to leave out", "排除的資料夾";
+    wrong_regex: "The regular expression is not valid: {0}", "正規表示式無效：{0}";
     also_hidden: "Hidden files too", "包含隱藏檔";
     match_case: "Match case", "區分大小寫";
     start_search: "Search", "搜尋";

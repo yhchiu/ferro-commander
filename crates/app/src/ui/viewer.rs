@@ -134,7 +134,7 @@ impl Viewer {
         if self.mode.is_none() {
             match &self.text {
                 Part::Ready(text) => {
-                    let is_binary = content::is_binary(&text.data);
+                    let is_binary = ferro_core::encoding::is_binary(&text.data);
                     self.mode = Some(if is_binary { Mode::Bytes } else { Mode::Text });
                 }
                 Part::Failed(_) => self.mode = Some(Mode::Text),

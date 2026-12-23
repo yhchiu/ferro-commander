@@ -20,7 +20,6 @@ ferro-core.workspace = true
 ferro-plugin = { workspace = true, features = ["host"] }
 ferro-vfs.workspace = true
 ferro-volumes.workspace = true
-chardetng = "1"
 dirs = "6"
 eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 egui = "0.34"

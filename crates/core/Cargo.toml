@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 ferro-vfs.workspace = true
+chardetng = "1"
 encoding_rs = "0.8"
 jiff = "0.2"
 log.workspace = true
