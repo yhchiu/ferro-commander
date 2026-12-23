@@ -128,8 +128,12 @@ impl Relay {
         let plugin = unsafe { LoadedPlugin::load(&library) }.unwrap();
         let mut request = ConnectRequest::default();
         let port = self.listen(port, self.is_ftp).to_string();
+        let host = match protocol {
+            "webdav" => "http://127.0.0.1/dav",
+            _ => "127.0.0.1",
+        };
         for (key, value) in [
-            ("host", "127.0.0.1"),
+            ("host", host),
             ("port", &*port),
             ("user", "tester"),
             ("password", "not-a-secret"),
@@ -155,6 +159,7 @@ impl User for Trusting {
 fn copy(relay: &Relay, from: Location, to: Location) {
     relay.left.store(CUT, Ordering::Relaxed);
     let before = relay.forwarded.load(Ordering::Relaxed);
+    let to_caps = to.fs.caps();
     let transfer = Transfer {
         from: from.fs,
         items: vec![from.path],
@@ -190,7 +195,9 @@ fn copy(relay: &Relay, from: Location, to: Location) {
     assert_eq!(relay.left.load(Ordering::Relaxed), u64::MAX, "it did break");
     // What was compared, and what was lost on its way, goes twice.
     let forwarded = relay.forwarded.load(Ordering::Relaxed) - before;
-    let most = SIZE as u64 + (14 << 20);
+    let needs_everything = to_caps.has(Caps::WHOLE_FILES);
+    let again = if needs_everything { CUT } else { 0 };
+    let most = SIZE as u64 + again + (14 << 20);
     assert!(
         (SIZE as u64..most).contains(&forwarded),
         "{forwarded} bytes"
@@ -262,4 +269,11 @@ fn samba() {
 #[ignore = "needs servers"]
 fn nfs() {
     check("nfs", 20490, "/open/resuming");
+}
+
+/// Uploads have to start over, since the protocol has no way to append.
+#[test]
+#[ignore = "needs servers"]
+fn webdav() {
+    check("webdav", 8480, "/resuming");
 }

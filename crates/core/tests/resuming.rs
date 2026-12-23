@@ -5,7 +5,10 @@ mod common;
 use common::{Line, Remote, Tree, run, wait_until};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
-use std::{fs, sync::atomic::Ordering};
+use std::{
+    fs,
+    sync::{Arc, atomic::Ordering},
+};
 
 const MB: usize = 1 << 20;
 
@@ -222,6 +225,33 @@ fn trying_again_goes_on_where_it_stopped() {
             assert_eq!(count(&line.read), whole.len() + 4 * MB, "only the end is");
         }
     }
+}
+
+#[test]
+fn some_servers_take_only_whole_files() {
+    let whole = data(3 * MB);
+    let (source, target) = (Tree::new(""), Tree::new(""));
+    write(&source, "film", &whole, 1_000);
+    write(&source, "half", &whole, 1_000);
+    write(&target, "half", &whole[..MB], 2_000);
+    let line = Line::new();
+    line.left.store(2 * MB as u64, Ordering::Relaxed);
+    let remote = Remote {
+        line: Some(line.clone()),
+        needs_whole_files: true,
+        ..Remote::default()
+    };
+    let to = Location::new(Arc::new(remote), target.path(""));
+    // The first file breaks off, and the second one is there already.
+    let answers = [Answer::Retry, Answer::Overwrite];
+    let (end, asked) = copy(source.local(), to, &answers);
+    assert!(!is_resumable(&asked[1]));
+    for name in ["film", "half"] {
+        assert!(fs::read(target.native(name)).unwrap() == whole, "{name}");
+    }
+    assert_eq!(fs::read_dir(target.native("")).unwrap().count(), 2);
+    assert_eq!(line.written.load(Ordering::Relaxed), 8 * MB as u64);
+    assert_eq!(end.progress.bytes_done, end.progress.bytes_total);
 }
 
 #[test]

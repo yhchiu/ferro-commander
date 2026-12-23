@@ -101,7 +101,13 @@ fn contents(fs: &dyn Vfs, root: &VPath) {
         b"short",
         "old contents must be gone"
     );
-    write(fs, &file, WriteMode::Append, b" and more").unwrap();
+    let appended = write(fs, &file, WriteMode::Append, b" and more");
+    if fs.caps().has(Caps::WHOLE_FILES) {
+        assert_eq!(kind(appended), ErrorKind::Unsupported);
+        write(fs, &file, WriteMode::Overwrite, b"short and more").unwrap();
+    } else {
+        appended.unwrap();
+    }
     assert_eq!(read(fs, &file, 0).unwrap(), b"short and more");
     let listed = fs.list(root).unwrap();
     assert_eq!(

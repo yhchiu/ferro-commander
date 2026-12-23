@@ -15,15 +15,14 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+ferro-net.workspace = true
 ferro-plugin.workspace = true
 log.workspace = true
 encoding_rs = "0.8"
 jiff = "0.2"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-rustls-native-certs = "0.8"
+rustls = { version = "0.23", default-features = false }
 # `deprecated` adds implicit TLS, which old servers still use on port 990.
 suppaftp = { version = "13.1", features = ["rustls-ring", "deprecated"] }
-webpki-roots = "1"
 
 [dev-dependencies]
 ferro-plugin = { workspace = true, features = ["host"] }

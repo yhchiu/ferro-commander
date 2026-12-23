@@ -522,7 +522,8 @@ impl Runner<'_> {
         let mut name = name.to_owned();
         let mut discovered = None;
         // Until it turns out that the target is something else.
-        let mut may_resume = true;
+        let can_append = !copier.to.caps().has(Caps::WHOLE_FILES);
+        let mut may_resume = can_append;
         loop {
             let target = dir.child(&name);
             let onto_itself = copier.same_fs && target == *path;
@@ -557,7 +558,7 @@ impl Runner<'_> {
                 Decision::Put(new, _) => {
                     // A name typed by the user can exist as well.
                     name = new;
-                    may_resume = true;
+                    may_resume = can_append;
                     if listing.has(&name) {
                         continue;
                     }
@@ -953,6 +954,9 @@ impl Runner<'_> {
         place: &VPath,
         completely: bool,
     ) -> Result<bool> {
+        if copier.to.caps().has(Caps::WHOLE_FILES) {
+            return Ok(false);
+        }
         let there = match copier.to.stat(place) {
             Ok(entry) => entry.size,
             Err(error) if error.kind == ErrorKind::NotFound => 0,

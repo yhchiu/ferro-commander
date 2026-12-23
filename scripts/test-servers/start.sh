@@ -26,6 +26,15 @@ mkdir -p /srv/nfs/open /srv/nfs/strict /var/run/ganesha /var/lib/nfs/ganesha
 chmod 777 /srv/nfs/*
 rpcbind
 ganesha.nfsd -F -L STDOUT -f /servers/nfs.conf &
+
+mkdir -p /srv/webdav/page /srv/webdav/files /srv/webdav/small
+echo hello >/srv/webdav/page/index.html
+chown -R tester /srv/webdav
+htpasswd -bc /servers/webdav.basic tester not-a-secret 2>/dev/null
+digest=$(printf tester:files:not-a-secret | md5sum | cut -d' ' -f1)
+echo "tester:files:$digest" >/servers/webdav.digest
+apache2 -DFOREGROUND -f /servers/webdav.conf &
+
 /servers/ssh.sh
 echo ready
 wait

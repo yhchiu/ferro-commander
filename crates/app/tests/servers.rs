@@ -463,6 +463,56 @@ fn sftp_asks_what_it_needs() {
     window.wait("the connection", |w| w.has(&button));
 }
 
+/// The certificate and the login are both asked for.
+#[test]
+#[ignore = "needs servers"]
+fn webdav_with_an_unknown_certificate() {
+    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    let mut window = Window::new(&[("文件.txt", "over the wire")]);
+    window.press_with(CTRL, Key::L);
+    window.type_text(&format!("https://{host}:8443/dav"));
+    window.press(Key::Enter);
+    window.picture("webdav-form");
+    window.press(Key::Enter);
+    assert!(
+        window.has("The certificate of the server is not trusted."),
+        "{}",
+        window.text()
+    );
+    window.answer("Trust and connect");
+    assert!(
+        window.has(&format!("Log in to {host}")),
+        "{}",
+        window.text()
+    );
+    window.type_text("tester");
+    window.press(Key::Tab);
+    window.type_text("not-a-secret");
+    window.picture("webdav-login");
+    window.press(Key::Enter);
+    let button = format!("Disconnect tester@{host}");
+    window.wait("the connection", |w| w.has(&button));
+
+    window.press(Key::F7);
+    window.type_text("e2e 測試");
+    window.press(Key::Enter);
+    window.press(Key::Enter);
+    window.press_with(CTRL, Key::U);
+    let left = window.path("left");
+    window.press_with(CTRL, Key::L);
+    window.type_text(&format!("file://{}", left.display()));
+    window.press(Key::Enter);
+    window.select("文件.txt");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["文件.txt"]);
+    window.press(Key::Tab);
+    window.press(Key::Backspace);
+    window.press(Key::F8);
+    window.press(Key::Enter);
+    assert!(!window.names(1).contains(&"e2e 測試".into()));
+}
+
 #[test]
 #[ignore = "needs servers"]
 fn samba_share() {

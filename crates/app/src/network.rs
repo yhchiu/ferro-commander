@@ -54,7 +54,9 @@ impl Site {
 
     pub fn title(&self) -> String {
         let value = |key: &str| self.values.get(key).map_or("", String::as_str);
-        match (self.name.trim(), value(keys::HOST), value(keys::USER)) {
+        let host = value(keys::HOST);
+        let host = host.split_once("://").map_or(host, |(_, host)| host);
+        match (self.name.trim(), host, value(keys::USER)) {
             ("", "", _) => t().network.to_owned(),
             ("", host, "") => host.to_owned(),
             ("", host, user) => format!("{user}@{host}"),
@@ -340,9 +342,7 @@ fn parse(manifest: &Manifest, address: &str) -> Option<(Site, Secret)> {
     let address = unc.as_deref().unwrap_or(address);
     let (scheme, rest) = address.split_once("://")?;
     let is_known = |known: &String| known.eq_ignore_ascii_case(scheme);
-    if !manifest.schemes.iter().any(is_known) {
-        return None;
-    }
+    let known = manifest.schemes.iter().position(is_known)?;
     let (server, path) = match rest.find('/') {
         Some(index) => rest.split_at(index),
         None => (rest, ""),
@@ -358,10 +358,16 @@ fn parse(manifest: &Manifest, address: &str) -> Option<(Site, Secret)> {
         _ => (server, ""),
     };
 
+    let host = match known {
+        0 => host.trim_matches(['[', ']']).to_owned(),
+        // The plugin has to know if it is not the usual one, such as `http://`.
+        _ if host.is_empty() => String::new(),
+        _ => format!("{}://{host}", manifest.schemes[known]),
+    };
     let mut site = Site::new(manifest);
     let mut secret = Secret::new();
     let parts = [
-        (keys::HOST, host.trim_matches(['[', ']']).to_owned()),
+        (keys::HOST, host),
         (keys::PORT, port.to_owned()),
         (keys::USER, decode(user)),
         (keys::PASSWORD, decode(password)),
@@ -415,7 +421,7 @@ mod tests {
             id: "smb".into(),
             name: Text::new("Test"),
             version: "1".into(),
-            schemes: vec!["smb".into()],
+            schemes: vec!["smb".into(), "smbs".into()],
             fields: vec![
                 field(keys::HOST, FieldKind::Text),
                 field(keys::PORT, FieldKind::Number).default_value("445"),
@@ -448,6 +454,11 @@ mod tests {
                 r"\\nas.example\share\x",
                 "host=nas.example path=/share/x port=445",
             ),
+            (
+                "SMBS://nas.example:7/a",
+                "host=smbs://nas.example path=/a port=7",
+            ),
+            ("smbs://[2001:db8::1]:7", "host=smbs://[2001:db8::1] port=7"),
         ];
         for (address, expected) in cases {
             assert_eq!(values(address).as_deref(), Some(expected), "{address}");

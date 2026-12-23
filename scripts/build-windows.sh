@@ -42,7 +42,7 @@ export "CARGO_TARGET_$(echo "$name" | tr '[:lower:]' '[:upper:]')_LINKER=$mingw-
 cargo build --release --locked --target "$target" --target-dir "$build" \
     -Zbuild-std=std,panic_unwind \
     -p ferro-commander -p ferro-plugin-ftp -p ferro-plugin-nfs \
-    -p ferro-plugin-sftp -p ferro-plugin-smb
+    -p ferro-plugin-sftp -p ferro-plugin-smb -p ferro-plugin-webdav
 
 # What Microsoft says about the first Windows version of each function.
 version=71.0.60-preview
@@ -66,7 +66,7 @@ release=$build/$target/release
 cp "$release/ferrocmd.exe" LICENSE "$files"
 cp README.md "$files/README.txt"
 scripts/third-party-licenses.py "$target" > "$files/THIRD-PARTY.txt"
-for plugin in ftp nfs sftp smb; do
+for plugin in ftp nfs sftp smb webdav; do
     cp "$release/ferro_plugin_$plugin.dll" "$files/plugins"
 done
 python3 scripts/check_win7_imports.py "$build/Windows.Win32.winmd" \

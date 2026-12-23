@@ -17,6 +17,28 @@ use ferro_plugin::{
 
 struct FtpPlugin;
 
+/// How to encrypt. An address that somebody typed can ask for more than the setting.
+fn security(scheme: &str, request: &ConnectRequest) -> Result<Security> {
+    let security = match request.get("security") {
+        "" | "auto" => Security::Opportunistic,
+        "explicit" => Security::Explicit,
+        "implicit" => Security::Implicit,
+        "none" => Security::None,
+        other => {
+            return Err(VfsError::other(format!(
+                "unknown encryption setting {other:?}"
+            )));
+        }
+    };
+    Ok(match (security, scheme) {
+        (Security::Opportunistic, "ftpes") => Security::Explicit,
+        // On the usual port of FTP, the encryption can only start later.
+        (Security::Opportunistic, "ftps") if request.port(990)? == 21 => Security::Explicit,
+        (Security::Opportunistic, "ftps") => Security::Implicit,
+        _ => security,
+    })
+}
+
 impl Plugin for FtpPlugin {
     fn manifest() -> Manifest {
         let text = |english: &str, chinese: &str| Text::new(english).with("zh-TW", chinese);
@@ -24,7 +46,7 @@ impl Plugin for FtpPlugin {
             id: "ftp".into(),
             name: text("FTP", "FTP"),
             version: env!("CARGO_PKG_VERSION").into(),
-            schemes: vec!["ftp".into(), "ftps".into()],
+            schemes: vec!["ftp".into(), "ftps".into(), "ftpes".into()],
             fields: vec![
                 Field::new(keys::HOST, text("Server", "伺服器"), FieldKind::Text).required(),
                 Field::new(keys::PORT, text("Port", "連接埠"), FieldKind::Number),
@@ -79,21 +101,13 @@ impl Plugin for FtpPlugin {
     }
 
     fn connect(request: &ConnectRequest, _user: &dyn User) -> Result<Box<dyn Vfs>> {
-        let host = request.get(keys::HOST).to_owned();
+        let host = request.get(keys::HOST);
+        let (scheme, host) = host.split_once("://").unwrap_or(("ftp", host));
+        let host = host.trim_matches(['[', ']']).to_owned();
         if host.is_empty() {
             return Err(VfsError::other("no server was given"));
         }
-        let security = match request.get("security") {
-            "" | "auto" => Security::Opportunistic,
-            "explicit" => Security::Explicit,
-            "implicit" => Security::Implicit,
-            "none" => Security::None,
-            other => {
-                return Err(VfsError::other(format!(
-                    "unknown encryption setting {other:?}"
-                )));
-            }
-        };
+        let security = security(scheme, request)?;
         let (user, password) = match request.get(keys::USER) {
             "" => ("anonymous".to_owned(), "anonymous@".to_owned()),
             user => (user.to_owned(), request.raw(keys::PASSWORD).to_owned()),
@@ -120,3 +134,25 @@ impl Plugin for FtpPlugin {
 }
 
 ferro_plugin::export_plugin!(FtpPlugin);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_can_ask_for_encryption() {
+        let security = |scheme, port: &str, setting: &str| {
+            let mut request = ConnectRequest::default();
+            for (key, value) in [(keys::PORT, port), ("security", setting)] {
+                request.values.insert(key.into(), value.into());
+            }
+            security(scheme, &request).unwrap()
+        };
+        assert_eq!(security("ftp", "", "auto"), Security::Opportunistic);
+        assert_eq!(security("ftps", "", "auto"), Security::Implicit);
+        assert_eq!(security("ftps", "21", "auto"), Security::Explicit);
+        assert_eq!(security("ftpes", "2121", "auto"), Security::Explicit);
+        // What was chosen in the form wins.
+        assert_eq!(security("ftps", "", "none"), Security::None);
+    }
+}

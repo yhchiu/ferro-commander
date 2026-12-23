@@ -104,6 +104,9 @@ impl Caps {
     /// Files live on this computer: they can be opened by other programs and
     /// moved to the trash.
     pub const LOCAL: Caps = Caps(1 << 6);
+    /// Files can only be written as a whole: [`crate::WriteMode::Append`] fails with
+    /// [`crate::ErrorKind::Unsupported`].
+    pub const WHOLE_FILES: Caps = Caps(1 << 7);
 
     pub const fn has(self, other: Caps) -> bool {
         self.0 & other.0 == other.0

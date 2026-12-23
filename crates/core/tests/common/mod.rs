@@ -24,6 +24,20 @@ pub struct Remote {
     pub line: Option<Arc<Line>>,
     /// Changes the byte at this position of the next file that is long enough.
     pub damage: Option<Arc<AtomicU64>>,
+    /// Refuses to append, like WebDAV.
+    pub needs_whole_files: bool,
+}
+
+impl Default for Remote {
+    fn default() -> Self {
+        Self {
+            refuse: |_, _| None,
+            disk: None,
+            line: None,
+            damage: None,
+            needs_whole_files: false,
+        }
+    }
 }
 
 /// A connection that breaks.
@@ -142,34 +156,28 @@ impl WriteStream for Writer {
 
 impl Remote {
     pub fn working() -> Arc<dyn Vfs> {
-        Self::refusing(|_, _| None)
+        Arc::new(Self::default())
     }
 
     pub fn refusing(refuse: fn(&str, &VPath) -> Option<ErrorKind>) -> Arc<dyn Vfs> {
         Arc::new(Self {
             refuse,
-            disk: None,
-            line: None,
-            damage: None,
+            ..Self::default()
         })
     }
 
     /// Writes something else to one position of one file.
     pub fn with_damage(position: &Arc<AtomicU64>) -> Arc<dyn Vfs> {
         Arc::new(Self {
-            refuse: |_, _| None,
-            disk: None,
-            line: None,
             damage: Some(position.clone()),
+            ..Self::default()
         })
     }
 
     pub fn with_line(line: &Arc<Line>) -> Arc<dyn Vfs> {
         Arc::new(Self {
-            refuse: |_, _| None,
-            disk: None,
             line: Some(line.clone()),
-            damage: None,
+            ..Self::default()
         })
     }
 
@@ -180,10 +188,8 @@ impl Remote {
             total: total.into(),
         });
         let remote = Self {
-            refuse: |_, _| None,
             disk: Some(disk.clone()),
-            line: None,
-            damage: None,
+            ..Self::default()
         };
         (Location::new(Arc::new(remote), tree.path("")), disk)
     }
@@ -201,11 +207,14 @@ impl Vfs for Remote {
         "remote://server.example".into()
     }
     fn caps(&self) -> Caps {
-        let caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::SYMLINK;
-        match self.disk {
-            Some(_) => caps | Caps::SPACE,
-            None => caps,
+        let mut caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::SYMLINK;
+        if self.disk.is_some() {
+            caps |= Caps::SPACE;
         }
+        if self.needs_whole_files {
+            caps |= Caps::WHOLE_FILES;
+        }
+        caps
     }
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
         self.check("list", dir)?.list(dir)
@@ -221,6 +230,9 @@ impl Vfs for Remote {
         })
     }
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        if self.needs_whole_files && options.mode == WriteMode::Append {
+            return Err(ErrorKind::Unsupported.into());
+        }
         let stream = self.check("write", path)?.open_write(path, options)?;
         let position = match options.mode {
             WriteMode::Append => LocalFs.stat(path)?.size,

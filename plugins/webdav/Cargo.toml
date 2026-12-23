@@ -1,0 +1,34 @@
+[package]
+name = "ferro-plugin-webdav"
+description = "WebDAV plugin for Ferro Commander"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bytes = "1"
+digest_auth = "0.4"
+ferro-net.workspace = true
+ferro-plugin.workspace = true
+futures-util = { version = "0.3", default-features = false }
+httpdate = "1"
+log.workspace = true
+# HTTP/2 is left out: every server still speaks the older version, which is as fast for
+# files.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+roxmltree = "0.21"
+rustls = { version = "0.23", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+ferro-plugin = { workspace = true, features = ["host"] }
+ferro-vfs = { workspace = true, features = ["conformance"] }
