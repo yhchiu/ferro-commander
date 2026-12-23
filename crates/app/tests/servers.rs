@@ -425,6 +425,44 @@ fn ftp_with_tls() {
     window.wait("the connection", |w| w.has(&button));
 }
 
+/// Everything the user has to decide comes up while connecting, and only once.
+#[test]
+#[ignore = "needs servers"]
+fn sftp_asks_what_it_needs() {
+    let host = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    let mut window = Window::new(&[]);
+    window.press_with(CTRL, Key::L);
+    window.type_text(&format!("sftp://tester@{host}:2242/"));
+    window.press(Key::Enter);
+    if window.has("Connect to a server") {
+        window.press(Key::Enter);
+    }
+    assert!(window.has("Unknown server"), "{}", window.text());
+    window.picture("unknown-server");
+    window.answer("Trust and connect");
+    let title = format!("tester@{host}");
+    assert!(
+        window.has(&format!("Log in as {title}")),
+        "{}",
+        window.text()
+    );
+    window.type_text("not-a-secret");
+    window.picture("sftp-password");
+    window.press(Key::Enter);
+    let button = format!("Disconnect {title}");
+    window.wait("the connection", |w| w.has(&button));
+    let sites = window.read("config/sites.json");
+    assert!(sites.contains("ssh-ed25519 SHA256:"), "{sites}");
+    assert!(!sites.contains("not-a-secret"));
+
+    // The server is known from now on.
+    window.click(&button);
+    window.click(&title);
+    window.type_text("not-a-secret");
+    window.press(Key::Enter);
+    window.wait("the connection", |w| w.has(&button));
+}
+
 #[test]
 #[ignore = "needs servers"]
 fn samba_share() {

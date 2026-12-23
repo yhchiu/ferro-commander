@@ -1,0 +1,42 @@
+[package]
+name = "ferro-plugin-sftp"
+description = "SFTP plugin for Ferro Commander"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ferro-plugin.workspace = true
+log.workspace = true
+# Everything a server could still insist on, but not the second library for
+# cryptography that is on by default.
+russh = { version = "0.67", default-features = false, features = [
+    "ring",
+    "flate2",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-rsa",
+    "key-encryption",
+    "hash-sha1",
+] }
+# Names on the server need not be UTF-8.
+russh-sftp = { version = "4", features = ["raw-string"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "time"] }
+
+[dev-dependencies]
+ferro-plugin = { workspace = true, features = ["host"] }
+ferro-vfs = { workspace = true, features = ["conformance"] }
+tempfile.workspace = true

@@ -21,5 +21,6 @@ python3 /servers/pyftpd.py 2123 23100 big5 &
 python3 /servers/pyftpd.py 2124 23200 tls13 &
 python3 /servers/pyftpd.py 2125 23300 strict &
 smbd --foreground --no-process-group --configfile=/servers/smb.conf &
+/servers/ssh.sh
 echo ready
 wait
