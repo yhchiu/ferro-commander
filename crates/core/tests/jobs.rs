@@ -3,10 +3,7 @@ mod common;
 use common::{Remote, Tree};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 fn wait_until(job: &Job, condition: impl Fn(&Snapshot) -> bool) -> Snapshot {
     let start = Instant::now();
@@ -278,7 +275,7 @@ fn moving_a_link_leaves_what_it_points_to_alone() {
 fn deletes_everything_but_the_targets_of_links() {
     let tree = Tree::new("keep/x=X\nd/sub/y=Y\nd/link->../keep\nz=Z");
     let action = Action::Delete {
-        fs: Arc::new(LocalFs),
+        fs: std::sync::Arc::new(LocalFs),
         items: vec![tree.path("d"), tree.path("z")],
     };
     let (end, _) = run(action, &[]);
