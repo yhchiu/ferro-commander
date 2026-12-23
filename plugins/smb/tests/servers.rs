@@ -4,9 +4,10 @@
 use ferro_plugin::{ConnectRequest, host::LoadedPlugin};
 use ferro_vfs::*;
 use std::{
-    io::Read,
+    io::{Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 fn connect(values: &[(&str, &str)]) -> Result<Arc<dyn Vfs>> {
@@ -183,8 +184,40 @@ fn a_broken_connection_is_replaced() {
     fs.list(&folder).unwrap();
     // Changing something works too once the loss was noticed.
     relay.cut();
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(200));
     let created = folder.child("smb-after-loss");
     fs.create_dir(&created).unwrap();
     fs.remove_dir(&created).unwrap();
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn files_that_are_in_use_for_a_moment_can_be_written() {
+    let folder = VPath::new("/files");
+    let file = folder.child("smb-in-use");
+    let fs = connect(&TESTER).unwrap();
+    let write = |mode| -> Result<()> {
+        let mut stream = fs.open_write(&file, &WriteOptions::new(mode))?;
+        stream.write_all(&[7; 2_000_000])?;
+        stream.finish()
+    };
+    write(WriteMode::CreateNew).unwrap();
+
+    let other = connect(&TESTER).unwrap();
+    let begin = || {
+        let mut stream = other.open_read(&file, 0).unwrap();
+        stream.read_exact(&mut [0; 10]).unwrap();
+        stream
+    };
+    let reading = begin();
+    let refusal = write(WriteMode::Overwrite).unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::InUse, "it takes too long");
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(reading);
+        });
+        write(WriteMode::Overwrite).unwrap();
+    });
+    fs.remove_file(&file).unwrap();
 }

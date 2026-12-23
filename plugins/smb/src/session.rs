@@ -120,10 +120,32 @@ impl Session {
         })
     }
 
+    /// Runs an operation, and again for a moment if a file is in use.
+    ///
+    /// A server that is still reading a file does not close it before it is done,
+    /// but goes on with other requests. So a file can be in use although we have
+    /// closed it. Virus scanners hold files for a moment too. Such a refusal
+    /// means that nothing was done.
     fn run<T>(
         &self,
         repeat: Repeat,
         operation: impl AsyncFn(&mut State) -> smb2::Result<T>,
+    ) -> Result<T> {
+        for pause in [10, 30, 100, 300] {
+            match self.run_once(repeat, &operation) {
+                Err(refusal) if refusal.kind == ErrorKind::InUse => {
+                    std::thread::sleep(Duration::from_millis(pause));
+                }
+                result => return result,
+            }
+        }
+        self.run_once(repeat, &operation)
+    }
+
+    fn run_once<T>(
+        &self,
+        repeat: Repeat,
+        operation: &impl AsyncFn(&mut State) -> smb2::Result<T>,
     ) -> Result<T> {
         let mut state = self.state();
         self.runtime.block_on(async {
