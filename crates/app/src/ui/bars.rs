@@ -144,6 +144,7 @@ const GO: Items = &[
 const VIEW: Items = &[
     Some(Command::Details),
     Some(Command::Brief),
+    Some(Command::Thumbnails),
     None,
     Some(Command::Refresh),
     Some(Command::Filter),

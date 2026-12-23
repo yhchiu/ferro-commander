@@ -5,6 +5,7 @@
 
 mod brief;
 mod details;
+mod gallery;
 mod icons;
 
 pub use icons::file_icon;
@@ -18,6 +19,7 @@ use crate::{
     settings::{Settings, View},
     tab::{Row, Tab},
     theme::{self, palette},
+    thumbnails::Thumbnails,
 };
 use egui::{
     Align, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, PointerButton, Rect, ScrollArea,
@@ -142,14 +144,18 @@ fn name(ui: &Ui, area: Rect, row: Row, is_marked: bool) -> (Rect, bool) {
     line_or_cut(ui, area, &format::name(entry), font, color, Align::Min)
 }
 
-pub fn list(
-    ui: &mut Ui,
-    side: usize,
-    tab: &mut Tab,
-    is_active: bool,
-    settings: &Settings,
-    acts: &mut Vec<Act>,
-) {
+/// What the list needs besides its tab.
+pub struct List<'a> {
+    pub side: usize,
+    pub is_active: bool,
+    pub settings: &'a Settings,
+    pub thumbnails: &'a mut Thumbnails,
+    pub acts: &'a mut Vec<Act>,
+}
+
+pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
+    let (side, settings) = (list.side, list.settings);
+    let acts = &mut *list.acts;
     let p = palette(ui);
     let area = ui.available_rect_before_wrap();
     let id = list_id(side);
@@ -195,6 +201,12 @@ pub fn list(
     let grid = match view {
         View::Details => details::grid(area, settings),
         View::Brief => brief::grid(ui, area, tab, settings),
+        View::Thumbnails => {
+            if let Some(size) = gallery::turned(ui, area, settings.thumbnail_size) {
+                acts.push(Act::SetThumbnailSize(size));
+            }
+            gallery::grid(area, settings)
+        }
     };
     // The cursor stays in sight when the items move to other places.
     tab.reveal |= !grid.has_same_lines(&tab.grid);
@@ -212,7 +224,7 @@ pub fn list(
             }
             let place = |index| grid.place(index, area, viewport.min.to_vec2());
             for index in grid.visible(viewport, count) {
-                item(ui, place(index), side, index, tab, is_active, acts);
+                item(ui, place(index), index, tab, &mut list);
             }
             if std::mem::take(&mut tab.reveal) {
                 ui.scroll_to_rect(place(tab.cursor()), None);
@@ -220,20 +232,15 @@ pub fn list(
         });
     // Dropping between the items means this folder.
     if let Some(dragged) = background.dnd_release_payload::<Dragged>() {
-        acts.push(Act::Dropped(dragged.side, tab.location.clone()));
+        list.acts
+            .push(Act::Dropped(dragged.side, tab.location.clone()));
     }
 }
 
 /// One item of the list, whatever the view shows of it.
-fn item(
-    ui: &mut Ui,
-    area: Rect,
-    side: usize,
-    index: usize,
-    tab: &mut Tab,
-    is_active: bool,
-    acts: &mut Vec<Act>,
-) {
+fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
+    let (side, is_active, settings) = (list.side, list.is_active, list.settings);
+    let acts = &mut *list.acts;
     let p = palette(ui);
     let is_cursor = index == tab.cursor();
     let Some(row) = tab.row(index) else { return };
@@ -269,6 +276,7 @@ fn item(
     let is_cut = match tab.view() {
         View::Details => details::draw(ui, area, tab, row, is_marked),
         View::Brief => brief::draw(ui, area, row, is_marked),
+        View::Thumbnails => gallery::draw(ui, area, tab, row, is_marked, list.thumbnails, settings),
     };
     let response = if is_cut {
         response.on_hover_text(&name)

@@ -25,6 +25,7 @@ use tempfile::TempDir;
 pub const CTRL: Modifiers = Modifiers::COMMAND;
 pub const ALT: Modifiers = Modifiers::ALT;
 pub const SHIFT: Modifiers = Modifiers::SHIFT;
+pub const CTRL_SHIFT: Modifiers = CTRL.plus(SHIFT);
 
 /// Drives that exist only here.
 #[derive(Default)]
@@ -428,13 +429,17 @@ impl Window {
 
     /// Turns the wheel over something. Positive distances lead to the end.
     pub fn scroll(&mut self, label: &str, distance: f32) {
+        self.scroll_with(Modifiers::NONE, label, distance);
+    }
+
+    pub fn scroll_with(&mut self, modifiers: Modifiers, label: &str, distance: f32) {
         let place = self.harness.get_by_label(label).rect().center();
         self.harness.hover_at(place);
         self.event(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -distance),
             phase: egui::TouchPhase::Move,
-            modifiers: Modifiers::NONE,
+            modifiers,
         });
     }
 

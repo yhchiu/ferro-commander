@@ -21,6 +21,8 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **Tools**: search by name, content, size and date; renaming many files with a
   preview; comparing two folders; a viewer for text, pictures and bytes; a text
   editor.
+- **Views**: with details, names only in several columns, or with thumbnails.
+  Every tab remembers its own.
 - **Looks**: light and dark, sharp on every screen, in English and Traditional
   Chinese.
 

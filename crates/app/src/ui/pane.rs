@@ -7,9 +7,10 @@ use crate::{
     i18n::{fill, t},
     keys::Command,
     pane::Pane,
-    settings::View,
+    settings::{ThumbnailSize, View},
     tab::Tab,
     theme::{self, palette},
+    thumbnails::Thumbnails,
 };
 use egui::{
     Align, Button, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Rect, Sense, Stroke,
@@ -33,10 +34,11 @@ pub fn show(
     area: Rect,
     side: usize,
     pane: &mut Pane,
-    is_active: bool,
     shared: &Shared,
+    thumbnails: &mut Thumbnails,
     acts: &mut Vec<Act>,
 ) {
+    let is_active = side == shared.active;
     let p = palette(ui);
     let radius = CornerRadius::same(theme::PANE_RADIUS);
     ui.painter().rect_filled(area, radius, p.surface);
@@ -62,7 +64,14 @@ pub fn show(
         });
     }
     ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| {
-        files::list(ui, side, tab, is_active, shared.settings, acts);
+        let list = files::List {
+            side,
+            is_active,
+            settings: shared.settings,
+            thumbnails,
+            acts,
+        };
+        files::list(ui, tab, list);
     });
     ui.scope_builder(UiBuilder::new().max_rect(footer.1), |ui| status(ui, tab));
 
@@ -216,10 +225,11 @@ fn path_button(ui: &mut Ui, side: usize, command: Command, acts: &mut Vec<Act>) 
 }
 
 /// Shows the view of the pane and lets the user choose another one.
-fn view_button(ui: &mut Ui, side: usize, view: View, acts: &mut Vec<Act>) {
+fn view_button(ui: &mut Ui, side: usize, view: View, size: ThumbnailSize, acts: &mut Vec<Act>) {
     let views = [
         (View::Details, Command::Details),
         (View::Brief, Command::Brief),
+        (View::Thumbnails, Command::Thumbnails),
     ];
     let shown = views.iter().find(|(known, _)| *known == view);
     let symbol = shown.map_or(icon::ROWS, |(_, command)| command.icon());
@@ -232,6 +242,16 @@ fn view_button(ui: &mut Ui, side: usize, view: View, acts: &mut Vec<Act>) {
             if acts.len() > before {
                 // Commands are for the active pane.
                 acts.insert(before, Act::Activate(side));
+            }
+        }
+        if view == View::Thumbnails {
+            ui.separator();
+            for option in ThumbnailSize::ALL {
+                let title = super::settings::size_title(option);
+                if ui.radio(option == size, title).clicked() {
+                    acts.push(Act::SetThumbnailSize(option));
+                    ui.close();
+                }
             }
         }
     });
@@ -256,7 +276,8 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 path_button(ui, side, Command::Refresh, acts);
                 path_button(ui, side, Command::Filter, acts);
-                view_button(ui, side, pane.tab().view(), acts);
+                let size = shared.settings.thumbnail_size;
+                view_button(ui, side, pane.tab().view(), size, acts);
                 let path = &pane.tab().location.path;
                 let is_local = pane.tab().location.fs.caps().has(Caps::LOCAL);
                 if is_local {

@@ -10,21 +10,27 @@ use ferro_vfs::{Entry, Kind};
 
 /// Draws the icon of an entry. Returns how visible its name should be.
 pub fn file_icon(ui: &Ui, area: Rect, entry: &Entry) -> f32 {
+    large_icon(ui, area, entry, 17.0)
+}
+
+/// The same in any size.
+pub fn large_icon(ui: &Ui, area: Rect, entry: &Entry, size: f32) -> f32 {
     let p = palette(ui);
     let faded = if entry.hidden { 0.65 } else { 1.0 };
     let (glyph, color, is_solid) = entry_icon(entry, p);
     let font = if is_solid {
-        theme::filled(17.0)
+        theme::filled(size)
     } else {
-        FontId::proportional(17.0)
+        FontId::proportional(size)
     };
     let color = color.gamma_multiply(faded);
     line(ui, area, glyph, font, color, Align::Center);
     if entry.kind.is_link() {
-        let center = area.center() + Vec2::new(6.0, 5.0);
-        let corner = Rect::from_center_size(center, Vec2::splat(10.0));
-        ui.painter().circle_filled(center, 5.0, p.surface);
-        let font = FontId::proportional(9.0);
+        let scale = size / 17.0;
+        let center = area.center() + Vec2::new(6.0, 5.0) * scale;
+        let corner = Rect::from_center_size(center, Vec2::splat(10.0 * scale));
+        ui.painter().circle_filled(center, 5.0 * scale, p.surface);
+        let font = FontId::proportional(9.0 * scale);
         let arrow = icon::ARROW_BEND_UP_RIGHT;
         line(ui, corner, arrow, font, p.text, Align::Center);
     }

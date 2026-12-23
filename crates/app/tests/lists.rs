@@ -2,18 +2,46 @@
 
 mod common;
 
-use common::{CTRL, SHIFT, Window};
+use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window};
 use egui::Key;
-use ferro_app::settings::View;
+use ferro_app::settings::{Settings, ThumbnailSize, View};
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, ErrorKind, Kind, ReadStream, Result, VPath, Vfs, WriteOptions};
 use std::{
-    sync::Arc,
+    io::{self, Read},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-/// A folder with many files, which exist only here.
-struct Crowd(usize);
+/// A folder with many files, which exist only here and have no end.
+struct Crowd {
+    count: usize,
+    extension: &'static str,
+    /// Of the smallest one. The others have one byte more each.
+    size: u64,
+    /// How many files were opened, and how many of them were closed again.
+    opened: Arc<AtomicUsize>,
+    closed: Arc<AtomicUsize>,
+}
+
+struct Endless(Arc<AtomicUsize>);
+
+impl Read for Endless {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        std::thread::sleep(Duration::from_millis(1));
+        buffer.fill(0);
+        Ok(buffer.len())
+    }
+}
+
+impl Drop for Endless {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 impl Vfs for Crowd {
     fn label(&self) -> String {
@@ -24,17 +52,18 @@ impl Vfs for Crowd {
     }
     fn list(&self, _: &VPath) -> Result<Vec<Entry>> {
         let file = |index| Entry {
-            size: index as u64,
+            size: self.size + index as u64,
             modified: Some(1_700_000_000_000),
-            ..Entry::new(format!("file {index}.txt"), Kind::File)
+            ..Entry::new(format!("file {index}.{}", self.extension), Kind::File)
         };
-        Ok((1..=self.0).map(file).collect())
+        Ok((1..=self.count).map(file).collect())
     }
     fn stat(&self, _: &VPath) -> Result<Entry> {
         Err(ErrorKind::Unsupported.into())
     }
     fn open_read(&self, _: &VPath, _: u64) -> Result<ReadStream> {
-        Err(ErrorKind::Unsupported.into())
+        self.opened.fetch_add(1, Ordering::Relaxed);
+        Ok(Box::new(Endless(self.closed.clone())))
     }
     fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn ferro_vfs::WriteStream>> {
         Err(ErrorKind::Unsupported.into())
@@ -53,17 +82,30 @@ impl Vfs for Crowd {
     }
 }
 
-const VIEWS: [View; 2] = [View::Details, View::Brief];
+const VIEWS: [View; 3] = [View::Details, View::Brief, View::Thumbnails];
 
 /// Shows that many files in the left pane.
 fn crowd(count: usize) -> Window {
     let mut window = Window::new(&[]);
-    let place = Location::new(Arc::new(Crowd(count)), VPath::root());
+    go(
+        &mut window,
+        Crowd {
+            count,
+            extension: "txt",
+            size: 0,
+            opened: Arc::default(),
+            closed: Arc::default(),
+        },
+    );
+    assert_eq!(window.names(0).len(), count);
+    window
+}
+
+fn go(window: &mut Window, crowd: Crowd) {
+    let place = Location::new(Arc::new(crowd), VPath::root());
     let context = egui::Context::default();
     window.app().panes[0].tab_mut().go(place, None, &context);
     window.settle();
-    assert_eq!(window.names(0).len(), count);
-    window
 }
 
 /// How long it usually takes to draw the window while the list scrolls.
@@ -280,4 +322,122 @@ fn items_are_marked_with_the_mouse() {
     window.right_click_last("file 2.txt");
     window.press(Key::Escape);
     assert_eq!(chosen(&mut window), ["file 2.txt"]);
+}
+
+/// Pictures of several shapes, and files without one.
+fn photos(window: &Window) {
+    let save = |name: &str, width, height, color: [u8; 3]| {
+        let shade = |x: u32, y: u32| {
+            let light = 1.0 - 0.6 * (x + y) as f32 / (width + height) as f32;
+            image::Rgb(color.map(|part| (f32::from(part) * light) as u8))
+        };
+        let picture = image::RgbImage::from_fn(width, height, shade);
+        picture.save(window.path("left").join(name)).unwrap();
+    };
+    save("wide.png", 900, 300, [240, 120, 60]);
+    save("tall.jpg", 400, 800, [60, 160, 240]);
+    save("tiny.bmp", 24, 24, [240, 220, 60]);
+    save(
+        "one of many photos from the holiday with a very long name.jpg",
+        640,
+        480,
+        [80, 200, 120],
+    );
+}
+
+#[test]
+fn thumbnails_are_shown() {
+    let mut window = Window::new(&[
+        ("folder/x", ""),
+        (".hidden", ""),
+        ("broken.png", "broken"),
+        ("notes.txt", "text"),
+    ]);
+    photos(&window);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("wide.png", window.path("left/link.png")).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.press_with(CTRL, Key::H);
+    window.press_with(CTRL_SHIFT, Key::F1);
+    window.select("tall.jpg");
+    window.press(Key::Insert);
+    window.picture("thumbnails");
+    let kept = window.path("config/cache/thumbnails");
+    // Two are so small that they are read again next time.
+    let count = || std::fs::read_dir(&kept).unwrap().count();
+    let before = count();
+    assert!(before >= 1, "{before}");
+
+    // All directions
+    window.press(Key::Home);
+    window.press(Key::ArrowRight);
+    assert_eq!(window.cursor(), "folder");
+    let above = window.place_of("folder");
+    window.press(Key::ArrowDown);
+    let cursor = window.cursor();
+    let below = window.place_of(&cursor);
+    assert!(below.left() == above.left() && below.top() == above.bottom());
+
+    // Other sizes, with the wheel, the menu and the settings
+    let height = |window: &mut Window| window.place_of("folder").height();
+    let medium = height(&mut window);
+    window.scroll_with(CTRL, "folder", -60.0);
+    assert!(height(&mut window) > medium);
+    assert_eq!(window.app().settings.thumbnail_size, ThumbnailSize::Large);
+    window.click_first("Show as");
+    window.picture("thumbnail-menu");
+    window.click("Small");
+    assert_eq!(window.app().settings.thumbnail_size, ThumbnailSize::Small);
+    assert!(height(&mut window) < medium);
+    window.click_first("Show as");
+    window.click("Extra large");
+    window.select("wide.png");
+    window.picture("thumbnails-huge");
+    assert!(count() > before, "larger ones are made as well");
+}
+
+#[test]
+fn only_visible_files_are_read() {
+    let settings = Settings {
+        server_thumbnails: true,
+        ..Settings::default()
+    };
+    for is_wanted in [true, false] {
+        let settings = if is_wanted {
+            settings.clone()
+        } else {
+            Settings::default()
+        };
+        let mut window = Window::with_settings(&[], settings);
+        let (opened, closed) = (Arc::<AtomicUsize>::default(), Arc::default());
+        let crowd = Crowd {
+            count: 5_000,
+            extension: "jpg",
+            size: 20_000_000,
+            opened: opened.clone(),
+            closed: Arc::clone(&closed),
+        };
+        go(&mut window, crowd);
+        window.app().panes[0].tab_mut().set_view(View::Thumbnails);
+        // Down to the end and up again
+        for key in [Key::PageDown, Key::PageUp] {
+            for _ in 0..300 {
+                window.queue(key);
+                window.step();
+            }
+        }
+        let count = opened.load(Ordering::Relaxed);
+        if is_wanted {
+            assert!(!window.app().is_idle(), "the files have no end");
+            assert!((1..2_000).contains(&count), "{count} of 5000 files");
+        } else {
+            assert_eq!(count, 0, "servers are left alone");
+        }
+        // Another folder ends the work, or this would take forever.
+        window.press_with(ALT, Key::Home);
+        assert!(window.app().panes[0].tab().location.fs.label().is_empty());
+        window.settle();
+        let opened = opened.load(Ordering::Relaxed);
+        assert_eq!(opened, closed.load(Ordering::Relaxed));
+    }
 }

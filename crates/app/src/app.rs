@@ -12,7 +12,7 @@ use crate::{
     network::{Network, Secret, Session, Site},
     pane::{self, Pane},
     secrets::Secrets,
-    settings::{Settings, Storage, Theme, View},
+    settings::{Settings, Storage, Theme, ThumbnailSize, View},
     system_fonts,
     tab::{Arrival, Row, Tab},
     theme,
@@ -87,6 +87,7 @@ pub enum Act {
     Changed(Location),
     Complain(String, String),
     Set(Box<Settings>),
+    SetThumbnailSize(ThumbnailSize),
     QuitNow,
 }
 
@@ -103,7 +104,9 @@ pub struct Shared<'a> {
     pub drives: &'a Drives,
     pub network: &'a Network,
     pub places: &'a [Place],
-    /// The folder of the active pane.
+    /// The pane that has the keyboard.
+    pub active: usize,
+    /// Its folder.
     pub here: &'a Location,
     /// The pane whose filter has been opened.
     pub filtering: Option<usize>,
@@ -289,6 +292,7 @@ impl App {
             drives: &self.drives,
             network: &self.network,
             places: &self.places,
+            active: self.active,
             here: &self.panes[self.active].tab().location,
             filtering: self.filtering,
         }
@@ -373,13 +377,14 @@ impl App {
             drives: &self.drives,
             network: &self.network,
             places: &self.places,
+            active: self.active,
             here: &here,
             filtering: self.filtering,
         };
         for (side, area) in areas.into_iter().enumerate() {
-            let is_active = side == self.active;
             let pane = &mut self.panes[side];
-            ui::pane::show(ui, area, side, pane, is_active, &shared, acts);
+            let thumbnails = &mut self.thumbnails;
+            ui::pane::show(ui, area, side, pane, &shared, thumbnails, acts);
         }
     }
 
@@ -784,6 +789,7 @@ impl App {
             }
             Act::Complain(title, text) => self.toasts.bad(title, text),
             Act::Set(settings) => self.set(*settings),
+            Act::SetThumbnailSize(size) => self.settings.thumbnail_size = size,
             Act::QuitNow => {
                 self.may_quit = true;
                 context.send_viewport_cmd(ViewportCommand::Close);
@@ -1249,6 +1255,7 @@ impl App {
             }
             Command::Details => self.tab().set_view(View::Details),
             Command::Brief => self.tab().set_view(View::Brief),
+            Command::Thumbnails => self.tab().set_view(View::Thumbnails),
             Command::Hidden => {
                 self.settings.show_hidden ^= true;
                 for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {

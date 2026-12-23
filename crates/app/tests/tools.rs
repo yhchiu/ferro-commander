@@ -4,7 +4,7 @@ mod common;
 
 use common::{ALT, CTRL, SHIFT, Window};
 use egui::Key;
-use ferro_app::settings::{Settings, Theme};
+use ferro_app::settings::{Settings, Theme, ThumbnailSize};
 use std::fs;
 
 #[test]
@@ -132,6 +132,9 @@ fn settings_take_effect_and_are_kept() {
     window.click("淺色");
     window.click("檔案清單");
     window.click("顯示隱藏檔");
+    window.click_combo("縮圖大小");
+    window.click("大");
+    window.click("伺服器上的檔案也顯示縮圖");
     window.click("檔案操作");
     window.click_number("覆寫大檔案前先詢問方式，門檻為");
     window.press_with(CTRL, Key::A);
@@ -153,6 +156,8 @@ fn settings_take_effect_and_are_kept() {
         theme: Theme::Light,
         zoom: 1.25,
         show_hidden: true,
+        thumbnail_size: ThumbnailSize::Large,
+        server_thumbnails: true,
         ask_for_large_files: false,
         large_file: 250,
         window: settings.window.clone(),

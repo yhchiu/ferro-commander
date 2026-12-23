@@ -60,6 +60,7 @@ texts! {
     cmd_unfavorite: "Remove from favourites", "從我的最愛移除";
     cmd_details: "Details", "詳細資料";
     cmd_brief: "Brief", "簡潔";
+    cmd_thumbnails: "Thumbnails", "縮圖";
     cmd_sidebar: "Sidebar", "側邊欄";
     cmd_theme: "Light or dark", "切換深淺色";
     cmd_settings: "Settings", "設定";
@@ -342,6 +343,14 @@ texts! {
     light: "Light", "淺色";
     dark: "Dark", "深色";
     compact: "Narrow rows", "緊湊的列高";
+    thumbnail_size: "Size of thumbnails", "縮圖大小";
+    size_small: "Small", "小";
+    size_medium: "Medium", "中";
+    size_large: "Large", "大";
+    size_huge: "Extra large", "特大";
+    thumbnail_cache: "Space on the disk for thumbnails", "縮圖快取占用的磁碟空間上限";
+    server_thumbnails: "Thumbnails for files on servers", "伺服器上的檔案也顯示縮圖";
+    server_thumbnails_note: "Every picture that is shown has to be fetched completely.", "顯示的每張圖片都必須完整下載。";
     show_function_keys: "Buttons of the function keys", "顯示功能鍵按鈕列";
     parallel_jobs: "Jobs at the same time", "同時執行的工作數";
     ask_for_large_files: "Ask how to overwrite files larger than", "覆寫大檔案前先詢問方式，門檻為";

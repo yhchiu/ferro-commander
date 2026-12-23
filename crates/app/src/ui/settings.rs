@@ -9,7 +9,7 @@ use crate::{
     format,
     i18n::{Language, t},
     network::Network,
-    settings::{Settings, Theme},
+    settings::{Settings, Theme, ThumbnailSize},
     theme::{self, palette},
 };
 use egui::{
@@ -201,7 +201,7 @@ fn content(ui: &mut Ui, id: Id, category: Category, settings: &mut Settings, net
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
             match category {
                 Category::Appearance => appearance(ui, id, settings),
-                Category::List => list(ui, settings),
+                Category::List => list(ui, id, settings),
                 Category::Operations => operations(ui, id, settings),
                 Category::Programs => programs(ui, id, settings),
                 Category::Plugins => plugins(ui, network),
@@ -245,9 +245,33 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings) {
     ui.checkbox(&mut settings.function_keys, t().show_function_keys);
 }
 
-fn list(ui: &mut Ui, settings: &mut Settings) {
+fn list(ui: &mut Ui, id: Id, settings: &mut Settings) {
     ui.checkbox(&mut settings.show_hidden, t().cmd_hidden);
     ui.checkbox(&mut settings.compact, t().compact);
+    ui.separator();
+    fields(ui, |ui| {
+        let sizes = ThumbnailSize::ALL.map(|size| (size, size_title(size)));
+        let size = &mut settings.thumbnail_size;
+        dropdown(ui, id.with("thumbnails"), t().thumbnail_size, size, sizes);
+    });
+    ui.horizontal_wrapped(|ui| {
+        let label = ui.label(t().thumbnail_cache);
+        let limit = DragValue::new(&mut settings.thumbnail_cache)
+            .range(0..=100_000)
+            .suffix(" MB");
+        ui.add(limit).labelled_by(label.id);
+    });
+    ui.checkbox(&mut settings.server_thumbnails, t().server_thumbnails);
+    note(ui, t().server_thumbnails_note);
+}
+
+pub fn size_title(size: ThumbnailSize) -> &'static str {
+    match size {
+        ThumbnailSize::Small => t().size_small,
+        ThumbnailSize::Medium => t().size_medium,
+        ThumbnailSize::Large => t().size_large,
+        ThumbnailSize::Huge => t().size_huge,
+    }
 }
 
 fn operations(ui: &mut Ui, id: Id, settings: &mut Settings) {

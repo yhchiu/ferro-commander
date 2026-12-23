@@ -36,6 +36,42 @@ pub enum View {
     Details,
     /// Names only, in several columns.
     Brief,
+    /// Pictures with their names.
+    Thumbnails,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThumbnailSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    Huge,
+}
+
+impl ThumbnailSize {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::Huge];
+
+    pub fn points(self) -> f32 {
+        match self {
+            Self::Small => 64.0,
+            Self::Medium => 112.0,
+            Self::Large => 176.0,
+            Self::Huge => 256.0,
+        }
+    }
+
+    /// The next larger or smaller size, or the same if there is none.
+    pub fn step(self, larger: bool) -> Self {
+        let index = self as usize;
+        let to = if larger {
+            index + 1
+        } else {
+            index.saturating_sub(1)
+        };
+        Self::ALL[to.min(Self::ALL.len() - 1)]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,6 +89,7 @@ pub struct Settings {
     /// Asks how to overwrite files with more than `large_file` megabytes.
     pub ask_for_large_files: bool,
     pub large_file: u64,
+    pub thumbnail_size: ThumbnailSize,
     /// Megabytes of thumbnails to keep on the disk.
     pub thumbnail_cache: u64,
     /// Files have to be fetched for that.
@@ -76,6 +113,7 @@ impl Default for Settings {
             parallel_jobs: 2,
             ask_for_large_files: true,
             large_file: 100,
+            thumbnail_size: ThumbnailSize::default(),
             thumbnail_cache: 200,
             server_thumbnails: false,
             terminal: String::new(),
