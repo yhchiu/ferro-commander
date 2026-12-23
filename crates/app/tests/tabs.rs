@@ -89,7 +89,12 @@ fn a_locked_tab_stays_in_its_folder() {
 fn a_locked_tab_is_free_when_its_folder_is_gone() {
     let mut window = open();
     window.app().run(ferro_app::keys::Command::LockTab);
+    // In Wine, folders exist as long as they are watched. That ends with another tab.
+    window.app().panes[0].select(1);
+    window.settle();
     std::fs::remove_dir_all(window.path("left/a")).unwrap();
+    window.app().panes[0].select(0);
+    window.press_with(CTRL, Key::R);
     window.wait("another folder", |window| tabs(window, 0) == "*left B C");
 }
 

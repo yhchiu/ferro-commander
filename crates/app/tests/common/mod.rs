@@ -181,6 +181,23 @@ fn write(path: &Path, content: &str) {
     file.write_all(content.as_bytes()).unwrap();
 }
 
+/// Creates the folder of a file. Folders are hidden if their names start with a dot,
+/// on Windows too.
+fn create_parents(path: &Path) {
+    let parent = path.parent().unwrap();
+    fs::create_dir_all(parent).unwrap();
+    #[cfg(windows)]
+    if parent
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with('.')
+    {
+        let mut command = std::process::Command::new("attrib");
+        assert!(command.arg("+h").arg(parent).status().unwrap().success());
+    }
+}
+
 fn file_name_of_library(library: &str) -> String {
     use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
     format!("{DLL_PREFIX}{library}{DLL_SUFFIX}")
@@ -215,7 +232,7 @@ impl Window {
             if name.ends_with('/') {
                 fs::create_dir_all(path).unwrap();
             } else {
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                create_parents(&path);
                 write(&path, content);
             }
         }

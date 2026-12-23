@@ -27,6 +27,7 @@ fn folder(path: &Path, title: &str) -> Item {
     }
 }
 
+#[cfg(unix)]
 fn program(line: &str, title: &str) -> Item {
     Item::Program {
         line: line.into(),
