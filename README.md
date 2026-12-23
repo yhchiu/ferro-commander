@@ -27,7 +27,7 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   Files open with the usual program or with another one that the system knows.
 - **Views**: with details, names only in several columns, or with thumbnails.
   Every tab remembers its own. The files of all subfolders can be shown in one
-  list.
+  list. Tabs can be locked, named and moved.
 - **A toolbar of your own** with commands, folders and other programs, which get
   the chosen files. The keys of all commands can be changed.
 - **Looks**: light and dark, sharp on every screen, in English and Traditional

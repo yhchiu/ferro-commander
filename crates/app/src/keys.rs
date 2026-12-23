@@ -83,6 +83,10 @@ commands! {
     CloseTab: cmd_close_tab, icon::X;
     NextTab: cmd_next_tab, icon::CARET_RIGHT;
     PreviousTab: cmd_previous_tab, icon::CARET_LEFT;
+    MoveTabLeft: cmd_move_tab_left, icon::ARROW_LEFT;
+    MoveTabRight: cmd_move_tab_right, icon::ARROW_RIGHT;
+    RenameTab: cmd_rename_tab, icon::TAG;
+    LockTab: cmd_lock_tab, icon::LOCK_SIMPLE;
 
     Search: cmd_search, icon::MAGNIFYING_GLASS;
     Connect: cmd_connect, icon::PLUGS_CONNECTED;
@@ -161,6 +165,8 @@ const USUAL: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::W, Command::CloseTab),
     (CTRL, Key::Tab, Command::NextTab),
     (CTRL_SHIFT, Key::Tab, Command::PreviousTab),
+    (CTRL_SHIFT, Key::PageUp, Command::MoveTabLeft),
+    (CTRL_SHIFT, Key::PageDown, Command::MoveTabRight),
     (ALT, Key::F7, Command::Search),
     (CTRL, Key::F, Command::Search),
     (CTRL, Key::N, Command::Connect),

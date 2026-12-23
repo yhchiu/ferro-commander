@@ -55,6 +55,17 @@ texts! {
     cmd_close_tab: "Close tab", "關閉分頁";
     cmd_next_tab: "Next tab", "下一個分頁";
     cmd_previous_tab: "Previous tab", "上一個分頁";
+    cmd_move_tab_left: "Move tab to the left", "分頁往左移";
+    cmd_move_tab_right: "Move tab to the right", "分頁往右移";
+    cmd_rename_tab: "Rename tab…", "重新命名分頁…";
+    cmd_lock_tab: "Lock or unlock tab", "鎖定或解除鎖定分頁";
+    lock_tab: "Lock tab", "鎖定分頁";
+    unlock_tab: "Unlock tab", "解除鎖定";
+    locked_tab: "{0}, locked", "{0}（已鎖定）";
+    tab_is_locked: "This tab is locked", "這個分頁已鎖定";
+    tab_is_locked_note: "Unlock it before you close it.", "請先解除鎖定再關閉。";
+    name_tab_title: "Name of the tab", "分頁名稱";
+    name_tab_note: "Without a name, it is called like its folder.", "留空則使用資料夾名稱。";
     cmd_search: "Search files", "搜尋檔案";
     cmd_connect: "Connect to a server", "連線到伺服器";
     cmd_terminal: "Open terminal here", "在此開啟終端機";

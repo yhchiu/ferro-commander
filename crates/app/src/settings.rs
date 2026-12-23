@@ -199,6 +199,9 @@ pub struct Tabs {
     pub folders: Vec<VPath>,
     /// One for each folder. Missing ones are the usual view.
     pub views: Vec<View>,
+    /// Names from the user, in the same way. Empty ones are the usual name.
+    pub names: Vec<String>,
+    pub locked: Vec<bool>,
     pub active: usize,
 }
 

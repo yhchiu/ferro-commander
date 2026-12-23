@@ -211,13 +211,13 @@ impl Window {
     }
 
     fn open(folder: TempDir, secrets: Arc<FakeSecrets>) -> Self {
-        Self::open_as(folder, secrets, ["left", "right"], None)
+        Self::open_as(folder, secrets, &["left", "right"], None)
     }
 
     /// Opens a window for pictures: with the fonts of the system, in the
     /// resolution of a modern screen.
     pub fn open_for_pictures(folder: TempDir, sides: [&str; 2], size: [f32; 2]) -> Self {
-        let mut window = Self::open_as(folder, Arc::default(), sides, Some(size));
+        let mut window = Self::open_as(folder, Arc::default(), &sides, Some(size));
         // Reading the fonts takes a moment.
         let start = Instant::now();
         window.wait("fonts", |_| start.elapsed() > Duration::from_secs(3));
@@ -227,7 +227,7 @@ impl Window {
     fn open_as(
         folder: TempDir,
         secrets: Arc<FakeSecrets>,
-        sides: [&str; 2],
+        sides: &[&str],
         picture: Option<[f32; 2]>,
     ) -> Self {
         let drives = Arc::new(FakeDrives::default());
@@ -248,7 +248,7 @@ impl Window {
         }
         let mut options = Some(Options {
             storage: Storage::new(folder.path().join("config")),
-            folders: sides.map(|side| folder.path().join(side)).to_vec(),
+            folders: sides.iter().map(|side| folder.path().join(side)).collect(),
             drives: Box::new(move |_| provider),
             plugins: vec![plugins],
             secrets: secrets.clone(),
@@ -287,6 +287,13 @@ impl Window {
         self.app().end();
         drop(self.harness);
         Self::open(self.folder, self.secrets)
+    }
+
+    /// The same, but it shows the folders of the last time.
+    pub fn restart_as_it_was(mut self) -> Self {
+        self.app().end();
+        drop(self.harness);
+        Self::open_as(self.folder, self.secrets, &[], None)
     }
 
     pub fn app(&mut self) -> &mut App {

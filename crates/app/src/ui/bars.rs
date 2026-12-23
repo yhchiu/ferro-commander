@@ -142,6 +142,10 @@ const GO: Items = &[
     Some(Command::CloseTab),
     Some(Command::NextTab),
     Some(Command::PreviousTab),
+    Some(Command::MoveTabLeft),
+    Some(Command::MoveTabRight),
+    Some(Command::RenameTab),
+    Some(Command::LockTab),
 ];
 
 const VIEW: Items = &[

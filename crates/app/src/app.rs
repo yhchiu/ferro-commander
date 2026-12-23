@@ -76,6 +76,15 @@ pub enum Act {
     NewTab(usize, Location),
     SelectTab(usize, usize),
     CloseTab(usize, usize),
+    /// Locks a tab, or unlocks it.
+    LockTab(usize, usize),
+    AskTabName(usize, usize),
+    NameTab(usize, usize, String),
+    /// Puts a tab in front of another one, maybe on the other side.
+    MoveTab {
+        from: (usize, usize),
+        to: (usize, usize),
+    },
     Sort(usize, Column),
     EndFilter(usize),
     Unfavorite(VPath),
@@ -215,6 +224,8 @@ impl App {
         for (tabs, folder) in window.panes.iter_mut().zip(&options.folders) {
             let path = std::path::absolute(folder).unwrap_or_else(|_| folder.clone());
             tabs.folders = vec![LocalFs::from_native(&path)];
+            tabs.names.clear();
+            tabs.locked.clear();
             tabs.active = 0;
         }
         let pane = |index: usize| Pane::new(&window.panes[index], settings.show_hidden, context);
@@ -683,7 +694,7 @@ impl App {
         match tab.poll() {
             Some(Arrival::Failed(location, error)) => {
                 if let Some(refuge) = tab.refuge(&location, &error) {
-                    tab.go(refuge, None, &context);
+                    tab.flee(refuge, &context);
                 } else if !tab.is_loaded {
                     // The first folder must show something.
                     tab.go(pane::local(pane::home()), None, &context);
@@ -820,7 +831,7 @@ impl App {
             .collect();
         for (side, index) in lost {
             let tab = &mut self.panes[side].tabs[index];
-            tab.go(pane::local(pane::home()), None, &self.context);
+            tab.flee(pane::local(pane::home()), &self.context);
         }
         self.seen_drives.extend(present);
     }
@@ -861,7 +872,21 @@ impl App {
                     tab.reload(&context);
                 }
             }
-            Act::CloseTab(side, index) => self.panes[side].close(index),
+            Act::CloseTab(side, index) => self.close_tab(side, index),
+            Act::LockTab(side, index) => {
+                if let Some(tab) = self.panes[side].tabs.get_mut(index) {
+                    tab.is_locked = !tab.is_locked;
+                }
+            }
+            Act::AskTabName(side, index) => self.ask_tab_name(side, index),
+            Act::NameTab(side, index, name) => {
+                if let Some(tab) = self.panes[side].tabs.get_mut(index) {
+                    let name = name.trim();
+                    let is_usual = name == ui::pane::usual_title(tab);
+                    tab.label = if is_usual { "" } else { name }.to_owned();
+                }
+            }
+            Act::MoveTab { from, to } => self.move_tab(from, to),
             Act::Sort(side, column) => {
                 self.activate(side);
                 self.panes[side].tab_mut().sort_by(column);
@@ -903,7 +928,7 @@ impl App {
             Act::Created(folder, name) => {
                 for (side, pane) in self.panes.iter_mut().enumerate() {
                     for tab in pane.tabs.iter_mut().filter(|tab| tab.is_about(&folder)) {
-                        if side == self.active && tab.is_mixed() {
+                        if side == self.active && tab.is_mixed() && !tab.is_locked {
                             // The new item may not belong into the list.
                             tab.go(folder.clone(), Some(name.clone()), &context);
                         } else if side == self.active {
@@ -952,12 +977,12 @@ impl App {
             }
             Act::ShowFile(folder, name) => {
                 self.close_page();
-                self.tab().go(folder, Some(name), &context);
+                self.panes[self.active].go(folder, Some(name), &context);
             }
             Act::ShowPlaces(base, places) => {
                 self.close_page();
                 let source = Source::Places(Arc::new(places));
-                self.tab().show(base, source, None, &context);
+                self.panes[self.active].show(base, source, None, &context);
             }
             Act::ClosePage => self.close_page(),
             Act::Changed(place) => {
@@ -1013,13 +1038,42 @@ impl App {
     }
 
     fn go(&mut self, side: usize, to: Location) {
-        self.panes[side].tab_mut().go(to, None, &self.context);
+        self.panes[side].go(to, None, &self.context);
     }
 
     fn new_tab(&mut self, side: usize, at: Location) {
-        let mut tab = Tab::new(at, self.settings.show_hidden, &self.context);
-        tab.set_view(self.panes[side].tab().view());
+        let tab = self.panes[side].tab().beside(at, &self.context);
         self.panes[side].add(tab);
+        self.activate(side);
+    }
+
+    fn close_tab(&mut self, side: usize, index: usize) {
+        let pane = &mut self.panes[side];
+        if pane.tabs.get(index).is_some_and(|tab| tab.is_locked) {
+            let title = t().tab_is_locked.to_owned();
+            self.toasts.bad(title, t().tab_is_locked_note.to_owned());
+        } else {
+            pane.close(index);
+        }
+    }
+
+    fn ask_tab_name(&mut self, side: usize, index: usize) {
+        if let Some(tab) = self.panes[side].tabs.get(index) {
+            let text = ui::pane::title(tab);
+            self.open_dialog(Dialog::TabName { side, index, text });
+        }
+    }
+
+    fn move_tab(&mut self, from: (usize, usize), to: (usize, usize)) {
+        let (side, mut index) = to;
+        let Some(tab) = self.panes[from.0].take(from.1) else {
+            return;
+        };
+        if from.0 == side && from.1 < index {
+            // It was in front of its new place itself.
+            index -= 1;
+        }
+        self.panes[side].insert(index, tab);
         self.activate(side);
     }
 
@@ -1064,7 +1118,7 @@ impl App {
             for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
                 let is_local = tab.location.fs.caps().has(Caps::LOCAL);
                 if is_local && tab.location.path.starts_with(path) {
-                    tab.go(home.clone(), None, &self.context);
+                    tab.flee(home.clone(), &self.context);
                 }
             }
             self.watcher.watch(HashSet::new());
@@ -1114,15 +1168,16 @@ impl App {
 
     fn open(&mut self) {
         let context = self.context.clone();
-        let tab = self.panes[self.active].tab_mut();
+        let pane = &mut self.panes[self.active];
+        let tab = pane.tab();
         let entry = match tab.row(tab.cursor()) {
-            Some(Row::Parent) => return tab.go_up(&context),
+            Some(Row::Parent) => return pane.go_up(&context),
             Some(Row::Entry(entry)) => entry.clone(),
             None => return,
         };
         let place = tab.place(&entry);
         if entry.kind.is_dir_like() {
-            tab.go(place, None, &context);
+            pane.go(place, None, &context);
         } else {
             self.open_with(place, Program::Usual);
         }
@@ -1428,7 +1483,7 @@ impl App {
                 }
             }
 
-            Command::Parent => self.tab().go_up(&context),
+            Command::Parent => self.panes[side].go_up(&context),
             Command::Back => self.tab().back(&context),
             Command::Forward => self.tab().forward(&context),
             Command::Root => {
@@ -1482,7 +1537,7 @@ impl App {
                     Some(item) => (tab.holder(item), Some(item.name.clone())),
                     None => (tab.location.clone(), None),
                 };
-                self.panes[other].tab_mut().go(to, select, &context);
+                self.panes[other].go(to, select, &context);
             }
             Command::NewTab => {
                 let tab = self.tab().duplicate(&context);
@@ -1490,7 +1545,22 @@ impl App {
             }
             Command::CloseTab => {
                 let index = self.panes[side].active;
-                self.panes[side].close(index);
+                self.close_tab(side, index);
+            }
+            Command::MoveTabLeft => {
+                let index = self.panes[side].active;
+                if index > 0 {
+                    self.move_tab((side, index), (side, index - 1));
+                }
+            }
+            Command::MoveTabRight => {
+                let index = self.panes[side].active;
+                self.move_tab((side, index), (side, index + 2));
+            }
+            Command::RenameTab => self.ask_tab_name(side, self.panes[side].active),
+            Command::LockTab => {
+                let tab = self.tab();
+                tab.is_locked = !tab.is_locked;
             }
             Command::NextTab => self.panes[side].cycle(true),
             Command::PreviousTab => self.panes[side].cycle(false),

@@ -104,6 +104,10 @@ pub struct Tab {
     pub reveal: bool,
     /// A name that the user is changing in the list.
     pub naming: Option<Naming>,
+    /// What the user calls this tab. Empty for the name of the folder.
+    pub label: String,
+    /// Whether it stays in its folder and cannot be closed.
+    pub is_locked: bool,
     /// How the list was drawn last, which tells where keys lead to.
     pub grid: Grid,
     /// When the folder was read and how long that took.
@@ -134,6 +138,8 @@ impl Tab {
             is_loaded: false,
             reveal: true,
             naming: None,
+            label: String::new(),
+            is_locked: false,
             grid: Grid::default(),
             read: (Instant::now(), Duration::ZERO),
         };
@@ -141,11 +147,17 @@ impl Tab {
         tab
     }
 
-    /// A tab with the same items and look.
-    pub fn duplicate(&self, context: &Context) -> Self {
-        let mut tab = Self::new(self.location.clone(), self.show_hidden, context);
+    /// A tab for another folder that looks the same.
+    pub fn beside(&self, to: Location, context: &Context) -> Self {
+        let mut tab = Self::new(to, self.show_hidden, context);
         tab.sort = self.sort;
         tab.view = self.view;
+        tab
+    }
+
+    /// A tab with the same items and look.
+    pub fn duplicate(&self, context: &Context) -> Self {
+        let mut tab = self.beside(self.location.clone(), context);
         tab.show(
             self.location.clone(),
             self.source.clone(),
@@ -199,6 +211,14 @@ impl Tab {
         }
     }
 
+    /// Leaves a folder that is not there anymore, or will not be soon. What the
+    /// user said about the tab was about that folder.
+    pub fn flee(&mut self, to: Location, context: &Context) {
+        self.label.clear();
+        self.is_locked = false;
+        self.go(to, None, context);
+    }
+
     /// Lets go of a file system for good. `home` takes the place of its folders.
     pub fn forget(&mut self, fs: &Arc<dyn Vfs>, home: Location, context: &Context) {
         let is_on_it = |location: &Location| Arc::ptr_eq(&location.fs, fs);
@@ -210,6 +230,8 @@ impl Tab {
         self.history.retain(|v| !is_on_it(&v.location));
         self.now = kept.saturating_sub(1);
         if is_on_it(&self.location) {
+            self.label.clear();
+            self.is_locked = false;
             self.location = home.clone();
             self.source = Source::Folder;
             self.entries.clear();
@@ -235,27 +257,35 @@ impl Tab {
     }
 
     pub fn can_go_back(&self) -> bool {
-        self.now > 0
+        self.now > 0 && self.may_travel(self.now - 1)
     }
 
     pub fn can_go_forward(&self) -> bool {
-        self.now + 1 < self.history.len()
+        self.now + 1 < self.history.len() && self.may_travel(self.now + 1)
     }
 
+    fn may_travel(&self, index: usize) -> bool {
+        !self.is_locked || self.history[index].location == self.location
+    }
+
+    /// Leads out of a mixed list, or to the folder above.
     pub fn go_up(&mut self, context: &Context) {
+        if let Some((to, select)) = self.above() {
+            self.go(to, select, context);
+        }
+    }
+
+    /// What is above this list, and the name of the item in it that leads back.
+    pub fn above(&self) -> Option<(Location, Option<String>)> {
         if self.is_mixed() {
             // The cursor goes to where the item is.
             let key = self.current_key().unwrap_or_default();
             let first = key.split('/').next().map(str::to_owned);
-            self.go(self.location.clone(), first, context);
-        } else if let Some(parent) = self.location.path.parent() {
-            let name = self.location.path.name().map(str::to_owned);
-            self.go(
-                Location::new(self.location.fs.clone(), parent),
-                name,
-                context,
-            );
+            return Some((self.location.clone(), first));
         }
+        let parent = self.location.path.parent()?;
+        let name = self.location.path.name().map(str::to_owned);
+        Some((Location::new(self.location.fs.clone(), parent), name))
     }
 
     fn load(

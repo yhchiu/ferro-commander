@@ -14,8 +14,8 @@ use crate::{
     thumbnails::Thumbnails,
 };
 use egui::{
-    Align, Button, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Rect, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
+    Align, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Rect, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
@@ -145,15 +145,23 @@ fn tabs(
     let room = bar.width() - 30.0;
     let count = pane.tabs.len();
     let width = ((room / count as f32) - 4.0).clamp(24.0, 190.0);
+    drop_tab(ui, side, bar, width, count, acts);
     for (index, tab) in pane.tabs.iter().enumerate() {
         let left = bar.left() + (width + 4.0) * index as f32;
         let area = Rect::from_min_size(egui::pos2(left, bar.top()), vec2(width, bar.height()));
         let title = title(tab);
         let is_shown = index == pane.active;
-        let response = ui.interact(area, Id::new(("tab", side, index)), Sense::click());
+        let id = Id::new(("tab", side, index));
+        let response = ui.interact(area, id, Sense::click_and_drag());
         response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_shown, &title)
+            let locked = tab.is_locked.then(|| fill(t().locked_tab, &[&title]));
+            let label = locked.as_ref().unwrap_or(&title);
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_shown, label)
         });
+        // The last tab of a pane has to stay in it.
+        if count > 1 {
+            response.dnd_set_drag_payload(DraggedTab { side, index });
+        }
         let radius = CornerRadius::same(theme::RADIUS);
         if is_shown {
             ui.painter().rect_filled(area, radius, p.surface);
@@ -170,7 +178,9 @@ fn tabs(
         };
         let mut inner = area.shrink2(vec2(9.0, 0.0));
         let glyph = Rect::from_min_size(inner.min, vec2(16.0, inner.height()));
-        let symbol = if let Some((symbol, _)) = source(tab) {
+        let symbol = if tab.is_locked {
+            icon::LOCK_SIMPLE
+        } else if let Some((symbol, _)) = source(tab) {
             symbol
         } else if tab.location.fs.caps().has(Caps::LOCAL) {
             icon::FOLDER_SIMPLE
@@ -186,7 +196,8 @@ fn tabs(
             Align::Min,
         );
         inner.min.x += 20.0;
-        let can_close = count > 1 && width > 60.0 && (is_shown || response.contains_pointer());
+        let is_near = is_shown || response.contains_pointer();
+        let can_close = pane.can_close(index) && width > 60.0 && is_near;
         if can_close {
             inner.max.x -= 14.0;
         }
@@ -198,15 +209,7 @@ fn tabs(
             acts.push(Act::CloseTab(side, index));
         }
         let response = response.on_hover_text(format::location(&tab.location));
-        response.context_menu(|ui| {
-            super::bars::command_item(ui, Command::NewTab, acts);
-            if ui
-                .add_enabled(count > 1, Button::new(t().cmd_close_tab))
-                .clicked()
-            {
-                acts.push(Act::CloseTab(side, index));
-            }
-        });
+        response.context_menu(|ui| tab_menu(ui, side, index, pane, acts));
         if can_close {
             let place = egui::pos2(area.right() - 14.0, area.center().y);
             let place = Rect::from_center_size(place, Vec2::splat(18.0));
@@ -224,6 +227,76 @@ fn tabs(
     }
 }
 
+/// A tab that the mouse is moving.
+struct DraggedTab {
+    side: usize,
+    index: usize,
+}
+
+/// Shows where a dragged tab goes, and puts it there in the end.
+fn drop_tab(ui: &Ui, side: usize, bar: Rect, width: f32, count: usize, acts: &mut Vec<Act>) {
+    let area = bar.expand2(vec2(6.0, 5.0));
+    let response = ui.interact(area, Id::new(("tabs", side)), Sense::hover());
+    let Some(pointer) = ui.ctx().pointer_latest_pos() else {
+        return;
+    };
+    // The gap that is nearest
+    let step = width + 4.0;
+    let gap = ((pointer.x - bar.left()) / step).round().max(0.0) as usize;
+    let gap = gap.min(count);
+    let is_change = |tab: &DraggedTab| tab.side != side || gap < tab.index || gap > tab.index + 1;
+    if let Some(tab) = response.dnd_release_payload::<DraggedTab>() {
+        if is_change(&tab) {
+            let from = (tab.side, tab.index);
+            let to = (side, gap);
+            acts.push(Act::MoveTab { from, to });
+        }
+    } else if response
+        .dnd_hover_payload::<DraggedTab>()
+        .is_some_and(|tab| is_change(&tab))
+    {
+        let x = bar.left() + step * gap as f32 - 2.0;
+        let stroke = Stroke::new(2.0_f32, palette(ui).accent);
+        // Above the tabs that are drawn later
+        let layer = egui::LayerId::new(egui::Order::Tooltip, response.id);
+        let painter = ui.ctx().layer_painter(layer);
+        painter.vline(x, bar.y_range(), stroke);
+    }
+}
+
+/// What can be done with one of the tabs.
+fn tab_menu(ui: &mut Ui, side: usize, index: usize, pane: &Pane, acts: &mut Vec<Act>) {
+    use super::bars::entry;
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let tab = &pane.tabs[index];
+    let keys = |command: Command| command.keys(ui.ctx());
+    let keys = [
+        keys(Command::NewTab),
+        keys(Command::RenameTab),
+        keys(Command::LockTab),
+        keys(Command::CloseTab),
+    ];
+    if entry(ui, icon::PLUS, t().cmd_new_tab, &keys[0]).clicked() {
+        acts.push(Act::NewTab(side, tab.location.clone()));
+    }
+    if entry(ui, icon::TAG, t().cmd_rename_tab, &keys[1]).clicked() {
+        acts.push(Act::AskTabName(side, index));
+    }
+    let (symbol, title) = if tab.is_locked {
+        (icon::LOCK_SIMPLE_OPEN, t().unlock_tab)
+    } else {
+        (icon::LOCK_SIMPLE, t().lock_tab)
+    };
+    if entry(ui, symbol, title, &keys[2]).clicked() {
+        acts.push(Act::LockTab(side, index));
+    }
+    ui.add_enabled_ui(pane.can_close(index), |ui| {
+        if entry(ui, icon::X, t().cmd_close_tab, &keys[3]).clicked() {
+            acts.push(Act::CloseTab(side, index));
+        }
+    });
+}
+
 /// Icon and explanation of a list that is not just a folder.
 fn source(tab: &Tab) -> Option<(&'static str, &'static str)> {
     match tab.source() {
@@ -233,8 +306,16 @@ fn source(tab: &Tab) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Name of the folder, or of the server at its top.
 pub fn title(tab: &Tab) -> String {
+    if tab.label.is_empty() {
+        usual_title(tab)
+    } else {
+        tab.label.clone()
+    }
+}
+
+/// Name of the folder, or of the server at its top.
+pub fn usual_title(tab: &Tab) -> String {
     if let Source::Places(_) = tab.source() {
         return t().results.to_owned();
     }

@@ -39,6 +39,12 @@ pub enum Dialog {
         text: String,
         set: bool,
     },
+    /// Asks what a tab is called.
+    TabName {
+        side: usize,
+        index: usize,
+        text: String,
+    },
     Properties(Properties),
     OpenWith(Box<OpenWith>),
     Connect(Box<ConnectForm>),
@@ -104,6 +110,17 @@ impl Open {
                 });
                 if choice == Some(Choice::Go) {
                     acts.push(Act::MarkPattern(Pattern::new(text), *set));
+                }
+                choice.is_none()
+            }
+            Dialog::TabName { side, index, text } => {
+                let choice = window(context, id, 420.0, t().name_tab_title, |ui| {
+                    let submitted = field(ui, id.with("text"), t().name, text, is_new, None);
+                    note(ui, t().name_tab_note);
+                    footer(ui, t().ok, false, true, false, submitted)
+                });
+                if choice == Some(Choice::Go) {
+                    acts.push(Act::NameTab(*side, *index, std::mem::take(text)));
                 }
                 choice.is_none()
             }

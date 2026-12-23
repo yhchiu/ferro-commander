@@ -1,6 +1,6 @@
 //! One half of the window: a row of tabs.
 
-use crate::{settings::Tabs, tab::Tab};
+use crate::{settings::Tabs, source::Source, tab::Tab};
 use egui::Context;
 use ferro_core::Location;
 use ferro_vfs::{Caps, LocalFs, VPath};
@@ -27,6 +27,8 @@ impl Pane {
             .map(|(index, path)| {
                 let mut tab = Tab::new(local(path), show_hidden, context);
                 tab.set_view(saved.views.get(index).copied().unwrap_or_default());
+                tab.label = saved.names.get(index).cloned().unwrap_or_default();
+                tab.is_locked = saved.locked.get(index).copied().unwrap_or_default();
                 tab
             })
             .collect();
@@ -51,23 +53,69 @@ impl Pane {
         self.tab_mut().reveal = true;
     }
 
+    /// Shows a folder in the active tab.
+    pub fn go(&mut self, to: Location, select: Option<String>, context: &Context) {
+        self.show(to, Source::Folder, select, context);
+    }
+
+    pub fn go_up(&mut self, context: &Context) {
+        if let Some((to, select)) = self.tab().above() {
+            self.go(to, select, context);
+        }
+    }
+
+    /// Shows items in the active tab, or in a new one if that one has to stay in
+    /// its folder.
+    pub fn show(
+        &mut self,
+        base: Location,
+        source: Source,
+        select: Option<String>,
+        context: &Context,
+    ) {
+        if self.tab().is_locked && base != self.tab().location {
+            let tab = self.tab().beside(base.clone(), context);
+            self.add(tab);
+        }
+        self.tab_mut().show(base, source, select, context);
+    }
+
     /// Adds a tab next to the active one and shows it.
     pub fn add(&mut self, tab: Tab) {
         self.tabs.insert(self.active + 1, tab);
         self.select(self.active + 1);
     }
 
-    /// The last tab always stays.
+    /// The last tab always stays, and so do locked ones.
+    pub fn can_close(&self, index: usize) -> bool {
+        self.tabs.len() > 1 && self.tabs.get(index).is_some_and(|tab| !tab.is_locked)
+    }
+
     pub fn close(&mut self, index: usize) {
-        if self.tabs.len() > 1 && index < self.tabs.len() {
-            self.tabs.remove(index);
+        if self.can_close(index) {
+            self.take(index);
+        }
+    }
+
+    /// Removes a tab to put it elsewhere. The last one stays.
+    pub fn take(&mut self, index: usize) -> Option<Tab> {
+        (self.tabs.len() > 1 && index < self.tabs.len()).then(|| {
+            let tab = self.tabs.remove(index);
             let active = if index < self.active {
                 self.active - 1
             } else {
                 self.active
             };
             self.select(active);
-        }
+            tab
+        })
+    }
+
+    /// Puts a tab in front of another one, or at the end, and shows it.
+    pub fn insert(&mut self, index: usize, tab: Tab) {
+        let index = index.min(self.tabs.len());
+        self.tabs.insert(index, tab);
+        self.select(index);
     }
 
     pub fn cycle(&mut self, forward: bool) {
@@ -82,7 +130,9 @@ impl Pane {
         let before = self.tabs[..self.active].iter().filter(is_local).count();
         Tabs {
             folders: local.clone().map(|tab| tab.location.path.clone()).collect(),
-            views: local.map(Tab::view).collect(),
+            views: local.clone().map(Tab::view).collect(),
+            names: local.clone().map(|tab| tab.label.clone()).collect(),
+            locked: local.map(|tab| tab.is_locked).collect(),
             active: before,
         }
     }
