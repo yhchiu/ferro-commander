@@ -1,0 +1,177 @@
+//! Looking into files and changing them.
+
+mod common;
+
+use common::{CTRL, SHIFT, Window};
+use egui::Key;
+use std::fs;
+
+fn open(files: &[(&str, &[u8])], key: Key) -> Window {
+    let mut window = Window::new(&[]);
+    for (name, content) in files {
+        fs::write(window.path("left").join(name), content).unwrap();
+    }
+    window.press_with(CTRL, Key::R);
+    window.select(files[0].0);
+    window.press(key);
+    window
+}
+
+#[test]
+fn text_is_shown_and_searched() {
+    let mut text = String::from("第一行\r\nsecond\tline\n");
+    for number in 3..500 {
+        text += &format!("line {number}\n");
+    }
+    let mut window = open(&[("a.txt", text.as_bytes())], Key::F3);
+    assert!(window.has("第一行"), "{}", window.text());
+    assert!(window.has("second    line"));
+    assert!(!window.has("line 450"));
+    window.press(Key::End);
+    assert!(window.has("line 499") && !window.has("第一行"));
+    window.press_with(CTRL, Key::F);
+    window.type_text("SECOND");
+    window.press(Key::Enter);
+    assert!(window.has("second    line"));
+    window.type_text("x");
+    window.press(Key::Enter);
+    assert!(window.has("Not found"));
+    window.picture("viewer");
+    window.press(Key::Escape);
+    window.press(Key::Escape);
+    assert_eq!(window.cursor(), "a.txt", "the panes are back");
+    assert!(window.has("Left pane"));
+}
+
+#[test]
+fn other_encodings_are_recognised() {
+    let (data, ..) = encoding_rs::BIG5.encode("這是一份以大五碼儲存的繁體中文文件。");
+    let mut window = open(&[("big5.txt", &data)], Key::F3);
+    assert!(
+        window.has("這是一份以大五碼儲存的繁體中文文件。"),
+        "{}",
+        window.text()
+    );
+    window.press(Key::Num2);
+    window.picture("viewer-bytes");
+    window.press(Key::Num1);
+    assert!(window.has("Big5") || window.text().contains("Big5"));
+}
+
+#[test]
+fn pictures_are_shown() {
+    let mut data = Vec::new();
+    let picture = image::RgbImage::from_fn(300, 200, |x, y| {
+        image::Rgb([x.min(255) as u8, y as u8, 128])
+    });
+    let mut target = std::io::Cursor::new(&mut data);
+    picture
+        .write_to(&mut target, image::ImageFormat::Png)
+        .unwrap();
+    let files: [(&str, &[u8]); 2] = [("a.png", &data), ("b.png", b"no picture")];
+    let mut window = open(&files, Key::F3);
+    assert!(window.has("a.png"));
+    window.picture("viewer-picture");
+    window.press(Key::Escape);
+    window.select("b.png");
+    window.press(Key::F3);
+    window.press(Key::Num2);
+    window.press(Key::Escape);
+    assert_eq!(window.cursor(), "b.png");
+}
+
+#[test]
+fn a_text_is_changed_and_saved() {
+    let mut window = open(&[("a.txt", b"one\r\ntwo\r\n")], Key::F4);
+    window.type_text("zero ");
+    assert!(window.has("• changed"), "{}", window.text());
+    window.picture("editor");
+    window.press_with(CTRL, Key::S);
+    assert_eq!(window.read("left/a.txt"), "zero one\r\ntwo\r\n");
+    assert!(!window.has("• changed"));
+    let names = fs::read_dir(window.path("left")).unwrap().count();
+    assert_eq!(names, 1, "nothing is left over");
+    window.press(Key::Escape);
+    let app = window.app();
+    let size = app.panes[0].tab().current().unwrap().size;
+    assert_eq!(size, 15, "the list shows the new size");
+}
+
+#[test]
+fn unsaved_changes_are_asked_about() {
+    let mut window = open(&[("a.txt", b"text")], Key::F4);
+    window.type_text("more ");
+    window.press(Key::Escape);
+    let question = "Save the changes to “a.txt”?";
+    assert!(window.has(question), "{}", window.text());
+    window.press(Key::Escape);
+    assert!(!window.has(question) && window.has("• changed"));
+
+    window.press(Key::F10);
+    window.answer("Discard");
+    assert_eq!(window.read("left/a.txt"), "text");
+    assert_eq!(window.cursor(), "a.txt");
+
+    window.press(Key::F4);
+    window.type_text("more ");
+    window.press(Key::Escape);
+    window.answer("Save");
+    assert_eq!(window.read("left/a.txt"), "more text");
+    assert!(window.has("Left pane"));
+}
+
+#[test]
+fn words_are_found_in_the_editor() {
+    let mut window = open(&[("a.txt", b"one two one")], Key::F4);
+    window.press_with(CTRL, Key::F);
+    window.type_text("one");
+    window.press(Key::Enter);
+    window.press(Key::F3);
+    window.press_with(SHIFT, Key::F3);
+    window.press(Key::F3);
+    window.press(Key::Escape);
+    // The second one is selected, and typing replaces it.
+    window.type_text("three");
+    window.press_with(CTRL, Key::S);
+    assert_eq!(window.read("left/a.txt"), "one two three");
+}
+
+#[test]
+#[cfg(unix)]
+fn saving_keeps_links_and_rights() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let mut window = open(&[("script", b"echo")], Key::F4);
+    let script = window.path("left/script");
+    window.press(Key::Escape);
+    fs::set_permissions(&script, PermissionsExt::from_mode(0o750)).unwrap();
+    symlink("script", window.path("left/link")).unwrap();
+    window.press_with(CTRL, Key::R);
+    for (name, text) in [("script", "1 echo"), ("link", "2 1 echo")] {
+        window.select(name);
+        window.press(Key::F4);
+        window.type_text(&text[..2]);
+        window.press_with(CTRL, Key::S);
+        window.press(Key::Escape);
+        assert_eq!(window.read("left/script"), text);
+    }
+    let mode = fs::metadata(&script).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o750);
+    assert!(
+        fs::symlink_metadata(window.path("left/link"))
+            .unwrap()
+            .is_symlink()
+    );
+}
+
+#[test]
+fn binary_files_are_not_edited() {
+    let mut window = open(&[("a.bin", b"\x7fELF\0\0\0\x01\0")], Key::F4);
+    assert!(
+        window.has("This is not a text, or it is larger than 8 MB."),
+        "{}",
+        window.text()
+    );
+    window.press(Key::Escape);
+    window.press(Key::F3);
+    assert!(window.has("9 B") || window.text().contains("Hex"));
+}

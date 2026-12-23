@@ -222,4 +222,23 @@ texts! {
     cannot_run: "Cannot start {0}", "無法啟動 {0}";
     nothing_to_paste: "There are no files in the clipboard", "剪貼簿裡沒有檔案";
     lost_place: "{0} is not available anymore", "{0} 已無法使用";
+
+    // Viewer and editor
+    mode_text: "Text", "文字";
+    mode_bytes: "Hex", "十六進位";
+    mode_picture: "Picture", "圖片";
+    wrap: "Wrap lines", "自動換行";
+    fit: "Fit", "符合視窗";
+    find: "Find", "尋找";
+    next: "Next", "下一個";
+    previous: "Previous", "上一個";
+    not_found: "Not found", "找不到";
+    lines: "{0} lines", "{0} 行";
+    only_start: "only the first {0} MB are shown as text", "以文字顯示時只包含前 {0} MB";
+    not_editable: "This is not a text, or it is larger than {0} MB.", "這不是文字檔，或是大於 {0} MB。";
+    unsaved_title: "Save the changes to “{0}”?", "要儲存「{0}」的變更嗎？";
+    discard: "Discard", "捨棄";
+    changed_note: "changed", "已變更";
+    saved_note: "saved", "已儲存";
+    save_failed: "Cannot save {0}", "無法儲存 {0}";
 }

@@ -48,6 +48,15 @@ enum Choice {
 }
 
 impl Open {
+    /// Whether nothing happens in the background.
+    pub fn is_idle(&self) -> bool {
+        match &self.dialog {
+            Dialog::Name(form) => form.work.is_none(),
+            Dialog::Properties(form) => form.work.is_none(),
+            _ => true,
+        }
+    }
+
     /// Draws the dialog. Returns whether it stays.
     pub fn show(&mut self, context: &Context, acts: &mut Vec<Act>) -> bool {
         let is_new = std::mem::take(&mut self.is_new);

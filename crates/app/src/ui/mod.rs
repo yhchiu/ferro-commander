@@ -3,18 +3,42 @@
 
 pub mod bars;
 pub mod dialogs;
+pub mod editor;
 pub mod files;
+pub mod find;
 pub mod jobs;
 pub mod pane;
 pub mod sidebar;
 pub mod toasts;
+pub mod viewer;
 
-use crate::theme::{self, palette};
+use crate::{
+    app::Act,
+    theme::{self, palette},
+};
 use egui::{
     Align, Align2, Button, Color32, CornerRadius, FontId, Rect, Response, RichText, Sense, Stroke,
     Ui, Vec2, WidgetInfo, WidgetType,
     text::{LayoutJob, TextWrapping},
 };
+
+/// Something that takes the place of the panes until it is closed.
+pub trait Page {
+    fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>);
+
+    /// For tests: whether nothing is being loaded.
+    fn is_idle(&self) -> bool;
+
+    /// Whether closing it now would lose something.
+    fn has_changes(&self) -> bool {
+        false
+    }
+
+    /// The user wants to close the page or the window.
+    fn want_to_leave(&mut self, acts: &mut Vec<Act>) {
+        acts.push(Act::ClosePage);
+    }
+}
 
 /// Writes one line, shortened if necessary, and returns where it is.
 pub fn line(ui: &Ui, area: Rect, text: &str, font: FontId, color: Color32, align: Align) -> Rect {

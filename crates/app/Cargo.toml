@@ -20,14 +20,17 @@ ferro-core.workspace = true
 ferro-plugin = { workspace = true, features = ["host"] }
 ferro-vfs.workspace = true
 ferro-volumes.workspace = true
+chardetng = "1"
 dirs = "6"
 eframe = { version = "0.34", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 egui = "0.34"
 egui-phosphor = { version = "0.12", default-features = false, features = ["fill", "regular"] }
 # Follows the egui version above.
 egui_software_backend = "0.0.3"
+encoding_rs = "0.8"
 fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 ttf-parser = "0.25"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jiff = "1"
 lexopt = "0.3"
 log.workspace = true

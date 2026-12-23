@@ -25,6 +25,8 @@ macro_rules! commands {
 
 commands! {
     Open: cmd_open, icon::ARROW_SQUARE_OUT;
+    View: cmd_view, icon::EYE;
+    Edit: cmd_edit, icon::PENCIL_SIMPLE;
     Copy: cmd_copy, icon::COPY;
     Move: cmd_move, icon::ARROW_FAT_RIGHT;
     Rename: cmd_rename, icon::TEXTBOX;
@@ -85,6 +87,8 @@ const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 /// The first key of a command is the one that menus show.
 const KEYS: &[(Modifiers, Key, Command)] = &[
     (NONE, Key::Enter, Command::Open),
+    (NONE, Key::F3, Command::View),
+    (NONE, Key::F4, Command::Edit),
     (NONE, Key::F5, Command::Copy),
     (NONE, Key::F6, Command::Move),
     (NONE, Key::F2, Command::Rename),

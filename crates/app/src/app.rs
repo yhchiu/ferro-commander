@@ -14,9 +14,12 @@ use crate::{
     tab::{Arrival, Row, Tab},
     theme, ui,
     ui::{
+        Page,
         dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
+        editor::Editor,
         sidebar::Place,
         toasts::Toasts,
+        viewer::Viewer,
     },
     watcher::Watcher,
 };
@@ -28,7 +31,7 @@ use ferro_core::{
     search::Measure,
     sort::Column,
 };
-use ferro_vfs::{Caps, ErrorKind, LocalFs, VPath};
+use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath};
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 const SETTINGS: &str = "settings.json";
@@ -57,6 +60,11 @@ pub enum Act {
     Start(Action),
     /// A folder has something new.
     Created(Location, String),
+    OpenEditor(Location, Entry),
+    ClosePage,
+    /// A file has other contents.
+    Changed(Location),
+    Complain(String, String),
     QuitNow,
 }
 
@@ -104,6 +112,8 @@ pub struct App {
     dialogs: Vec<Open>,
     last_dialog: u64,
     toasts: Toasts,
+    /// Covers everything else.
+    page: Option<Box<dyn Page>>,
     filtering: Option<usize>,
     /// Folders whose size is being counted: pane, folder, name.
     measures: Vec<(usize, Location, String, Measure)>,
@@ -142,6 +152,7 @@ impl App {
             dialogs: Vec::new(),
             last_dialog: 0,
             toasts: Toasts::default(),
+            page: None,
             filtering: None,
             measures: Vec::new(),
             fonts: options
@@ -163,9 +174,16 @@ impl App {
         let context = self.context.clone();
         self.poll();
         let mut acts = Vec::new();
-        self.keys(ui, &mut acts);
-        self.dropped_files(ui);
-        self.draw(ui, &mut acts);
+        if let Some(page) = &mut self.page {
+            let color = theme::palette(ui).surface;
+            let frame = Frame::new().fill(color);
+            let panel = CentralPanel::default().frame(frame);
+            panel.show_inside(ui, |ui| page.show(ui, &mut acts));
+        } else {
+            self.keys(ui, &mut acts);
+            self.dropped_files(ui);
+            self.draw(ui, &mut acts);
+        }
 
         let is_asking = ui::jobs::question(&context, &mut self.jobs);
         let mut dialogs = std::mem::take(&mut self.dialogs);
@@ -646,6 +664,17 @@ impl App {
                     }
                 }
             }
+            Act::OpenEditor(place, entry) => {
+                self.page = Some(Box::new(Editor::new(place, entry, &context)));
+            }
+            Act::ClosePage => self.page = None,
+            Act::Changed(place) => {
+                if let Some(folder) = place.path.parent() {
+                    let folder = Location::new(place.fs, folder);
+                    self.reload_where(|location| *location == folder);
+                }
+            }
+            Act::Complain(title, text) => self.toasts.bad(title, text),
             Act::QuitNow => {
                 self.may_quit = true;
                 context.send_viewport_cmd(ViewportCommand::Close);
@@ -856,6 +885,22 @@ impl App {
         let other = 1 - side;
         match command {
             Command::Open => self.open(),
+            Command::View | Command::Edit => {
+                let tab = self.tab();
+                let Some(entry) = tab.current().cloned() else {
+                    return;
+                };
+                let place = tab.location.child(&entry.name);
+                if entry.kind.is_dir_like() {
+                    if command == Command::View {
+                        self.measure(side, entry.name);
+                    }
+                } else if command == Command::View {
+                    self.page = Some(Box::new(Viewer::new(place, entry)));
+                } else {
+                    self.act(Act::OpenEditor(place, entry));
+                }
+            }
             Command::Copy | Command::Move => {
                 let to = self.panes[other].tab().location.clone();
                 self.transfer(side, to, command == Command::Move);
@@ -1027,7 +1072,15 @@ impl App {
         if !is_closing {
             return;
         }
-        if self.may_quit || !self.jobs.is_busy() {
+        if self.may_quit {
+            return;
+        }
+        if let Some(page) = self.page.as_mut().filter(|page| page.has_changes()) {
+            self.context.send_viewport_cmd(ViewportCommand::CancelClose);
+            page.want_to_leave(&mut Vec::new());
+            return;
+        }
+        if !self.jobs.is_busy() {
             return;
         }
         self.context.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -1075,6 +1128,8 @@ impl App {
                 .iter()
                 .any(|pane| pane.tabs.iter().any(is_loading))
             && self.measures.is_empty()
+            && self.dialogs.iter().all(Open::is_idle)
+            && self.page.as_ref().is_none_or(|page| page.is_idle())
     }
 }
 

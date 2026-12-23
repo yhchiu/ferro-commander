@@ -3,6 +3,7 @@
 pub mod app;
 mod background;
 mod clipboard;
+mod content;
 pub mod drives;
 mod format;
 pub mod i18n;

@@ -35,6 +35,8 @@ type Items = &'static [Option<Command>];
 const ITEM: Items = &[
     Some(Command::Open),
     Some(Command::OpenOther),
+    Some(Command::View),
+    Some(Command::Edit),
     None,
     Some(Command::Copy),
     Some(Command::Move),
@@ -86,6 +88,8 @@ fn items(ui: &mut Ui, items: Items, acts: &mut Vec<Act>) {
 
 const FILES: Items = &[
     Some(Command::Open),
+    Some(Command::View),
+    Some(Command::Edit),
     Some(Command::Copy),
     Some(Command::Move),
     Some(Command::Rename),
@@ -220,6 +224,8 @@ fn hint(ui: &Ui, command: Command) -> String {
 
 const FUNCTION_KEYS: &[Command] = &[
     Command::Rename,
+    Command::View,
+    Command::Edit,
     Command::Copy,
     Command::Move,
     Command::NewFolder,
