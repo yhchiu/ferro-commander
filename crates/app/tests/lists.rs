@@ -444,6 +444,22 @@ fn only_visible_files_are_read() {
 }
 
 #[test]
+fn names_are_changed_in_every_view() {
+    let mut window = Window::new(&[("a.txt", "a"), ("b.txt", "b"), ("c.txt", "c")]);
+    for (view, name) in [(CTRL, "brief"), (CTRL_SHIFT, "thumbnails")] {
+        window.press_with(view, Key::F1);
+        window.select("b.txt");
+        window.press(Key::F2);
+        window.type_text(name);
+        window.press(Key::ArrowDown);
+        window.type_text("b");
+        window.press(Key::Enter);
+        assert_eq!(window.cursor(), "b.txt");
+        assert!(window.path(&format!("left/{name}.txt")).exists());
+    }
+}
+
+#[test]
 fn files_of_all_subfolders_are_listed() {
     let mut window = Window::new(&[
         ("a.txt", "1"),

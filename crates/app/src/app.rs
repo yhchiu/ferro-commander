@@ -25,6 +25,7 @@ use crate::{
         connect::ConnectForm,
         dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
         editor::Editor,
+        files::naming::Naming,
         rename::RenamePage,
         search::SearchPage,
         settings::{Category, Sources},
@@ -428,6 +429,10 @@ impl App {
         let filter = ui::pane::filter_id(side);
         if self.is_covered() || egui::Popup::is_any_open(ui.ctx()) {
             ui.memory_mut(|memory| memory.surrender_focus(list));
+            return;
+        }
+        if self.panes[side].tab().naming.is_some() {
+            // The field takes what it needs. Nothing else is meant now.
             return;
         }
         let focused = ui.memory(|memory| memory.focused());
@@ -1158,12 +1163,7 @@ impl App {
                 self.transfer(side, to, command == Command::Move);
             }
             Command::Rename => {
-                let tab = self.tab();
-                if let Some(item) = tab.current().cloned() {
-                    let folder = tab.holder(&item);
-                    let form = NameForm::new(NameKind::Rename(item.into()), folder);
-                    self.open_dialog(Dialog::Name(form));
-                }
+                ui::files::naming::start(self.tab());
             }
             Command::MultiRename => {
                 let tab = self.tab();
@@ -1443,7 +1443,8 @@ impl App {
 
     /// For tests: whether everything that was started has ended.
     pub fn is_idle(&self) -> bool {
-        let is_loading = |tab: &Tab| tab.is_loading();
+        let is_naming = |tab: &Tab| tab.naming.as_ref().is_some_and(Naming::is_busy);
+        let is_loading = |tab: &Tab| tab.is_loading() || is_naming(tab);
         !self.jobs.is_busy()
             && !self
                 .panes

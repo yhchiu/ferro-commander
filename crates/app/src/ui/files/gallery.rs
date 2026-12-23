@@ -51,6 +51,13 @@ pub fn turned(ui: &Ui, area: Rect, size: ThumbnailSize) -> Option<ThumbnailSize>
     is_step.then(|| size.step(sum > 0.0))
 }
 
+/// Where the name of an item is.
+pub fn name_place(cell: Rect, settings: &Settings) -> Rect {
+    let top = cell.top() + PADDING + settings.thumbnail_size.points() + 6.0;
+    let place = Rect::from_x_y_ranges(cell.x_range(), top..=cell.bottom() - 6.0);
+    place.shrink2(vec2(PADDING, 0.0))
+}
+
 /// Returns whether the name is cut.
 pub fn draw(
     ui: &Ui,
@@ -67,8 +74,7 @@ pub fn draw(
         pos2(area.center().x, area.top() + PADDING + size / 2.0),
         Vec2::splat(size),
     );
-    let below = Rect::from_min_max(pos2(area.left(), place.bottom() + 6.0), area.max);
-    let below = below.shrink2(vec2(PADDING, 0.0));
+    let below = name_place(area, settings);
     let entry = match row {
         Row::Parent => {
             let font = FontId::proportional(icon_size(size));

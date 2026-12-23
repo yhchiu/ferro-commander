@@ -72,6 +72,12 @@ pub fn grid(area: Rect, settings: &Settings) -> Grid {
     Grid::new(Flow::Down, area.size(), cell)
 }
 
+/// Where the name of an item is.
+pub fn name_place(row: Rect, tab: &Tab) -> Rect {
+    let name = columns(row, tab.is_mixed()).name;
+    name.with_min_x(name.left() + ICON - 5.0)
+}
+
 /// Returns whether the name is cut.
 pub fn draw(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> bool {
     let p = palette(ui);

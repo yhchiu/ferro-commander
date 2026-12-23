@@ -7,6 +7,7 @@ mod brief;
 mod details;
 mod gallery;
 mod icons;
+pub mod naming;
 
 pub use icons::file_icon;
 
@@ -229,6 +230,20 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
             let place = |index| grid.place(index, area, viewport.min.to_vec2());
             for index in grid.visible(viewport, count) {
                 item(ui, place(index), index, tab, &mut list);
+            }
+            let named = tab.naming.as_ref().map(|naming| tab.find(naming.key()));
+            match named {
+                Some(Some(row)) => {
+                    let area = match view {
+                        View::Details => details::name_place(place(row), tab),
+                        View::Brief => brief::name_place(place(row), ui.clip_rect().right()),
+                        View::Thumbnails => gallery::name_place(place(row), settings),
+                    };
+                    naming::show(ui, area, side, list.is_active, row, tab, list.acts);
+                }
+                // It is gone.
+                Some(None) if !tab.is_loading() => tab.naming = None,
+                _ => {}
             }
             if std::mem::take(&mut tab.reveal) {
                 ui.scroll_to_rect(place(tab.cursor()), None);

@@ -34,6 +34,13 @@ fn column_width(needed: f32, area: f32) -> f32 {
     area / (area / needed).floor().max(1.0)
 }
 
+/// Where the name of an item is, with some room for a longer one.
+pub fn name_place(cell: Rect, end: f32) -> Rect {
+    let left = cell.left() + PADDING + ICON - 5.0;
+    let right = (left + 220.0).min(end).max(cell.right() - PADDING);
+    Rect::from_x_y_ranges(left..=right, cell.y_range())
+}
+
 /// Returns whether the name is cut.
 pub fn draw(ui: &Ui, area: Rect, row: Row, is_marked: bool) -> bool {
     name(ui, area.shrink2(vec2(PADDING, 0.0)), row, is_marked).1

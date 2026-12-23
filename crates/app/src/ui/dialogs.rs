@@ -458,10 +458,9 @@ impl RemoveForm {
 pub enum NameKind {
     NewFolder,
     NewFile,
-    Rename(Entry),
 }
 
-/// Asks for a name and creates or renames something.
+/// Asks for a name and creates something.
 pub struct NameForm {
     kind: NameKind,
     dir: Location,
@@ -472,14 +471,10 @@ pub struct NameForm {
 
 impl NameForm {
     pub fn new(kind: NameKind, dir: Location) -> Self {
-        let text = match &kind {
-            NameKind::Rename(entry) => entry.name.clone(),
-            _ => String::new(),
-        };
         Self {
             kind,
             dir,
-            text,
+            text: String::new(),
             work: None,
             error: None,
         }
@@ -490,14 +485,7 @@ impl NameForm {
             self.work = None;
             match result {
                 Ok(()) => {
-                    acts.push(match &self.kind {
-                        NameKind::Rename(entry) => {
-                            let path = &self.dir.path;
-                            let moves = vec![(path.child(&entry.name), path.child(&self.text))];
-                            Act::Renamed(self.dir.clone(), moves)
-                        }
-                        _ => Act::Created(self.dir.clone(), self.text.clone()),
-                    });
+                    acts.push(Act::Created(self.dir.clone(), self.text.clone()));
                     return false;
                 }
                 Err(error) => {
@@ -507,32 +495,15 @@ impl NameForm {
                 }
             }
         }
-        let (title, label, verb) = match &self.kind {
-            NameKind::NewFolder => (t().cmd_new_folder.to_owned(), t().name, t().create),
-            NameKind::NewFile => (t().cmd_new_file.to_owned(), t().name, t().create),
-            NameKind::Rename(entry) => {
-                let what = fill(t().this_item, &[&format::name(entry)]);
-                let title = format!("{} {what}", t().cmd_rename);
-                (title, t().new_name, t().cmd_rename)
-            }
+        let title = match self.kind {
+            NameKind::NewFolder => t().cmd_new_folder,
+            NameKind::NewFile => t().cmd_new_file,
         };
-        // Usually the extension stays.
-        let selected = match &self.kind {
-            NameKind::Rename(entry) => entry.split_name().0.chars().count(),
-            _ => 0,
-        };
-        let choice = window(context, id, 420.0, &title, |ui| {
+        let choice = window(context, id, 420.0, title, |ui| {
             let before = self.text.clone();
             let is_busy = self.work.is_some();
             let submitted = ui.add_enabled_ui(!is_busy, |ui| {
-                field(
-                    ui,
-                    id.with("name"),
-                    label,
-                    &mut self.text,
-                    is_new,
-                    Some(selected),
-                )
+                field(ui, id.with("name"), t().name, &mut self.text, is_new, None)
             });
             if self.text != before {
                 self.error = None;
@@ -545,7 +516,7 @@ impl NameForm {
             }
             footer(
                 ui,
-                verb,
+                t().create,
                 false,
                 is_valid && !is_busy,
                 false,
@@ -571,10 +542,6 @@ impl NameForm {
                 let path = dir.path.child(&name);
                 dir.fs.open_write(&path, &options)?.finish()
             }),
-            NameKind::Rename(entry) => {
-                let old = entry.name.clone();
-                Box::new(move || rename::rename(&*dir.fs, &dir.path, &old, &name))
-            }
         };
         self.error = None;
         self.work = Some(Task::start(context, work));

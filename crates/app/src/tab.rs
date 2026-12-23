@@ -5,6 +5,7 @@ use crate::{
     grid::Grid,
     settings::View,
     source::{Item, Progress, Source, follow},
+    ui::files::naming::Naming,
 };
 use egui::Context;
 use ferro_core::{
@@ -101,6 +102,8 @@ pub struct Tab {
     pub is_loaded: bool,
     /// The cursor moved and must be visible.
     pub reveal: bool,
+    /// A name that the user is changing in the list.
+    pub naming: Option<Naming>,
     /// How the list was drawn last, which tells where keys lead to.
     pub grid: Grid,
     /// When the folder was read and how long that took.
@@ -130,6 +133,7 @@ impl Tab {
             loading: None,
             is_loaded: false,
             reveal: true,
+            naming: None,
             grid: Grid::default(),
             read: (Instant::now(), Duration::ZERO),
         };
@@ -583,7 +587,7 @@ impl Tab {
     }
 
     /// The row of an item.
-    fn find(&self, key: &str) -> Option<usize> {
+    pub fn find(&self, key: &str) -> Option<usize> {
         let position = self
             .visible
             .iter()

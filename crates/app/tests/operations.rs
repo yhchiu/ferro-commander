@@ -279,6 +279,72 @@ fn renaming_keeps_the_extension_unless_asked() {
 }
 
 #[test]
+fn names_that_are_not_possible_are_not_taken() {
+    let mut window = Window::new(FILES);
+    window.select("a.txt");
+    window.press(Key::F2);
+    window.type_text("x/y");
+    window.press(Key::Enter);
+    assert!(window.has("A name cannot be empty or contain a slash."));
+    window.picture("rename-invalid");
+    window.press_with(CTRL, Key::A);
+    window.press(Key::Delete);
+    window.press(Key::Enter);
+    window.type_text("fine");
+    window.press(Key::Escape);
+    // Nothing happened, and the list has the keyboard again.
+    assert_eq!(window.names(0), ["folder", "a.txt", "b.txt", "c.txt"]);
+    window.press(Key::ArrowDown);
+    assert_eq!(window.cursor(), "b.txt");
+}
+
+#[test]
+fn arrows_go_on_with_the_next_name() {
+    let mut window = Window::new(FILES);
+    window.select("a.txt");
+    window.press(Key::F2);
+    // The list is sorted anew, but the next one is still the one that was below.
+    window.type_text("z");
+    window.press(Key::ArrowDown);
+    window.type_text("y");
+    window.press(Key::ArrowDown);
+    assert_eq!(window.names(0), ["folder", "c.txt", "y.txt", "z.txt"]);
+    // Without a change, only the cursor moves.
+    window.press(Key::ArrowDown);
+    window.press(Key::ArrowUp);
+    window.type_text("x");
+    window.press(Key::ArrowUp);
+    assert_eq!(window.names(0), ["folder", "x.txt", "y.txt", "z.txt"]);
+    window.type_text("drawer");
+    window.press(Key::Tab);
+    assert_eq!(window.names(0), ["drawer", "x.txt", "y.txt", "z.txt"]);
+    window.type_text("first");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["drawer", "first.txt", "y.txt", "z.txt"]);
+    assert_eq!(window.read("left/z.txt"), "new a");
+    assert_eq!(window.read("left/y.txt"), "new b");
+}
+
+#[test]
+fn clicking_elsewhere_takes_the_new_name() {
+    let mut window = Window::new(FILES);
+    window.select("a.txt");
+    window.press(Key::F2);
+    window.type_text("new");
+    window.click("c.txt");
+    assert_eq!(window.names(0), ["folder", "b.txt", "c.txt", "new.txt"]);
+    assert_eq!(window.cursor(), "c.txt");
+    // What is not possible is forgotten.
+    window.select("b.txt");
+    window.press(Key::F2);
+    window.type_text("x/y");
+    window.click("folder");
+    assert_eq!(window.names(0), ["folder", "b.txt", "c.txt", "new.txt"]);
+    window.press(Key::ArrowDown);
+    assert_eq!(window.cursor(), "b.txt");
+}
+
+#[test]
 fn deleting_asks_first() {
     let mut window = Window::new(FILES);
     window.select("folder");
