@@ -103,6 +103,27 @@ fn copies_under_a_new_name() {
 }
 
 #[test]
+fn missing_target_folders_are_created() {
+    for (moves, expected) in [
+        (false, "a.txt=A\nnew/deep/a.txt=A"),
+        (true, "new/deep/a.txt=A"),
+    ] {
+        let tree = Tree::new("a.txt=A");
+        let mut transfer = transfer(tree.local(), &["a.txt"], tree.local());
+        transfer.to = transfer.to.child("new").child("deep");
+        run(
+            if moves {
+                Action::Move(transfer)
+            } else {
+                Action::Copy(transfer)
+            },
+            &[],
+        );
+        tree.expect(expected);
+    }
+}
+
+#[test]
 fn copying_to_the_same_place_duplicates() {
     let tree = Tree::new("a.tar.gz=A\ndir.d/x=X");
     let duplicate = Action::Copy(transfer(tree.local(), &["a.tar.gz", "dir.d"], tree.local()));

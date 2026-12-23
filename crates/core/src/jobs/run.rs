@@ -57,6 +57,17 @@ impl Listing {
         Ok(Self(entries.map(|e| (e.name.clone(), e)).collect()))
     }
 
+    /// Reads the folder that items go into, which need not exist yet.
+    fn read_or_create(fs: &dyn Vfs, dir: &VPath) -> Result<Self> {
+        match Self::read(fs, dir) {
+            Err(error) if error.kind == ErrorKind::NotFound => {
+                create_folders(fs, dir)?;
+                Self::read(fs, dir)
+            }
+            result => result,
+        }
+    }
+
     fn insert(&mut self, entry: &Entry, name: &str) {
         let entry = Entry {
             name: name.to_owned(),
@@ -77,6 +88,18 @@ impl Listing {
             .map(|number| format!("{stem} ({number}){dot}{extension}"))
             .find(|name| !self.0.contains_key(name))
             .expect("numbers do not run out")
+    }
+}
+
+/// Creates a folder and those above it as far as they are missing.
+fn create_folders(fs: &dyn Vfs, dir: &VPath) -> Result<()> {
+    match fs.create_dir(dir) {
+        Err(error) if error.kind == ErrorKind::NotFound => {
+            let parent = dir.parent().ok_or(error)?;
+            create_folders(fs, &parent)?;
+            fs.create_dir(dir)
+        }
+        result => result,
     }
 }
 
@@ -330,8 +353,9 @@ impl Runner<'_> {
         self.enter(State::Running);
         self.speed_mark = (Instant::now(), 0);
         let to = &transfer.to;
-        let Some(mut listing) =
-            self.attempt(&to.path, |_| Listing::read(to.fs.as_ref(), &to.path))?
+        let Some(mut listing) = self.attempt(&to.path, |_| {
+            Listing::read_or_create(to.fs.as_ref(), &to.path)
+        })?
         else {
             nodes.iter().for_each(|(_, node)| self.skip(node));
             return Ok(());
@@ -689,7 +713,9 @@ impl Runner<'_> {
         self.shared.lock().progress.items_total = transfer.items.len() as u64;
         self.enter(State::Running);
         let (fs, to) = (transfer.from.as_ref(), &transfer.to);
-        let read = self.attempt(&to.path, |_| Listing::read(to.fs.as_ref(), &to.path))?;
+        let read = self.attempt(&to.path, |_| {
+            Listing::read_or_create(to.fs.as_ref(), &to.path)
+        })?;
         let Some(mut listing) = read else {
             self.shared.lock().progress.skipped += transfer.items.len() as u64;
             return Ok(Vec::new());
