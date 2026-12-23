@@ -49,6 +49,16 @@ fn native(path: &VPath) -> Result<PathBuf> {
         .ok_or_else(|| VfsError::new(ErrorKind::Unsupported, format!("{path} is not a folder")))
 }
 
+/// Why a folder cannot be read. Windows has several ways to say that there is a file in
+/// the way.
+fn not_listed(folder: &Path, error: io::Error) -> VfsError {
+    let mut above = folder.ancestors().take_while(|_| cfg!(windows));
+    match above.find_map(|place| fs::metadata(place).ok()) {
+        Some(found) if !found.is_dir() => ErrorKind::NotADirectory.into(),
+        _ => error.into(),
+    }
+}
+
 /// Milliseconds since the epoch, also for times before it.
 fn to_millis(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
@@ -128,7 +138,7 @@ impl Vfs for LocalFs {
             return os::list_virtual(dir);
         };
         let mut entries = Vec::new();
-        for item in fs::read_dir(&native)? {
+        for item in fs::read_dir(&native).map_err(|error| not_listed(&native, error))? {
             let item = item?;
             let name = names::from_os(&item.file_name());
             match item.metadata() {

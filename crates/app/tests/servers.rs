@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, SHIFT, Window};
+use common::{ALT, CTRL, SHIFT, Window, zip};
 use egui::{Key, pos2};
 #[cfg(unix)]
 use ferro_app::settings::Settings;
@@ -519,6 +519,8 @@ fn use_server(address: &str, title: &str, password: Option<&str>) {
         ("folder/a.txt", "over the wire"),
         ("folder/deep/b.txt", "something else"),
     ]);
+    let archive = zip(&[("docs/a.txt", b"from an archive")]);
+    fs::write(window.path("left/folder/files.zip"), archive).unwrap();
     window.press_with(CTRL, Key::L);
     window.type_text(address);
     window.press(Key::Enter);
@@ -559,6 +561,17 @@ fn use_server(address: &str, title: &str, password: Option<&str>) {
     window.wait("the result", |w| w.has("b.txt"));
     assert!(!window.has("a.txt"), "{}", window.text());
     window.press(Key::Escape);
+
+    window.select("folder");
+    window.press(Key::Enter);
+    window.select("files.zip");
+    window.press(Key::Enter);
+    window.select("docs");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.read("left/docs/a.txt"), "from an archive");
+    window.press(Key::Backspace);
+    window.press(Key::Backspace);
 
     window.select("folder");
     window.press(Key::F5);

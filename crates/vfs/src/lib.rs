@@ -16,12 +16,12 @@ pub use error::{ErrorKind, Result, VfsError};
 pub use local::LocalFs;
 pub use new_file::{NewFile, part_beside};
 pub use path::VPath;
-pub use types::{Caps, Entry, Kind, MetaChange, Space, WriteMode, WriteOptions};
+pub use types::{Caps, Entry, Kind, MetaChange, Need, Space, WriteMode, WriteOptions};
 
 use std::{
     io::{Read, Write},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
 };
 
 /// A file being read.
@@ -117,6 +117,15 @@ pub trait Vfs: Send + Sync {
     /// file system that it is in.
     fn origin(&self) -> Option<(Arc<dyn Vfs>, VPath)> {
         None
+    }
+
+    /// Gets ready, which takes long for some file systems: an archive may have to be read
+    /// to its end. Whoever reads after that sees changes that others have made before.
+    /// Everything works without this too, but only this ends soon after `stop` is set,
+    /// with [`ErrorKind::Cancelled`], and only this asks for a password that the user did
+    /// not want to give before.
+    fn prepare(&self, _need: Need, _stop: &Arc<AtomicBool>) -> Result<()> {
+        Ok(())
     }
 
     /// Begins several changes that belong together. If every single change is

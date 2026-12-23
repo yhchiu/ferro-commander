@@ -4,22 +4,21 @@
 use crate::{
     background::Task,
     i18n::t,
-    plugins::{Done, Files, State},
+    plugins::{Done, Files},
+    questions::{Asked, Asker},
     secrets::Secrets,
     settings::{Proxy, Storage},
 };
 use egui::Context;
 use ferro_core::Location;
-use ferro_plugin::{
-    Answer, ConnectRequest, FieldKind, Manifest, Question, User, host::LoadedPlugin, keys,
-};
-use ferro_vfs::{ErrorKind, Result, VPath, Vfs, VfsError};
+use ferro_plugin::{ConnectRequest, FieldKind, Manifest, host::LoadedPlugin, keys};
+use ferro_vfs::{Result, VPath, Vfs, VfsError};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc, Mutex, PoisonError,
-        mpsc::{Receiver, Sender, channel},
+        Arc,
+        mpsc::{Receiver, channel},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -116,41 +115,6 @@ impl Connecting {
     }
 }
 
-pub struct Asked {
-    pub question: Question,
-    reply: Sender<Answer>,
-}
-
-impl Asked {
-    pub fn answer(self, values: BTreeMap<String, String>) {
-        // Fails if the plugin has given up.
-        let _ = self.reply.send(Answer { values });
-    }
-}
-
-/// Passes questions on to the window.
-struct Window {
-    questions: Mutex<Sender<Asked>>,
-    context: Context,
-}
-
-impl User for Window {
-    fn ask(&self, question: &Question) -> Result<Answer> {
-        let (reply, answer) = channel();
-        let question = question.clone();
-        let questions = self
-            .questions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // Neither works anymore once the form is closed.
-        let sent = questions.send(Asked { question, reply });
-        drop(questions);
-        self.context.request_repaint();
-        let answer = sent.ok().and_then(|()| answer.recv().ok());
-        answer.ok_or_else(|| ErrorKind::Cancelled.into())
-    }
-}
-
 pub struct Network {
     storage: Storage,
     secrets: Arc<dyn Secrets>,
@@ -201,19 +165,9 @@ impl Network {
     pub fn poll_plugins(&mut self, context: &Context) -> Option<Done> {
         let done = self.files.poll(context)?;
         if matches!(done, Done::Found) {
-            let loaded = self
-                .files
-                .found
-                .iter()
-                .filter_map(|file| match &file.state {
-                    State::Loaded(plugin) => Some(plugin.clone()),
-                    _ => None,
-                });
-            self.plugins = loaded
-                .filter(|plugin| !plugin.manifest.schemes.is_empty())
-                .collect();
+            self.plugins = self.files.loaded();
             self.plugins
-                .sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+                .retain(|plugin| !plugin.manifest.schemes.is_empty());
         }
         Some(done)
     }
@@ -248,10 +202,7 @@ impl Network {
         let proxy = proxy.map(|proxy| (proxy.clone(), self.proxy_password.clone()));
         let (site, secrets) = (site.clone(), self.secrets.clone());
         let (sender, questions) = channel();
-        let user = Window {
-            questions: Mutex::new(sender),
-            context: context.clone(),
-        };
+        let user = Asker::new(sender, context);
         let work = Task::start(context, move || {
             let secret = match secret {
                 Some(secret) => secret,

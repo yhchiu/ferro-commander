@@ -8,8 +8,8 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -37,6 +37,71 @@ impl Default for Remote {
             damage: None,
             needs_whole_files: false,
         }
+    }
+}
+
+/// The local file system in the role of an archive, which is a file somewhere else.
+pub struct Packed {
+    pub file: Location,
+    /// Names in the order that they are stored in.
+    pub order: &'static [&'static str],
+    /// What was read.
+    pub read: Mutex<Vec<String>>,
+    /// Never gets ready.
+    pub is_slow: bool,
+    /// The user does not want to answer.
+    pub is_refused: bool,
+}
+
+impl Vfs for Packed {
+    fn label(&self) -> String {
+        "packed".into()
+    }
+    fn caps(&self) -> Caps {
+        Caps::SYMLINK
+    }
+    fn origin(&self) -> Option<(Arc<dyn Vfs>, VPath)> {
+        Some((self.file.fs.clone(), self.file.path.clone()))
+    }
+    fn prepare(&self, _: Need, stop: &Arc<AtomicBool>) -> Result<()> {
+        if self.is_refused {
+            return Err(ErrorKind::Cancelled.into());
+        }
+        if !self.is_slow {
+            return Ok(());
+        }
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(ErrorKind::Cancelled.into())
+    }
+    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
+        let mut entries = LocalFs.list(dir)?;
+        entries.sort_by_key(|entry| self.order.iter().position(|name| *name == entry.name));
+        Ok(entries)
+    }
+    fn stat(&self, path: &VPath) -> Result<Entry> {
+        LocalFs.stat(path)
+    }
+    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        let name = path.name().unwrap_or_default().to_owned();
+        self.read.lock().unwrap().push(name);
+        LocalFs.open_read(path, offset)
+    }
+    fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    fn create_dir(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    fn remove_file(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    fn remove_dir(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    fn rename(&self, _: &VPath, _: &VPath, _: bool) -> Result<()> {
+        Err(ErrorKind::Unsupported.into())
     }
 }
 

@@ -13,6 +13,8 @@ texts! {
     // Commands
     cmd_open: "Open", "開啟";
     cmd_open_with: "Open with…", "開啟方式…";
+    cmd_open_archive: "Open as archive", "當成壓縮檔開啟";
+    cmd_archive_options: "Archive options…", "壓縮檔選項…";
     cmd_view: "View", "檢視";
     cmd_edit: "Edit", "編輯";
     cmd_quick_view: "Quick view", "快速檢視";
@@ -90,6 +92,7 @@ texts! {
     menu_marks: "Marks", "選取";
     menu_go: "Go", "前往";
     menu_view: "View", "檢視";
+    menu_archives: "Archives", "壓縮檔";
     menu_tools: "Tools", "工具";
 
     // Panes
@@ -115,6 +118,9 @@ texts! {
     path: "Path", "路徑";
     more_folders: "More folders", "更多資料夾";
     cannot_open: "Cannot open {0}", "無法開啟 {0}";
+    cannot_change: "Cannot change {0}", "無法修改 {0}";
+    fixed_archive: "Archives of this kind can only be read.", "這種壓縮檔只能讀取。";
+    not_an_archive: "No plugin knows how to open this file as an archive.", "沒有外掛能把這個檔案當成壓縮檔開啟。";
     computer: "Computer", "電腦";
 
     // Sidebar

@@ -104,7 +104,7 @@ pub fn open(file: File, request: &FileRequest, user: &dyn User) -> Result<Listin
             Content::File(index)
         };
         let attributes = entry.external_attributes();
-        let mode = (attributes >> 16) & 0o7777;
+        let mode = (attributes >> 16) & 0o777;
         let item = Item {
             size: if matches!(content, Content::File(_)) {
                 entry.size()

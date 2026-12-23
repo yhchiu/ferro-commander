@@ -152,10 +152,13 @@ impl Thumbnails {
         } else {
             LARGEST_FILE_OF_SERVER
         };
+        // Archives on this computer are fast enough.
+        let is_near =
+            || is_local || folder.file().is_some() && folder.outermost().fs.caps().has(Caps::LOCAL);
         if entry.kind.is_dir_like()
             || !is_picture(entry)
             || entry.size > limit
-            || !is_local && !settings.server_thumbnails
+            || !settings.server_thumbnails && !is_near()
         {
             return Thumbnail::None;
         }

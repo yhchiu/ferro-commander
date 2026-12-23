@@ -3,8 +3,9 @@
 use crate::i18n::{fill, t};
 use ferro_core::Location;
 use ferro_plugin::{abi::ABI_VERSION, host::LoadError};
-use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VfsError};
+use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, VfsError};
 use jiff::{Timestamp, tz::TimeZone};
+use std::path::MAIN_SEPARATOR_STR;
 
 /// Three significant digits and a unit.
 pub fn size(bytes: u64) -> String {
@@ -80,7 +81,19 @@ pub fn mode(mode: u32) -> String {
 
 /// A location the way the user would write it.
 pub fn location(location: &Location) -> String {
-    if location.fs.caps().has(Caps::LOCAL) {
+    if let Some(file) = location.file() {
+        // An archive is written like a folder.
+        let inside = location.path.relative_to(&VPath::root());
+        let inside = ferro_vfs::names::display(inside.unwrap_or_default()).into_owned();
+        let is_local = location.outermost().fs.caps().has(Caps::LOCAL);
+        let mut text = self::location(&file);
+        if !inside.is_empty() {
+            let separator = if is_local { MAIN_SEPARATOR_STR } else { "/" };
+            text += separator;
+            text += &inside.replace('/', separator);
+        }
+        text
+    } else if location.fs.caps().has(Caps::LOCAL) {
         LocalFs::show(&location.path)
     } else {
         let path = ferro_vfs::names::display(location.path.as_str()).into_owned();

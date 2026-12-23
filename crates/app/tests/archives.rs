@@ -1,0 +1,364 @@
+//! Archives in the panes.
+
+mod common;
+
+use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window, zip, zip_with};
+use egui::Key;
+use std::fs;
+use zip::{AesMode, write::SimpleFileOptions};
+
+const FILES: &[(&str, &[u8])] = &[
+    ("docs/", b""),
+    ("docs/b.txt", b"second"),
+    ("docs/deep/c.txt", b"third"),
+    ("a.txt", b"first"),
+];
+
+/// A window with files in the left folder, and the cursor on the first one.
+fn window(files: &[(&str, &[u8])]) -> Window {
+    let mut window = Window::new(&[]);
+    for (name, data) in files {
+        fs::write(window.path("left").join(name), data).unwrap();
+    }
+    window.press_with(CTRL, Key::R);
+    window.select(files[0].0);
+    window
+}
+
+#[test]
+fn archives_are_entered_and_left_like_folders() {
+    let mut window = window(&[("files.zip", &zip(FILES)), ("other.txt", b"")]);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["docs", "a.txt"], "{}", window.text());
+    // The name is on the tab and in the path.
+    assert!(window.text().contains("files.zip"));
+    window.picture("archive");
+    window.press(Key::ArrowDown);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["deep", "b.txt"]);
+    window.press(Key::F3);
+    assert!(!window.has("second"), "the cursor is on the way up");
+    window.select("b.txt");
+    window.press(Key::F3);
+    assert!(window.has("second"), "{}", window.text());
+    window.press(Key::Escape);
+
+    window.press(Key::Backspace);
+    assert_eq!(window.cursor(), "docs");
+    window.press(Key::Backspace);
+    assert_eq!(window.names(0), ["files.zip", "other.txt"]);
+    assert_eq!(window.cursor(), "files.zip");
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.names(0), ["docs", "a.txt"]);
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.names(0), ["deep", "b.txt"]);
+
+    // The folder with the archive is part of the path.
+    window.click_last("left");
+    assert_eq!(window.names(0), ["files.zip", "other.txt"]);
+    window.select("files.zip");
+    window.press_with(CTRL, Key::O);
+    assert_eq!(window.names(1), ["docs", "a.txt"], "{}", window.text());
+}
+
+#[test]
+fn copying_from_an_archive_unpacks_files() {
+    let files = [
+        FILES,
+        &[
+            ("docs/link", b"->b.txt"),
+            ("run", b"program"),
+            ("odd/", b""),
+        ],
+    ]
+    .concat();
+    let options = SimpleFileOptions::default().unix_permissions(0o750);
+    let mut window = window(&[("files.zip", &zip_with(&files, options))]);
+    window.press(Key::Enter);
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["docs", "odd", "a.txt", "run"]);
+    assert_eq!(window.read("right/docs/deep/c.txt"), "third");
+    assert_eq!(window.read("right/docs/link"), "second");
+    let found = fs::symlink_metadata(window.path("right/run")).unwrap();
+    let original = window.app().panes[0].tab().entries();
+    let original = original.iter().find(|entry| entry.name == "run").unwrap();
+    let time = found.modified().unwrap();
+    let time = time.duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert_eq!(original.modified, Some(time.as_millis() as i64));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(found.permissions().mode() & 0o777, 0o750);
+        let target = fs::read_link(window.path("right/docs/link")).unwrap();
+        assert_eq!(target.to_str(), Some("b.txt"));
+    }
+}
+
+#[test]
+fn archives_that_can_only_be_read_say_so() {
+    let mut window = window(&[("files.zip", &zip(FILES))]);
+    window.press(Key::Enter);
+    window.select("a.txt");
+    for key in [Key::F2, Key::F6, Key::F7, Key::F8] {
+        window.press(key);
+        assert!(window.has("Cannot change files.zip"), "{}", window.text());
+        assert!(!window.has("Cancel"), "{}", window.text());
+        assert_eq!(window.names(0), ["docs", "a.txt"]);
+    }
+}
+
+#[test]
+fn archives_in_archives_are_opened_as_well() {
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let inner = zip_with(FILES, stored);
+    let outer = zip(&[("inner.zip", &inner), ("more/readme.txt", b"hello")]);
+    let mut window = window(&[("outer.zip", &outer)]);
+    window.press(Key::Enter);
+    window.select("inner.zip");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["docs", "a.txt"], "{}", window.text());
+    window.select("docs");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.read("right/docs/deep/c.txt"), "third");
+
+    let inside = window.path("left/outer.zip/inner.zip/docs");
+    window.press_with(CTRL, Key::L);
+    window.type_text(&inside.display().to_string());
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["deep", "b.txt"], "{}", window.text());
+    for _ in 0..3 {
+        window.press(Key::Backspace);
+    }
+    assert_eq!(window.cursor(), "outer.zip");
+}
+
+#[test]
+fn passwords_are_asked_for_once() {
+    let options = SimpleFileOptions::default().with_aes_encryption(AesMode::Aes256, "geheim");
+    let mut window = window(&[("secret.zip", &zip_with(FILES, options))]);
+    // Without an answer, everything stays as it is.
+    window.press(Key::Enter);
+    assert!(window.has("Encrypted archive"), "{}", window.text());
+    window.press(Key::Escape);
+    assert_eq!(window.names(0), ["secret.zip"], "{}", window.text());
+
+    // Names can be seen without the password.
+    window.press(Key::Enter);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["docs", "a.txt"], "{}", window.text());
+    window.select("a.txt");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert!(window.has("Encrypted archive"), "{}", window.text());
+    window.press(Key::Escape);
+    assert_eq!(window.names(1), [""; 0]);
+    window.press(Key::F3);
+    assert!(window.has("Encrypted archive"), "{}", window.text());
+    window.press(Key::Escape);
+    window.press(Key::Escape);
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    window.harness_press(Key::Enter);
+    window.wait("a problem", |w| w.has("Skip"));
+    window.answer("Skip");
+    assert_eq!(window.names(1), [""; 0]);
+
+    // The question comes again as soon as somebody wants more than names.
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    window.type_text("wrong");
+    window.press(Key::Enter);
+    assert!(window.text().contains("not the right"), "{}", window.text());
+    window.type_text("geheim");
+    window.picture("archive-password");
+    window.press(Key::Enter);
+    assert_eq!(window.read("right/a.txt"), "first");
+
+    // It is known until the program ends, and stored nowhere.
+    let here = window.path("right");
+    window.press_with(CTRL, Key::L);
+    window.type_text(&here.display().to_string());
+    window.press(Key::Enter);
+    window.press_with(CTRL, Key::T);
+    window.press_with(CTRL, Key::W);
+    window.press_with(CTRL, Key::L);
+    window.type_text(&window.path("left/secret.zip").display().to_string());
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["docs", "a.txt"], "{}", window.text());
+    let config = fs::read_to_string(window.path("config/settings.json")).unwrap();
+    assert!(!config.contains("geheim"));
+}
+
+#[test]
+fn paths_can_lead_into_archives_and_out_of_them() {
+    let mut window = window(&[("files.zip", &zip(FILES)), ("not.zip", b"text")]);
+    let left = window.path("left");
+    let mut go = |text: &str| {
+        window.press_with(CTRL, Key::L);
+        window.type_text(text);
+        window.press(Key::Enter);
+        window.names(0)
+    };
+    let inside = left.join("files.zip").join("docs");
+    let files = ["files.zip", "not.zip"];
+    assert_eq!(go(&inside.display().to_string()), ["deep", "b.txt"]);
+    assert_eq!(go("deep"), ["c.txt"]);
+    assert_eq!(go("../../.."), files);
+    assert_eq!(go("files.zip"), ["docs", "a.txt"]);
+    assert_eq!(go(&left.display().to_string()), files);
+    assert_eq!(go("files.zip/nothing"), files);
+    assert_eq!(go("not.zip"), files);
+    assert!(
+        window.text().contains("No plugin knows"),
+        "{}",
+        window.text()
+    );
+}
+
+#[test]
+fn a_tab_with_an_archive_comes_back_with_its_folder() {
+    let mut window = window(&[("files.zip", &zip(FILES))]);
+    window.press(Key::Enter);
+    window.select("docs");
+    window.press(Key::Enter);
+    let mut window = window.restart_as_it_was();
+    assert_eq!(window.names(0), ["files.zip"], "{}", window.text());
+}
+
+#[test]
+fn any_file_can_be_opened_as_an_archive() {
+    let mut window = window(&[("letter.docx", &zip(FILES)), ("text.txt", b"text")]);
+    window.press_with(CTRL, Key::PageDown);
+    assert_eq!(window.names(0), ["docs", "a.txt"], "{}", window.text());
+    window.press_with(CTRL, Key::PageUp);
+    assert_eq!(window.cursor(), "letter.docx");
+    window.select("text.txt");
+    window.press_with(CTRL, Key::PageDown);
+    assert_eq!(window.names(0), ["letter.docx", "text.txt"]);
+    assert!(
+        window.text().contains("No plugin knows"),
+        "{}",
+        window.text()
+    );
+    window.press_with(CTRL_SHIFT, Key::Q);
+    assert!(window.has("text"));
+}
+
+#[test]
+fn the_encoding_of_names_can_be_chosen() {
+    // "表" in Shift JIS, which is too short to be recognised.
+    let archive = zip(&[("AB.txt", b"text")]);
+    let mut old = archive.clone();
+    let places: Vec<_> = archive.windows(2).enumerate().collect();
+    for (place, _) in places.iter().filter(|(_, bytes)| *bytes == b"AB") {
+        old[*place..place + 2].copy_from_slice(b"\x95\x5c");
+    }
+    let mut window = window(&[("old.zip", &old)]);
+    window.press(Key::Enter);
+    assert_ne!(window.names(0), ["表.txt"]);
+    window.click("Archive options…");
+    window.click_combo("Encoding of names");
+    window.click_last("Japanese (Shift JIS)");
+    window.picture("archive-options");
+    window.answer("OK");
+    assert_eq!(window.names(0), ["表.txt"], "{}", window.text());
+    window.press(Key::Backspace);
+    assert!(!window.has("Archive options…"));
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["表.txt"]);
+}
+
+#[test]
+fn changes_of_the_archive_are_noticed() {
+    let mut window = window(&[("files.zip", &zip(FILES))]);
+    window.press(Key::Enter);
+    let archive = window.path("left/files.zip");
+    fs::write(&archive, zip(&[("new.txt", b"new")])).unwrap();
+    window.wait("the new list", |w| w.names(0) == ["new.txt"]);
+    // While somebody writes it, the old list stays without complaints.
+    fs::write(&archive, b"PK\x03\x04").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    window.settle();
+    assert_eq!(window.names(0), ["new.txt"]);
+    assert!(!window.has("Cannot open"), "{}", window.text());
+    fs::remove_file(archive).unwrap();
+    window.wait("the folder", |w| w.names(0).is_empty());
+}
+
+#[test]
+fn drives_with_archives_can_be_removed() {
+    let mut window = Window::new(&[]);
+    let drive = window.path("drive");
+    fs::create_dir(&drive).unwrap();
+    let inner = zip(FILES);
+    fs::write(drive.join("files.zip"), zip(&[("in.zip", &inner)])).unwrap();
+    window.drives.add("STICK", &drive, true);
+    window.press_with(CTRL, Key::R);
+    window.app().drives.refresh();
+    window.wait("the drive", |w| w.has("STICK"));
+    window.click("STICK");
+    window.select("files.zip");
+    window.press(Key::Enter);
+    window.select("in.zip");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["docs", "a.txt"], "{}", window.text());
+    window.press_with(CTRL, Key::C);
+    window.click("Eject STICK");
+    assert!(!window.has("a.txt"), "{}", window.text());
+    // Nothing may keep the drive busy.
+    #[cfg(target_os = "linux")]
+    for file in fs::read_dir("/proc/self/fd").unwrap() {
+        let file = fs::read_link(file.unwrap().path()).unwrap_or_default();
+        assert!(!file.starts_with(&drive), "{}", file.display());
+    }
+    fs::rename(&drive, window.path("gone")).unwrap();
+}
+
+#[test]
+fn other_programs_get_a_copy_that_they_cannot_change() {
+    let mut window = window(&[("files.zip", &zip(FILES))]);
+    window.press(Key::Enter);
+    window.select("a.txt");
+    window.press_with(SHIFT, Key::Enter);
+    window.press(Key::Enter);
+    let started = window.programs.started.lock().unwrap().clone();
+    let [(_, file)] = &*started else {
+        panic!("{started:?}")
+    };
+    assert_eq!(fs::read_to_string(file).unwrap(), "first");
+    assert!(fs::metadata(file).unwrap().permissions().readonly());
+    let _window = window.restart();
+    assert!(!file.exists());
+}
+
+#[test]
+fn archives_on_servers_are_opened_as_well() {
+    let mut window = window(&[("files.zip", &zip(FILES))]);
+    window.press(Key::Tab);
+    window.press_with(CTRL, Key::N);
+    window.click("Memory");
+    window.type_text("archives");
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["files.zip"], "{}", window.text());
+
+    window.press(Key::Tab);
+    window.select("files.zip");
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["docs", "a.txt"], "{}", window.text());
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["docs", "a.txt", "files.zip"]);
+    assert_eq!(window.read("left/docs/deep/c.txt"), "third");
+
+    // The archive goes together with the connection.
+    window.click("Disconnect Network");
+    let place = window.app().panes[1].tab().location.clone();
+    assert!(place.file().is_none(), "{}", window.text());
+}

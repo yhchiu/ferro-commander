@@ -1,6 +1,7 @@
 //! What the window shows. Nothing here changes files or folders: the parts
 //! return wishes, which [`crate::app::App`] carries out.
 
+pub mod archive_options;
 pub mod bars;
 pub mod connect;
 pub mod dialogs;
@@ -11,6 +12,7 @@ pub mod jobs;
 pub mod keys;
 pub mod open_with;
 pub mod pane;
+pub mod question;
 pub mod rename;
 pub mod search;
 pub mod settings;
@@ -124,12 +126,12 @@ pub fn icon_button_at(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool)
 }
 
 /// A labelled choice of one among several.
-pub fn dropdown<T: PartialEq + Clone>(
+pub fn dropdown<'a, T: PartialEq + Clone>(
     ui: &mut Ui,
     id: Id,
     label: &str,
     value: &mut T,
-    options: impl IntoIterator<Item = (T, &'static str)>,
+    options: impl IntoIterator<Item = (T, &'a str)>,
 ) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;

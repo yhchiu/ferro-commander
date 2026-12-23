@@ -1,9 +1,12 @@
 mod common;
 
-use common::{Remote, Tree, run, wait_until};
+use common::{Packed, Remote, Tree, run, wait_until};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 fn transfer(from: Location, items: &[&str], to: Location) -> Transfer {
     Transfer {
@@ -342,6 +345,91 @@ fn pausing_and_cancelling() {
     let end = wait_until(&job, |s| s.state.is_over());
     assert_eq!(end.state, State::Cancelled);
     target.expect("");
+}
+
+fn packed(tree: &Tree, is_slow: bool) -> (Arc<Packed>, Location) {
+    let packed = Arc::new(Packed {
+        file: Location::new(Remote::working(), VPath::new("/some/files.zip")),
+        order: &["c", "a", "dir", "z", "b"],
+        read: Mutex::default(),
+        is_slow,
+        is_refused: false,
+    });
+    let place = Location::new(packed.clone(), tree.local().path);
+    (packed, place)
+}
+
+#[test]
+fn files_of_archives_are_read_in_their_order() {
+    let source = Tree::new("a=A\nb=B\nc=C\ndir/b=1\ndir/z=2");
+    let target = Tree::new("");
+    let (packed, from) = packed(&source, false);
+    let items = ["a", "b", "c", "dir"];
+    run(Action::Copy(transfer(from, &items, target.local())), &[]);
+    assert_eq!(*packed.read.lock().unwrap(), ["c", "a", "z", "b", "b"]);
+    target.expect("a=A\nb=B\nc=C\ndir/b=1\ndir/z=2");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_in_archives_stay_links_if_possible() {
+    let source = Tree::new("dir/a=A\ndir/b->a");
+    let target = Tree::new("");
+    let (_, from) = packed(&source, false);
+    let copy = |to| Action::Copy(transfer(from.clone(), &["dir"], to));
+    run(copy(target.local()), &[]);
+    target.expect("dir/a=A\ndir/b->a");
+    let server = Tree::new("");
+    run(copy(remote(&server)), &[]);
+    server.expect("dir/a=A\ndir/b->a");
+}
+
+#[test]
+fn opening_an_archive_can_be_cancelled() {
+    let (source, target) = (Tree::new("a=A"), Tree::new(""));
+    let (_, from) = packed(&source, true);
+    let action = Action::Copy(transfer(from, &["a"], target.local()));
+    let job = Job::start(action, &Queue::new(1), || {});
+    wait_until(&job, |s| s.state == State::Scanning);
+    job.cancel();
+    assert_eq!(
+        wait_until(&job, |s| s.state.is_over()).state,
+        State::Cancelled
+    );
+    target.expect("");
+}
+
+#[test]
+fn without_an_answer_to_an_archive_nothing_happens() {
+    let (source, target) = (Tree::new("a=A"), Tree::new(""));
+    let packed = Packed {
+        file: Location::new(Remote::working(), VPath::new("/files.zip")),
+        order: &[],
+        read: Mutex::default(),
+        is_slow: false,
+        is_refused: true,
+    };
+    let from = Location::new(Arc::new(packed), source.local().path);
+    let action = Action::Copy(transfer(from, &["a"], target.local()));
+    let job = Job::start(action, &Queue::new(1), || {});
+    let end = wait_until(&job, |s| s.question.is_some() || s.state.is_over());
+    assert_eq!(end.state, State::Cancelled);
+    target.expect("");
+}
+
+#[test]
+fn above_an_archive_is_the_folder_that_it_is_in() {
+    let tree = Tree::new("");
+    let (packed, _) = packed(&tree, false);
+    let top = Location::new(packed.clone(), VPath::root());
+    let file = &packed.file;
+    let folder = Location::new(file.fs.clone(), VPath::new("/some"));
+    assert_eq!(top.above(), Some((folder, "files.zip".into())));
+    let inner = top.child("a").child("b");
+    assert_eq!(inner.above(), Some((top.child("a"), "b".into())));
+    assert_eq!(inner.outermost(), *file);
+    assert_eq!(file.outermost(), *file);
+    assert_eq!(Location::new(file.fs.clone(), VPath::root()).above(), None);
 }
 
 #[test]

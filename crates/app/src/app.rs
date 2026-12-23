@@ -1,6 +1,7 @@
 //! The state of the program, and everything that changes it.
 
 use crate::{
+    archives::Archives,
     background::Task,
     borrowed::Borrowed,
     clipboard::{self, Clipboard, Paste},
@@ -26,11 +27,13 @@ use crate::{
     ui,
     ui::{
         Page,
+        archive_options::ArchiveOptions,
         connect::ConnectForm,
         dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
         editor::Editor,
         files::naming::Naming,
         open_with::OpenWith,
+        question::QuestionForm,
         rename::RenamePage,
         search::SearchPage,
         settings::{Category, SettingsPage, Sources},
@@ -53,9 +56,9 @@ use ferro_core::{
     sort::Column,
 };
 use ferro_plugin::host;
-use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath};
+use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, Vfs};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     env::consts::DLL_SUFFIX,
     ffi::OsString,
     path::{Path, PathBuf},
@@ -74,8 +77,8 @@ pub enum Act {
     /// Starts another program, see [`toolbar::arguments`].
     StartProgram(String),
     NewTabHere(Location),
-    /// Another folder of the same file system.
-    GoToPath(usize, VPath),
+    /// A folder above the one that a pane shows.
+    GoToPlace(usize, Location),
     /// A folder that the user typed.
     GoToText(usize, String),
     NewTab(usize, Location),
@@ -121,6 +124,8 @@ pub enum Act {
     ShowFile(Location, String),
     /// Leaves the page and lists items from below a folder.
     ShowPlaces(Location, Vec<VPath>),
+    /// Opens an archive anew with these values for its fields.
+    ChooseForArchive(Location, BTreeMap<String, String>),
     ClosePage,
     /// A file has other contents.
     Changed(Location),
@@ -149,11 +154,12 @@ pub struct Shared<'a> {
     pub settings: &'a Settings,
     pub drives: &'a Drives,
     pub network: &'a Network,
+    pub archives: &'a Archives,
     pub places: &'a [Place],
     /// The pane that has the keyboard.
     pub active: usize,
-    /// Its folder.
-    pub here: &'a Location,
+    /// Its folder, or the archive that it shows.
+    pub here: Location,
     /// How that is shown.
     pub view: View,
     /// Whether it shows the files of all subfolders.
@@ -195,6 +201,7 @@ pub struct App {
     thumbnails: Thumbnails,
     clipboard: Clipboard,
     pub jobs: Jobs,
+    archives: Archives,
     dialogs: Vec<Open>,
     last_dialog: u64,
     toasts: Toasts,
@@ -224,6 +231,10 @@ pub struct App {
     has_told_of_crash: bool,
     /// For files that are fetched to be opened. Removed at the end.
     scratch: Option<PathBuf>,
+    /// Those of them that cannot be changed.
+    fixed_copies: Vec<PathBuf>,
+    /// Files that somebody wanted to look into before the plugins were there, and the pane.
+    early: Vec<(usize, Location)>,
 }
 
 impl App {
@@ -271,6 +282,7 @@ impl App {
             ),
             clipboard: Clipboard::new(options.desktop),
             jobs: Jobs::new(settings.parallel_jobs),
+            archives: Archives::new(context),
             dialogs: Vec::new(),
             last_dialog: 0,
             toasts: Toasts::default(),
@@ -293,6 +305,8 @@ impl App {
             may_quit: false,
             has_told_of_crash: false,
             scratch: None,
+            fixed_copies: Vec::new(),
+            early: Vec::new(),
             context: context.clone(),
             storage: options.storage,
             saved: settings.clone(),
@@ -362,6 +376,10 @@ impl App {
         self.save_settings();
         self.jobs.cancel_all();
         if let Some(scratch) = self.scratch.take() {
+            #[cfg(windows)]
+            for copy in &self.fixed_copies {
+                system::allow_changes(copy);
+            }
             // Fails on Windows as long as a program shows one of the files.
             let _ = std::fs::remove_dir_all(scratch);
         }
@@ -374,9 +392,10 @@ impl App {
             settings: &self.settings,
             drives: &self.drives,
             network: &self.network,
+            archives: &self.archives,
             places: &self.places,
             active: self.active,
-            here: &self.panes[self.active].tab().location,
+            here: self.panes[self.active].tab().location.outermost(),
             view: self.panes[self.active].tab().view(),
             is_flat: self.panes[self.active].tab().is_flat(),
             has_quick_view: self.quick_view.is_some(),
@@ -461,16 +480,17 @@ impl App {
             *split = 0.5;
         }
         let areas = [area.with_max_x(middle), area.with_min_x(middle + GAP)];
-        let here = self.panes[self.active].tab().location.clone();
+        let here = self.panes[self.active].tab().location.outermost();
         let view = self.panes[self.active].tab().view();
         let is_flat = self.panes[self.active].tab().is_flat();
         let shared = Shared {
             settings: &self.settings,
             drives: &self.drives,
             network: &self.network,
+            archives: &self.archives,
             places: &self.places,
             active: self.active,
-            here: &here,
+            here,
             view,
             is_flat,
             has_quick_view: self.quick_view.is_some(),
@@ -738,7 +758,18 @@ impl App {
                 let title = t().plugin_not_removed.to_owned();
                 self.toasts.bad(title, format::error(&error));
             }
-            Some(Done::Found) | None => {}
+            Some(Done::Found) => {
+                self.archives.set_plugins(self.network.files.loaded());
+                for (side, file) in std::mem::take(&mut self.early) {
+                    if let Some(inside) = self.archives.enclosed(&file) {
+                        self.go(side, inside);
+                    }
+                }
+            }
+            None => {}
+        }
+        while let Some(asked) = self.archives.question() {
+            self.open_dialog(Dialog::Question(QuestionForm::new(asked)));
         }
         for finished in self.jobs.poll(&context) {
             let touched = finished.action.touched();
@@ -750,7 +781,13 @@ impl App {
                     place,
                     program,
                 } if finished.success => {
-                    self.borrowed.add(place, copy.clone(), &context);
+                    if place.fs.caps().has(Caps::WRITE) {
+                        self.borrowed.add(place, copy.clone(), &context);
+                    } else {
+                        // The other program shall tell that changes would get lost.
+                        system::prevent_changes(&copy);
+                        self.fixed_copies.push(copy.clone());
+                    }
                     self.start_with(&copy, &program);
                 }
                 Then::Returned(loan) => self.borrowed.returned(loan, finished.success, &context),
@@ -769,6 +806,15 @@ impl App {
         let tab = &mut self.panes[side].tabs[index];
         match tab.poll() {
             Some(Arrival::Failed(location, error)) => {
+                let is_file = matches!(error.kind, ErrorKind::NotADirectory | ErrorKind::NotFound);
+                if is_file && (!tab.is_loaded || location != tab.location) {
+                    if let Some(inside) = self.archives.enclosed(&location) {
+                        return tab.go(inside, None, &context);
+                    }
+                    if self.network.files.is_busy() {
+                        self.early.push((side, location.clone()));
+                    }
+                }
                 if let Some(refuge) = tab.refuge(&location, &error) {
                     tab.flee(refuge, &context);
                 } else if !tab.is_loaded {
@@ -777,7 +823,15 @@ impl App {
                 }
                 if error.kind != ErrorKind::Cancelled && index == self.panes[side].active {
                     let title = fill(t().cannot_open, &[&format::location(&location)]);
-                    self.toasts.bad(title, format::error(&error));
+                    let is_unknown = error.kind == ErrorKind::Unsupported
+                        && error.message.is_empty()
+                        && location.file().is_some();
+                    let text = if is_unknown {
+                        t().not_an_archive.to_owned()
+                    } else {
+                        format::error(&error)
+                    };
+                    self.toasts.bad(title, text);
                 }
             }
             Some(Arrival::Loaded) if self.filtering == Some(side) => {
@@ -796,14 +850,20 @@ impl App {
         let mut watched = HashSet::new();
         for pane in &mut self.panes {
             let tab = pane.tab_mut();
-            let Some(folder) = tab.location.fs.native_path(&tab.location.path) else {
+            // An archive changes together with the folder that it is in.
+            let folder = match tab.location.file() {
+                Some(_) => tab.location.outermost().above().map(|(folder, _)| folder),
+                None => Some(tab.location.clone()),
+            };
+            let folder = folder.and_then(|folder| folder.fs.native_path(&folder.path));
+            let Some(folder) = folder else {
                 continue;
             };
             // The folder itself is listed by its parent too, so it is taken here
             // only when it is time.
             if tab.may_reload() {
                 if !tab.is_loading() && self.watcher.take_change(&folder) {
-                    tab.reload(&context);
+                    tab.look_again(&context);
                 }
             } else {
                 context.request_repaint_after(Duration::from_millis(300));
@@ -900,9 +960,8 @@ impl App {
             .flat_map(|side| (0..self.panes[side].tabs.len()).map(move |index| (side, index)))
             .filter(|&(side, index)| {
                 let tab = &self.panes[side].tabs[index];
-                tab.location.fs.caps().has(Caps::LOCAL)
-                    && !tab.is_loading()
-                    && !exists(&tab.location)
+                let place = tab.location.outermost();
+                place.fs.caps().has(Caps::LOCAL) && !tab.is_loading() && !exists(&place)
             })
             .collect();
         for (side, index) in lost {
@@ -922,10 +981,9 @@ impl App {
             Act::GoHere(to) => self.go(self.active, to),
             Act::StartProgram(line) => self.start_program(&line),
             Act::NewTabHere(at) => self.new_tab(self.active, at),
-            Act::GoToPath(side, path) => {
-                let fs = self.panes[side].tab().location.fs.clone();
+            Act::GoToPlace(side, to) => {
                 self.activate(side);
-                self.go(side, Location::new(fs, path));
+                self.go(side, to);
             }
             Act::GoToText(side, text) => {
                 if let Some(to) = self.network.find(text.trim()) {
@@ -1059,6 +1117,12 @@ impl App {
                 self.close_page();
                 let source = Source::Places(Arc::new(places));
                 self.panes[self.active].show(base, source, None, &context);
+            }
+            Act::ChooseForArchive(at, values) => {
+                if let Some(archive) = self.archives.find(&at.fs) {
+                    archive.choose(values);
+                    self.reload_where(|tab| Arc::ptr_eq(&tab.location.fs, &at.fs));
+                }
             }
             Act::ClosePage => self.close_page(),
             Act::Changed(place) => {
@@ -1196,11 +1260,20 @@ impl App {
         let Some(session) = self.network.disconnect(site) else {
             return;
         };
-        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-            tab.forget(&session.fs, pane::local(pane::home()), &self.context);
+        let is_there = |place: &Location| Arc::ptr_eq(&place.fs, &session.fs);
+        for archive in self.archives.below(is_there) {
+            self.leave(&archive);
         }
-        self.clipboard.forget(&session.fs);
-        self.search.take_if(|search| search.is_on(&session.fs));
+        self.leave(&session.fs);
+    }
+
+    /// Lets go of a file system for good.
+    fn leave(&mut self, fs: &Arc<dyn Vfs>) {
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            tab.forget(fs, pane::local(pane::home()), &self.context);
+        }
+        self.clipboard.forget(fs);
+        self.search.take_if(|search| search.is_on(fs));
     }
 
     fn report(&mut self, result: std::io::Result<()>) {
@@ -1215,10 +1288,14 @@ impl App {
             && let Some(path) = &drive.path
         {
             // The program itself must not be what keeps the drive busy.
+            let is_there =
+                |place: &Location| place.fs.caps().has(Caps::LOCAL) && place.path.starts_with(path);
+            for archive in self.archives.below(is_there) {
+                self.leave(&archive);
+            }
             let home = pane::local(pane::home());
             for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-                let is_local = tab.location.fs.caps().has(Caps::LOCAL);
-                if is_local && tab.location.path.starts_with(path) {
+                if is_there(&tab.location) {
                     tab.flee(home.clone(), &self.context);
                 }
             }
@@ -1228,7 +1305,23 @@ impl App {
     }
 
     /// Asks where to copy or move the chosen items of a pane.
+    /// Tells it if nothing can be changed in the folder of a pane.
+    fn is_fixed(&mut self, side: usize) -> bool {
+        let place = &self.panes[side].tab().location;
+        let file = place.file().filter(|_| !place.fs.caps().has(Caps::WRITE));
+        let is_fixed = file.is_some();
+        if let Some(file) = file {
+            let name = ferro_vfs::names::display(file.path.name().unwrap_or_default());
+            let title = fill(t().cannot_change, &[&name]);
+            self.toasts.bad(title, t().fixed_archive.to_owned());
+        }
+        is_fixed
+    }
+
     fn transfer(&mut self, side: usize, to: Location, moves: bool) {
+        if moves && self.is_fixed(side) {
+            return;
+        }
         let tab = self.panes[side].tab();
         let items = tab.chosen_paths();
         if !items.is_empty() {
@@ -1239,6 +1332,9 @@ impl App {
     }
 
     fn remove(&mut self, permanent: bool) {
+        if self.is_fixed(self.active) {
+            return;
+        }
         let tab = self.tab();
         let items = tab.chosen_paths();
         if !items.is_empty() {
@@ -1279,6 +1375,8 @@ impl App {
         let place = tab.place(&entry);
         if entry.kind.is_dir_like() {
             pane.go(place, None, &context);
+        } else if self.archives.is_archive(&entry.name) {
+            pane.go(self.archives.contents(place), None, &context);
         } else {
             self.open_with(place, Program::Usual);
         }
@@ -1415,6 +1513,9 @@ impl App {
     }
 
     fn paste(&mut self) {
+        if self.is_fixed(self.active) {
+            return;
+        }
         match self.clipboard.paste() {
             None => self
                 .toasts
@@ -1483,6 +1584,24 @@ impl App {
                     self.act(Act::OpenEditor(place, entry.into()));
                 }
             }
+            Command::OpenArchive => {
+                let pane = &mut self.panes[side];
+                let Some(item) = pane.tab().current() else {
+                    return;
+                };
+                let mut place = pane.tab().place(item);
+                if !item.kind.is_dir_like() {
+                    place = self.archives.contents(place);
+                }
+                pane.go(place, None, &context);
+            }
+            Command::ArchiveOptions => {
+                let at = self.tab().location.clone();
+                if let Some(archive) = self.archives.with_options(&at.fs) {
+                    let form = ArchiveOptions::new(at, &archive);
+                    self.open_dialog(Dialog::ArchiveOptions(form));
+                }
+            }
             Command::OpenWith => {
                 let tab = self.tab();
                 if let Some(item) = tab.current().filter(|item| !item.kind.is_dir_like()) {
@@ -1495,6 +1614,8 @@ impl App {
                 let to = self.panes[other].tab().location.clone();
                 self.transfer(side, to, command == Command::Move);
             }
+            Command::Rename | Command::MultiRename | Command::NewFolder | Command::NewFile
+                if self.is_fixed(side) => {}
             Command::Rename => {
                 ui::files::naming::start(self.tab());
             }
@@ -1631,9 +1752,12 @@ impl App {
                 self.go(other, here);
             }
             Command::OpenOther => {
-                let tab = self.tab();
+                let tab = self.panes[side].tab();
                 let (to, select) = match tab.current() {
                     Some(item) if item.kind.is_dir_like() => (tab.place(item), None),
+                    Some(item) if self.archives.is_archive(&item.name) => {
+                        (self.archives.contents(tab.place(item)), None)
+                    }
                     // In a mixed list, this tells where the file is.
                     Some(item) => (tab.holder(item), Some(item.name.clone())),
                     None => (tab.location.clone(), None),
@@ -1803,6 +1927,11 @@ impl App {
 
     /// For tests: whether everything that was started has ended.
     pub fn is_idle(&self) -> bool {
+        // Everything waits for the answer.
+        let is_question = |open: &Open| matches!(open.dialog, Dialog::Question(_));
+        if self.dialogs.last().is_some_and(is_question) {
+            return true;
+        }
         let is_naming = |tab: &Tab| tab.naming.as_ref().is_some_and(Naming::is_busy);
         let is_loading = |tab: &Tab| tab.is_loading() || is_naming(tab);
         !self.jobs.is_busy()
@@ -1822,6 +1951,17 @@ impl App {
 
 /// Understands a place that the user typed. Relative ones start at `base`.
 pub fn parse_location(text: &str, base: &Location) -> Location {
+    if let Some(file) = base.file() {
+        // An archive is written like a folder.
+        let inside = base.path.relative_to(&VPath::root()).unwrap_or_default();
+        let here = Location::new(file.fs.clone(), file.path.resolve(inside));
+        let to = parse_location(text, &here);
+        let is_same_fs = to == Location::new(file.fs.clone(), to.path.clone());
+        return match to.path.relative_to(&file.path) {
+            Some(path) if is_same_fs => Location::new(base.fs.clone(), VPath::new(path)),
+            _ => to,
+        };
+    }
     let text = text.trim();
     let (text, is_file) = match text.strip_prefix("file://") {
         Some(rest) => (rest, true),

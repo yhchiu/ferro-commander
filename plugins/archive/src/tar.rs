@@ -415,7 +415,7 @@ impl Found {
             content,
             size: 0,
             modified: notes.modified.or_else(rough),
-            mode: header.mode().ok().map(|mode| mode & 0o7777),
+            mode: header.mode().ok().map(|mode| mode & 0o777),
             ..Item::default()
         };
         if let Content::File(_) = item.content {

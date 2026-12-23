@@ -1,6 +1,7 @@
 //! The user interface of Ferro Commander.
 
 pub mod app;
+pub mod archives;
 mod background;
 mod borrowed;
 mod clipboard;
@@ -18,6 +19,7 @@ pub mod pane;
 mod picture;
 pub mod plugins;
 pub mod programs;
+pub mod questions;
 pub mod secrets;
 pub mod settings;
 pub mod source;

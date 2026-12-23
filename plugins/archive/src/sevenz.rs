@@ -272,7 +272,7 @@ pub fn open(file: File, request: &FileRequest, user: &dyn User) -> Result<Listin
             size: if is_file { place.size } else { 0 },
             content,
             modified: time.filter(|_| entry.has_last_modified_date),
-            mode: mode.map(|mode| mode & 0o7777),
+            mode: mode.map(|mode| mode & 0o777),
             is_readonly: mode.is_none() && attributes & 1 != 0,
             is_hidden: attributes & 2 != 0,
         };

@@ -10,7 +10,10 @@ use ferro_vfs::{Entry, VPath, Vfs, VfsError};
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -271,6 +274,8 @@ struct Status {
 struct Shared {
     status: Mutex<Status>,
     changed: Condvar,
+    /// The same as `cancelled`, for others.
+    stop: Arc<AtomicBool>,
     /// Called when the user should see something new right away.
     notify: Box<dyn Fn() + Send + Sync>,
 }
@@ -373,6 +378,7 @@ impl Job {
                 answer: None,
             }),
             changed: Condvar::new(),
+            stop: Arc::default(),
             notify: Box::new(notify),
         });
         let job = Job {
@@ -423,6 +429,7 @@ impl Job {
 
     /// Stops soon. What was finished stays, and no half-written file is left.
     pub fn cancel(&self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
         self.shared.update(|status| {
             status.cancelled = true;
             status.question = None;

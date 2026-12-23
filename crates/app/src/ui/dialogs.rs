@@ -1,11 +1,13 @@
 //! Windows that ask before something happens.
 
 use super::{
+    archive_options::ArchiveOptions,
     complaint,
     connect::{self, ConnectForm},
     note,
     pane::select,
     primary_button,
+    question::{QuestionForm, Reply},
     settings::{self, SettingsPage, Sources},
 };
 use crate::{
@@ -47,6 +49,9 @@ pub enum Dialog {
     },
     Properties(Properties),
     OpenWith(Box<OpenWith>),
+    ArchiveOptions(ArchiveOptions),
+    /// A plugin wants to know something about an archive.
+    Question(QuestionForm),
     Connect(Box<ConnectForm>),
     /// Asks before a saved server is removed.
     Forget(Site),
@@ -99,6 +104,16 @@ impl Open {
             Dialog::Name(form) => form.show(context, id, is_new, acts),
             Dialog::Properties(form) => form.show(context, id, is_new, acts),
             Dialog::OpenWith(form) => form.show(context, id, is_new, acts),
+            Dialog::ArchiveOptions(form) => form.show(context, id, is_new, acts),
+            Dialog::Question(form) => match form.show(context, id) {
+                None => true,
+                Some(reply) => {
+                    if matches!(reply, Reply::Answer) {
+                        form.answer();
+                    }
+                    false
+                }
+            },
             Dialog::Pattern { text, set } => {
                 let title = if *set {
                     t().mark_title
@@ -272,7 +287,7 @@ pub fn is_confirmed(ui: &Ui) -> bool {
 }
 
 /// The buttons below a form. `submitted` is whether Enter was pressed in a field.
-fn footer(
+pub fn footer(
     ui: &mut Ui,
     label: &str,
     danger: bool,

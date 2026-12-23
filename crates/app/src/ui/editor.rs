@@ -22,7 +22,9 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
-use ferro_vfs::{Entry, ErrorKind, Kind, MetaChange, Result, VfsError, WriteMode, WriteOptions};
+use ferro_vfs::{
+    Entry, ErrorKind, Kind, MetaChange, Need, Result, VfsError, WriteMode, WriteOptions,
+};
 use std::io::Write;
 
 /// Larger texts make typing slow.
@@ -64,6 +66,7 @@ impl Editor {
     pub fn new(place: Location, entry: Entry, context: &egui::Context) -> Self {
         let from = place.clone();
         let load = move |wish: &Wish| {
+            from.fs.prepare(Need::Contents, wish.stop())?;
             let (data, is_complete) = content::read_start(&from, LIMIT, |_| !wish.is_gone())?;
             if is_complete {
                 Document::read(&data)

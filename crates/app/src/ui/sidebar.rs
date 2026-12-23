@@ -219,7 +219,7 @@ fn item(
 
 /// Whether the active pane shows this folder.
 fn is_here(shared: &Shared, path: &VPath) -> bool {
-    *shared.here == local(path.clone())
+    shared.here == local(path.clone())
 }
 
 fn folder(

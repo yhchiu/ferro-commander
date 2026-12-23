@@ -16,6 +16,32 @@ impl Location {
     pub fn child(&self, name: &str) -> Self {
         Self::new(self.fs.clone(), self.path.child(name))
     }
+
+    /// The file whose contents this is a part of, such as an archive.
+    pub fn file(&self) -> Option<Self> {
+        self.fs.origin().map(|(fs, path)| Self::new(fs, path))
+    }
+
+    /// The archive that this is in, or this itself if it is in none. If an archive is in
+    /// another one, this is the outer one.
+    pub fn outermost(&self) -> Self {
+        let mut place = self.clone();
+        while let Some(file) = place.file() {
+            place = file;
+        }
+        place
+    }
+
+    /// The folder that this is in, and the name in it. What is at the top of an archive
+    /// is in the folder of the archive.
+    pub fn above(&self) -> Option<(Self, String)> {
+        match (self.path.parent(), self.path.name()) {
+            (Some(folder), Some(name)) => {
+                Some((Self::new(self.fs.clone(), folder), name.to_owned()))
+            }
+            _ => self.file()?.above(),
+        }
+    }
 }
 
 /// Whether both are the same file system, so that files can be renamed from one

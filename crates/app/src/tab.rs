@@ -42,6 +42,8 @@ struct Loading {
     /// Key of the item for the cursor.
     select: Option<String>,
     step: Step,
+    /// Nobody asked for it, so nobody needs to hear if it does not work right now.
+    is_quiet: bool,
     started: Instant,
 }
 
@@ -189,6 +191,14 @@ impl Tab {
         self.load_again(None, context);
     }
 
+    /// Reloads because something near has changed.
+    pub fn look_again(&mut self, context: &Context) {
+        self.reload(context);
+        if let Some(loading) = &mut self.loading {
+            loading.is_quiet = matches!(loading.step, Step::Stay);
+        }
+    }
+
     /// Reloads and puts the cursor on something new.
     pub fn reload_at(&mut self, key: String, context: &Context) {
         self.load_again(Some(key), context);
@@ -283,9 +293,8 @@ impl Tab {
             let first = key.split('/').next().map(str::to_owned);
             return Some((self.location.clone(), first));
         }
-        let parent = self.location.path.parent()?;
-        let name = self.location.path.name().map(str::to_owned);
-        Some((Location::new(self.location.fs.clone(), parent), name))
+        let (folder, name) = self.location.above()?;
+        Some((folder, Some(name)))
     }
 
     fn load(
@@ -323,6 +332,7 @@ impl Tab {
             source,
             select,
             step,
+            is_quiet: false,
             started: Instant::now(),
         });
     }
@@ -361,7 +371,17 @@ impl Tab {
         self.read = (Instant::now(), loading.started.elapsed());
         let listing = match result {
             Ok(listing) => listing,
-            Err(error) => return Some(Arrival::Failed(loading.to.clone(), error)),
+            Err(error) => {
+                // Somebody else may be writing the archive just now.
+                let is_unfinished = matches!(
+                    error.kind,
+                    ErrorKind::Damaged | ErrorKind::Unsupported | ErrorKind::Other
+                );
+                if loading.is_quiet && is_unfinished && loading.to.file().is_some() {
+                    return None;
+                }
+                return Some(Arrival::Failed(loading.to.clone(), error));
+            }
         };
         self.is_loaded = true;
         self.space = listing.space;
@@ -432,12 +452,13 @@ impl Tab {
             ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::Other => true,
             // What Windows says about a folder that is just being deleted.
             ErrorKind::PermissionDenied => self.is_loaded,
-            _ => false,
+            // A new tab has to show something.
+            _ => !self.is_loaded && failed.file().is_some(),
         };
         (is_gone && *failed == self.location)
-            .then(|| failed.path.parent())
+            .then(|| failed.above())
             .flatten()
-            .map(|parent| Location::new(failed.fs.clone(), parent))
+            .map(|(folder, _)| folder)
     }
 
     // Rows
@@ -595,7 +616,7 @@ impl Tab {
 
     /// Whether there is a row that leads up.
     pub fn has_parent(&self) -> bool {
-        self.is_mixed() || !self.location.path.is_root()
+        self.is_mixed() || !self.location.path.is_root() || self.location.file().is_some()
     }
 
     fn parent_rows(&self) -> usize {

@@ -35,6 +35,32 @@ fn reap(mut child: Child) {
     std::thread::spawn(move || child.wait());
 }
 
+/// Protects a file from being changed by mistake.
+pub fn prevent_changes(path: &Path) {
+    let result = path.metadata().and_then(|found| {
+        let mut permissions = found.permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(path, permissions)
+    });
+    if let Err(error) = result {
+        log::info!("{}: {error}", path.display());
+    }
+}
+
+/// Windows does not remove files that cannot be changed.
+#[cfg(windows)]
+pub fn allow_changes(path: &Path) {
+    if let Ok(found) = path.metadata() {
+        let mut permissions = found.permissions();
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "this is only about Windows"
+        )]
+        permissions.set_readonly(false);
+        let _ = std::fs::set_permissions(path, permissions);
+    }
+}
+
 /// Opens a file with the program that the desktop has for it.
 #[cfg(not(windows))]
 pub fn open(path: &Path) -> io::Result<()> {

@@ -1,0 +1,523 @@
+//! Archives and other files that are used like folders.
+
+use crate::{
+    i18n::t,
+    questions::{Asked, Asker},
+};
+use egui::Context;
+use ferro_core::Location;
+use ferro_plugin::{
+    Answer, FileRequest, FileType, Question, User,
+    host::{LoadedPlugin, OpenedFile},
+    keys,
+};
+use ferro_vfs::*;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::File,
+    io::{self, Read, Write},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, channel},
+    },
+};
+
+type Values = BTreeMap<String, String>;
+
+/// Everything that is open, and the plugins that can open more.
+pub struct Archives {
+    plugins: Vec<Arc<LoadedPlugin>>,
+    /// They close when nobody uses them anymore. There is only one for each file, so that
+    /// all tabs see the same file system.
+    open: Vec<Weak<Archive>>,
+    /// What was chosen and answered for each archive, such as passwords. This is only kept
+    /// in memory.
+    known: Arc<Mutex<HashMap<String, Values>>>,
+    sender: Sender<Asked>,
+    questions: Receiver<Asked>,
+    context: Context,
+}
+
+impl Archives {
+    pub fn new(context: &Context) -> Self {
+        let (sender, questions) = channel();
+        Self {
+            plugins: Vec::new(),
+            open: Vec::new(),
+            known: Arc::default(),
+            sender,
+            questions,
+            context: context.clone(),
+        }
+    }
+
+    pub fn set_plugins(&mut self, plugins: Vec<Arc<LoadedPlugin>>) {
+        self.plugins = plugins;
+        self.plugins
+            .retain(|plugin| !plugin.manifest.files.is_empty());
+    }
+
+    /// The next question of a plugin about an archive that is being opened.
+    pub fn question(&self) -> Option<Asked> {
+        self.questions.try_recv().ok()
+    }
+
+    /// Whether files with this name are used like folders.
+    pub fn is_archive(&self, name: &str) -> bool {
+        let types = self.plugins.iter().flat_map(|p| &p.manifest.files);
+        types.into_iter().any(|kind| kind.ending_of(name).is_some())
+    }
+
+    /// The top folder in a file, whatever it is. The file is opened when somebody looks
+    /// into the folder.
+    pub fn contents(&mut self, file: Location) -> Location {
+        self.open.retain(|archive| archive.strong_count() > 0);
+        let mut open = self.open.iter().filter_map(Weak::upgrade);
+        let archive = open.find(|archive| archive.file == file);
+        let archive = archive.unwrap_or_else(|| {
+            let archive = Arc::new(self.archive(file));
+            self.open.push(Arc::downgrade(&archive));
+            archive
+        });
+        Location::new(archive, VPath::root())
+    }
+
+    /// The place that a path leads to if a file on the way is used like a folder.
+    pub fn enclosed(&mut self, place: &Location) -> Option<Location> {
+        let mut path = VPath::root();
+        for segment in place.path.segments() {
+            path = path.child(segment);
+            if self.is_archive(segment) {
+                let rest = place.path.relative_to(&path).unwrap_or_default();
+                let top = self.contents(Location::new(place.fs.clone(), path));
+                return Some(Location::new(top.fs, VPath::new(rest)));
+            }
+        }
+        None
+    }
+
+    fn archive(&self, file: Location) -> Archive {
+        let name = file.path.name().unwrap_or_default();
+        let mut openers: Vec<_> = self
+            .plugins
+            .iter()
+            .map(|plugin| {
+                let types = plugin.manifest.files.iter();
+                let fitting = types.filter_map(|kind| Some((kind.ending_of(name)?, kind)));
+                // `tar.gz` says more than `gz`.
+                (fitting.max_by_key(|(length, _)| *length), plugin)
+            })
+            .collect();
+        // The name may be wrong, so the others get their chance as well.
+        openers.sort_by_key(|(kind, _)| std::cmp::Reverse(kind.map(|(length, _)| length)));
+        let file_type = openers.first().and_then(|(kind, _)| *kind);
+        let openers = openers.iter().map(|(kind, plugin)| Opener {
+            plugin: (*plugin).clone(),
+            file_type: kind.map_or_else(String::new, |(_, kind)| kind.id.clone()),
+        });
+        // Whoever reads the program in English may still have files from elsewhere.
+        let language = match t().code {
+            "en" => sys_locale::get_locale().unwrap_or_default(),
+            code => code.to_owned(),
+        };
+        Archive {
+            label: match file.fs.native_path(&file.path) {
+                Some(native) => native.display().to_string(),
+                None => format!("{}{}", file.fs.label(), file.path),
+            },
+            file_type: file_type.map(|(_, kind)| kind.clone()),
+            openers: openers.collect(),
+            around: Arc::new(Around {
+                // Reading from the middle of a compressed file means to unpack everything
+                // before.
+                copy: file.fs.origin().map(|_| Mutex::default()),
+                file: file.clone(),
+                brake: Brake::default(),
+            }),
+            file,
+            language,
+            known: self.known.clone(),
+            asker: Asker::new(self.sender.clone(), &self.context),
+            opened: Mutex::default(),
+            opening: Mutex::default(),
+        }
+    }
+
+    /// The archive with this file system.
+    pub fn find(&self, fs: &Arc<dyn Vfs>) -> Option<Arc<Archive>> {
+        let mut open = self.open.iter().filter_map(Weak::upgrade);
+        open.find(|archive| std::ptr::addr_eq(Arc::as_ptr(archive), Arc::as_ptr(fs)))
+    }
+
+    /// The archive with this file system, if there is something to choose for it.
+    pub fn with_options(&self, fs: &Arc<dyn Vfs>) -> Option<Arc<Archive>> {
+        let has_options = |kind: &FileType| !kind.fields.is_empty();
+        self.find(fs)
+            .filter(|archive| archive.file_type.as_ref().is_some_and(has_options))
+    }
+
+    /// The archives that are in such a place, or in another archive there.
+    pub fn below(&self, is_there: impl Fn(&Location) -> bool) -> Vec<Arc<dyn Vfs>> {
+        let open = self.open.iter().filter_map(Weak::upgrade);
+        let is_below = |archive: &Arc<Archive>| {
+            let mut file = Some(archive.file.clone());
+            while let Some(place) = file {
+                if is_there(&place) {
+                    return true;
+                }
+                file = place.file();
+            }
+            false
+        };
+        open.filter(is_below)
+            .map(|archive| archive as Arc<dyn Vfs>)
+            .collect()
+    }
+}
+
+struct Opener {
+    plugin: Arc<LoadedPlugin>,
+    /// Empty if the name says something else.
+    file_type: String,
+}
+
+/// An archive as a file system. It is opened when it is used for the first time.
+pub struct Archive {
+    file: Location,
+    label: String,
+    /// What it should be according to its name.
+    pub file_type: Option<FileType>,
+    /// The one that is most likely right comes first.
+    openers: Vec<Opener>,
+    language: String,
+    around: Arc<Around>,
+    known: Arc<Mutex<HashMap<String, Values>>>,
+    asker: Asker,
+    /// Only locked for a moment, as the user interface asks for some of it.
+    opened: Mutex<Option<Arc<OpenedFile>>>,
+    /// Held while somebody opens it.
+    opening: Mutex<()>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Archive {
+    /// What was chosen and answered so far.
+    pub fn values(&self) -> Values {
+        lock(&self.known)
+            .get(&self.label)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Opens it anew with other choices as soon as it is needed.
+    pub fn choose(&self, values: Values) {
+        let mut known = lock(&self.known);
+        known.entry(self.label.clone()).or_default().extend(values);
+        *lock(&self.opened) = None;
+    }
+
+    fn opened(&self, need: Need, stop: Option<&Arc<AtomicBool>>) -> Result<Arc<OpenedFile>> {
+        let known = || {
+            // Somebody who only wanted to see the names may know the password after all.
+            let has_all = need == Need::Names || !self.is_without_password();
+            lock(&self.opened).clone().filter(|_| has_all)
+        };
+        if let Some(opened) = known() {
+            return Ok(opened);
+        }
+        let _opening = lock(&self.opening);
+        if let Some(opened) = known() {
+            return Ok(opened);
+        }
+        let mut values = self.values();
+        if need == Need::Contents && self.is_without_password() {
+            values.remove(keys::PASSWORD);
+        }
+        let brake = &self.around.brake;
+        brake.set(stop);
+        let result = self.open(&values);
+        // The reason for errors after that is that the user has left.
+        let is_wanted = brake.check();
+        // What is read later is for others as well.
+        brake.set(None);
+        is_wanted?;
+        let opened = Arc::new(result?);
+        let values = opened.values();
+        lock(&self.known).insert(self.label.clone(), values);
+        *lock(&self.opened) = Some(opened.clone());
+        Ok(opened)
+    }
+
+    fn is_without_password(&self) -> bool {
+        let values = self.values();
+        values.get(keys::PASSWORD).is_some_and(String::is_empty)
+    }
+
+    fn open(&self, values: &Values) -> Result<OpenedFile> {
+        let around = &self.file.fs;
+        around.prepare(Need::Contents, &self.around.brake.stop())?;
+        let mut refusal = VfsError::from(ErrorKind::Unsupported);
+        for opener in &self.openers {
+            let request = FileRequest {
+                file_type: opener.file_type.clone(),
+                values: values.clone(),
+                language: self.language.clone(),
+                ..FileRequest::new(self.file.path.clone())
+            };
+            match OpenedFile::open(opener.plugin.clone(), request, self.around.clone(), self) {
+                Err(error) if error.kind == ErrorKind::Unsupported => {
+                    if refusal.message.is_empty() {
+                        refusal = error;
+                    }
+                }
+                result => return result,
+            }
+        }
+        Err(refusal)
+    }
+}
+
+impl User for Archive {
+    fn ask(&self, question: &Question) -> Result<Answer> {
+        self.around.brake.check()?;
+        self.asker.ask(question)
+    }
+}
+
+impl Vfs for Archive {
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+
+    fn caps(&self) -> Caps {
+        let opened = lock(&self.opened).clone();
+        opened.map(|opened| opened.caps()).unwrap_or_default()
+    }
+
+    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
+        self.opened(Need::Names, None)?.list(dir)
+    }
+
+    fn stat(&self, path: &VPath) -> Result<Entry> {
+        self.opened(Need::Names, None)?.stat(path)
+    }
+
+    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        self.opened(Need::Names, None)?.open_read(path, offset)
+    }
+
+    fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        self.opened(Need::Names, None)?.open_write(path, options)
+    }
+
+    fn create_dir(&self, path: &VPath) -> Result<()> {
+        self.opened(Need::Names, None)?.create_dir(path)
+    }
+
+    fn remove_file(&self, path: &VPath) -> Result<()> {
+        self.opened(Need::Names, None)?.remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &VPath) -> Result<()> {
+        self.opened(Need::Names, None)?.remove_dir(path)
+    }
+
+    fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
+        self.opened(Need::Names, None)?.rename(from, to, overwrite)
+    }
+
+    fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
+        self.opened(Need::Names, None)?.set_meta(path, change)
+    }
+
+    fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
+        self.opened(Need::Names, None)?.create_symlink(path, target)
+    }
+
+    fn space(&self, path: &VPath) -> Result<Space> {
+        self.opened(Need::Names, None)?.space(path)
+    }
+
+    fn origin(&self) -> Option<(Arc<dyn Vfs>, VPath)> {
+        Some((self.file.fs.clone(), self.file.path.clone()))
+    }
+
+    fn prepare(&self, need: Need, stop: &Arc<AtomicBool>) -> Result<()> {
+        self.opened(need, Some(stop))?.prepare(need, stop)
+    }
+
+    fn begin(&self) -> Result<Option<Arc<dyn Vfs>>> {
+        self.opened(Need::Names, None)?.begin()
+    }
+}
+
+/// A copy of an archive that is in another one, and the size and time of the original.
+type Copied = (Arc<File>, (u64, Option<i64>));
+
+/// Stops a plugin while it opens an archive, if the user has lost patience. It does nothing
+/// afterwards.
+#[derive(Clone, Default)]
+struct Brake(Arc<Mutex<Option<Arc<AtomicBool>>>>);
+
+impl Brake {
+    fn set(&self, stop: Option<&Arc<AtomicBool>>) {
+        *lock(&self.0) = stop.cloned();
+    }
+
+    fn stop(&self) -> Arc<AtomicBool> {
+        lock(&self.0).clone().unwrap_or_default()
+    }
+
+    fn check(&self) -> Result<()> {
+        let is_stopped = |stop: &Arc<AtomicBool>| stop.load(Ordering::Relaxed);
+        if lock(&self.0).as_ref().is_some_and(is_stopped) {
+            return Err(ErrorKind::Cancelled.into());
+        }
+        Ok(())
+    }
+}
+
+/// The file system with the archive, as the plugin sees it.
+struct Around {
+    /// The archive.
+    file: Location,
+    brake: Brake,
+    /// Whether the archive is copied to be read, and the copy as soon as there is one.
+    copy: Option<Mutex<Option<Copied>>>,
+}
+
+impl Around {
+    /// Copies the archive to a file that the system removes as soon as nobody has it open.
+    fn copied(&self, copy: &Mutex<Option<Copied>>) -> Result<Arc<File>> {
+        let fs = &self.file.fs;
+        let entry = fs.stat(&self.file.path)?;
+        let version = (entry.size, entry.modified);
+        let mut copy = lock(copy);
+        if let Some((file, known)) = &*copy
+            && *known == version
+        {
+            return Ok(file.clone());
+        }
+        *copy = None;
+        let mut file = tempfile::tempfile()?;
+        let mut reader = fs.open_read(&self.file.path, 0)?;
+        let mut buffer = vec![0; 256 << 10];
+        loop {
+            self.brake.check()?;
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => file.write_all(&buffer[..count])?,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let file = Arc::new(file);
+        *copy = Some((file.clone(), version));
+        Ok(file)
+    }
+}
+
+struct Braked(ReadStream, Brake);
+
+impl Read for Braked {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        self.1.check()?;
+        self.0.read(data)
+    }
+}
+
+/// Reads a file that others read at the same time.
+struct Shared {
+    file: Arc<File>,
+    position: u64,
+}
+
+impl Read for Shared {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        #[cfg(unix)]
+        let count = std::os::unix::fs::FileExt::read_at(&*self.file, data, self.position)?;
+        #[cfg(windows)]
+        let count = std::os::windows::fs::FileExt::seek_read(&*self.file, data, self.position)?;
+        self.position += count as u64;
+        Ok(count)
+    }
+}
+
+impl Vfs for Around {
+    fn label(&self) -> String {
+        self.file.fs.label()
+    }
+
+    fn home(&self) -> VPath {
+        self.file.fs.home()
+    }
+
+    fn caps(&self) -> Caps {
+        self.file.fs.caps()
+    }
+
+    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
+        self.file.fs.list(dir)
+    }
+
+    fn stat(&self, path: &VPath) -> Result<Entry> {
+        self.file.fs.stat(path)
+    }
+
+    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        self.brake.check()?;
+        let stream: ReadStream = match &self.copy {
+            Some(copy) if *path == self.file.path => Box::new(Shared {
+                file: self.copied(copy)?,
+                position: offset,
+            }),
+            _ => self.file.fs.open_read(path, offset)?,
+        };
+        Ok(Box::new(Braked(stream, self.brake.clone())))
+    }
+
+    fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        self.file.fs.open_write(path, options)
+    }
+
+    fn create_dir(&self, path: &VPath) -> Result<()> {
+        self.file.fs.create_dir(path)
+    }
+
+    fn remove_file(&self, path: &VPath) -> Result<()> {
+        self.file.fs.remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &VPath) -> Result<()> {
+        self.file.fs.remove_dir(path)
+    }
+
+    fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
+        self.file.fs.rename(from, to, overwrite)
+    }
+
+    fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
+        self.file.fs.set_meta(path, change)
+    }
+
+    fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
+        self.file.fs.create_symlink(path, target)
+    }
+
+    fn space(&self, path: &VPath) -> Result<Space> {
+        self.file.fs.space(path)
+    }
+
+    fn sync(&self, path: &VPath) -> Result<()> {
+        self.file.fs.sync(path)
+    }
+
+    fn native_path(&self, path: &VPath) -> Option<PathBuf> {
+        self.file.fs.native_path(path)
+    }
+}

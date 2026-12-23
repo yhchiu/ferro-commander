@@ -199,6 +199,29 @@ fn create_parents(path: &Path) {
     }
 }
 
+/// Makes an archive. Names that end with a slash are folders, and `->` in the contents means a link.
+pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    zip_with(files, zip::write::SimpleFileOptions::default())
+}
+
+pub fn zip_with(files: &[(&str, &[u8])], options: zip::write::SimpleFileOptions) -> Vec<u8> {
+    let time = zip::DateTime::from_date_and_time(2009, 2, 13, 23, 31, 30).unwrap();
+    let options = options.last_modified_time(time);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in files {
+        if name.ends_with('/') {
+            zip.add_directory(*name, options).unwrap();
+        } else if let Some(target) = data.strip_prefix(b"->") {
+            let target = str::from_utf8(target).unwrap();
+            zip.add_symlink(*name, target, options).unwrap();
+        } else {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+    }
+    zip.finish().unwrap().into_inner()
+}
+
 fn file_name_of_library(library: &str) -> String {
     use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
     format!("{DLL_PREFIX}{library}{DLL_SUFFIX}")

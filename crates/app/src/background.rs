@@ -3,7 +3,8 @@
 use egui::Context;
 use ferro_vfs::{Result, VfsError};
 use std::sync::{
-    Arc, Weak,
+    Arc,
+    atomic::{AtomicBool, Ordering},
     mpsc::{Receiver, TryRecvError, sync_channel},
 };
 
@@ -11,15 +12,26 @@ use std::sync::{
 /// interested in the result anymore; the work itself goes on until it notices.
 pub struct Task<T> {
     result: Receiver<Result<T>>,
-    _wish: Arc<()>,
+    wish: Arc<AtomicBool>,
 }
 
 /// Tells work whether somebody still waits for it.
-pub struct Wish(Weak<()>);
+pub struct Wish(Arc<AtomicBool>);
 
 impl Wish {
     pub fn is_gone(&self) -> bool {
-        self.0.strong_count() == 0
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Is set as soon as nobody waits for it anymore.
+    pub fn stop(&self) -> &Arc<AtomicBool> {
+        &self.0
+    }
+}
+
+impl<T> Drop for Task<T> {
+    fn drop(&mut self) {
+        self.wish.store(true, Ordering::Relaxed);
     }
 }
 
@@ -34,8 +46,8 @@ impl<T: Send + 'static> Task<T> {
         work: impl FnOnce(&Wish) -> Result<T> + Send + 'static,
     ) -> Self {
         let (sender, receiver) = sync_channel(1);
-        let wish = Arc::new(());
-        let seen = Wish(Arc::downgrade(&wish));
+        let wish = Arc::<AtomicBool>::default();
+        let seen = Wish(wish.clone());
         let context = context.clone();
         std::thread::spawn(move || {
             let result = work(&seen);
@@ -45,7 +57,7 @@ impl<T: Send + 'static> Task<T> {
         });
         Self {
             result: receiver,
-            _wish: wish,
+            wish,
         }
     }
 

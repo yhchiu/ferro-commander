@@ -37,6 +37,7 @@ notify = { version = "9", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sys-locale = "0.3"
+tempfile.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
@@ -86,8 +87,9 @@ winresource = { version = "0.1", default-features = false }
 [dev-dependencies]
 egui_kittest = { version = "0.34", default-features = false, features = ["snapshot"] }
 egui_software_backend = { version = "0.0.3", features = ["test_render"] }
+ferro-plugin-archive = { path = "../../plugins/archive" }
 ferro-plugin-memory = { path = "../../plugins/memory" }
-tempfile.workspace = true
+zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate"] }
 
 [lints]
 workspace = true

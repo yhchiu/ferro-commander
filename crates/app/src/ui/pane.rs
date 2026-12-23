@@ -184,6 +184,8 @@ fn tabs(
             symbol
         } else if tab.location.fs.caps().has(Caps::LOCAL) {
             icon::FOLDER_SIMPLE
+        } else if tab.location.file().is_some() {
+            icon::FILE_ZIP
         } else {
             icon::GLOBE_SIMPLE
         };
@@ -319,7 +321,9 @@ pub fn usual_title(tab: &Tab) -> String {
     if let Source::Places(_) = tab.source() {
         return t().results.to_owned();
     }
-    match tab.location.path.name() {
+    let file = tab.location.file();
+    let name = file.as_ref().and_then(|file| file.path.name());
+    match tab.location.path.name().or(name) {
         Some(name) => ferro_vfs::names::display(name).into_owned(),
         None if !tab.location.fs.caps().has(Caps::LOCAL) => tab.location.fs.label(),
         None if cfg!(windows) => t().computer.to_owned(),
@@ -398,6 +402,10 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
                     let size = shared.settings.thumbnail_size;
                     view_button(ui, side, pane.tab().view(), size, acts);
                 }
+                let fs = &pane.tab().location.fs;
+                if room >= 1 && shared.archives.with_options(fs).is_some() {
+                    path_button(ui, side, Command::ArchiveOptions, acts);
+                }
                 let path = &pane.tab().location.path;
                 let is_local = pane.tab().location.fs.caps().has(Caps::LOCAL);
                 if is_local && room >= 3 {
@@ -472,10 +480,41 @@ pub fn select(ui: &Ui, id: Id, from: usize, to: usize) {
     state.store(ui.ctx(), id);
 }
 
+/// The folders on the way to a place, with their names. An archive is one of them.
+fn parts(location: &Location) -> Vec<(String, Location)> {
+    let mut place = Location::new(location.fs.clone(), VPath::root());
+    let mut parts = match location.file() {
+        Some(file) => {
+            let mut parts = parts(&file);
+            // Not the file itself, but what is in it.
+            if let Some((name, target)) = parts.last_mut() {
+                *name = format!("{}  {name}", icon::FILE_ZIP);
+                *target = place.clone();
+            }
+            parts
+        }
+        None => {
+            let name = if !location.fs.caps().has(Caps::LOCAL) {
+                format!("{}  {}", icon::GLOBE_SIMPLE, location.fs.label())
+            } else if cfg!(windows) {
+                icon::DESKTOP.to_owned()
+            } else {
+                icon::HARD_DRIVE.to_owned()
+            };
+            vec![(name, place.clone())]
+        }
+    };
+    for segment in location.path.segments() {
+        place = place.child(segment);
+        let name = ferro_vfs::names::display(segment).into_owned();
+        parts.push((name, place.clone()));
+    }
+    parts
+}
+
 fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<Act>) {
     let p = palette(ui);
     let location = &pane.tab().location;
-    let is_local = location.fs.caps().has(Caps::LOCAL);
     let background = ui.interact(area, Id::new(("crumbs", side)), Sense::click());
     let radius = CornerRadius::same(theme::RADIUS);
     ui.painter().rect_filled(area, radius, p.raised);
@@ -485,27 +524,11 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
             .rect_stroke(area, radius, stroke, StrokeKind::Inside);
     }
 
-    let mut parts = Vec::new();
-    let mut path = VPath::root();
-    let root = if !is_local {
-        format!("{}  {}", icon::GLOBE_SIMPLE, location.fs.label())
-    } else if cfg!(windows) {
-        icon::DESKTOP.to_owned()
-    } else {
-        icon::HARD_DRIVE.to_owned()
-    };
-    parts.push((root, path.clone()));
-    for segment in location.path.segments() {
-        path = path.child(segment);
-        parts.push((
-            ferro_vfs::names::display(segment).into_owned(),
-            path.clone(),
-        ));
-    }
+    let mut parts = parts(location);
     let source = source(pane.tab());
     // The room here is for the path.
     if let Some((symbol, _)) = source {
-        parts.push((symbol.to_owned(), path.clone()));
+        parts.push((symbol.to_owned(), location.clone()));
     }
 
     // The last folders matter most.
@@ -540,15 +563,15 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
         let mut ui = ui.new_child(UiBuilder::new().max_rect(place(left, 24.0)).id_salt("more"));
         let more = icon_button(&mut ui, icon::DOTS_THREE, t().more_folders, 24.0);
         egui::Popup::menu(&more).show(|ui| {
-            for (text, path) in parts[..first].iter().rev() {
+            for (text, place) in parts[..first].iter().rev() {
                 if ui.button(text).clicked() {
-                    acts.push(Act::GoToPath(side, path.clone()));
+                    acts.push(Act::GoToPlace(side, place.clone()));
                 }
             }
         });
         left += 24.0;
     }
-    for (index, (text, path)) in parts.iter().enumerate().skip(first) {
+    for (index, (text, target)) in parts.iter().enumerate().skip(first) {
         if index > 0 {
             let caret = place(left, GAP);
             line(
@@ -589,11 +612,10 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
             Align::Min,
         );
         if response.clicked() && source.is_none() {
-            acts.push(Act::GoToPath(side, path.clone()));
+            acts.push(Act::GoToPlace(side, target.clone()));
         }
         if let Some(dragged) = response.dnd_release_payload::<files::Dragged>() {
-            let target = Location::new(location.fs.clone(), path.clone());
-            acts.push(Act::Dropped(dragged.side, target));
+            acts.push(Act::Dropped(dragged.side, target.clone()));
         }
     }
     if background.on_hover_text(t().cmd_go_to).clicked() {

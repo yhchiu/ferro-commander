@@ -163,6 +163,8 @@ const VIEW: Items = &[
     Some(Command::Theme),
 ];
 
+const ARCHIVES: Items = &[Some(Command::OpenArchive), Some(Command::ArchiveOptions)];
+
 const TOOLS: Items = &[
     Some(Command::Search),
     Some(Command::MultiRename),
@@ -172,12 +174,13 @@ const TOOLS: Items = &[
 ];
 
 /// The menus inside the menu of the program: icon, title and commands.
-pub fn menus() -> [(&'static str, &'static str, Items); 5] {
+pub fn menus() -> [(&'static str, &'static str, Items); 6] {
     [
         (icon::FILES, t().menu_files, FILES),
         (icon::CHECK_SQUARE, t().menu_marks, MARKS),
         (icon::SIGNPOST, t().menu_go, GO),
         (icon::LAYOUT, t().menu_view, VIEW),
+        (icon::FILE_ZIP, t().menu_archives, ARCHIVES),
         (icon::WRENCH, t().menu_tools, TOOLS),
     ]
 }

@@ -5,7 +5,7 @@ use ferro_vfs::*;
 use std::{
     collections::BTreeMap,
     io::{self, Write},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -28,7 +28,10 @@ struct Inner {
     around: Arc<dyn Vfs>,
     path: VPath,
     label: String,
+    /// Only locked for a moment, as the user interface asks for some of it.
     state: Mutex<State>,
+    /// Held while somebody finds out whether the file has changed.
+    looking: Mutex<()>,
     /// Whether a view for changes exists.
     is_changing: Mutex<bool>,
     changed: Condvar,
@@ -41,7 +44,8 @@ struct State {
     session: Arc<dyn Vfs>,
     /// The file that the session is for. `None` if there is no file yet.
     version: Option<Version>,
-    checked: Instant,
+    /// When that was found out. `None` means to look again.
+    checked: Option<Instant>,
 }
 
 impl OpenedFile {
@@ -80,8 +84,9 @@ impl OpenedFile {
                 request,
                 session,
                 version,
-                checked: Instant::now(),
+                checked: Some(Instant::now()),
             }),
+            looking: Mutex::new(()),
             is_changing: Mutex::new(false),
             changed: Condvar::new(),
         })))
@@ -127,15 +132,31 @@ impl Inner {
 
     /// What to read from.
     fn session(&self) -> Result<Arc<dyn Vfs>> {
-        let mut state = self.state();
-        if state.version.is_some() && state.checked.elapsed() > TRUSTED {
-            let now = version(&*self.around, &self.path)?;
-            if state.version != Some(now) {
-                state.session = self.reopen(&state.request)?;
-                state.version = Some(now);
-            }
-            state.checked = Instant::now();
+        let trusted = || {
+            let state = self.state();
+            let is_fresh = |checked: Instant| checked.elapsed() <= TRUSTED;
+            let is_trusted = state.version.is_none() || state.checked.is_some_and(is_fresh);
+            is_trusted.then(|| state.session.clone())
+        };
+        if let Some(session) = trusted() {
+            return Ok(session);
         }
+        let _looking = self.looking.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = trusted() {
+            return Ok(session);
+        }
+        let now = version(&*self.around, &self.path)?;
+        let known = {
+            let state = self.state();
+            (state.version != Some(now)).then(|| state.request.clone())
+        };
+        let session = known.map(|request| self.reopen(&request)).transpose()?;
+        let mut state = self.state();
+        if let Some(session) = session {
+            state.session = session;
+            state.version = Some(now);
+        }
+        state.checked = Some(Instant::now());
         Ok(state.session.clone())
     }
 
@@ -283,6 +304,12 @@ impl Vfs for OpenedFile {
         Some(self.0.origin())
     }
 
+    /// Looks whether the file has changed.
+    fn prepare(&self, _: Need, _: &Arc<AtomicBool>) -> Result<()> {
+        self.0.state().checked = None;
+        self.0.session().map(drop)
+    }
+
     fn begin(&self) -> Result<Option<Arc<dyn Vfs>>> {
         Ok(Some(Arc::new(self.0.begin(Duration::ZERO)?)))
     }
@@ -354,7 +381,7 @@ impl Vfs for Changes {
         state.request.mode = FileMode::Open;
         state.session = self.session.clone();
         state.version = Some(version);
-        state.checked = Instant::now();
+        state.checked = Some(Instant::now());
         Ok(())
     }
 

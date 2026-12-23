@@ -125,11 +125,21 @@ impl Pane {
     }
 
     pub fn saved(&self) -> Tabs {
-        let is_local = |tab: &&Tab| tab.location.fs.caps().has(Caps::LOCAL);
+        // What an archive is in comes back, but not the archive, which may ask for a
+        // password.
+        let folder = |tab: &Tab| {
+            let file = tab.location.file().map(|_| tab.location.outermost());
+            let folder = match file {
+                Some(file) => file.above()?.0,
+                None => tab.location.clone(),
+            };
+            folder.fs.caps().has(Caps::LOCAL).then_some(folder.path)
+        };
+        let is_local = |tab: &&Tab| folder(tab).is_some();
         let local = self.tabs.iter().filter(is_local);
         let before = self.tabs[..self.active].iter().filter(is_local).count();
         Tabs {
-            folders: local.clone().map(|tab| tab.location.path.clone()).collect(),
+            folders: local.clone().filter_map(folder).collect(),
             views: local.clone().map(Tab::view).collect(),
             names: local.clone().map(|tab| tab.label.clone()).collect(),
             locked: local.map(|tab| tab.is_locked).collect(),

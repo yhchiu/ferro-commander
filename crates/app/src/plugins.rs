@@ -96,6 +96,17 @@ impl Files {
         self.work.is_some()
     }
 
+    /// Those that can be used, by their names for the program.
+    pub fn loaded(&self) -> Vec<Arc<LoadedPlugin>> {
+        let loaded = self.found.iter().filter_map(|file| match &file.state {
+            State::Loaded(plugin) => Some(plugin.clone()),
+            _ => None,
+        });
+        let mut loaded: Vec<_> = loaded.collect();
+        loaded.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+        loaded
+    }
+
     pub fn is_installing(&self) -> bool {
         matches!(self.work, Some(Work::Installing(..)))
     }

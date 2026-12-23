@@ -2,7 +2,7 @@
 //! system.
 
 use ferro_core::{Location, sort::Listed, walk};
-use ferro_vfs::{Caps, Entry, ErrorKind, Kind, Result, VPath};
+use ferro_vfs::{Caps, Entry, ErrorKind, Kind, Need, Result, VPath};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -102,7 +102,7 @@ pub enum Source {
 /// What another thread tells while it reads a list, and is told.
 #[derive(Default)]
 pub struct Progress {
-    is_unwanted: AtomicBool,
+    is_unwanted: Arc<AtomicBool>,
     /// Items so far.
     items: AtomicUsize,
     /// Folders that could not be read.
@@ -152,6 +152,7 @@ impl Source {
 
     /// Reads the items. `base` is the folder of the tab.
     pub fn list(&self, base: &Location, progress: &Progress) -> Result<Vec<Item>> {
+        base.fs.prepare(Need::Names, &progress.is_unwanted)?;
         let mut items = Vec::new();
         match self {
             Self::Folder => add(

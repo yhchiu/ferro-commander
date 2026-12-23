@@ -84,6 +84,15 @@ pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
+/// What somebody is going to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Which files there are.
+    Names,
+    /// What is in the files as well.
+    Contents,
+}
+
 /// Capabilities of a file system, as a set of flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]

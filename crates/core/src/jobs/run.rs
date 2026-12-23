@@ -6,7 +6,7 @@ use super::{
 use crate::{location::same_fs, trash::trash};
 use ferro_vfs::*;
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashMap, HashSet},
     io::{self, Read, Write},
     sync::{Arc, PoisonError},
     time::Instant,
@@ -43,6 +43,9 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
     match action {
         Action::Copy(transfer) => {
             runner.use_options(transfer.options);
+            if !runner.prepare(&transfer.from, &transfer.items)? {
+                return Ok(());
+            }
             runner.copy(transfer)
         }
         Action::Move(transfer) => {
@@ -335,6 +338,26 @@ impl Runner<'_> {
 
     // --- Finding out what there is to do ---
 
+    /// Gets a file system ready that `items` are in. Returns whether it can be used.
+    fn prepare(&mut self, fs: &Arc<dyn Vfs>, items: &[VPath]) -> Step<bool> {
+        self.enter(State::Scanning);
+        let place = items.first().cloned().unwrap_or_else(VPath::root);
+        let is_ready = self.attempt(&place, |runner| {
+            match fs.prepare(Need::Contents, &runner.shared.stop) {
+                // The user did not want to answer a question, such as for the password.
+                Err(error) if error.kind == ErrorKind::Cancelled => Ok(false),
+                result => result.map(|()| true),
+            }
+        })?;
+        if is_ready == Some(false) {
+            return Err(Stop);
+        }
+        if is_ready.is_none() {
+            self.shared.lock().progress.skipped += items.len() as u64;
+        }
+        Ok(is_ready.is_some())
+    }
+
     /// Reads an item and everything in it.
     fn scan(&mut self, fs: &dyn Vfs, path: &VPath, links: Links) -> Step<Option<Node>> {
         self.begin(path, 0);
@@ -391,7 +414,8 @@ impl Runner<'_> {
 
     fn copy(&mut self, transfer: &Transfer) -> Step<()> {
         self.enter(State::Scanning);
-        let nodes = self.scan_items(transfer, &transfer.items)?;
+        let items = in_stored_order(&*transfer.from, &transfer.items);
+        let nodes = self.scan_items(transfer, &items)?;
         self.transfer_nodes(transfer, nodes, false)
     }
 
@@ -400,10 +424,7 @@ impl Runner<'_> {
         transfer: &Transfer,
         items: impl IntoIterator<Item = &'t VPath>,
     ) -> Step<Vec<(VPath, Node)>> {
-        // Where a link on a server leads makes no sense anywhere else.
-        let links = if same_fs(&transfer.from, &transfer.to.fs)
-            && transfer.to.fs.caps().has(Caps::SYMLINK)
-        {
+        let links = if keeps_links(&transfer.from, &transfer.to.fs) {
             Links::Keep
         } else {
             Links::Follow
@@ -457,6 +478,7 @@ impl Runner<'_> {
                 from: transfer.from.as_ref(),
                 to: to.fs.as_ref(),
                 same_fs: same_fs(&transfer.from, &to.fs),
+                keeps_links: keeps_links(&transfer.from, &to.fs),
                 moving,
             };
             self.put(&copier, path, node, &to.path, &mut listing, &name)?;
@@ -1267,6 +1289,8 @@ struct Copier<'a> {
     from: &'a dyn Vfs,
     to: &'a dyn Vfs,
     same_fs: bool,
+    /// Whether links stay links.
+    keeps_links: bool,
     /// Whether to delete each original once its copy is complete.
     moving: bool,
 }
@@ -1282,6 +1306,31 @@ enum Outcome {
     Done,
     OtherDevice,
     Exists(Entry),
+}
+
+/// Whether links from one file system make sense in the other. Those on a server lead
+/// nowhere elsewhere, but the links of an archive belong to the files in it.
+fn keeps_links(from: &Arc<dyn Vfs>, to: &Arc<dyn Vfs>) -> bool {
+    to.caps().has(Caps::SYMLINK) && (same_fs(from, to) || from.origin().is_some())
+}
+
+/// Files of an archive are read fastest in the order that they are stored in, which is
+/// that of its lists.
+fn in_stored_order(fs: &dyn Vfs, items: &[VPath]) -> Vec<VPath> {
+    let mut items = items.to_vec();
+    if items.len() < 2 || fs.origin().is_none() {
+        return items;
+    }
+    let mut places = HashMap::new();
+    let folders: BTreeSet<_> = items.iter().filter_map(VPath::parent).collect();
+    for folder in folders {
+        // Whatever is wrong with it turns up later.
+        for entry in fs.list(&folder).unwrap_or_default() {
+            places.insert(folder.child(&entry.name), places.len());
+        }
+    }
+    items.sort_by_key(|path| places.get(path).copied());
+    items
 }
 
 fn new_name(transfer: &Transfer, entry: &Entry) -> String {
@@ -1305,7 +1354,7 @@ fn totals(nodes: &[Node]) -> (u64, u64) {
 
 /// Creates the same link at the target.
 fn copy_link(copier: &Copier, entry: &Entry, target: &VPath, way: Way) -> Result<()> {
-    let link = entry.link_target.as_deref().filter(|_| copier.same_fs);
+    let link = entry.link_target.as_deref().filter(|_| copier.keeps_links);
     let link = link
         .ok_or_else(|| VfsError::new(ErrorKind::Unsupported, "a link to a folder is not copied"))?;
     if way == Way::New {

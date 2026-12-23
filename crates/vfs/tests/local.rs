@@ -102,6 +102,12 @@ fn folders_are_not_files() {
         ErrorKind::NotEmpty
     );
     assert!(LocalFs.open_read(&dir.child("d"), 0).is_err());
+    // Neither is something below a file.
+    let file = dir.child("d").child("f");
+    for path in [&file, &file.child("inside")] {
+        let error = LocalFs.list(path).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::NotADirectory, "{path}");
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! A file as text, bytes or picture.
 
 use crate::{
-    background::Task,
+    background::{Task, Wish},
     content::{self, Blocks, ENCODINGS, Text},
     format,
     i18n::{fill, t},
@@ -14,7 +14,7 @@ use egui::{
     TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
 };
 use ferro_core::{Location, encoding::is_binary};
-use ferro_vfs::{Entry, VfsError};
+use ferro_vfs::{Entry, Need, Result, VfsError};
 use std::time::{Duration, Instant};
 
 /// More than anybody reads. Bytes can be seen up to the end.
@@ -78,10 +78,20 @@ pub struct Sheet {
     found: Option<usize>,
     /// Nothing is read before this, as the user may only pass by.
     start: Instant,
+    /// Whether the user may be asked for something, such as a password.
+    asks: bool,
+}
+
+fn get_ready(place: &Location, asks: bool, wish: &Wish) -> Result<()> {
+    if asks {
+        place.fs.prepare(Need::Contents, wish.stop())?;
+    }
+    Ok(())
 }
 
 impl Sheet {
-    /// Waits for a moment before the file is read.
+    /// Waits for a moment before the file is read. If it does not have to wait, the user
+    /// wants to see this file, and can be asked questions.
     pub fn new(place: Location, entry: Entry, wait: Duration) -> Self {
         Self {
             blocks: Blocks::new(place.clone()),
@@ -98,6 +108,7 @@ impl Sheet {
             rest: 0.0,
             found: None,
             start: Instant::now() + wait,
+            asks: wait.is_zero(),
         }
     }
 
@@ -127,8 +138,9 @@ impl Sheet {
     }
 
     fn load_text(&mut self, ui: &Ui, encoding: Option<&'static encoding_rs::Encoding>) {
-        let place = self.place.clone();
+        let (place, asks) = (self.place.clone(), self.asks);
         self.text = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
+            get_ready(&place, asks, wish)?;
             let go_on = |_: &[u8]| !wish.is_gone();
             let (data, is_complete) = content::read_start(&place, TEXT_LIMIT, go_on)?;
             Ok(Text::new(data, is_complete, encoding))
@@ -137,8 +149,9 @@ impl Sheet {
 
     /// Reads the file as text, but only its start if it is none.
     fn look(&self, ui: &Ui) -> Task<Option<Text>> {
-        let place = self.place.clone();
+        let (place, asks) = (self.place.clone(), self.asks);
         Task::start_with(ui.ctx(), move |wish| {
+            get_ready(&place, asks, wish)?;
             let mut is_text = true;
             let go_on = |data: &[u8]| {
                 is_text = !is_binary(data);
@@ -154,9 +167,10 @@ impl Sheet {
     }
 
     pub fn load_picture(&mut self, ui: &Ui) {
-        let place = self.place.clone();
+        let (place, asks) = (self.place.clone(), self.asks);
         let largest = ui.input(|input| input.max_texture_side).min(8192) as u32;
         self.picture = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
+            get_ready(&place, asks, wish)?;
             let go_on = |_: &[u8]| !wish.is_gone();
             let (data, _) = content::read_start(&place, PICTURE_LIMIT, go_on)?;
             let picture = picture::decode(&data, largest, PICTURE_MEMORY);
