@@ -12,7 +12,7 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   and the keys that Commander users know. <kbd>F1</kbd> lists them all.
 - **Copies, moves and deletes in the background**, with progress, pausing and a
   question when a file already exists, between any two places: also from one
-  server to another.
+  server to another. Interrupted copies can go on where they stopped.
 - **Removable drives** appear when they are plugged in, and can be mounted,
   unmounted and ejected at the side.
 - **Servers through plugins**: FTP (with and without TLS) and Samba or Windows

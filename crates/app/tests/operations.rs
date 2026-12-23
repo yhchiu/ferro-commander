@@ -80,6 +80,33 @@ fn one_answer_counts_for_all() {
     }
 }
 
+#[test]
+fn incomplete_files_are_completed() {
+    let mut window = Window::new(FILES);
+    for (name, data) in [("a.txt", "old"), ("b.txt", "ne"), ("c.txt", "new ")] {
+        std::fs::write(window.path("right").join(name), data).unwrap();
+    }
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.harness_press(Key::Enter);
+    // The beginning is another one, which shows only when it is compared.
+    window.wait("a question", |w| w.has("“a.txt” exists already"));
+    window.picture("resume");
+    window.harness_answer("Resume");
+    window.wait("the same question", |w| {
+        w.has("“a.txt” exists already") && !w.has("Resume")
+    });
+    window.harness_answer("Skip");
+    window.wait("the next one", |w| w.has("“b.txt” exists already"));
+    window.harness_click("Do this for all conflicts");
+    window.wait("more choices", |w| w.has("Overwrite if older"));
+    window.harness_answer("Resume");
+    window.settle();
+    assert_eq!(window.read("right/a.txt"), "old");
+    assert_eq!(window.read("right/b.txt"), "new b");
+    assert_eq!(window.read("right/c.txt"), "new c");
+}
+
 /// Three files that exist on both sides. The user decides how to overwrite those
 /// above `limit` megabytes, and has chosen to overwrite all.
 fn overwriting(limit: u64) -> Window {

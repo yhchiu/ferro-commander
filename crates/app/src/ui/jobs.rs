@@ -196,6 +196,7 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
             target,
             path,
             replaceable,
+            resumable,
             suggestion,
         } => {
             let title = fill(t().exists_title, &[&format::name(target)]);
@@ -224,6 +225,16 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
                         }
                         if *for_all && ui.button(t().overwrite_older).clicked() {
                             reply = Some(Answer::OverwriteOlder);
+                        }
+                    }
+                    if *resumable {
+                        let (hint, answer) = if *for_all {
+                            (t().add_missing_all_hint, Answer::ResumeAll)
+                        } else {
+                            (t().add_missing_hint, Answer::Resume)
+                        };
+                        if ui.button(t().add_missing).on_hover_text(hint).clicked() {
+                            reply = Some(answer);
                         }
                     }
                     if ui.button(t().keep_both).clicked() {

@@ -15,6 +15,11 @@ use std::{
 
 /// Bytes to move at once.
 const BUFFER: usize = 1 << 20;
+/// How much of the end of an incomplete copy has to be like the original. What
+/// was on its way when a connection broke may have left holes, and some of our
+/// plugins send this much without waiting for an answer.
+const COMPARED: u64 = 4 << 20;
+const COMPARED_BLOCK: usize = 256 << 10;
 /// How often the speed is measured.
 const SPEED_INTERVAL: f64 = 0.25;
 
@@ -118,6 +123,8 @@ enum Rule {
     Overwrite,
     OverwriteOlder,
     Rename,
+    /// Completes what is incomplete, and leaves what is complete.
+    Resume,
 }
 
 /// How to replace files without asking again.
@@ -140,6 +147,17 @@ enum Way {
     Safely,
     /// The new data is written over the old one.
     Directly,
+    /// The beginning is there already, and the rest is added to it.
+    Resuming,
+}
+
+/// What became of a copy.
+enum Copied {
+    Done,
+    /// This is in the way.
+    Exists(Entry),
+    /// What is there is not the beginning of the file.
+    Differs,
 }
 
 /// What to do with one item.
@@ -147,6 +165,8 @@ enum Decision {
     Skip,
     /// Put it under this name, replacing what is there if the flag is set.
     Put(String, bool),
+    /// Add what is missing to the target.
+    Resume,
     /// Both are folders.
     Merge,
 }
@@ -221,6 +241,20 @@ impl Runner<'_> {
         progress.skipped += 1;
         progress.items_total = progress.items_total.saturating_sub(items);
         progress.bytes_total = progress.bytes_total.saturating_sub(bytes);
+    }
+
+    /// Counts bytes that need not be written, because they are there already.
+    fn add_known(&self, count: u64) {
+        let progress = &mut self.shared.lock().progress;
+        progress.current_done += count;
+        progress.bytes_done += count;
+    }
+
+    /// Forgets the progress of the current item.
+    fn rewind(&self, bytes_done: u64) {
+        let progress = &mut self.shared.lock().progress;
+        progress.current_done = 0;
+        progress.bytes_done = bytes_done;
     }
 
     fn add_bytes(&mut self, count: u64) {
@@ -459,6 +493,8 @@ impl Runner<'_> {
         }
         let mut name = name.to_owned();
         let mut discovered = None;
+        // Until it turns out that the target is something else.
+        let mut may_resume = true;
         loop {
             let target = dir.child(&name);
             let onto_itself = copier.same_fs && target == *path;
@@ -470,9 +506,13 @@ impl Runner<'_> {
                 Some(_) if onto_itself => {
                     Decision::Put(listing.free_name(&node.entry, &name), false)
                 }
-                Some(existing) => self.decide(&node.entry, &target, existing, listing, &name)?,
+                Some(existing) => {
+                    self.decide(&node.entry, &target, existing, listing, &name, may_resume)?
+                }
             };
+            let is_resuming = matches!(decision, Decision::Resume);
             let replace = match decision {
+                Decision::Resume => false,
                 Decision::Skip => {
                     self.skip(node);
                     return Ok(false);
@@ -484,6 +524,7 @@ impl Runner<'_> {
                 Decision::Put(new, _) => {
                     // A name typed by the user can exist as well.
                     name = new;
+                    may_resume = true;
                     if listing.0.contains_key(&name) {
                         continue;
                     }
@@ -514,6 +555,7 @@ impl Runner<'_> {
                 return self.put_folder(copier, path, node, &target, true);
             }
             let way = match existing.filter(|_| replace) {
+                None if is_resuming => Way::Resuming,
                 None => Way::New,
                 Some(old) => match self.choose(copier, path, &node.entry, &target, old)? {
                     Some(way) => way,
@@ -523,24 +565,34 @@ impl Runner<'_> {
                     }
                 },
             };
+            let mut unfinished = None;
             let copied = self.attempt(path, |runner| {
-                match runner.copy_file(copier, path, &node.entry, &target, way) {
+                match runner.copy_file(copier, path, &node.entry, &target, way, &mut unfinished) {
                     Err(e) if e.kind == ErrorKind::AlreadyExists && way == Way::New => {
-                        copier.to.stat(&target).map(Some)
+                        copier.to.stat(&target).map(Copied::Exists)
                     }
-                    result => result.map(|()| None),
+                    Ok(false) => Ok(Copied::Differs),
+                    result => result.map(|_| Copied::Done),
                 }
-            })?;
-            match copied {
+            });
+            if let Some(place) = unfinished {
+                // Half a file must not look like a whole one.
+                remove_leftover(copier.to, &place);
+            }
+            match copied? {
                 None => {
                     self.skip(node);
                     return Ok(false);
                 }
-                Some(Some(entry)) => {
+                Some(Copied::Exists(entry)) => {
                     discovered = Some(entry);
                     continue;
                 }
-                Some(None) => {}
+                Some(Copied::Differs) => {
+                    may_resume = false;
+                    continue;
+                }
+                Some(Copied::Done) => {}
             }
             listing.insert(&node.entry, &name);
             if copier.moving
@@ -598,6 +650,7 @@ impl Runner<'_> {
         target: Entry,
         listing: &Listing,
         name: &str,
+        may_resume: bool,
     ) -> Step<Decision> {
         if source.kind == Kind::Dir && target.kind.is_dir_like() {
             return Ok(Decision::Merge);
@@ -605,6 +658,15 @@ impl Runner<'_> {
         let replaceable = source.kind != Kind::Dir && target.kind != Kind::Dir;
         // Without both times nobody can tell which one is older.
         let older = matches!((target.modified, source.modified), (Some(t), Some(s)) if t < s);
+        // Files of others count as well, as long as the source is not newer. Some
+        // file systems know the time in steps of two seconds.
+        let is_same_version = match (source.modified, target.modified) {
+            (Some(source), Some(target)) => source <= target.saturating_add(2000),
+            _ => true,
+        };
+        let are_files = source.kind == Kind::File && target.kind == Kind::File;
+        let may_resume = may_resume && are_files && is_same_version;
+        let resumable = may_resume && (1..source.size).contains(&target.size);
         let suggestion = listing.free_name(source, name);
         let keep_both = Decision::Put(suggestion.clone(), false);
         let replace = Decision::Put(name.to_owned(), true);
@@ -615,6 +677,10 @@ impl Runner<'_> {
             Some(Rule::OverwriteOlder) if replaceable => {
                 return Ok(if older { replace } else { Decision::Skip });
             }
+            Some(Rule::Resume) if resumable => return Ok(Decision::Resume),
+            Some(Rule::Resume) if may_resume && target.size == source.size => {
+                return Ok(Decision::Skip);
+            }
             _ => {}
         }
         let answer = self.ask(Question::Exists {
@@ -622,6 +688,7 @@ impl Runner<'_> {
             target,
             path: path.clone(),
             replaceable,
+            resumable,
             suggestion,
         })?;
         Ok(match answer {
@@ -633,6 +700,11 @@ impl Runner<'_> {
             Answer::OverwriteOlder if replaceable => {
                 self.rule = Some(Rule::OverwriteOlder);
                 if older { replace } else { Decision::Skip }
+            }
+            Answer::Resume if resumable => Decision::Resume,
+            Answer::ResumeAll if resumable => {
+                self.rule = Some(Rule::Resume);
+                Decision::Resume
             }
             Answer::Rename(name) if !name.is_empty() => Decision::Put(name, false),
             Answer::RenameAll => {
@@ -726,6 +798,10 @@ impl Runner<'_> {
 
     /// Copies a file or link. Unless it goes right over an old file, the target
     /// appears only once it is complete.
+    ///
+    /// Returns whether that was possible: with [`Way::Resuming`], the target has
+    /// to be the beginning of the file. After an error, `unfinished` is what is
+    /// there so far. The next attempt goes on with it.
     fn copy_file(
         &mut self,
         copier: &Copier,
@@ -733,86 +809,169 @@ impl Runner<'_> {
         entry: &Entry,
         target: &VPath,
         way: Way,
-    ) -> Result<()> {
-        let via_part = way != Way::Directly && copier.to.caps().has(Caps::RENAME);
-        let place = if via_part {
-            part_beside(target)
-        } else {
-            target.clone()
-        };
+        unfinished: &mut Option<VPath>,
+    ) -> Result<bool> {
         let before = self.shared.lock().progress.bytes_done;
-        let mut begun = via_part;
         let result = match entry.kind {
             Kind::LinkToFile | Kind::LinkToDir => {
                 self.begin(path, 0);
-                let link = entry.link_target.as_deref().filter(|_| copier.same_fs);
-                let link = link.ok_or_else(|| {
-                    VfsError::new(ErrorKind::Unsupported, "a link to a folder is not copied")
-                })?;
-                if way != Way::New && !via_part {
-                    copier.to.remove_file(target)?;
-                }
-                copier.to.create_symlink(&place, link)
+                copy_link(copier, entry, target, way).map(|()| true)
             }
             Kind::File => {
                 self.begin(path, entry.size);
-                let mode = if way == Way::New || via_part {
-                    WriteMode::CreateNew
+                if way == Way::Resuming {
+                    // The target is not ours, and stays whatever happens.
+                    self.resume(copier, path, entry, target, copier.moving)
                 } else {
-                    WriteMode::Overwrite
-                };
-                self.copy_contents(copier, path, entry, &place, mode, &mut begun)
-                    .map(|()| keep_attributes(copier.to, &place, entry))
+                    self.write_file(copier, path, entry, target, way, unfinished)
+                        .map(|()| true)
+                }
             }
-            Kind::Dir | Kind::Other => return Err(ErrorKind::Unsupported.into()),
+            Kind::Dir | Kind::Other => Err(ErrorKind::Unsupported.into()),
         };
-        let result = result.and_then(|()| {
-            if via_part {
-                copier.to.rename(&place, target, way != Way::New)
-            } else {
-                Ok(())
-            }
-        });
-        if result.is_err() {
-            // Half a file must not look like a whole one. What was never
-            // written to is somebody else's.
-            if begun && let Err(leftover) = copier.to.remove_file(&place) {
-                log::info!("cannot remove {place}: {leftover}");
-            }
-            self.shared.lock().progress.bytes_done = before;
+        if !matches!(result, Ok(true)) {
+            self.rewind(before);
         }
         result
     }
 
-    /// Sets `begun` as soon as the target is no longer what it was.
-    fn copy_contents(
+    fn write_file(
         &mut self,
         copier: &Copier,
         path: &VPath,
         entry: &Entry,
         target: &VPath,
+        way: Way,
+        unfinished: &mut Option<VPath>,
+    ) -> Result<()> {
+        let via_part = way != Way::Directly && copier.to.caps().has(Caps::RENAME);
+        let mut complete = None;
+        if let Some(place) = unfinished.as_ref() {
+            let before = self.shared.lock().progress.bytes_done;
+            if is_unchanged(copier.from, path, entry)?
+                && self.resume(copier, path, entry, place, false)?
+            {
+                complete = Some(place.clone());
+            } else {
+                self.rewind(before);
+                remove_leftover(copier.to, place);
+                *unfinished = None;
+            }
+        }
+        let place = match complete {
+            Some(place) => place,
+            None => {
+                let place = if via_part {
+                    part_beside(target)
+                } else {
+                    target.clone()
+                };
+                let mode = if way == Way::New || via_part {
+                    WriteMode::CreateNew
+                } else {
+                    WriteMode::Overwrite
+                };
+                let mut begun = via_part;
+                let result = copier.from.open_read(path, 0).and_then(|mut reader| {
+                    self.copy_contents(copier.to, &mut reader, entry, &place, mode, &mut begun)
+                });
+                if begun {
+                    // What was never written to is somebody else's.
+                    *unfinished = Some(place.clone());
+                }
+                result?;
+                keep_attributes(copier.to, &place, entry);
+                place
+            }
+        };
+        if via_part {
+            copier.to.rename(&place, target, way != Way::New)?;
+        }
+        *unfinished = None;
+        Ok(())
+    }
+
+    /// Adds what is missing to an incomplete copy. Returns `false` if `place` is
+    /// something else. Only the end of it is compared, unless `completely` is
+    /// set.
+    fn resume(
+        &mut self,
+        copier: &Copier,
+        path: &VPath,
+        entry: &Entry,
+        place: &VPath,
+        completely: bool,
+    ) -> Result<bool> {
+        let there = match copier.to.stat(place) {
+            Ok(entry) => entry.size,
+            Err(error) if error.kind == ErrorKind::NotFound => 0,
+            Err(error) => return Err(error),
+        };
+        if !(1..=entry.size).contains(&there) {
+            return Ok(false);
+        }
+        let start = if completely {
+            0
+        } else {
+            there.saturating_sub(COMPARED)
+        };
+        self.add_known(start);
+        let mut original = copier.from.open_read(path, start)?;
+        let mut copy = copier.to.open_read(place, start)?;
+        let is_beginning = is_same(&mut original, &mut copy, there - start, |count| {
+            self.add_known(count);
+            self.checkpoint()
+                .map_err(|Stop| ErrorKind::Cancelled.into())
+        })?;
+        drop(copy);
+        if !is_beginning {
+            return Ok(false);
+        }
+        let mode = WriteMode::Append;
+        let more = self.copy_contents(copier.to, &mut original, entry, place, mode, &mut false)?;
+        // A server that has not noticed yet that a connection is gone can still
+        // be writing what came over it.
+        let size = copier.to.stat(place)?.size;
+        if size != there + more {
+            let detail = format!("{size} instead of {} bytes arrived", there + more);
+            return Err(VfsError::new(ErrorKind::Other, detail));
+        }
+        keep_attributes(copier.to, place, entry);
+        Ok(true)
+    }
+
+    /// Writes the rest of `reader` and returns how much that was. Sets `begun`
+    /// as soon as the target is no longer what it was.
+    fn copy_contents(
+        &mut self,
+        to: &dyn Vfs,
+        reader: &mut ReadStream,
+        entry: &Entry,
+        target: &VPath,
         mode: WriteMode,
         begun: &mut bool,
-    ) -> Result<()> {
-        let mut reader = copier.from.open_read(path, 0)?;
+    ) -> Result<u64> {
         let mut buffer = std::mem::take(&mut self.buffer);
         buffer.resize(BUFFER, 0);
         // Opening an old file for writing empties it. Find out before whether
         // there is something to put into it.
-        let mut count = read(&mut reader, &mut buffer)?;
-        let size = Some(entry.size);
-        let mut writer = copier.to.open_write(target, &WriteOptions { mode, size })?;
+        let mut count = read(reader, &mut buffer)?;
+        let size = (mode != WriteMode::Append).then_some(entry.size);
+        let mut writer = to.open_write(target, &WriteOptions { mode, size })?;
         *begun = true;
+        let mut written = 0;
         while count > 0 {
             writer.write_all(&buffer[..count])?;
+            written += count as u64;
             self.add_bytes(count as u64);
             if self.checkpoint().is_err() {
                 return Err(ErrorKind::Cancelled.into());
             }
-            count = read(&mut reader, &mut buffer)?;
+            count = read(reader, &mut buffer)?;
         }
         self.buffer = buffer;
-        writer.finish()
+        writer.finish()?;
+        Ok(written)
     }
 
     // --- Moving ---
@@ -884,15 +1043,17 @@ impl Runner<'_> {
             let existing = discovered.take().or_else(|| listing.0.get(&name).cloned());
             let replace = match existing {
                 None => false,
-                Some(existing) => match self.decide(entry, &target, existing, listing, &name)? {
-                    Decision::Skip => return Ok(Renamed::Skipped),
-                    Decision::Merge => return self.merge_folder(fs, path, &target),
-                    Decision::Put(new, replace) if new == name => replace,
-                    Decision::Put(new, _) => {
-                        name = new;
-                        continue;
+                Some(existing) => {
+                    match self.decide(entry, &target, existing, listing, &name, false)? {
+                        Decision::Skip | Decision::Resume => return Ok(Renamed::Skipped),
+                        Decision::Merge => return self.merge_folder(fs, path, &target),
+                        Decision::Put(new, replace) if new == name => replace,
+                        Decision::Put(new, _) => {
+                            name = new;
+                            continue;
+                        }
                     }
-                },
+                }
             };
             let renamed = self.attempt(path, |_| match fs.rename(path, &target, replace) {
                 Ok(()) => Ok(Outcome::Done),
@@ -1055,6 +1216,87 @@ fn totals(nodes: &[Node]) -> (u64, u64) {
         };
         (items + 1 + inner_items, bytes + own + inner_bytes)
     })
+}
+
+/// Creates the same link at the target.
+fn copy_link(copier: &Copier, entry: &Entry, target: &VPath, way: Way) -> Result<()> {
+    let link = entry.link_target.as_deref().filter(|_| copier.same_fs);
+    let link = link
+        .ok_or_else(|| VfsError::new(ErrorKind::Unsupported, "a link to a folder is not copied"))?;
+    if way == Way::New {
+        return copier.to.create_symlink(target, link);
+    }
+    if way == Way::Directly || !copier.to.caps().has(Caps::RENAME) {
+        copier.to.remove_file(target)?;
+        return copier.to.create_symlink(target, link);
+    }
+    let place = part_beside(target);
+    copier.to.create_symlink(&place, link)?;
+    copier.to.rename(&place, target, true).inspect_err(|_| {
+        remove_leftover(copier.to, &place);
+    })
+}
+
+/// Removes what is left of a copy that was given up.
+fn remove_leftover(fs: &dyn Vfs, place: &VPath) {
+    match fs.remove_file(place) {
+        Err(error) if error.kind != ErrorKind::NotFound => {
+            log::info!("cannot remove {place}: {error}");
+        }
+        _ => {}
+    }
+}
+
+/// Whether the original is still what it was when the copy began.
+fn is_unchanged(fs: &dyn Vfs, path: &VPath, before: &Entry) -> Result<bool> {
+    let is_same = |now: &Entry| (now.size, now.modified) == (before.size, before.modified);
+    if is_same(&fs.stat(path)?) {
+        return Ok(true);
+    }
+    // Some servers tell the time less precisely when they list a folder.
+    let folder = path.parent().unwrap_or_else(VPath::root);
+    let entries = fs.list(&folder)?;
+    let now = entries
+        .iter()
+        .find(|entry| Some(&*entry.name) == path.name());
+    Ok(now.is_some_and(is_same))
+}
+
+/// Whether both streams go on with the same `count` bytes, and the second one
+/// ends there. `progress` is told about every block.
+fn is_same(
+    original: &mut ReadStream,
+    copy: &mut ReadStream,
+    mut count: u64,
+    mut progress: impl FnMut(u64) -> Result<()>,
+) -> Result<bool> {
+    let mut blocks = [vec![0; COMPARED_BLOCK], vec![0; COMPARED_BLOCK]];
+    let [first, second] = &mut blocks;
+    while count > 0 {
+        let length = count.min(COMPARED_BLOCK as u64) as usize;
+        let (first, second) = (&mut first[..length], &mut second[..length]);
+        if read_full(original, first)? != length
+            || read_full(copy, second)? != length
+            || first != second
+        {
+            return Ok(false);
+        }
+        count -= length as u64;
+        progress(length as u64)?;
+    }
+    Ok(read(copy, &mut second[..1])? == 0)
+}
+
+/// Reads until the buffer is full or the file ends.
+fn read_full(reader: &mut ReadStream, buffer: &mut [u8]) -> Result<usize> {
+    let mut count = 0;
+    while count < buffer.len() {
+        match read(reader, &mut buffer[count..])? {
+            0 => break,
+            more => count += more,
+        }
+    }
+    Ok(count)
 }
 
 fn read(reader: &mut ReadStream, buffer: &mut [u8]) -> Result<usize> {

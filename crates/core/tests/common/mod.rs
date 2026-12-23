@@ -5,7 +5,7 @@ use ferro_core::Location;
 use ferro_vfs::*;
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -20,6 +20,58 @@ use tempfile::TempDir;
 pub struct Remote {
     pub refuse: fn(&str, &VPath) -> Option<ErrorKind>,
     pub disk: Option<Arc<Disk>>,
+    pub line: Option<Arc<Line>>,
+}
+
+/// A connection that breaks.
+pub struct Line {
+    /// Bytes until then, in both directions together.
+    pub left: AtomicU64,
+    /// Bytes that were read and written.
+    pub read: AtomicU64,
+    pub written: AtomicU64,
+}
+
+impl Line {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            left: AtomicU64::new(u64::MAX),
+            read: AtomicU64::new(0),
+            written: AtomicU64::new(0),
+        })
+    }
+
+    /// How many of `wanted` bytes still go through.
+    fn take(&self, wanted: usize, count: &AtomicU64) -> io::Result<usize> {
+        let left = self.left.load(Ordering::Relaxed);
+        if left == 0 {
+            // The next connection holds.
+            self.left.store(u64::MAX, Ordering::Relaxed);
+            return Err(io::ErrorKind::ConnectionReset.into());
+        }
+        let taken = left.min(wanted as u64);
+        if left != u64::MAX {
+            self.left.fetch_sub(taken, Ordering::Relaxed);
+        }
+        count.fetch_add(taken, Ordering::Relaxed);
+        Ok(taken as usize)
+    }
+}
+
+struct Reader(Arc<Line>, ReadStream);
+
+impl Read for Reader {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        let length = self.0.take(data.len(), &AtomicU64::new(0))?;
+        let count = self.1.read(&mut data[..length])?;
+        // Less than expected went over the line.
+        if self.0.left.load(Ordering::Relaxed) != u64::MAX {
+            let rest = (length - count) as u64;
+            self.0.left.fetch_add(rest, Ordering::Relaxed);
+        }
+        self.0.read.fetch_add(count as u64, Ordering::Relaxed);
+        Ok(count)
+    }
 }
 
 /// A volume on which files take as many bytes as they are long.
@@ -53,7 +105,11 @@ impl Write for Writer {
         if disk.is_some_and(|disk| disk.free() < data.len() as u64) {
             return Err(io::ErrorKind::StorageFull.into());
         }
-        self.stream.write(data)
+        let mut length = data.len();
+        if let Some(line) = &self.remote.line {
+            length = line.take(length, &line.written)?;
+        }
+        self.stream.write(&data[..length])
     }
     fn flush(&mut self) -> io::Result<()> {
         self.stream.flush()
@@ -72,7 +128,19 @@ impl Remote {
     }
 
     pub fn refusing(refuse: fn(&str, &VPath) -> Option<ErrorKind>) -> Arc<dyn Vfs> {
-        Arc::new(Self { refuse, disk: None })
+        Arc::new(Self {
+            refuse,
+            disk: None,
+            line: None,
+        })
+    }
+
+    pub fn with_line(line: &Arc<Line>) -> Arc<dyn Vfs> {
+        Arc::new(Self {
+            refuse: |_, _| None,
+            disk: None,
+            line: Some(line.clone()),
+        })
     }
 
     /// A tree without folders on a volume of `total` bytes.
@@ -84,6 +152,7 @@ impl Remote {
         let remote = Self {
             refuse: |_, _| None,
             disk: Some(disk.clone()),
+            line: None,
         };
         (Location::new(Arc::new(remote), tree.path("")), disk)
     }
@@ -114,7 +183,11 @@ impl Vfs for Remote {
         self.check("stat", path)?.stat(path)
     }
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
-        self.check("read", path)?.open_read(path, offset)
+        let stream = self.check("read", path)?.open_read(path, offset)?;
+        Ok(match &self.line {
+            Some(line) => Box::new(Reader(line.clone(), stream)),
+            None => stream,
+        })
     }
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
         let stream = self.check("write", path)?.open_write(path, options)?;

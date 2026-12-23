@@ -138,6 +138,9 @@ pub enum Question {
         /// Whether [`Answer::Overwrite`] is possible. A folder never replaces a
         /// file or the other way round.
         replaceable: bool,
+        /// Whether the target may be the beginning of the source, so that
+        /// [`Answer::Resume`] is possible.
+        resumable: bool,
         /// A free name, for [`Answer::Rename`].
         suggestion: String,
     },
@@ -183,6 +186,12 @@ pub enum Answer {
     /// Overwrites this and all others that are older than their source, and
     /// skips the rest.
     OverwriteOlder,
+    /// Adds what is missing to a target that is incomplete. Asks again if it
+    /// turns out to be something else.
+    Resume,
+    /// Does this for all others that are incomplete, and leaves those that are
+    /// complete.
+    ResumeAll,
     /// Keeps both, giving the new item this name.
     Rename(String),
     /// Keeps both here and in all other conflicts, choosing names.

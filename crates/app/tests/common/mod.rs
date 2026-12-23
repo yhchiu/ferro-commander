@@ -256,18 +256,24 @@ impl Window {
     /// Draws until the condition is met.
     pub fn wait(&mut self, what: &str, mut condition: impl FnMut(&mut Self) -> bool) {
         let start = Instant::now();
-        while !condition(self) {
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "waited too long for: {what}\n{}",
-                self.text()
-            );
-            self.step();
-            std::thread::sleep(Duration::from_millis(3));
-        }
-        // New dialogs are invisible at first, until their size is known.
-        for _ in 0..3 {
-            self.step();
+        loop {
+            while !condition(self) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "waited too long for: {what}\n{}",
+                    self.text()
+                );
+                self.step();
+                std::thread::sleep(Duration::from_millis(3));
+            }
+            // New dialogs are invisible at first, until their size is known.
+            for _ in 0..3 {
+                self.step();
+            }
+            // What was there may have been the last picture of an old dialog.
+            if condition(self) {
+                return;
+            }
         }
     }
 

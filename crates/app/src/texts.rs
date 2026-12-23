@@ -218,6 +218,9 @@ texts! {
     overwrite_older: "Overwrite if older", "較舊才覆寫";
     skip: "Skip", "略過";
     keep_both: "Keep both", "兩者都保留";
+    add_missing: "Resume", "續傳";
+    add_missing_hint: "Keeps what is there and adds the rest of the file.", "保留已有的部分，只補上檔案其餘的內容。";
+    add_missing_all_hint: "Adds the rest of every incomplete file, and leaves files that are complete.", "補上每個不完整檔案其餘的內容，已完整的檔案不動。";
     replace_title: "How should “{0}” be overwritten?", "要如何覆寫「{0}」？";
     safely: "Overwrite safely", "安全覆寫";
     safely_note: "Safely: the old file stays until the new one is complete. Until then there must be room for both.", "安全覆寫：新檔案完整寫好後才取代舊檔案，過程中需要能同時放下兩者的空間。";
