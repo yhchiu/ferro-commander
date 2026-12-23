@@ -1,10 +1,9 @@
 //! Reads archives with the plugin as the program does.
 
-use ferro_plugin::{
-    Answer, FileRequest, Nobody, Question, User,
-    host::{LoadedPlugin, OpenedFile},
-    keys,
-};
+mod common;
+
+use common::{RawFile, RawZip, plugin};
+use ferro_plugin::{Answer, FileRequest, Nobody, Question, User, host::OpenedFile, keys};
 use ferro_vfs::*;
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader};
 use std::{
@@ -17,14 +16,6 @@ const ENDINGS: [&str; 8] = [
     "zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tar.lz",
 ];
 const TIME: u64 = 1_234_567_890;
-
-fn plugin() -> Arc<LoadedPlugin> {
-    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
-    let folder = std::env::current_exe().unwrap();
-    let name = format!("{DLL_PREFIX}ferro_plugin_archive{DLL_SUFFIX}");
-    // SAFETY: the library was built from this repository.
-    unsafe { LoadedPlugin::load(&folder.with_file_name(name)) }.unwrap()
-}
 
 struct Place(tempfile::TempDir);
 
@@ -371,64 +362,6 @@ fn a_compressed_file_is_shown_as_an_archive() {
     assert_eq!(read(&fs, "/both").unwrap(), b"one two");
 }
 
-/// Makes a simple zip archive byte by byte, with whatever is wanted in it.
-struct RawZip {
-    data: Vec<u8>,
-    list: Vec<u8>,
-    count: u16,
-}
-
-impl RawZip {
-    fn new() -> Self {
-        let (data, list) = (Vec::new(), Vec::new());
-        Self {
-            data,
-            list,
-            count: 0,
-        }
-    }
-
-    fn add(&mut self, name: &[u8], packed: &[u8], method: u16, size: u32, crc: u32) {
-        let start = self.data.len() as u32;
-        let mut common = Vec::new();
-        for number in [20, 0, method, 0, 0x21] {
-            common.extend(u16::to_le_bytes(number));
-        }
-        for number in [crc, packed.len() as u32, size] {
-            common.extend(number.to_le_bytes());
-        }
-        common.extend((name.len() as u16).to_le_bytes());
-        common.extend([0; 2]);
-        self.data.extend(b"PK\x03\x04");
-        self.data.extend(&common);
-        self.data.extend(name);
-        self.data.extend(packed);
-        self.list.extend(b"PK\x01\x02\x14\0");
-        self.list.extend(&common);
-        self.list.extend([0; 10]);
-        self.list.extend(start.to_le_bytes());
-        self.list.extend(name);
-        self.count += 1;
-    }
-
-    fn store(mut self, name: &[u8]) -> Self {
-        self.add(name, b"", 0, 0, 0);
-        self
-    }
-
-    fn finish(self) -> Vec<u8> {
-        let mut all = self.data;
-        let start = all.len() as u32;
-        all.extend(&self.list);
-        all.extend(b"PK\x05\x06\0\0\0\0");
-        all.extend([self.count.to_le_bytes(); 2].concat());
-        all.extend((self.list.len() as u32).to_le_bytes());
-        all.extend(start.to_le_bytes());
-        all.extend([0; 2]);
-        all
-    }
-}
-
 #[test]
 fn old_names_are_shown_in_the_right_encoding() {
     let place = Place::new();
@@ -436,7 +369,7 @@ fn old_names_are_shown_in_the_right_encoding() {
     // The second byte of 許, 功 and 蓋 is a backslash.
     let file = encode("報告/許功蓋.txt");
     let folder = encode("照片與文件/");
-    let zip = RawZip::new().store(&file).store(&folder).finish();
+    let zip = RawZip::default().store(&file).store(&folder).finish();
     let request = place.file("big5.zip", &zip);
     let in_language = |language: &str| FileRequest {
         language: language.into(),
@@ -448,7 +381,7 @@ fn old_names_are_shown_in_the_right_encoding() {
     assert!(read(&fs, "/報告/許功蓋.txt").unwrap().is_empty());
 
     let gbk = encoding_rs::GBK.encode("新建文件夹/说明.txt").0;
-    let zip = RawZip::new().store(&gbk).finish();
+    let zip = RawZip::default().store(&gbk).finish();
     let mut request = place.file("gbk.zip", &zip);
     request.values.insert("names".into(), "gbk".into());
     let fs = open(request, &Nobody).unwrap();
@@ -468,7 +401,7 @@ fn old_names_are_shown_in_the_right_encoding() {
 #[test]
 fn nothing_gets_out_of_an_archive() {
     let place = Place::new();
-    let zip = RawZip::new()
+    let zip = RawZip::default()
         .store(b"../../up.txt")
         .store(b"/etc/passwd")
         .store(b"..\\..\\dos.txt")
@@ -512,8 +445,14 @@ fn bombs_do_no_harm() {
     let mut deflate = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
     deflate.write_all(&zeros).unwrap();
     let packed = deflate.finish().unwrap();
-    let mut zip = RawZip::new();
-    zip.add(b"small", &packed, 8, 1000, 0);
+    let mut zip = RawZip::default();
+    zip.add(&RawFile {
+        name: b"small",
+        packed: &packed,
+        method: 8,
+        size: 1000,
+        ..RawFile::default()
+    });
     let fs = place.open("bomb.zip", &zip.finish()).unwrap();
     let mut stream = fs.open_read(&VPath::new("/small"), 0).unwrap();
     let mut out = Vec::new();

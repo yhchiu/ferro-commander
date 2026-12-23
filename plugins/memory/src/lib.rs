@@ -71,6 +71,7 @@ impl Plugin for MemoryPlugin {
                 endings: vec!["mem".into()],
                 fields: Vec::new(),
                 can_create: true,
+                can_change: true,
                 create_fields: vec![password_field()],
             }],
             ..Manifest::default()

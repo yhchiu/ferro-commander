@@ -1,10 +1,9 @@
 //! Makes archives with the plugin as the program does, and reads them again.
 
-use ferro_plugin::{
-    FileMode, FileRequest, Nobody,
-    host::{LoadedPlugin, OpenedFile},
-    keys,
-};
+mod common;
+
+use common::{noise, plugin};
+use ferro_plugin::{FileMode, FileRequest, Nobody, host::OpenedFile, keys};
 use ferro_vfs::*;
 use std::{
     io::{Read, Write},
@@ -18,14 +17,6 @@ use std::{
 const TYPES: [&str; 7] = ["zip", "7z", "tar", "tar.gz", "tar.bz2", "tar.xz", "tar.zst"];
 const LEVELS: [&str; 4] = ["store", "fast", "normal", "best"];
 const TIME: i64 = 1_234_567_890_000;
-
-fn plugin() -> Arc<LoadedPlugin> {
-    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
-    let folder = std::env::current_exe().unwrap();
-    let name = format!("{DLL_PREFIX}ferro_plugin_archive{DLL_SUFFIX}");
-    // SAFETY: the library was built from this repository.
-    unsafe { LoadedPlugin::load(&folder.with_file_name(name)) }.unwrap()
-}
 
 /// The local files, but like on a server: nobody can go back while writing.
 struct Server;
@@ -141,18 +132,6 @@ fn add_sample(fs: &dyn Vfs) {
             Some(data) => write(fs, name, &data).unwrap(),
         }
     }
-}
-
-/// Bytes that cannot be made smaller.
-fn noise(len: usize) -> Vec<u8> {
-    let mut state = 1u64;
-    let next = |_| {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1);
-        (state >> 56) as u8
-    };
-    (0..len).map(next).collect()
 }
 
 #[test]

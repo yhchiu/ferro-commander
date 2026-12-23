@@ -1,13 +1,13 @@
 mod common;
 
-use common::Tree;
+use common::{Archive, Tree};
 use ferro_core::{
     pattern::{Names, Pattern},
     rename,
     search::*,
 };
 use ferro_vfs::*;
-use std::sync::mpsc;
+use std::sync::{atomic::Ordering, mpsc};
 
 fn search(tree: &Tree, query: Query) -> Vec<String> {
     let (over, wait) = mpsc::channel();
@@ -252,4 +252,26 @@ fn items_of_many_folders_are_renamed() {
     let results = rename::apply_anywhere(&LocalFs, &changes_back);
     assert!(results.iter().all(|result| result.is_ok()), "{results:?}");
     tree.expect("a/b/c=1\na/b/d=2\na/e=3\nf=4\ng=5");
+}
+
+#[test]
+fn items_in_an_archive_are_renamed_all_at_once() {
+    let place = Tree::new("a.zip=");
+    let archive = Archive::new("a/b=1\na/c=2\nd=3", place.local().child("a.zip"));
+    let changes = |text| {
+        let pairs = pairs(text).into_iter();
+        let changes = pairs.map(|(path, name)| (VPath::new(&path), name));
+        changes.collect::<Vec<_>>()
+    };
+    let results = rename::apply_anywhere(&archive, &changes("a>x a/b>c a/c>b"));
+    assert!(results.iter().all(|result| result.is_ok()), "{results:?}");
+    archive.content.expect("d=3\nx/b=2\nx/c=1");
+    assert_eq!(archive.syncs.load(Ordering::Relaxed), 1);
+
+    // If that does not work, nothing was renamed.
+    archive.failures.lock().unwrap().push(ErrorKind::NoSpace);
+    let results = rename::apply_anywhere(&archive, &changes("x/b>e d>x"));
+    let results: Vec<_> = results.into_iter().map(|r| r.unwrap_err().kind).collect();
+    assert_eq!(results, [ErrorKind::NoSpace, ErrorKind::AlreadyExists]);
+    archive.content.expect("d=3\nx/b=2\nx/c=1");
 }

@@ -14,6 +14,11 @@ const FILES: &[(&str, &[u8])] = &[
     ("a.txt", b"first"),
 ];
 
+/// An archive that unpacks itself, which cannot be changed.
+fn program() -> Vec<u8> {
+    [b"#!/bin/sh\nexit\n".to_vec(), zip(FILES)].concat()
+}
+
 /// A window with files in the left folder, and the cursor on the first one.
 fn window(files: &[(&str, &[u8])]) -> Window {
     let mut window = Window::new(&[]);
@@ -98,7 +103,7 @@ fn copying_from_an_archive_unpacks_files() {
 
 #[test]
 fn archives_that_can_only_be_read_say_so() {
-    let mut window = window(&[("files.zip", &zip(FILES))]);
+    let mut window = window(&[("files.zip", &program()), ("b.txt", b"second")]);
     window.press(Key::Enter);
     window.select("a.txt");
     for key in [Key::F2, Key::F6, Key::F7, Key::F8] {
@@ -107,6 +112,16 @@ fn archives_that_can_only_be_read_say_so() {
         assert!(!window.has("Cancel"), "{}", window.text());
         assert_eq!(window.names(0), ["docs", "a.txt"]);
     }
+    // They do not take anything either.
+    window.press(Key::Backspace);
+    window.press_with(CTRL, Key::O);
+    window.select("b.txt");
+    window.press(Key::F5);
+    assert!(window.has("Cannot change files.zip"), "{}", window.text());
+    assert!(!window.has("Cancel"), "{}", window.text());
+    window.press(Key::Tab);
+    window.drop_from_outside(&["left/b.txt"]);
+    assert!(!window.has("Cancel"), "{}", window.text());
 }
 
 #[test]
@@ -319,7 +334,7 @@ fn drives_with_archives_can_be_removed() {
 
 #[test]
 fn other_programs_get_a_copy_that_they_cannot_change() {
-    let mut window = window(&[("files.zip", &zip(FILES))]);
+    let mut window = window(&[("files.zip", &program())]);
     window.press(Key::Enter);
     window.select("a.txt");
     window.press_with(SHIFT, Key::Enter);

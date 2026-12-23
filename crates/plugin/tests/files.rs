@@ -272,6 +272,28 @@ fn other_contents_are_refused() {
 }
 
 #[test]
+fn new_files_in_an_archive_change_it_only_once() {
+    let place = place();
+    let outer: Arc<dyn Vfs> = Arc::new(open(place.file(), FileMode::Create).unwrap());
+    write(&*outer, "/old", b"old").unwrap();
+    let before = LocalFs.stat(&place.file()).unwrap();
+    let begin = |name| {
+        let mut new = NewFile::create(outer.clone(), VPath::new(name), None).unwrap();
+        new.write_all(b"data").unwrap();
+        new
+    };
+    // Nothing happens before the end, so nothing has to be cleaned up either.
+    drop(begin("/given up"));
+    let refused = begin("/old").finish(false);
+    assert_eq!(kind(refused), ErrorKind::AlreadyExists);
+    assert_eq!(LocalFs.stat(&place.file()).unwrap(), before);
+    begin("/old").finish(true).unwrap();
+    begin("/new").finish(false).unwrap();
+    assert_eq!(read(&*outer, "/old"), b"data");
+    assert_eq!(outer.list(&VPath::root()).unwrap().len(), 2);
+}
+
+#[test]
 fn changes_by_others_are_noticed() {
     let place = place();
     let fs = open(place.file(), FileMode::Create).unwrap();

@@ -86,6 +86,9 @@ pub struct FileType {
     /// Whether the plugin can make new files of this type.
     #[serde(default)]
     pub can_create: bool,
+    /// Whether files that are there can be changed, apart from special ones.
+    #[serde(default)]
+    pub can_change: bool,
     /// What can be chosen for a new one.
     #[serde(default)]
     pub create_fields: Vec<Field>,

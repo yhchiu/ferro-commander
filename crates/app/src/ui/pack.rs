@@ -2,7 +2,7 @@
 
 use super::{
     complaint,
-    dialogs::{Choice, describe, field, field_with, footer, window},
+    dialogs::{Choice, describe, field, field_with, footer_with, window},
     dropdown,
     question::input,
 };
@@ -16,7 +16,7 @@ use crate::{
 };
 use egui::{Context, Id};
 use ferro_core::Location;
-use ferro_plugin::{Field, FieldKind, FileMode};
+use ferro_plugin::{Field, FieldKind};
 use ferro_vfs::{Entry, ErrorKind, VPath, VfsError};
 
 /// Everything about an archive that shall be made.
@@ -25,11 +25,20 @@ pub struct Order {
     pub creatable: Creatable,
     /// Values for all types of archives, including the password.
     pub choices: Packing,
-    pub mode: FileMode,
+    pub how: How,
     pub from: Location,
     pub items: Vec<VPath>,
     /// Whether the originals are deleted.
     pub moves: bool,
+}
+
+/// What happens to an archive that is there already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// There was none.
+    New,
+    Add,
+    Replace,
 }
 
 pub struct PackForm {
@@ -45,7 +54,7 @@ pub struct PackForm {
     moves: bool,
     /// Looks whether there is such a file already.
     looking: Option<(Location, Task<Option<Entry>>)>,
-    /// There is one, which the user may want to replace.
+    /// There is one, which the user may want to add something to, or to replace.
     existing: Option<Location>,
     error: Option<VfsError>,
 }
@@ -122,7 +131,7 @@ impl PackForm {
         if let Some((file, result)) = self.found() {
             match result {
                 Ok(None) => {
-                    acts.push(self.order(file, FileMode::Create));
+                    acts.push(self.order(file, How::New));
                     return false;
                 }
                 Ok(Some(entry)) if entry.kind.is_dir_like() => {
@@ -137,33 +146,43 @@ impl PackForm {
         let names = self.items.iter().map(|path| path.name().unwrap_or("/"));
         let names = names.map(|name| ferro_vfs::names::display(name).into_owned());
         let title = fill(t().pack_title, &[&describe(&names.collect::<Vec<_>>())]);
+        let mut replaces = false;
         let choice = window(context, id, 520.0, &title, |ui| {
             let is_busy = self.looking.is_some();
             let submitted = ui.add_enabled_ui(!is_busy, |ui| self.fields(ui, id, is_new));
             let is_valid = self.warnings(ui);
+            let can_add = self.existing.is_some() && self.can_add();
             let (label, is_risky) = match self.existing {
+                Some(_) if can_add => (t().add_to_archive, false),
                 Some(_) => (t().replace, true),
                 None => (t().pack, false),
             };
             let is_ready = is_valid && !is_busy;
             // Nothing is replaced by pressing Enter once too often.
             let submitted = submitted.inner && !is_risky;
-            footer(ui, label, is_risky, is_ready, false, submitted)
+            footer_with(ui, label, is_risky, is_ready, false, submitted, |ui| {
+                let replace = egui::Button::new(t().replace);
+                replaces = can_add && ui.add_enabled(is_ready, replace).clicked();
+            })
         });
-        match choice {
-            Some(Choice::Go) => match self.existing.take() {
-                Some(file) => {
-                    acts.push(self.order(file, FileMode::Replace));
-                    false
-                }
-                None => {
-                    self.look(context);
-                    true
-                }
-            },
-            Some(Choice::Leave) => false,
-            None => true,
+        if choice != Some(Choice::Go) && !replaces {
+            return choice.is_none();
         }
+        let Some(file) = self.existing.take() else {
+            self.look(context);
+            return true;
+        };
+        let how = if self.can_add() && !replaces {
+            How::Add
+        } else {
+            How::Replace
+        };
+        acts.push(self.order(file, how));
+        false
+    }
+
+    fn can_add(&self) -> bool {
+        self.types[self.chosen].file_type.can_change
     }
 
     /// Draws what can be filled in. Returns whether Enter was pressed.
@@ -223,7 +242,11 @@ impl PackForm {
             self.error.as_ref().map(format::error),
             self.existing.as_ref().map(|file| {
                 let name = ferro_vfs::names::display(file.path.name().unwrap_or_default());
-                fill(t().archive_exists, &[&name])
+                let text = match self.can_add() {
+                    true => t().archive_grows,
+                    false => t().archive_exists,
+                };
+                fill(text, &[&name])
             }),
         ];
         if let Some(text) = complaints.iter().flatten().next() {
@@ -250,7 +273,7 @@ impl PackForm {
         self.looking.take().map(|(file, _)| (file, result))
     }
 
-    fn order(&mut self, file: Location, mode: FileMode) -> Act {
+    fn order(&mut self, file: Location, how: How) -> Act {
         let creatable = self.types.swap_remove(self.chosen);
         let mut choices = std::mem::take(&mut self.choices);
         choices.file_type = creatable.file_type.id.clone();
@@ -258,7 +281,7 @@ impl PackForm {
             file,
             creatable,
             choices,
-            mode,
+            how,
             from: self.from.clone(),
             items: std::mem::take(&mut self.items),
             moves: self.moves,

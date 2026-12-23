@@ -180,6 +180,8 @@ texts! {
     passwords_differ: "The passwords are not the same.", "兩次輸入的密碼不同。";
     delete_packed: "Delete the files once the archive is complete", "壓縮完成後刪除原檔";
     archive_exists: "“{0}” exists already. It is replaced once the new archive is complete.", "「{0}」已存在。新的壓縮檔完成後會取代它。";
+    archive_grows: "“{0}” exists already. The files can go into it, or into a new archive that replaces it.", "「{0}」已存在。可以把檔案加進去，或以新的壓縮檔取代它。";
+    add_to_archive: "Add", "加入";
     packs_itself: "An archive cannot be packed into itself. Please choose another name.", "壓縮檔不能放進自己，請換一個名稱。";
     replace: "Replace", "取代";
     nothing_to_pack: "There is nothing to pack", "沒有可壓縮的項目";
@@ -318,9 +320,12 @@ texts! {
     always_open_with: "Always open files of this type with it", "一律用它開啟這類檔案";
     dialog_of_windows: "More programs…", "更多程式…";
     upload_title: "Upload the changes to “{0}”?", "要上傳「{0}」的變更嗎？";
-    upload_note: "Another program changed the copy of this file on this computer. The original is still unchanged:", "其他程式修改了這個檔案在本機的複本，伺服器上的原檔尚未更新：";
+    upload_note: "Another program changed the copy of this file on this computer. The original is still unchanged:", "其他程式修改了這個檔案在本機的複本，原檔尚未更新：";
     upload: "Upload", "上傳";
     keep_original: "Don't upload", "不要上傳";
+    update_title: "Update “{0}” in the archive?", "要更新壓縮檔中的「{0}」嗎？";
+    update: "Update", "更新";
+    keep_packed: "Don't update", "不要更新";
     nothing_to_paste: "There are no files in the clipboard", "剪貼簿裡沒有檔案";
     lost_place: "{0} is not available anymore", "{0} 已無法使用";
 

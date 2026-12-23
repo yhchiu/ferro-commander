@@ -23,7 +23,7 @@ use egui::{
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
 use ferro_vfs::{
-    Entry, ErrorKind, Kind, MetaChange, Need, Result, VfsError, WriteMode, WriteOptions,
+    Caps, Entry, ErrorKind, Kind, MetaChange, Need, Result, VfsError, WriteMode, WriteOptions,
 };
 use std::io::Write;
 
@@ -422,6 +422,14 @@ fn replace(place: &Location, entry: &Entry, data: &[u8]) -> Result<()> {
         stream.write_all(data)?;
         stream.finish()
     };
+    if fs.caps().has(Caps::APPEARS_COMPLETE) {
+        let mut options = WriteOptions::new(WriteMode::Overwrite);
+        options.meta.mode = entry.mode;
+        options.size = Some(data.len() as u64);
+        let mut stream = fs.open_write(path, &options)?;
+        stream.write_all(data)?;
+        return stream.finish();
+    }
     let Some(parent) = path.parent().filter(|_| entry.kind == Kind::File) else {
         // Replacing a link would leave the file it leads to as it is.
         return write(path, WriteMode::Overwrite);

@@ -134,37 +134,39 @@ fn archives_that_are_there_are_replaced_when_wanted() {
     let mut window = Window::new(FILES);
     window.select("a.txt");
     window.press_with(ALT, Key::F5);
-    window.press(Key::Enter);
-    let old = fs::read(window.path("right/a.zip")).unwrap();
-    assert_eq!(open(&mut window, "a.zip"), ["a.txt"]);
+    // Files can be added to a zip, but not to this.
+    choose(&mut window, "Type", "7z");
+    window.answer("Pack");
+    let old = fs::read(window.path("right/a.7z")).unwrap();
+    assert_eq!(open(&mut window, "a.7z"), ["a.txt"]);
 
     window.select("docs");
     window.press_with(ALT, Key::F5);
     // What is on the other side is an archive now, so this one goes next to the files.
-    let path = window.path("left/docs.zip").display().to_string();
+    let path = window.path("left/docs.7z").display().to_string();
     assert!(window.text().contains(&path), "{}", window.text());
-    let path = window.path("right/a.zip").display().to_string();
+    let path = window.path("right/a.7z").display().to_string();
     fill(&mut window, "New archive", &path);
     window.press(Key::Enter);
-    assert!(window.text().contains("“a.zip” exists already."));
+    assert!(window.text().contains("“a.7z” exists already."));
     window.picture("pack-replace");
     window.press(Key::Enter);
-    assert_eq!(fs::read(window.path("right/a.zip")).unwrap(), old);
+    assert_eq!(fs::read(window.path("right/a.7z")).unwrap(), old);
     // Another name is another file.
     window.press(Key::End);
     window.press(Key::Backspace);
     assert!(!window.text().contains("exists already."));
-    window.type_text("p");
+    window.type_text("z");
     window.press(Key::Enter);
-    assert_eq!(fs::read(window.path("right/a.zip")).unwrap(), old);
+    assert_eq!(fs::read(window.path("right/a.7z")).unwrap(), old);
     window.answer("Replace");
-    assert_ne!(fs::read(window.path("right/a.zip")).unwrap(), old);
+    assert_ne!(fs::read(window.path("right/a.7z")).unwrap(), old);
     assert_eq!(window.names(1), ["docs"], "{}", window.text());
 
     // A folder is never replaced.
-    fs::create_dir(window.path("right/folder.zip")).unwrap();
+    fs::create_dir(window.path("right/folder.7z")).unwrap();
     window.press_with(ALT, Key::F5);
-    let path = window.path("right/folder.zip").display().to_string();
+    let path = window.path("right/folder.7z").display().to_string();
     fill(&mut window, "New archive", &path);
     window.press(Key::Enter);
     assert!(!window.has("Replace"), "{}", window.text());

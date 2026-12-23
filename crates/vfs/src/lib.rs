@@ -13,7 +13,7 @@ mod new_file;
 mod path;
 mod types;
 
-pub use brake::{Brake, Braked};
+pub use brake::{Announcement, Brake, Braked};
 pub use error::{ErrorKind, Result, VfsError};
 pub use local::LocalFs;
 pub use new_file::{NewFile, part_beside};

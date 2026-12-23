@@ -89,7 +89,11 @@ impl Header {
             comment: Vec::new(),
         };
         source.read_exact(&mut header.numbers).map_err(explain)?;
-        let magic = if is_local { b"PK\x03\x04" } else { b"PK\x01\x02" };
+        let magic = if is_local {
+            b"PK\x03\x04"
+        } else {
+            b"PK\x01\x02"
+        };
         if !header.numbers.starts_with(magic) {
             let text = "a file in the archive is not where it should be";
             return Err(VfsError::new(ErrorKind::Damaged, text));
@@ -213,9 +217,8 @@ impl Header {
     fn set_modified(&mut self, modified: i64) {
         let flags = self.number(FLAGS);
         // The old way of encrypting uses the clock to recognise wrong passwords.
-        let needs_clock = flags & IS_ENCRYPTED != 0
-            && flags & HAS_DESCRIPTOR != 0
-            && self.number(METHOD) != AES;
+        let needs_clock =
+            flags & IS_ENCRYPTED != 0 && flags & HAS_DESCRIPTOR != 0 && self.number(METHOD) != AES;
         if let Some(clock) = clock(modified).filter(|_| !needs_clock) {
             self.set_number(CLOCK, clock.timepart());
             self.set_number(DATE, clock.datepart());
@@ -233,6 +236,27 @@ impl Header {
             let [a, b, c, d] = seconds.to_le_bytes();
             self.add_extra(TIMES, &[1, a, b, c, d]);
         }
+    }
+
+    /// How many bytes the file has in the archive.
+    pub fn packed(&self) -> u64 {
+        let is_size_long = self.is_long(SIZE);
+        if !self.is_long(PACKED) {
+            let bytes = &self.numbers[self.at(PACKED)..][..4];
+            return bytes
+                .iter()
+                .rev()
+                .fold(0, |sum, byte| sum << 8 | u64::from(*byte));
+        }
+        let mut packed = 0;
+        self.clone().edit_extra(|id, data| {
+            let at = if is_size_long { 8 } else { 0 };
+            if let (SIZES, Some(bytes)) = (id, data.get(at..).and_then(|rest| rest.first_chunk())) {
+                packed = u64::from_le_bytes(*bytes);
+            }
+            true
+        });
+        packed
     }
 
     /// Says where the file is.

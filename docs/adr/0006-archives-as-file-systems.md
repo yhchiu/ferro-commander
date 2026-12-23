@@ -42,6 +42,16 @@ that belong together, `Vfs::begin` gives a job a session of its own, while every
 else still sees the old contents. Only one at a time can exist, so that no change gets
 lost.
 
+What is not changed is copied to the new version as it is, still compressed and
+encrypted. The old file has to be closed before the new one takes its place, because
+Windows would refuse that otherwise. So `OpenedFile` closes its own session when the
+plugin asks for the replacement, and opens the new version the next time something is
+needed.
+
+Not every archive can be changed. The plugin says so for a type of files in its
+manifest, and for a certain file in the abilities of the session, so that the program
+can refuse at once and not at the end.
+
 A new archive is such a session as well, which can only get longer. A job that moves
 files deletes the originals only after `sync`.
 

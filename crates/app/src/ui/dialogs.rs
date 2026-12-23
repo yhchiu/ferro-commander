@@ -175,20 +175,24 @@ impl Open {
             }
             Dialog::Upload(loan, place) => {
                 let name = ferro_vfs::names::display(place.path.name().unwrap_or_default());
-                let title = fill(t().upload_title, &[&name]);
+                let (title, go, leave) = match place.file() {
+                    Some(_) => (t().update_title, t().update, t().keep_packed),
+                    None => (t().upload_title, t().upload, t().keep_original),
+                };
+                let title = fill(title, &[&name]);
                 let choice = window(context, id, 500.0, &title, |ui| {
                     ui.label(t().upload_note);
                     note(ui, format::location(place));
                     let mut choice = None;
                     buttons(ui, |ui| {
-                        let go = primary_button(ui, t().upload, false);
+                        let go = primary_button(ui, go, false);
                         if is_new {
                             go.request_focus();
                         }
                         if go.clicked() || is_confirmed(ui) {
                             choice = Some(Choice::Go);
                         }
-                        if ui.button(t().keep_original).clicked() {
+                        if ui.button(leave).clicked() {
                             choice = Some(Choice::Leave);
                         }
                     });
@@ -302,6 +306,19 @@ pub fn footer(
     take_keyboard: bool,
     submitted: bool,
 ) -> Option<Choice> {
+    footer_with(ui, label, danger, enabled, take_keyboard, submitted, |_| {})
+}
+
+/// The same with something between the two buttons.
+pub fn footer_with(
+    ui: &mut Ui,
+    label: &str,
+    danger: bool,
+    enabled: bool,
+    take_keyboard: bool,
+    submitted: bool,
+    more: impl FnOnce(&mut Ui),
+) -> Option<Choice> {
     let mut choice = None;
     buttons(ui, |ui| {
         let go = ui.add_enabled_ui(enabled, |ui| primary_button(ui, label, danger));
@@ -311,6 +328,7 @@ pub fn footer(
         if go.inner.clicked() || (enabled && (submitted || is_confirmed(ui))) {
             choice = Some(Choice::Go);
         }
+        more(ui);
         if ui.button(t().cancel).clicked() {
             choice = Some(Choice::Leave);
         }

@@ -88,6 +88,16 @@ impl File {
         self.0.parts.last().map_or(0, |part| part.end)
     }
 
+    /// Whether there are several files.
+    pub fn is_split(&self) -> bool {
+        self.0.parts.len() > 1
+    }
+
+    /// Does not keep it open until somebody reads it again.
+    pub fn close(&self) {
+        drop(self.0.idle.take(|_| true));
+    }
+
     /// Milliseconds since the Unix epoch.
     pub fn modified(&self) -> Option<i64> {
         self.0.modified

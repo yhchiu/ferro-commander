@@ -4,8 +4,8 @@
 mod sevenz;
 mod strength;
 mod tar;
-mod target;
-mod zip;
+pub mod target;
+pub mod zip;
 
 use crate::tree::{Content, Item as TreeItem, Tree};
 use ferro_plugin::{FileMode, FileRequest, keys, vfs::*};
@@ -30,15 +30,26 @@ const WAITING: usize = 8;
 
 /// How hard to try to make the archive small.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Level {
+pub enum Level {
     Store,
     Fast,
     Normal,
     Best,
 }
 
+impl Level {
+    pub fn of(request: &FileRequest) -> Self {
+        match request.get("level") {
+            "store" => Self::Store,
+            "fast" => Self::Fast,
+            "best" => Self::Best,
+            _ => Self::Normal,
+        }
+    }
+}
+
 /// How the user wants the archive to be.
-struct Options {
+pub struct Options {
     level: Level,
     password: Option<String>,
     hides_names: bool,
@@ -48,22 +59,43 @@ struct Options {
 
 /// An item of the archive, apart from what is in it.
 #[derive(Debug, Clone)]
-struct Item {
+pub struct Item {
     /// Without a slash at the beginning or the end.
-    path: String,
+    pub path: String,
     /// Milliseconds since the Unix epoch.
-    modified: i64,
-    mode: Option<u32>,
+    pub modified: i64,
+    pub mode: Option<u32>,
 }
 
 impl Item {
+    pub fn new(path: String, change: &MetaChange) -> Self {
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = since.map_or(0, |since| since.as_millis() as i64);
+        Self {
+            path,
+            modified: change.modified.unwrap_or(now),
+            mode: change.mode,
+        }
+    }
+
+    /// Describes it for the [`Tree`].
+    pub fn describe(&self, content: Content, size: u64) -> TreeItem {
+        TreeItem {
+            content,
+            size,
+            modified: Some(self.modified),
+            mode: self.mode,
+            ..TreeItem::default()
+        }
+    }
+
     fn mode_or(&self, default: u32) -> u32 {
         self.mode.unwrap_or(default) & 0o777
     }
 }
 
 /// What is in a file.
-enum Data {
+pub enum Data {
     Whole(Cursor<Vec<u8>>),
     /// More than [`SMALL`] bytes.
     Large(Pieces),
@@ -93,7 +125,7 @@ impl Read for Data {
     }
 }
 
-struct Pieces {
+pub struct Pieces {
     /// An empty one is the end.
     receiver: Receiver<Vec<u8>>,
     piece: Cursor<Vec<u8>>,
@@ -120,7 +152,7 @@ impl Read for Pieces {
 }
 
 /// Writes one type of archive.
-trait Packer: Send {
+pub trait Packer: Send {
     fn folder(&mut self, item: &Item) -> Result<()>;
 
     fn link(&mut self, item: &Item, target: &str) -> Result<()>;
@@ -132,7 +164,7 @@ trait Packer: Send {
     fn finish(self: Box<Self>) -> Result<()>;
 }
 
-enum Order {
+pub enum Order {
     Folder(Item),
     Link(Item, String),
     File(Item, Data),
@@ -178,16 +210,105 @@ impl Worker {
     }
 }
 
-struct State {
-    /// What is in the archive so far.
-    tree: Tree,
-    /// Can still get other attributes.
-    last: Option<Order>,
+/// What goes into an archive on its way to the thread that packs it.
+pub struct Line {
     worker: Option<Worker>,
     /// Why nothing can be added anymore.
     end: Option<VfsError>,
     /// Whether a file is being written.
     is_writing: bool,
+    is_given_up: Arc<AtomicBool>,
+}
+
+impl Line {
+    /// `is_given_up` is set when this is dropped.
+    pub fn new(is_given_up: Arc<AtomicBool>) -> Self {
+        Self {
+            worker: None,
+            end: None,
+            is_writing: false,
+            is_given_up,
+        }
+    }
+
+    /// Fails if nothing can be added now.
+    pub fn check(&self) -> Result<()> {
+        match &self.end {
+            Some(end) => Err(end.clone()),
+            None if self.is_writing => Err(ErrorKind::InUse.into()),
+            None => Ok(()),
+        }
+    }
+
+    /// `packer` is what gets the first order and all others.
+    pub fn send(
+        &mut self,
+        order: Order,
+        packer: impl FnOnce() -> Result<Box<dyn Packer>>,
+    ) -> Result<()> {
+        if let Some(end) = &self.end {
+            return Err(end.clone());
+        }
+        let worker = match self.worker.take() {
+            Some(worker) => worker,
+            None => Worker::new(packer()?)?,
+        };
+        let worker = self.worker.insert(worker);
+        if worker.orders.send(order).is_err() {
+            return Err(self.failure());
+        }
+        Ok(())
+    }
+
+    /// Why the thread is no longer there.
+    pub fn failure(&mut self) -> VfsError {
+        if let Some(worker) = self.worker.take()
+            && let Err(error) = worker.wait()
+        {
+            self.end = Some(error);
+        }
+        let end = self.end.clone();
+        end.unwrap_or_else(|| VfsError::other("packing failed"))
+    }
+
+    /// Waits until everything is packed, if there is anything.
+    pub fn finish(&mut self) -> Result<()> {
+        self.check()?;
+        let Some(worker) = self.worker.take() else {
+            return Ok(());
+        };
+        // If this does not arrive, the thread has a better reason.
+        let _ = worker.orders.send(Order::Finish);
+        worker.wait().inspect_err(|error| self.close(error.clone()))
+    }
+
+    /// The file that was being written is complete, or never will be.
+    pub fn let_go(&mut self) {
+        self.is_writing = false;
+    }
+
+    /// Nothing can be added from now on.
+    pub fn close(&mut self, reason: VfsError) {
+        self.end = Some(reason);
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.is_given_up.store(true, Ordering::Relaxed);
+        // What was written must be gone when the job is over.
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.wait();
+        }
+    }
+}
+
+struct State {
+    /// What is in the archive so far.
+    tree: Tree,
+    /// Can still get other attributes.
+    last: Option<Order>,
+    line: Line,
 }
 
 /// An archive that is being made. Everything can be added once, and nothing can be read.
@@ -201,17 +322,8 @@ struct Inner {
     state: Mutex<State>,
 }
 
-fn now() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| since.as_millis() as i64)
-}
-
 fn item(path: &VPath, change: &MetaChange) -> Item {
-    Item {
-        path: path.as_str().trim_start_matches('/').to_owned(),
-        modified: change.modified.unwrap_or_else(now),
-        mode: change.mode,
-    }
+    Item::new(path.as_str().trim_start_matches('/').to_owned(), change)
 }
 
 impl NewArchive {
@@ -219,12 +331,7 @@ impl NewArchive {
     pub fn new(request: &FileRequest, around: Arc<dyn Vfs>) -> Self {
         let get = |key| request.values.get(key).filter(|value| !value.is_empty());
         let options = Options {
-            level: match get("level").map(String::as_str) {
-                Some("store") => Level::Store,
-                Some("fast") => Level::Fast,
-                Some("best") => Level::Best,
-                _ => Level::Normal,
-            },
+            level: Level::of(request),
             password: get(keys::PASSWORD).cloned(),
             hides_names: get("hide_names").is_some_and(|value| value == "true"),
             is_given_up: Arc::default(),
@@ -236,14 +343,12 @@ impl NewArchive {
                 path: request.path.clone(),
                 replaces: request.mode == FileMode::Replace,
             },
-            options,
             state: Mutex::new(State {
                 tree: Tree::new(),
                 last: None,
-                worker: None,
-                end: None,
-                is_writing: false,
+                line: Line::new(options.is_given_up.clone()),
             }),
+            options,
         }))
     }
 }
@@ -262,29 +367,7 @@ impl Inner {
     }
 
     fn send(&self, state: &mut State, order: Order) -> Result<()> {
-        if let Some(end) = &state.end {
-            return Err(end.clone());
-        }
-        let worker = match state.worker.take() {
-            Some(worker) => worker,
-            None => Worker::new(self.packer()?)?,
-        };
-        let worker = state.worker.insert(worker);
-        if worker.orders.send(order).is_err() {
-            return Err(self.failure(state));
-        }
-        Ok(())
-    }
-
-    /// Why the thread is no longer there.
-    fn failure(&self, state: &mut State) -> VfsError {
-        if let Some(worker) = state.worker.take()
-            && let Err(error) = worker.wait()
-        {
-            state.end = Some(error);
-        }
-        let end = state.end.clone();
-        end.unwrap_or_else(|| VfsError::other("packing failed"))
+        state.line.send(order, || self.packer())
     }
 
     /// Adds the item that could still get other attributes until now.
@@ -297,9 +380,7 @@ impl Inner {
 
     /// Fails if there is no folder for an item, or something else in its place.
     fn check(&self, state: &State, path: &VPath) -> Result<()> {
-        if let Some(end) = &state.end {
-            return Err(end.clone());
-        }
+        state.line.check()?;
         let parent = path.parent().ok_or(ErrorKind::AlreadyExists)?;
         if state.tree.stat(&parent)?.kind != Kind::Dir {
             return Err(ErrorKind::NotADirectory.into());
@@ -311,48 +392,58 @@ impl Inner {
     }
 
     fn remember(&self, state: &mut State, item: &Item, content: Content, size: u64) -> Result<()> {
-        let entry = TreeItem {
-            content,
-            size,
-            modified: Some(item.modified),
-            mode: item.mode,
-            ..TreeItem::default()
-        };
-        state.tree.add(&item.path, entry)
+        let entry = item.describe(content, size);
+        state.tree.add(&item.path, entry).map(drop)
     }
 
     fn finish(&self) -> Result<()> {
         let mut state = self.state();
-        if state.is_writing {
-            return Err(ErrorKind::InUse.into());
-        }
+        state.line.check()?;
         self.send_last(&mut state)?;
+        // An archive can be empty.
         self.send(&mut state, Order::Finish)?;
-        let result = state.worker.take().map_or(Ok(()), Worker::wait);
-        state.end = Some(match &result {
-            Ok(()) => ErrorKind::ReadOnly.into(),
-            Err(error) => error.clone(),
-        });
-        result
+        state.line.finish()?;
+        state.line.close(ErrorKind::ReadOnly.into());
+        Ok(())
     }
 }
 
-impl Drop for Inner {
+/// A file goes to the end of a new archive.
+struct End(Arc<Inner>);
+
+impl Destination for End {
+    fn send(&self, order: Order) -> Result<()> {
+        self.0.send(&mut self.0.state(), order)
+    }
+
+    fn failure(&self) -> VfsError {
+        self.0.state().line.failure()
+    }
+
+    fn arrived(&self, item: &Item, size: u64) -> Result<()> {
+        let mut state = self.0.state();
+        self.0.remember(&mut state, item, Content::File(0), size)
+    }
+}
+
+impl Drop for End {
     fn drop(&mut self) {
-        self.options.is_given_up.store(true, Ordering::Relaxed);
-        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
-        // What was written must be gone when the job is over.
-        if let Some(worker) = state.worker.take() {
-            let _ = worker.wait();
-        }
+        self.0.state().line.let_go();
     }
 }
 
-fn unsupported<T>(reason: &str) -> Result<T> {
+pub fn unsupported<T>(reason: &str) -> Result<T> {
     Err(VfsError::new(ErrorKind::Unsupported, reason))
 }
 
-const NOT_YET: &str = "the archive is not complete yet";
+pub fn refuse_to_append(options: &WriteOptions) -> Result<()> {
+    match options.mode {
+        WriteMode::Append => unsupported("files in archives can only be written as a whole"),
+        WriteMode::CreateNew | WriteMode::Overwrite => Ok(()),
+    }
+}
+
+pub const NOT_YET: &str = "the archive is not complete yet";
 
 impl Vfs for NewArchive {
     fn label(&self) -> String {
@@ -382,24 +473,13 @@ impl Vfs for NewArchive {
     }
 
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
-        if options.mode == WriteMode::Append {
-            return unsupported("files in archives can only be written as a whole");
-        }
+        refuse_to_append(options)?;
         let mut state = self.0.state();
-        if state.is_writing {
-            return Err(ErrorKind::InUse.into());
-        }
         self.0.check(&state, path)?;
         self.0.send_last(&mut state)?;
-        state.is_writing = true;
-        Ok(Box::new(Writing {
-            archive: self.0.clone(),
-            item: item(path, &options.meta),
-            size: options.size,
-            start: Vec::new(),
-            pieces: None,
-            written: 0,
-        }))
+        let item = item(path, &options.meta);
+        let end = End(self.0.clone());
+        Ok(Writing::begin(&mut state.line, end, item, options))
     }
 
     fn create_dir(&self, path: &VPath) -> Result<()> {
@@ -417,11 +497,7 @@ impl Vfs for NewArchive {
         self.0.check(&state, path)?;
         self.0.send_last(&mut state)?;
         let item = item(path, &MetaChange::default());
-        let target = if cfg!(windows) {
-            target.replace('\\', "/")
-        } else {
-            target.to_owned()
-        };
+        let target = link_target(target);
         let content = Content::Link(target.clone());
         self.0.remember(&mut state, &item, content, 0)?;
         state.last = Some(Order::Link(item, target));
@@ -464,12 +540,32 @@ impl Vfs for NewArchive {
     }
 }
 
+/// Where a link leads to, in the way that archives have it.
+pub fn link_target(target: &str) -> String {
+    if cfg!(windows) {
+        target.replace('\\', "/")
+    } else {
+        target.to_owned()
+    }
+}
+
+/// The archive that a file goes into. When this is dropped, the next one can come.
+pub trait Destination: Send {
+    fn send(&self, order: Order) -> Result<()>;
+
+    /// Why the thread is no longer there.
+    fn failure(&self) -> VfsError;
+
+    /// The file is complete.
+    fn arrived(&self, item: &Item, size: u64) -> Result<()>;
+}
+
 /// A file on its way into the archive.
-struct Writing {
+pub struct Writing {
     /// Takes the pieces of a larger one. This is dropped before the archive, which waits
     /// for the thread that waits for the pieces.
     pieces: Option<SyncSender<Vec<u8>>>,
-    archive: Arc<Inner>,
+    archive: Box<dyn Destination>,
     item: Item,
     size: Option<u64>,
     /// Everything as long as the file is small.
@@ -478,6 +574,24 @@ struct Writing {
 }
 
 impl Writing {
+    /// Nobody else can add anything until it is over.
+    pub fn begin(
+        line: &mut Line,
+        archive: impl Destination + 'static,
+        item: Item,
+        options: &WriteOptions,
+    ) -> Box<dyn WriteStream> {
+        line.is_writing = true;
+        Box::new(Self {
+            archive: Box::new(archive),
+            item,
+            size: options.size,
+            start: Vec::new(),
+            pieces: None,
+            written: 0,
+        })
+    }
+
     fn pass(&mut self, piece: Vec<u8>) -> Result<()> {
         if self.pieces.is_none() {
             let (sender, receiver) = sync_channel(WAITING);
@@ -490,12 +604,12 @@ impl Writing {
                 is_broken: false,
             };
             let order = Order::File(self.item.clone(), Data::Large(pieces));
-            self.archive.send(&mut self.archive.state(), order)?;
+            self.archive.send(order)?;
             self.pieces = Some(sender);
         }
         let sent = self.pieces.as_ref().map(|pieces| pieces.send(piece));
         if sent.is_some_and(|sent| sent.is_err()) {
-            return Err(self.archive.failure(&mut self.archive.state()));
+            return Err(self.archive.failure());
         }
         Ok(())
     }
@@ -530,17 +644,8 @@ impl WriteStream for Writing {
         } else {
             let data = Data::Whole(Cursor::new(std::mem::take(&mut self.start)));
             let order = Order::File(self.item.clone(), data);
-            self.archive.send(&mut self.archive.state(), order)?;
+            self.archive.send(order)?;
         }
-        let mut state = self.archive.state();
-        let content = Content::File(0);
-        self.archive
-            .remember(&mut state, &self.item, content, self.written)
-    }
-}
-
-impl Drop for Writing {
-    fn drop(&mut self) {
-        self.archive.state().is_writing = false;
+        self.archive.arrived(&self.item, self.written)
     }
 }

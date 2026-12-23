@@ -109,6 +109,24 @@ impl Place {
         self.scissors.clone()
     }
 
+    /// Where the next bytes go.
+    pub fn position(&self) -> u64 {
+        self.position
+    }
+
+    /// Goes back, and removes everything behind that.
+    pub fn go_back(&mut self, position: u64) -> io::Result<()> {
+        self.seek(SeekFrom::Start(position))?;
+        self.scissors.cut();
+        self.cut()
+    }
+
+    /// Everything that was written so far.
+    pub fn written(&mut self) -> io::Result<&mut fs::File> {
+        self.file.flush()?;
+        Ok(self.file.get_mut())
+    }
+
     fn cut(&mut self) -> io::Result<()> {
         if self.scissors.0.swap(false, Ordering::Relaxed) {
             self.file.flush()?;

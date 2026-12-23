@@ -41,7 +41,12 @@ impl Brake {
 pub struct Braked {
     pub fs: Arc<dyn Vfs>,
     pub brake: Brake,
+    /// Is called before one file takes the place of another. Not every system does that
+    /// while somebody has the old one open.
+    pub before_replacing: Option<Announcement>,
 }
+
+pub type Announcement = Box<dyn Fn() + Send + Sync>;
 
 struct Stream<S>(S, Brake);
 
@@ -116,6 +121,9 @@ impl Vfs for Braked {
     }
 
     fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
+        if let Some(tell) = self.before_replacing.as_ref().filter(|_| overwrite) {
+            tell();
+        }
         self.fs.rename(from, to, overwrite)
     }
 

@@ -597,6 +597,17 @@ fn use_server(address: &str, title: &str, password: Option<&str>) {
         window.press(Key::F3);
         assert!(window.text().contains("over the wire"), "{}", window.text());
         window.press(Key::Escape);
+        if name == "new.zip" {
+            // It can be changed where it is.
+            window.press(Key::F7);
+            window.type_text("made there");
+            window.press(Key::Enter);
+            window.select("a.txt");
+            window.press(Key::F8);
+            window.press(Key::Enter);
+            let names = ["deep", "made there", "files.zip"];
+            assert_eq!(window.names(1), names, "{}", window.text());
+        }
         window.press(Key::Backspace);
         window.press(Key::Backspace);
         window.press_with(SHIFT, Key::Delete);

@@ -200,6 +200,38 @@ fn what_was_written_can_be_read_from_the_drive() {
 }
 
 #[test]
+#[cfg(unix)]
+fn links_stay_when_a_new_file_replaces_an_old_one() {
+    let (guard, dir) = setup();
+    let real = dir.child("folder").child("real");
+    LocalFs.create_dir(&dir.child("folder")).unwrap();
+    write(&real, WriteMode::CreateNew, b"old").unwrap();
+    let link = |name: &str, target: &str| {
+        LocalFs.create_symlink(&dir.child(name), target).unwrap();
+        dir.child(name)
+    };
+    link("one", "folder/real");
+    let two = link("two", "one");
+    let replace = |target: &VPath, replace| {
+        let mut new = NewFile::create(Arc::new(LocalFs), target.clone(), None).unwrap();
+        new.write_all(b"new").unwrap();
+        new.finish(replace)
+    };
+    let error = replace(&two, false).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::AlreadyExists);
+    replace(&two, true).unwrap();
+    assert_eq!(read(&real, 0), b"new");
+    let kind = |path| LocalFs.stat(path).unwrap().kind;
+    assert_eq!((kind(&two), kind(&real)), (Kind::LinkToFile, Kind::File));
+    assert_eq!(guard.path().join("folder").read_dir().unwrap().count(), 1);
+
+    // There is nothing behind this one.
+    let broken = link("broken", "broken");
+    replace(&broken, true).unwrap();
+    assert_eq!(kind(&broken), Kind::File);
+}
+
+#[test]
 fn new_files_appear_when_they_are_complete() {
     let (_guard, dir) = setup();
     let file = dir.child("a.txt");

@@ -1,27 +1,20 @@
-//! Reads what the usual programs write. Needs tar, zip, 7z, bsdtar, zstd and lzip.
+//! Reads what the usual programs write, and the other way round. Needs tar, zip, unzip,
+//! 7z, bsdtar, python3, zstd and lzip.
 //! Run with `scripts/integration-tests.sh`.
 
-use ferro_plugin::{
-    FileMode, FileRequest, Nobody,
-    host::{LoadedPlugin, OpenedFile},
-    keys,
-};
+mod common;
+
+use common::plugin;
+use ferro_plugin::{FileMode, FileRequest, Nobody, host::OpenedFile, keys};
 use ferro_vfs::*;
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
 };
-
-fn plugin() -> Arc<LoadedPlugin> {
-    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
-    let folder = std::env::current_exe().unwrap();
-    let name = format!("{DLL_PREFIX}ferro_plugin_archive{DLL_SUFFIX}");
-    // SAFETY: the library was built from this repository.
-    unsafe { LoadedPlugin::load(&folder.with_file_name(name)) }.unwrap()
-}
 
 /// A folder with the sample in it, and room for archives beside it.
 struct Place {
@@ -54,6 +47,8 @@ impl Place {
         let line = line.replace("{}", &archive);
         let shell = Command::new("sh")
             .args(["-c", &line])
+            // Some programs look at this to find out how to write names.
+            .env("LC_ALL", "C.UTF-8")
             .current_dir(folder)
             .output();
         let output = shell.unwrap();
@@ -326,6 +321,134 @@ fn the_usual_programs_understand_new_archives() {
     std::thread::scope(|scope| {
         for archives in archives.chunks(archives.len().div_ceil(4)) {
             scope.spawn(move || archives.iter().for_each(run));
+        }
+    });
+}
+
+/// All files in a folder, and what is in them.
+fn files(fs: &dyn Vfs, folder: &VPath, found: &mut BTreeMap<String, Vec<u8>>) {
+    for entry in fs.list(folder).unwrap() {
+        let path = folder.child(&entry.name);
+        if entry.kind == Kind::Dir {
+            files(fs, &path, found);
+        } else {
+            let mut data = Vec::new();
+            let mut stream = fs.open_read(&path, 0).unwrap();
+            stream.read_to_end(&mut data).unwrap();
+            found.insert(path.to_string(), data);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs programs"]
+fn the_usual_programs_understand_changed_archives() {
+    let made = [
+        (
+            "zip.zip",
+            "",
+            "zip -qr {} . && echo 'a comment' | zip -qz {}",
+        ),
+        ("stream.zip", "", "zip -qr - . | cat > {}"),
+        ("old.zip", "geheim", "zip -qr -P geheim {} ."),
+        (
+            "aes.zip",
+            "geheim",
+            "7z a -tzip -mem=AES256 -pgeheim {} . >&2",
+        ),
+        ("7z.zip", "", "7z a -tzip {} . >&2"),
+        ("lzma.zip", "", "7z a -tzip -mm=LZMA {} . >&2"),
+        ("python.zip", "", "python3 -m zipfile -c {} *"),
+        ("bsd.zip", "", "bsdtar --format=zip -cf {} *"),
+    ];
+    let run = |(archive, password, line): &(&str, &str, &str)| {
+        eprintln!("{archive}");
+        let place = Place::new();
+        place.run(&place.sample(), archive, line);
+        let file = place.open(archive, password);
+        let changes = file.begin(&Arc::default()).unwrap().unwrap();
+        let entries = changes.list(&VPath::root()).unwrap();
+        let folders = entries.iter().filter(|entry| entry.kind == Kind::Dir);
+        for folder in folders {
+            let renamed = VPath::root().child(&format!("{} 已改名", folder.name));
+            let old = VPath::root().child(&folder.name);
+            changes.rename(&old, &renamed, false).unwrap();
+        }
+        let plain: Vec<_> = entries.iter().filter(|it| it.kind == Kind::File).collect();
+        let gone = VPath::root().child(&plain[0].name);
+        changes.remove_file(&gone).unwrap();
+        let time = MetaChange {
+            modified: Some(1_234_567_890_000),
+            mode: Some(0o640),
+        };
+        let touched = VPath::root().child(&plain[1].name);
+        changes.set_meta(&touched, &time).unwrap();
+        changes.create_dir(&VPath::new("/new")).unwrap();
+        for (name, len) in [
+            ("/new/large", 5_000_000),
+            ("/new/small", 10),
+            ("/new/empty", 0),
+        ] {
+            let options = WriteOptions::new(WriteMode::CreateNew);
+            let mut stream = changes.open_write(&VPath::new(name), &options).unwrap();
+            stream.write_all(&vec![7; len]).unwrap();
+            stream.finish().unwrap();
+        }
+        changes.sync(&VPath::root()).unwrap();
+        drop(changes);
+
+        let mut expected = BTreeMap::new();
+        files(&file, &VPath::root(), &mut expected);
+        assert!(expected.len() > 5);
+        let bytes = std::fs::read(place.folder.path().join(archive)).unwrap();
+        assert!(!archive.starts_with("zip") || bytes.ends_with(b"a comment"));
+        let out = place.folder.path().join("out");
+        for (what, line) in [
+            ("tests", "zip -T -P geheim {} >&2 || unzip -tq {} >&2"),
+            ("tests", "7z t -pgeheim {} >&2"),
+            (
+                "tests",
+                "python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).namelist()' {}",
+            ),
+            ("unpacks", "unzip -q -P geheim {}"),
+            ("unpacks", "7z x -pgeheim {} >&2"),
+            ("unpacks", "bsdtar --passphrase geheim -xf {}"),
+        ] {
+            // The old program does not know the new ways.
+            let is_strange = ["aes.zip", "lzma.zip", "old.zip"].contains(archive);
+            if is_strange && line.contains("unzip") {
+                continue;
+            }
+            std::fs::create_dir(&out).unwrap();
+            place.run(&out, archive, line);
+            if what == "unpacks" {
+                let here = LocalFs::from_native(&out);
+                let mut found = BTreeMap::new();
+                files(&LocalFs, &here, &mut found);
+                let found = found.into_iter().map(|(name, data)| {
+                    let rest = VPath::new(&name).relative_to(&here).unwrap().to_owned();
+                    (format!("/{rest}"), data)
+                });
+                let found: BTreeMap<_, _> = found.collect();
+                assert!(
+                    found.keys().eq(expected.keys()),
+                    "{archive}, {line}: {found:?}"
+                );
+                assert!(found == expected, "{archive}, {line}");
+                let entry = LocalFs.stat(&here.child(touched.name().unwrap())).unwrap();
+                assert_eq!(entry.modified, time.modified, "{archive}, {line}");
+                assert_eq!(
+                    entry.mode.map(|mode| mode & 0o777),
+                    time.mode,
+                    "{archive}, {line}"
+                );
+            }
+            std::fs::remove_dir_all(&out).unwrap();
+        }
+    };
+    std::thread::scope(|scope| {
+        for made in made.chunks(2) {
+            scope.spawn(move || made.iter().for_each(run));
         }
     });
 }

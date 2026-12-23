@@ -3,7 +3,10 @@
 use ferro_vfs::{Entry, ErrorKind, Result, VPath, Vfs};
 use jiff::{Timestamp, tz::TimeZone};
 use regex::{Regex, RegexBuilder};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Case {
@@ -361,6 +364,21 @@ pub fn apply(
 /// Renames items of any folders, given as paths and new names. Returns what
 /// happened to each of them.
 pub fn apply_anywhere(fs: &dyn Vfs, changes: &[(VPath, String)]) -> Vec<Result<()>> {
+    let view = match fs.begin(&Arc::default()) {
+        Ok(None) => return apply_in(fs, changes),
+        Ok(Some(view)) => view,
+        Err(error) => return vec![Err(error); changes.len()],
+    };
+    let mut results = apply_in(&*view, changes);
+    if let Err(error) = view.sync(&VPath::root()) {
+        // Then nothing has happened at all.
+        let renamed = results.iter_mut().filter(|result| result.is_ok());
+        renamed.for_each(|result| *result = Err(error.clone()));
+    }
+    results
+}
+
+fn apply_in(fs: &dyn Vfs, changes: &[(VPath, String)]) -> Vec<Result<()>> {
     let mut results: Vec<_> = changes.iter().map(|_| Ok(())).collect();
     let mut folders: BTreeMap<VPath, BTreeMap<String, usize>> = BTreeMap::new();
     for (index, (path, _)) in changes.iter().enumerate() {

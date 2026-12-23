@@ -34,7 +34,7 @@ use crate::{
         extract::{Chosen, ExtractForm},
         files::naming::Naming,
         open_with::OpenWith,
-        pack::{Order, PackForm},
+        pack::{How, Order, PackForm},
         question::QuestionForm,
         rename::RenamePage,
         search::SearchPage,
@@ -57,7 +57,7 @@ use ferro_core::{
     search::Measure,
     sort::Column,
 };
-use ferro_plugin::host;
+use ferro_plugin::{FileMode, host};
 use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, Vfs};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -716,6 +716,9 @@ impl App {
         let items = clipboard::from_native(&files);
         let from = pane::local(items[0].parent().unwrap_or_else(VPath::root));
         let to = self.panes[self.active].tab().location.clone();
+        if self.is_fixed_place(&to) {
+            return;
+        }
         let form = TransferForm::new(false, from, items, to, self.settings.copying());
         self.open_dialog(Dialog::Transfer(form));
     }
@@ -1317,8 +1320,16 @@ impl App {
     /// Asks where to copy or move the chosen items of a pane.
     /// Tells it if nothing can be changed in the folder of a pane.
     fn is_fixed(&mut self, side: usize) -> bool {
-        let place = &self.panes[side].tab().location;
-        let file = place.file().filter(|_| !place.fs.caps().has(Caps::WRITE));
+        let place = self.panes[side].tab().location.clone();
+        self.is_fixed_place(&place)
+    }
+
+    fn is_fixed_place(&mut self, place: &Location) -> bool {
+        // Nobody knows it before the archive is open.
+        let archive = self.archives.find(&place.fs);
+        let is_known = archive.is_none_or(|archive| archive.is_open());
+        let is_fixed = is_known && !place.fs.caps().has(Caps::WRITE);
+        let file = place.file().filter(|_| is_fixed);
         let is_fixed = file.is_some();
         if let Some(file) = file {
             let name = ferro_vfs::names::display(file.path.name().unwrap_or_default());
@@ -1329,7 +1340,7 @@ impl App {
     }
 
     fn transfer(&mut self, side: usize, to: Location, moves: bool) {
-        if moves && self.is_fixed(side) {
+        if moves && self.is_fixed(side) || self.is_fixed_place(&to) {
             return;
         }
         let tab = self.panes[side].tab();
@@ -1386,7 +1397,12 @@ impl App {
         let file_type = &order.creatable.file_type;
         let values = order.choices.values_for(file_type);
         let choices = order.choices.without_secrets(file_type);
-        let to = Archives::create(&order.file, &order.creatable, values.clone(), order.mode);
+        let create = |mode| Archives::create(&order.file, &order.creatable, values.clone(), mode);
+        let to = match order.how {
+            How::New => create(FileMode::Create),
+            How::Replace => create(FileMode::Replace),
+            How::Add => Ok(self.archives.add(order.file.clone(), values.clone())),
+        };
         let to = match to {
             Ok(to) => to,
             Err(error) => {
@@ -1409,7 +1425,10 @@ impl App {
             false => Action::Copy(transfer),
         };
         self.tab().unmark_all();
-        let then = Then::Packed(order.file, values);
+        let then = match order.how {
+            How::Add => Then::Nothing,
+            How::New | How::Replace => Then::Packed(order.file, values),
+        };
         self.jobs.start(action, then, &self.context);
     }
 

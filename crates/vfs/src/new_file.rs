@@ -1,5 +1,6 @@
 use crate::{
-    Caps, ErrorKind, MetaChange, Result, VPath, Vfs, WriteMode, WriteOptions, WriteStream,
+    Caps, ErrorKind, Kind, LocalFs, MetaChange, Result, VPath, Vfs, WriteMode, WriteOptions,
+    WriteStream,
 };
 use std::{
     io::{self, Write},
@@ -26,8 +27,30 @@ pub fn part_beside(target: &VPath) -> VPath {
     folder.child(&format!(".{process:x}-{counter:x}-{number:x}.ferro-part"))
 }
 
+/// The file that a link leads to, or `path` if that is none or leads to nothing.
+fn follow(fs: &dyn Vfs, path: VPath) -> VPath {
+    let mut place = path.clone();
+    // Links can lead to each other in a circle.
+    for _ in 0..40 {
+        let Ok(entry) = fs.stat(&place) else {
+            break;
+        };
+        let Some(target) = entry.link_target.filter(|_| entry.kind == Kind::LinkToFile) else {
+            return place;
+        };
+        if let Some(native) = fs.native_path(&place) {
+            let found = std::fs::canonicalize(native);
+            return found.map_or(path, |found| LocalFs::from_native(&found));
+        }
+        let folder = place.parent().unwrap_or_else(VPath::root);
+        place = folder.resolve(&target);
+    }
+    path
+}
+
 /// A file that gets its name only once it is complete, so that something that is there
 /// already is not lost if anything goes wrong. Dropping it removes what was written.
+/// Links stay, and what they lead to is replaced.
 pub struct NewFile {
     fs: Arc<dyn Vfs>,
     target: VPath,
@@ -36,6 +59,8 @@ pub struct NewFile {
     stream: Option<Box<dyn WriteStream>>,
     written: u64,
     is_in_place: bool,
+    /// Whether something is there that this would replace.
+    has_old: bool,
 }
 
 impl NewFile {
@@ -44,10 +69,22 @@ impl NewFile {
         if !fs.caps().has(Caps::WRITE | Caps::RENAME) {
             return Err(ErrorKind::ReadOnly.into());
         }
-        let place = part_beside(&target);
+        // Some file systems do all of this on their own, and there every change is
+        // expensive.
+        let appears_complete = fs.caps().has(Caps::APPEARS_COMPLETE);
+        let target = follow(&*fs, target);
+        let has_old = appears_complete && fs.stat(&target).is_ok();
+        let place = if appears_complete {
+            target.clone()
+        } else {
+            part_beside(&target)
+        };
         let options = WriteOptions {
             size,
-            ..WriteOptions::new(WriteMode::CreateNew)
+            ..WriteOptions::new(match has_old {
+                true => WriteMode::Overwrite,
+                false => WriteMode::CreateNew,
+            })
         };
         let stream = fs.open_write(&place, &options)?;
         Ok(Self {
@@ -57,6 +94,7 @@ impl NewFile {
             stream: Some(stream),
             written: 0,
             is_in_place: false,
+            has_old,
         })
     }
 
@@ -73,8 +111,15 @@ impl NewFile {
     /// Puts the file in its place and waits until the drive has it. Fails with
     /// [`ErrorKind::AlreadyExists`] if something is there, unless it is to be replaced.
     pub fn finish(mut self, replace: bool) -> Result<()> {
+        if self.has_old && !replace {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
         if let Some(stream) = self.stream.take() {
             stream.finish()?;
+        }
+        if self.place == self.target {
+            self.is_in_place = true;
+            return Ok(());
         }
         let caps = self.fs.caps();
         if replace && caps.has(Caps::SET_MODE) {
@@ -131,7 +176,7 @@ impl Drop for NewFile {
     fn drop(&mut self) {
         // It cannot be removed on Windows while it is open.
         self.stream = None;
-        if !self.is_in_place {
+        if !self.is_in_place && self.place != self.target {
             let _ = self.fs.remove_file(&self.place);
         }
     }

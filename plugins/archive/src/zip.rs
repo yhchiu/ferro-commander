@@ -1,14 +1,18 @@
 //! Zip archives.
 
+mod change;
+pub mod raw;
+
 use crate::{
-    Contents, Listing,
     error::{explain, needs_password, unpacking_failed},
     names::Names,
+    pack::Level,
     password,
     source::{File, Source},
     tree::{Content, Item, Tree},
 };
-use ferro_plugin::{FileRequest, User, vfs::*};
+use change::ZipFs;
+use ferro_plugin::{FileRequest, User, keys, vfs::*};
 use jiff::{civil, tz::TimeZone};
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -58,32 +62,67 @@ fn explain_zip(error: ZipError) -> VfsError {
     }
 }
 
-pub fn open(file: File, request: &FileRequest, user: &dyn User) -> Result<Listing> {
+/// Opens an archive in the file system `around`.
+pub fn open(
+    file: File,
+    around: Arc<dyn Vfs>,
+    request: &FileRequest,
+    user: &dyn User,
+) -> Result<Box<dyn Vfs>> {
+    let mut zip = read(file)?;
+    let choices = &mut Choices {
+        names: Names::new(
+            request.get("names"),
+            zip.entries.iter().map(|entry| entry.name_raw()),
+            &request.language,
+            zip.entries.first().is_some_and(is_dos),
+        ),
+        // New files can be encrypted even if the old ones are not.
+        password: Some(request.get(keys::PASSWORD).to_owned()).filter(|it| !it.is_empty()),
+        level: Level::of(request),
+    };
+    if zip.is_encrypted() {
+        let is_right = |password: &str| zip.is_right(password);
+        choices.password = password::find(request, user, false, is_right)?;
+    }
+    zip.choices = choices.clone();
+    Ok(Box::new(ZipFs::new(zip, around, request.path.clone())?))
+}
+
+fn is_dos(entry: &OwnedZipFileEntry) -> bool {
+    entry.system() != System::Unix
+}
+
+/// Reads the list of files.
+fn read(file: File) -> Result<Zip> {
     let archive = ZipArchive::new(file.read_at(0)).map_err(explain_zip)?;
     let mut entries = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
         let entry = archive.by_index_data(index).map_err(explain_zip)?;
         entries.push(OwnedZipFileEntry::from(entry));
     }
-    let mut zip = Zip {
-        file: file.clone(),
+    let first = entries.iter().map(|entry| entry.header_start()).min();
+    let list = archive.central_directory_start();
+    Ok(Zip {
+        has_others: archive.offset() != 0 || first.unwrap_or(list) != 0,
+        list,
+        comment: archive.comment().into(),
+        file,
         entries: Arc::new(entries),
-        password: None,
-    };
-    if zip.entries.iter().any(|entry| entry.encrypted()) {
-        zip.password = password::find(request, user, false, |password| zip.is_right(password))?;
-    }
+        choices: Choices {
+            names: Names::Dos,
+            password: None,
+            level: Level::Normal,
+        },
+    })
+}
 
-    let old = zip.entries.iter().map(|entry| entry.name_raw());
-    let is_dos = |entry: &OwnedZipFileEntry| entry.system() != System::Unix;
-    let names = Names::new(
-        request.get("names"),
-        old,
-        &request.language,
-        zip.entries.first().is_some_and(is_dos),
-    );
-    let mut headers = file.read_at(0);
+/// The folders in the archive, and the place of every entry.
+fn arrange(zip: &Zip) -> Result<(Tree, Vec<usize>)> {
+    let names = zip.choices.names;
+    let mut headers = zip.file.read_at(0);
     let mut tree = Tree::new();
+    let mut places = Vec::with_capacity(zip.entries.len());
     for (index, entry) in zip.entries.iter().enumerate() {
         let mut path = names.decode(entry.name_raw());
         if is_dos(entry) && !path.contains('/') {
@@ -117,14 +156,10 @@ pub fn open(file: File, request: &FileRequest, user: &dyn User) -> Result<Listin
             is_readonly: is_dos(entry) && attributes & 1 != 0,
             is_hidden: is_dos(entry) && attributes & 2 != 0,
         };
-        tree.add(&path, item)?;
+        places.push(tree.add(&path, item)?);
     }
     headers.rest();
-    Ok(Listing {
-        tree,
-        contents: Arc::new(zip),
-        damage: None,
-    })
+    Ok((tree, places))
 }
 
 /// The time in the archive proper is local time in some place, so another one is used
@@ -186,20 +221,39 @@ fn precise_time(entry: &OwnedZipFileEntry, headers: &mut Source) -> io::Result<O
     Ok(found)
 }
 
+/// What does not depend on the state of the archive.
+#[derive(Clone)]
+struct Choices {
+    names: Names,
+    password: Option<String>,
+    /// For new files.
+    level: Level,
+}
+
 struct Zip {
     file: File,
     entries: Arc<Vec<OwnedZipFileEntry>>,
-    password: Option<String>,
+    choices: Choices,
+    comment: Box<[u8]>,
+    /// Where the list of files begins.
+    list: u64,
+    /// Whether something else is in front of the files, such as a program that unpacks
+    /// them.
+    has_others: bool,
 }
 
 impl Zip {
+    fn is_encrypted(&self) -> bool {
+        self.entries.iter().any(|entry| entry.encrypted())
+    }
+
     fn unzip(&self, index: usize, password: Option<&str>) -> Result<Unzipping> {
         Unzipping::new(&self.entries, index, self.file.read_at(0), password)
     }
 
     fn link(&self, index: usize) -> Result<Vec<u8>> {
         let mut target = Vec::new();
-        let unzipping = self.unzip(index, self.password.as_deref())?;
+        let unzipping = self.unzip(index, self.choices.password.as_deref())?;
         let result = unzipping.take(LINK).read_to_end(&mut target);
         result.map_err(explain)?;
         Ok(target)
@@ -229,9 +283,9 @@ impl Zip {
     }
 }
 
-impl Contents for Zip {
+impl Zip {
     fn open(&self, number: usize, offset: u64) -> Result<ReadStream> {
-        let mut unzipping = self.unzip(number, self.password.as_deref())?;
+        let mut unzipping = self.unzip(number, self.choices.password.as_deref())?;
         if offset > 0 {
             let file = &*unzipping.file;
             let is_plain = file.compression() == CompressionMethod::Stored && !file.encrypted();

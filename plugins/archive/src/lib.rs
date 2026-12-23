@@ -106,7 +106,10 @@ impl Plugin for ArchivePlugin {
             version: env!("CARGO_PKG_VERSION").into(),
             files: vec![
                 creatable(
-                    file_type("zip", "Zip", "Zip", &["zip", "zipx", "jar", "zip.001"]),
+                    FileType {
+                        can_change: true,
+                        ..file_type("zip", "Zip", "Zip", &["zip", "zipx", "jar", "zip.001"])
+                    },
                     vec![level_field(true), new_password_field()],
                 ),
                 creatable(
@@ -164,12 +167,12 @@ impl Plugin for ArchivePlugin {
         if request.mode != FileMode::Open {
             return Ok(Box::new(pack::NewArchive::new(request, around)));
         }
-        let file = File::new(around, request.path.clone())?;
+        let file = File::new(around.clone(), request.path.clone())?;
         let mut first = file.read_at(0);
         let start = compressed::beginning(&mut first, 512).map_err(explain)?;
         first.rest();
         let listing = if zip::is_zip(&start) {
-            zip::open(file, request, user)?
+            return zip::open(file, around, request, user);
         } else if start.starts_with(sevenz::SIGNATURE) {
             sevenz::open(file, request, user)?
         } else if tar::is_tar(&start, request) {
@@ -178,7 +181,7 @@ impl Plugin for ArchivePlugin {
             tar::open_packed(method, file, request)?
         } else if zip::has_list(&file).map_err(explain)? {
             // A program that unpacks itself.
-            zip::open(file, request, user)?
+            return zip::open(file, around, request, user);
         } else {
             return Err(ErrorKind::Unsupported.into());
         };
@@ -225,7 +228,7 @@ struct Listing {
     damage: Option<VfsError>,
 }
 
-/// Where the data of files comes from.
+/// Where the data of files comes from if the archive cannot be changed.
 trait Contents: Send + Sync {
     /// Opens a file by the number that it has in the [`Tree`].
     fn open(&self, number: usize, offset: u64) -> Result<ReadStream>;

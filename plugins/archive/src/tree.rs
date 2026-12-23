@@ -39,11 +39,22 @@ pub struct Item {
 #[derive(Default)]
 struct Node {
     item: Item,
+    /// The folder that it is in.
+    parent: usize,
     /// What is in the folder, in the order of the archive.
     names: IndexMap<Box<str>, usize>,
 }
 
+/// Every item has a place, which is a number that stays the same.
 pub struct Tree(Vec<Node>);
+
+/// The place of the top folder.
+pub const TOP: usize = 0;
+
+fn too_many() -> VfsError {
+    let text = "there are too many files and folders";
+    VfsError::new(ErrorKind::Unsupported, text)
+}
 
 impl Tree {
     pub fn new() -> Self {
@@ -51,8 +62,9 @@ impl Tree {
     }
 
     /// Adds an item. Whatever the path says, it ends up in the archive: `..` and a slash
-    /// at the beginning have no meaning. The last one with the same path counts.
-    pub fn add(&mut self, path: &str, item: Item) -> Result<()> {
+    /// at the beginning have no meaning. The last one with the same path counts. Returns
+    /// its place.
+    pub fn add(&mut self, path: &str, item: Item) -> Result<usize> {
         let mut place = 0;
         for (depth, name) in path.split('/').enumerate() {
             let name = name.replace('\0', "");
@@ -60,25 +72,91 @@ impl Tree {
                 continue;
             }
             if depth > DEPTH || self.0.len() > ITEMS {
-                return Err(VfsError::new(
-                    ErrorKind::Unsupported,
-                    "there are too many files and folders",
-                ));
+                return Err(too_many());
             }
             // Something with items in it is a folder.
             self.0[place].item.content = Content::Folder;
             let next = self.0.len();
             let name = name.into_boxed_str();
+            let parent = place;
             place = *self.0[place].names.entry(name).or_insert(next);
             if place == next {
-                self.0.push(Node::default());
+                self.0.push(Node {
+                    parent,
+                    ..Node::default()
+                });
             }
         }
         let node = &mut self.0[place];
-        if place != 0 && (item.content == Content::Folder || node.names.is_empty()) {
+        if place != TOP && (item.content == Content::Folder || node.names.is_empty()) {
             node.item = item;
         }
-        Ok(())
+        Ok(place)
+    }
+
+    pub fn item(&self, place: usize) -> &Item {
+        &self.0[place].item
+    }
+
+    pub fn item_mut(&mut self, place: usize) -> &mut Item {
+        &mut self.0[place].item
+    }
+
+    /// What is in a folder: names and places.
+    pub fn children(&self, folder: usize) -> impl ExactSizeIterator<Item = (&str, usize)> {
+        let names = self.0[folder].names.iter();
+        names.map(|(name, place)| (&**name, *place))
+    }
+
+    pub fn child(&self, folder: usize, name: &str) -> Option<usize> {
+        self.0[folder].names.get(name).copied()
+    }
+
+    /// Puts a new item into a folder, which has nothing with this name.
+    pub fn insert(&mut self, folder: usize, name: &str, item: Item) -> Result<usize> {
+        let place = self.0.len();
+        if place > ITEMS {
+            return Err(too_many());
+        }
+        self.0.push(Node {
+            item,
+            ..Node::default()
+        });
+        self.attach(folder, name, place);
+        Ok(place)
+    }
+
+    /// Puts something into a folder that was taken away from another one.
+    pub fn attach(&mut self, folder: usize, name: &str, place: usize) {
+        self.0[place].parent = folder;
+        self.0[folder].names.insert(name.into(), place);
+    }
+
+    /// Takes something with this name away, with everything in it.
+    pub fn detach(&mut self, place: usize, name: &str) {
+        let parent = self.0[place].parent;
+        self.0[parent].names.swap_remove(name);
+    }
+
+    /// Whether a place is in a folder, or this folder itself.
+    pub fn is_below(&self, folder: usize, mut place: usize) -> bool {
+        while place != folder && place != TOP {
+            place = self.0[place].parent;
+        }
+        place == folder
+    }
+
+    /// The path of something, without a slash at the beginning.
+    pub fn path(&self, mut place: usize) -> String {
+        let mut names = Vec::new();
+        while place != TOP {
+            let parent = self.0[place].parent;
+            let mut siblings = self.children(parent);
+            names.extend(siblings.find(|(_, other)| *other == place).map(|it| it.0));
+            place = parent;
+        }
+        names.reverse();
+        names.join("/")
     }
 
     pub fn set_meta(&mut self, path: &VPath, modified: i64, mode: Option<u32>) -> Result<()> {
@@ -153,7 +231,8 @@ impl Tree {
         Some(places)
     }
 
-    fn find(&self, path: &VPath, follow_last: bool) -> Option<usize> {
+    /// The place of whatever has this path.
+    pub fn find(&self, path: &VPath, follow_last: bool) -> Option<usize> {
         self.places(path, follow_last)?.pop()
     }
 
@@ -187,6 +266,15 @@ impl Tree {
             readonly: item.is_readonly,
             link_target,
             ..entry
+        }
+    }
+
+    /// The place of a folder. Links are followed.
+    pub fn folder(&self, path: &VPath) -> Result<usize> {
+        let place = self.find(path, true).ok_or(ErrorKind::NotFound)?;
+        match self.0[place].item.content {
+            Content::Folder => Ok(place),
+            _ => Err(ErrorKind::NotADirectory.into()),
         }
     }
 

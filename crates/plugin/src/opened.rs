@@ -45,12 +45,22 @@ struct Inner {
 struct State {
     /// How to open the file again.
     request: FileRequest,
-    /// What is read from.
-    session: Arc<dyn Vfs>,
+    /// What is read from. `None` means to open the file again.
+    session: Option<Arc<dyn Vfs>>,
+    home: VPath,
+    caps: Caps,
     /// The file that the session is for. `None` if there is no file yet.
     version: Option<Version>,
     /// When that was found out. `None` means to look again.
     checked: Option<Instant>,
+}
+
+impl State {
+    fn set_session(&mut self, session: Arc<dyn Vfs>) {
+        self.home = session.home();
+        self.caps = session.caps();
+        self.session = Some(session);
+    }
 }
 
 impl OpenedFile {
@@ -87,7 +97,9 @@ impl OpenedFile {
             around,
             state: Mutex::new(State {
                 request,
-                session,
+                home: session.home(),
+                caps: session.caps(),
+                session: Some(session),
                 version,
                 checked: Some(Instant::now()),
             }),
@@ -139,7 +151,7 @@ impl Inner {
             let state = self.state();
             let is_fresh = |checked: Instant| checked.elapsed() <= TRUSTED;
             let is_trusted = state.version.is_none() || state.checked.is_some_and(is_fresh);
-            is_trusted.then(|| state.session.clone())
+            state.session.clone().filter(|_| is_trusted)
         };
         if let Some(session) = trusted() {
             return Ok(session);
@@ -149,30 +161,34 @@ impl Inner {
             return Ok(session);
         }
         let now = version(&*self.around, &self.path)?;
-        let known = {
+        let (known, request) = {
             let state = self.state();
-            (state.version != Some(now)).then(|| state.request.clone())
+            let known = state.session.clone();
+            (
+                known.filter(|_| state.version == Some(now)),
+                state.request.clone(),
+            )
         };
-        let session = known
-            .map(|request| self.reopen(&request, self.around.clone()))
-            .transpose()?;
+        let session = match known {
+            Some(session) => session,
+            None => self.reopen(&request, self.around.clone())?,
+        };
         let mut state = self.state();
-        if let Some(session) = session {
-            state.session = session;
-            state.version = Some(now);
-        }
+        state.set_session(session.clone());
+        state.version = Some(now);
         state.checked = Some(Instant::now());
-        Ok(state.session.clone())
+        Ok(session)
     }
 
-    fn caps(&self, session: &dyn Vfs) -> Caps {
-        let mut caps = session.caps();
+    /// Leaves out what is impossible because of the file system with the file.
+    fn caps(&self, mut caps: Caps) -> Caps {
         if !self.around.caps().has(Caps::WRITE | Caps::RENAME) {
             let changes = [
                 Caps::WRITE,
                 Caps::RENAME,
                 Caps::SET_MODIFIED,
                 Caps::SET_MODE,
+                Caps::SYMLINK,
             ];
             changes.iter().for_each(|cap| caps.0 &= !cap.0);
         }
@@ -212,9 +228,21 @@ impl Inner {
         if let Some(stop) = stop {
             brake.set(stop.clone());
         }
+        let file = Arc::downgrade(self);
+        let let_go = move || {
+            if let Some(file) = file.upgrade() {
+                let mut state = file.state();
+                if state.version.is_some() {
+                    let session = state.session.take();
+                    drop(state);
+                    drop(session);
+                }
+            }
+        };
         let around = Braked {
             fs: self.around.clone(),
             brake: brake.clone(),
+            before_replacing: Some(Box::new(let_go)),
         };
         Ok(Changes {
             session: self.reopen(&request, Arc::new(around))?,
@@ -264,12 +292,12 @@ impl Vfs for OpenedFile {
     }
 
     fn home(&self) -> VPath {
-        self.0.state().session.home()
+        self.0.state().home.clone()
     }
 
     fn caps(&self) -> Caps {
-        let session = self.0.state().session.clone();
-        self.0.caps(&*session)
+        let caps = self.0.state().caps;
+        self.0.caps(caps)
     }
 
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
@@ -343,7 +371,7 @@ impl Vfs for Changes {
     }
 
     fn caps(&self) -> Caps {
-        self.turn.0.caps(&*self.session)
+        self.turn.0.caps(self.session.caps())
     }
 
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
@@ -398,7 +426,7 @@ impl Vfs for Changes {
         let file = &self.turn.0;
         let version = version(&*file.around, &file.path)?;
         let mut state = file.state();
-        state.session = self.session.clone();
+        state.set_session(self.session.clone());
         if state.request.mode == FileMode::Open {
             state.version = Some(version);
             state.checked = Some(Instant::now());

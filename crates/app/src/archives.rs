@@ -161,6 +161,7 @@ impl Archives {
                     brake: brake.clone(),
                 }),
                 brake,
+                before_replacing: None,
             }),
             file,
             language,
@@ -201,6 +202,18 @@ impl Archives {
         let plugin = creatable.plugin.clone();
         let opened = OpenedFile::open(plugin, request, file.fs.clone(), &Nobody)?;
         Ok(Location::new(Arc::new(opened), VPath::root()))
+    }
+
+    /// The top folder of an archive that gets more files, for which these values were
+    /// chosen.
+    pub fn add(&mut self, file: Location, mut values: Values) -> Location {
+        // The password may be known already.
+        values.retain(|_, value| !value.is_empty());
+        let contents = self.contents(file);
+        if let Some(archive) = self.find(&contents.fs) {
+            archive.choose(values);
+        }
+        contents
     }
 
     /// There is a new archive in this file, and these are its values.
@@ -281,6 +294,11 @@ impl Archive {
             .get(&self.label)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Whether it is known what can be done with it.
+    pub fn is_open(&self) -> bool {
+        lock(&self.opened).is_some()
     }
 
     /// Opens it anew with other choices as soon as it is needed.
