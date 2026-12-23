@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # On master, every push is checked to the end.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -58,6 +59,7 @@ jobs:
   windows-package:
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         arch: [x86_64, i686]
     steps:
@@ -66,7 +68,7 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64 python3-pefile \
-            wine wine32:i386 xvfb xdotool imagemagick
+            wine wine32:i386 wine64 xvfb xdotool imagemagick
       - run: scripts/build-windows.sh ${{ matrix.arch }}
       - run: mkdir pictures && scripts/test-windows.sh dist/*.zip pictures
       - uses: actions/upload-artifact@v4
