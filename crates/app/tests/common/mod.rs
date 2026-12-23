@@ -241,6 +241,11 @@ impl Window {
         text.unwrap_or_else(|error| panic!("{name}: {error}\n{}", self.text()))
     }
 
+    pub fn resize(&mut self, size: [f32; 2]) {
+        self.harness.set_size(size.into());
+        self.settle();
+    }
+
     pub fn step(&mut self) {
         self.harness.step();
     }

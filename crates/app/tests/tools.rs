@@ -125,19 +125,21 @@ fn folders_are_compared() {
 fn settings_take_effect_and_are_kept() {
     let mut window = Window::new(&[(".hidden", "")]);
     window.press_with(CTRL, Key::Comma);
-    window.picture("settings");
-    assert!(window.has("Memory"), "the plugins are listed");
     window.click_combo("Language");
     window.click("繁體中文");
     assert!(window.has("設定"), "{}", window.text());
     window.click_combo("配色");
     window.click("淺色");
+    window.click("檔案清單");
     window.click("顯示隱藏檔");
+    window.click("檔案操作");
     window.click_number("覆寫大檔案前先詢問方式，門檻為");
     window.press_with(CTRL, Key::A);
     window.type_text("250");
     window.press(Key::Enter);
     window.click_check_box("覆寫大檔案前先詢問方式，門檻為");
+    window.picture("settings-zh");
+    window.click("外觀");
     window.click_combo("縮放");
     window.click("125 %");
     window.picture("settings-zoomed");
@@ -158,4 +160,66 @@ fn settings_take_effect_and_are_kept() {
     };
     assert_eq!(*settings, expected);
     assert_eq!(window.names(0), [".hidden"]);
+}
+
+#[test]
+fn settings_are_sorted_into_categories() {
+    let mut window = Window::new(&[]);
+    window.press_with(CTRL, Key::Comma);
+    window.picture("settings-appearance");
+    assert!(window.has("Language") && !window.has("Show hidden files"));
+
+    // The keyboard starts in the list of categories.
+    window.press(Key::ArrowDown);
+    window.picture("settings-list");
+    assert!(window.has("Show hidden files") && !window.has("Language"));
+    window.press(Key::Tab);
+    window.press(Key::Space);
+    assert!(window.app().settings.show_hidden);
+    window.press_with(SHIFT, Key::Tab);
+    window.press(Key::End);
+    window.picture("settings-plugins");
+    assert!(window.has("Memory"), "the plugins are listed");
+    window.press(Key::ArrowDown);
+    assert!(window.has("Memory"), "the last one stays");
+    window.press(Key::ArrowUp);
+    assert!(window.has("Terminal program"));
+    window.press(Key::Home);
+    window.press(Key::ArrowUp);
+    assert!(window.has("Language"));
+
+    // And with the mouse, after which the keys go on from there.
+    window.click("File operations");
+    window.picture("settings-operations");
+    assert!(window.has("Jobs at the same time"));
+    window.press(Key::ArrowDown);
+    assert!(window.has("Terminal program"));
+    window.click_field("Terminal program");
+    window.type_text("xterm");
+    window.press(Key::ArrowUp);
+    assert!(
+        window.has("Terminal program"),
+        "that was meant for the field"
+    );
+    window.press(Key::Escape);
+    assert!(!window.has("Terminal program"));
+    assert_eq!(window.app().settings.terminal, "xterm");
+}
+
+#[test]
+fn narrow_windows_have_room_for_the_settings() {
+    let mut window = Window::new(&[]);
+    window.resize([520.0, 400.0]);
+    window.press_with(CTRL, Key::Comma);
+    window.picture("settings-narrow");
+    assert!(window.has("Language"));
+    window.click_combo("Category");
+    window.click("File list");
+    assert!(window.has("Show hidden files") && !window.has("Language"));
+    window.click("Narrow rows");
+    // It is the same category at the side.
+    window.resize([1200.0, 760.0]);
+    assert!(window.has("Show hidden files") && window.has("Appearance"));
+    window.answer("Close");
+    assert!(window.app().settings.compact);
 }

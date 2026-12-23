@@ -6,7 +6,7 @@ use super::{
     note,
     pane::select,
     primary_button,
-    settings::{self, Sources},
+    settings::{self, Category, Sources},
 };
 use crate::{
     app::Act,
@@ -42,7 +42,7 @@ pub enum Dialog {
     Connect(Box<ConnectForm>),
     /// Asks before a saved server is removed.
     Forget(Site),
-    Settings,
+    Settings(Category),
     Keys,
     About,
     /// Tells where the report about a crash is.
@@ -103,7 +103,9 @@ impl Open {
             }
             Dialog::Connect(form) => form.show(context, id, is_new, sources.network, acts),
             Dialog::Forget(site) => connect::forget(context, id, site, acts),
-            Dialog::Settings => settings::show(context, id, sources, acts),
+            Dialog::Settings(category) => {
+                settings::show(context, id, category, is_new, sources, acts)
+            }
             Dialog::Keys => {
                 let choice = window(context, id, 720.0, t().cmd_keys, |ui| {
                     let height = ui.ctx().content_rect().height() - 220.0;

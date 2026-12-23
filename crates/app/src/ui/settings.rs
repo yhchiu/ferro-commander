@@ -1,8 +1,8 @@
 //! The window with the settings. They take effect right away.
 
 use super::{
-    dialogs::{buttons, field, window},
-    dropdown, note,
+    dialogs::{Choice, buttons, field, window},
+    dropdown, line, note,
 };
 use crate::{
     app::Act,
@@ -12,7 +12,10 @@ use crate::{
     settings::{Settings, Theme},
     theme::{self, palette},
 };
-use egui::{Context, DragValue, Id, RichText, ScrollArea, Ui};
+use egui::{
+    Align, Context, CornerRadius, DragValue, EventFilter, FontId, Id, Key, Rect, RichText,
+    ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+};
 use egui_phosphor::regular as icon;
 
 /// What is needed to draw the dialog.
@@ -22,19 +25,88 @@ pub struct Sources<'a> {
     pub network: &'a Network,
 }
 
-/// Returns whether the dialog stays.
-pub fn show(context: &Context, id: Id, sources: Sources, acts: &mut Vec<Act>) -> bool {
+/// Settings that are shown together.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Category {
+    #[default]
+    Appearance,
+    List,
+    Operations,
+    Programs,
+    Plugins,
+}
+
+impl Category {
+    const ALL: [Self; 5] = [
+        Self::Appearance,
+        Self::List,
+        Self::Operations,
+        Self::Programs,
+        Self::Plugins,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Appearance => t().appearance,
+            Self::List => t().file_list,
+            Self::Operations => t().file_operations,
+            Self::Programs => t().external_programs,
+            Self::Plugins => t().plugins,
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Appearance => icon::PALETTE,
+            Self::List => icon::LIST_BULLETS,
+            Self::Operations => icon::COPY,
+            Self::Programs => icon::TERMINAL_WINDOW,
+            Self::Plugins => icon::PLUGS,
+        }
+    }
+}
+
+const WIDTH: f32 = 720.0;
+const HEIGHT: f32 = 400.0;
+/// Width of the categories next to the settings.
+const SIDE: f32 = 176.0;
+/// Dialogs that are narrower have a list to choose from above the settings.
+const NARROW: f32 = 500.0;
+/// Fields do not get wider than this.
+const FIELD: f32 = 300.0;
+
+/// Returns whether the dialog stays. `is_new` gives the keyboard to the categories.
+pub fn show(
+    context: &Context,
+    id: Id,
+    category: &mut Category,
+    is_new: bool,
+    sources: Sources,
+    acts: &mut Vec<Act>,
+) -> bool {
     let mut settings = sources.settings.clone();
-    let choice = window(context, id, 560.0, t().cmd_settings, |ui| {
-        let height = ui.ctx().content_rect().height() - 190.0;
-        ScrollArea::vertical().max_height(height).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 10.0;
-            appearance(ui, id, &mut settings);
-            files(ui, id, &mut settings);
-            plugins(ui, sources.network);
-        });
+    let choice = window(context, id, WIDTH, t().cmd_settings, |ui| {
+        // The same for all categories, so that the dialog does not jump.
+        let height = (ui.ctx().content_rect().height() - 170.0).clamp(60.0, HEIGHT);
+        if ui.available_width() < NARROW {
+            let options = Category::ALL.map(|category| (category, category.title()));
+            dropdown(ui, id.with("category"), t().category, category, options);
+            let area = place(ui, height - 60.0);
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
+            content(&mut ui, id, *category, &mut settings, sources.network);
+        } else {
+            let area = place(ui, height);
+            let (side, rest) = area.split_left_right_at_x(area.left() + SIDE);
+            let mut left = ui.new_child(UiBuilder::new().max_rect(side));
+            categories(&mut left, id, category, is_new);
+            let edge = Stroke::new(1.0_f32, palette(ui).border);
+            ui.painter().vline(rest.left() + 12.0, area.y_range(), edge);
+            let rest = rest.with_min_x(rest.left() + 32.0);
+            let mut right = ui.new_child(UiBuilder::new().max_rect(rest));
+            content(&mut right, id, *category, &mut settings, sources.network);
+        }
         let close = buttons(ui, |ui| ui.button(t().close).clicked());
-        close.then_some(super::dialogs::Choice::Leave)
+        close.then_some(Choice::Leave)
     });
     if settings != *sources.settings {
         acts.push(Act::Set(Box::new(settings)));
@@ -42,65 +114,149 @@ pub fn show(context: &Context, id: Id, sources: Sources, acts: &mut Vec<Act>) ->
     choice.is_none()
 }
 
-fn title(ui: &mut Ui, text: &str) {
-    ui.add_space(4.0);
-    let color = palette(ui).accent_text;
-    ui.label(RichText::new(text).font(theme::semibold(13.0)).color(color));
+fn place(ui: &mut Ui, height: f32) -> Rect {
+    let size = vec2(ui.available_width(), height);
+    ui.allocate_exact_size(size, Sense::hover()).0
+}
+
+/// The categories one below the other. Only the chosen one can have the
+/// keyboard, so that Tab leads to its settings.
+fn categories(ui: &mut Ui, id: Id, chosen: &mut Category, is_new: bool) {
+    let p = palette(ui);
+    let key_id = |category: Category| id.with(("category", category as usize));
+    let before = *chosen;
+    if ui.memory(|memory| memory.has_focus(key_id(before))) {
+        let filter = EventFilter {
+            vertical_arrows: true,
+            ..Default::default()
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(key_id(before), filter));
+        let index = before as usize;
+        let last = Category::ALL.len() - 1;
+        let to = ui.input(|input| {
+            let keys = [
+                (Key::ArrowUp, index.saturating_sub(1)),
+                (Key::ArrowDown, (index + 1).min(last)),
+                (Key::Home, 0),
+                (Key::End, last),
+            ];
+            keys.into_iter().find(|(key, _)| input.key_pressed(*key))
+        });
+        if let Some((_, to)) = to {
+            *chosen = Category::ALL[to];
+        }
+    }
+
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for category in Category::ALL {
+        let size = vec2(ui.available_width(), 32.0);
+        let (_, area) = ui.allocate_space(size);
+        let is_chosen = category == *chosen;
+        let sense = if is_chosen {
+            Sense::click()
+        } else {
+            Sense::CLICK
+        };
+        let response = ui.interact(area, key_id(category), sense);
+        let title = category.title();
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_chosen, title)
+        });
+        let radius = CornerRadius::same(theme::RADIUS);
+        if is_chosen {
+            ui.painter().rect_filled(area, radius, p.accent_fill());
+        } else if response.hovered() {
+            ui.painter().rect_filled(area, radius, p.hover);
+        }
+        if response.has_focus() {
+            let stroke = Stroke::new(1.0_f32, p.accent);
+            ui.painter()
+                .rect_stroke(area, radius, stroke, StrokeKind::Inside);
+        }
+        let (symbol, text) = if is_chosen {
+            (p.accent_text, p.accent_text)
+        } else {
+            (p.dim, p.text)
+        };
+        let inner = area.shrink2(vec2(10.0, 0.0));
+        let glyph = Rect::from_min_size(inner.min, vec2(18.0, inner.height()));
+        let font = FontId::proportional(17.0);
+        line(ui, glyph, category.icon(), font, symbol, Align::Center);
+        let rest = Rect::from_min_max(pos2(glyph.right() + 9.0, inner.top()), inner.max);
+        line(ui, rest, title, theme::medium(13.5), text, Align::Min);
+        if response.clicked() {
+            *chosen = category;
+        }
+    }
+    if is_new || *chosen != before {
+        ui.memory_mut(|memory| memory.request_focus(key_id(*chosen)));
+    }
+}
+
+fn content(ui: &mut Ui, id: Id, category: Category, settings: &mut Settings, network: &Network) {
+    ScrollArea::vertical()
+        .id_salt(category as usize)
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
+            match category {
+                Category::Appearance => appearance(ui, id, settings),
+                Category::List => list(ui, settings),
+                Category::Operations => operations(ui, id, settings),
+                Category::Programs => programs(ui, id, settings),
+                Category::Plugins => plugins(ui, network),
+            }
+        });
+}
+
+/// Draws fields that would look odd as wide as the dialog.
+fn fields(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.set_max_width(ui.available_width().min(FIELD));
+        content(ui);
+    });
 }
 
 fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings) {
-    title(ui, t().appearance);
-    ui.columns(3, |columns| {
+    fields(ui, |ui| {
         let languages = [
             (Language::Auto, t().like_system),
             (Language::English, "English"),
             (Language::TraditionalChinese, "繁體中文"),
         ];
-        dropdown(
-            &mut columns[0],
-            id.with("language"),
-            t().language,
-            &mut settings.language,
-            languages,
-        );
+        let language = &mut settings.language;
+        dropdown(ui, id.with("language"), t().language, language, languages);
         let themes = [
             (Theme::System, t().like_system),
             (Theme::Light, t().light),
             (Theme::Dark, t().dark),
         ];
-        dropdown(
-            &mut columns[1],
-            id.with("theme"),
-            t().theme,
-            &mut settings.theme,
-            themes,
-        );
+        dropdown(ui, id.with("theme"), t().theme, &mut settings.theme, themes);
         let mut percent = (settings.zoom * 100.0).round() as u32;
         let before = percent;
         let names = ["75 %", "90 %", "100 %", "110 %", "125 %", "150 %", "200 %"];
         let options = [75, 90, 100, 110, 125, 150, 200].into_iter().zip(names);
-        dropdown(
-            &mut columns[2],
-            id.with("zoom"),
-            t().zoom,
-            &mut percent,
-            options,
-        );
+        dropdown(ui, id.with("zoom"), t().zoom, &mut percent, options);
         if percent != before {
             settings.zoom = percent as f32 / 100.0;
         }
     });
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut settings.compact, t().compact);
-        ui.checkbox(&mut settings.sidebar, t().cmd_sidebar);
-        ui.checkbox(&mut settings.function_keys, t().show_function_keys);
-    });
+    ui.checkbox(&mut settings.sidebar, t().cmd_sidebar);
+    ui.checkbox(&mut settings.function_keys, t().show_function_keys);
 }
 
-fn files(ui: &mut Ui, id: Id, settings: &mut Settings) {
-    title(ui, t().menu_files);
+fn list(ui: &mut Ui, settings: &mut Settings) {
     ui.checkbox(&mut settings.show_hidden, t().cmd_hidden);
-    ui.horizontal(|ui| {
+    ui.checkbox(&mut settings.compact, t().compact);
+}
+
+fn operations(ui: &mut Ui, id: Id, settings: &mut Settings) {
+    fields(ui, |ui| {
+        let numbers = [(1, "1"), (2, "2"), (3, "3"), (4, "4"), (8, "8")];
+        let jobs = &mut settings.parallel_jobs;
+        dropdown(ui, id.with("jobs"), t().parallel_jobs, jobs, numbers);
+    });
+    ui.horizontal_wrapped(|ui| {
         let ask = ui.checkbox(&mut settings.ask_for_large_files, t().ask_for_large_files);
         let limit = DragValue::new(&mut settings.large_file)
             .range(0..=100_000_000)
@@ -108,30 +264,21 @@ fn files(ui: &mut Ui, id: Id, settings: &mut Settings) {
         ui.add_enabled(settings.ask_for_large_files, limit)
             .labelled_by(ask.id);
     });
-    ui.columns(2, |columns| {
-        let numbers = [(1, "1"), (2, "2"), (3, "3"), (4, "4"), (8, "8")];
-        dropdown(
-            &mut columns[0],
-            id.with("jobs"),
-            t().parallel_jobs,
-            &mut settings.parallel_jobs,
-            numbers,
-        );
-        field(
-            &mut columns[1],
-            id.with("terminal"),
-            t().terminal_program,
-            &mut settings.terminal,
-            false,
-            None,
-        );
+    note(ui, t().safely_note);
+    note(ui, t().directly_note);
+}
+
+fn programs(ui: &mut Ui, id: Id, settings: &mut Settings) {
+    fields(ui, |ui| {
+        let terminal = &mut settings.terminal;
+        let label = t().terminal_program;
+        field(ui, id.with("terminal"), label, terminal, false, None);
     });
     note(ui, t().terminal_note);
 }
 
 fn plugins(ui: &mut Ui, network: &Network) {
-    title(ui, t().plugins);
-    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.spacing_mut().item_spacing.y = 4.0;
     for plugin in &network.plugins {
         let manifest = &plugin.manifest;
         ui.horizontal(|ui| {

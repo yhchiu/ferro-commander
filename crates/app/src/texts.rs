@@ -327,7 +327,11 @@ texts! {
     differences: "Marked what is new or newer: {0} left, {1} right", "已選取較新或只在一側的項目：左 {0} 個，右 {1} 個";
 
     // Settings
+    category: "Category", "分類";
     appearance: "Appearance", "外觀";
+    file_list: "File list", "檔案清單";
+    file_operations: "File operations", "檔案操作";
+    external_programs: "External programs", "外部程式";
     language: "Language", "語言";
     theme: "Colours", "配色";
     zoom: "Size", "縮放";

@@ -23,7 +23,7 @@ use crate::{
         editor::Editor,
         rename::RenamePage,
         search::SearchPage,
-        settings::Sources,
+        settings::{Category, Sources},
         sidebar::Place,
         toasts::Toasts,
         viewer::Viewer,
@@ -1242,7 +1242,7 @@ impl App {
                 };
                 context.set_theme(egui::ThemePreference::from(self.settings.theme));
             }
-            Command::Settings => self.open_dialog(Dialog::Settings),
+            Command::Settings => self.open_dialog(Dialog::Settings(Category::default())),
             Command::Keys => self.open_dialog(Dialog::Keys),
             Command::About => self.open_dialog(Dialog::About),
             Command::Quit => context.send_viewport_cmd(ViewportCommand::Close),
