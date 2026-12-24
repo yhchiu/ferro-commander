@@ -642,6 +642,15 @@ fn a_search_looks_into_archives() {
     window.press(Key::F3);
     assert!(window.has("second one"), "{}", window.text());
     window.press(Key::Escape);
+    // They can be edited as well.
+    window.press(Key::F4);
+    window.press_with(CTRL, Key::Home);
+    window.type_text("the ");
+    window.press_with(CTRL, Key::S);
+    window.press(Key::Escape);
+    window.press(Key::F3);
+    assert!(window.has("the second one"), "{}", window.text());
+    window.press(Key::Escape);
     window.press(Key::ArrowDown);
     window.press(Key::Enter);
     assert_eq!(window.names(0), ["deep", "b.txt"], "{}", window.text());
