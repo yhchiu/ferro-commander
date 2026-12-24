@@ -2067,10 +2067,13 @@ dependencies = [
 name = "ferro-net"
 version = "1.5.0"
 dependencies = [
+ "bytes 1.12.2",
  "ferro-vfs",
  "log",
+ "reqwest",
  "rustls",
  "rustls-native-certs",
+ "tokio",
  "webpki-roots",
 ]
 
@@ -2189,7 +2192,6 @@ dependencies = [
  "log",
  "reqwest",
  "roxmltree",
- "rustls",
  "tokio",
 ]
 

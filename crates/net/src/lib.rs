@@ -1,6 +1,8 @@
 //! What several network plugins have in common.
 
 pub mod certificates;
+#[cfg(feature = "http")]
+pub mod http;
 pub mod proxy;
 
 /// Letters for bytes, as in passwords for HTTP servers.

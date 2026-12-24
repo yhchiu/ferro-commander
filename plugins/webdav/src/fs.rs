@@ -1,8 +1,9 @@
 use crate::{
-    files::{Reader, Writer},
-    session::{Session, kind_of, refusal},
+    files::Writer,
+    session::{Session, kind_of},
     xml::{self, Item},
 };
+use ferro_net::http::Reader;
 use ferro_plugin::vfs::*;
 use reqwest::{StatusCode, header::RANGE};
 use std::sync::Arc;
@@ -39,7 +40,7 @@ impl WebDavFs {
     ) -> Result<Vec<Item>> {
         let session = &self.session;
         let mut is_folder = depth == "1" || path.is_root();
-        session.wait(async {
+        session.http.wait(async {
             loop {
                 let request = session
                     .request("PROPFIND", session.url(path, is_folder))
@@ -50,7 +51,7 @@ impl WebDavFs {
                     StatusCode::MULTI_STATUS => return session.items(response).await,
                     // Some servers insist on the slash after the name of a folder.
                     status if status.is_redirection() && !is_folder => is_folder = true,
-                    _ => return Err(refusal(response).await),
+                    _ => return Err(session.refusal(response).await),
                 }
             }
         })
@@ -69,7 +70,7 @@ impl WebDavFs {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        session.wait(async {
+        session.http.wait(async {
             let response = session.send(request).await?;
             let status = response.status();
             if status == StatusCode::MULTI_STATUS {
@@ -81,7 +82,7 @@ impl WebDavFs {
             if status.is_success() {
                 Ok(status)
             } else {
-                Err(refusal(response).await)
+                Err(session.refusal(response).await)
             }
         })
     }
@@ -131,13 +132,13 @@ impl Vfs for WebDavFs {
         if offset > 0 {
             request = request.header(RANGE, format!("bytes={offset}-"));
         }
-        let response = session.wait(async {
+        let response = session.http.wait(async {
             let response = session.send(request).await?;
             match response.status() {
                 StatusCode::OK | StatusCode::PARTIAL_CONTENT => Ok(Some(response)),
                 // The file ends before, or right there.
                 StatusCode::RANGE_NOT_SATISFIABLE => Ok(None),
-                _ => Err(refusal(response).await),
+                _ => Err(session.refusal(response).await),
             }
         })?;
         let Some(response) = response else {
@@ -145,7 +146,7 @@ impl Vfs for WebDavFs {
         };
         let is_whole = response.status() == StatusCode::OK;
         let skip = if is_whole { offset } else { 0 };
-        Ok(Box::new(Reader::new(session.clone(), response, skip)))
+        Ok(Box::new(Reader::new(session.http.clone(), response, skip)))
     }
 
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
@@ -218,10 +219,10 @@ impl Vfs for WebDavFs {
         let request = session
             .request("PROPPATCH", session.url(path, false))
             .body(xml::set_modified(modified.div_euclid(1000)));
-        session.wait(async {
+        session.http.wait(async {
             let response = session.send(request).await?;
             if response.status() != StatusCode::MULTI_STATUS {
-                return Err(refusal(response).await);
+                return Err(session.refusal(response).await);
             }
             let items = session.items(response).await?;
             match items.iter().find_map(|item| item.refusal) {

@@ -2,34 +2,28 @@
 
 use crate::xml::{self, Item};
 use digest_auth::{AuthContext, HttpMethod, WwwAuthenticateHeader};
-use ferro_net::{base64, certificates::Certificates, proxy};
+use ferro_net::{
+    base64,
+    http::{Http, PATIENCE},
+};
 use ferro_plugin::{
     Field, FieldKind, Question, Text, User, keys,
     vfs::{ErrorKind, Result, VPath, VfsError, names},
 };
 use reqwest::{
-    Client, Method, RequestBuilder, Response, StatusCode, Url,
+    Method, RequestBuilder, Response, StatusCode, Url,
     header::{
         AUTHORIZATION, COOKIE, HeaderMap, HeaderValue, LOCATION, SET_COOKIE, WWW_AUTHENTICATE,
     },
-    redirect::Policy,
 };
 use std::{
     borrow::Cow,
     collections::BTreeMap,
-    error::Error,
     fmt::Write,
-    future::Future,
-    io,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
-use tokio::{runtime::Runtime, time::timeout};
 
-/// How long an address may take to answer.
-const CONNECT: Duration = Duration::from_secs(10);
-/// How long a server may think about a request, or pause within an answer.
-const PATIENCE: Duration = Duration::from_secs(60);
 /// How often to ask for something that turns out to be wrong.
 const TRIES: usize = 3;
 const REDIRECTIONS: usize = 5;
@@ -44,14 +38,11 @@ pub struct Settings {
 }
 
 pub struct Session {
-    client: Client,
+    pub http: Arc<Http>,
     /// The folder that is the root for the program. Ends with a slash.
     pub base: Url,
     login: Mutex<Login>,
     cookies: Mutex<Cookies>,
-    certificates: Arc<Certificates>,
-    // Dropped after everything that needs it.
-    runtime: Runtime,
 }
 
 struct Login {
@@ -174,33 +165,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Session {
     /// Finds out whether there is a WebDAV server, and what it can do.
     pub fn connect(base: Url, settings: Settings, user: &dyn User) -> Result<(Self, Item)> {
-        // Copies run on threads of their own, which wait here for the network.
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("webdav")
-            .enable_all()
-            .build()?;
-        let certificates = Certificates::new(&settings.trusted_certificate)?;
-        let proxy = proxy::parse(&settings.proxy)?;
-        // Nothing but the settings of this program counts.
-        let mut client = Client::builder().no_proxy();
-        if proxy.is_some() {
-            let proxy = reqwest::Proxy::all(&settings.proxy);
-            client = client.proxy(proxy.map_err(|error| VfsError::other(error.to_string()))?);
-        }
-        let client = client
-            .tls_backend_preconfigured(certificates.config(rustls::DEFAULT_VERSIONS)?)
-            .redirect(Policy::none())
-            .connect_timeout(CONNECT)
-            // Notices when the other side is gone, however long an upload takes.
-            .tcp_keepalive(Duration::from_secs(30))
-            .tcp_keepalive_interval(Duration::from_secs(10))
-            .tcp_keepalive_retries(3)
-            .user_agent("Ferro Commander")
-            .build()
-            .map_err(|error| VfsError::other(error.to_string()))?;
+        let http = Http::new("webdav", &settings.trusted_certificate, &settings.proxy)?;
         let mut session = Self {
-            client,
+            http: Arc::new(http),
             base,
             login: Mutex::new(Login {
                 user: settings.user,
@@ -208,21 +175,9 @@ impl Session {
                 way: None,
             }),
             cookies: Mutex::default(),
-            certificates,
-            runtime,
         };
         let greeting = session.greet(user);
-        if let (Err(failure), Some(proxy)) = (&greeting, proxy)
-            && matches!(
-                failure.kind,
-                ErrorKind::ConnectionFailed | ErrorKind::Timeout
-            )
-        {
-            // The library does not tell what the proxy server has against it.
-            let port = session.base.port_or_known_default().unwrap_or(443);
-            let host = session.base.host_str().unwrap_or_default();
-            proxy::connect(host, port, Some(&proxy))?;
-        }
+        let greeting = greeting.map_err(|failure| session.http.check_proxy(&session.base, failure));
         Ok((session, greeting?))
     }
 
@@ -235,7 +190,7 @@ impl Session {
                 .request("PROPFIND", address.clone())
                 .header("Depth", "0")
                 .body(xml::ABILITIES);
-            let response = match self.wait(self.send(request)) {
+            let response = match self.http.wait(self.send(request)) {
                 Err(failure) if failure.kind == ErrorKind::AuthFailed && questions < TRIES => {
                     self.ask(user, questions > 0)?;
                     questions += 1;
@@ -261,10 +216,10 @@ impl Session {
                         ErrorKind::Unsupported,
                         format!("{} is no WebDAV folder", self.base),
                     ),
-                    _ => self.wait(refusal(response)),
+                    _ => self.http.wait(self.refusal(response)),
                 });
             }
-            let items = self.wait(self.items(response))?;
+            let items = self.http.wait(self.items(response))?;
             return match items.into_iter().next() {
                 Some(item) if item.is_folder => Ok(item),
                 _ => Err(ErrorKind::NotADirectory.into()),
@@ -342,7 +297,7 @@ impl Session {
     }
 
     pub fn request(&self, name: &str, url: Url) -> RequestBuilder {
-        self.client.request(method(name), url)
+        self.http.request(method(name), url)
     }
 
     /// Sends a request whose body can be sent again. Any answer is a success, except
@@ -367,8 +322,8 @@ impl Session {
     }
 
     pub async fn send_once(&self, request: RequestBuilder, patience: Duration) -> Result<Response> {
-        let failed = |error| self.explain(error);
-        let mut request = request.build().map_err(failed)?;
+        let request = request.build();
+        let mut request = request.map_err(|error| self.http.explain(error))?;
         let header = lock(&self.login).header(request.method(), request.url())?;
         if let Some(header) = header {
             request.headers_mut().insert(AUTHORIZATION, header);
@@ -376,70 +331,27 @@ impl Session {
         if let Some(cookies) = lock(&self.cookies).header() {
             request.headers_mut().insert(COOKIE, cookies);
         }
-        let answer = timeout(patience, self.client.execute(request)).await;
-        let answer = answer.map_err(|_| ErrorKind::Timeout)?.map_err(failed)?;
+        let answer = self.http.send(request, patience).await?;
         lock(&self.cookies).update(answer.headers());
         Ok(answer)
     }
 
     /// Reads an answer about items.
     pub async fn items(&self, response: Response) -> Result<Vec<Item>> {
-        let text = timeout(PATIENCE, response.text()).await;
-        let text = text
-            .map_err(|_| ErrorKind::Timeout)?
-            .map_err(|error| self.explain(error))?;
+        let text = self.http.text(response).await?;
         xml::items(&text).map_err(|error| VfsError::other(error.to_string()))
     }
 
-    pub fn explain(&self, error: reqwest::Error) -> VfsError {
-        if let Some(rejection) = self.certificates.take_rejection() {
-            return rejection;
-        }
-        let mut kind = if error.is_timeout() {
-            ErrorKind::Timeout
-        } else if error.is_connect() || error.is_request() || error.is_body() || error.is_decode() {
-            ErrorKind::ConnectionFailed
-        } else {
-            ErrorKind::Other
-        };
-        // The last one in the chain tells most.
-        let mut cause: &dyn Error = &error;
-        while let Some(next) = cause.source() {
-            cause = next;
-            if let Some(error) = cause.downcast_ref::<VfsError>() {
-                kind = error.kind;
-            } else if let Some(error) = cause.downcast_ref::<io::Error>()
-                && error.kind() == io::ErrorKind::TimedOut
-            {
-                kind = ErrorKind::Timeout;
-            }
-        }
-        VfsError::new(kind, cause.to_string())
+    /// Why the server did not do what it was asked for.
+    pub async fn refusal(&self, response: Response) -> VfsError {
+        let status = response.status();
+        let message = self.http.text(response).await.ok();
+        let message = message.and_then(|text| xml::message(&text));
+        VfsError::new(
+            kind_of(status.as_u16()),
+            message.unwrap_or_else(|| status.to_string()),
+        )
     }
-
-    /// Waits for the network.
-    pub fn wait<T>(&self, work: impl Future<Output = T>) -> T {
-        self.runtime.block_on(work)
-    }
-
-    pub fn spawn<T: Send + 'static>(
-        &self,
-        work: impl Future<Output = T> + Send + 'static,
-    ) -> tokio::task::JoinHandle<T> {
-        self.runtime.spawn(work)
-    }
-}
-
-/// Why the server did not do what it was asked for.
-pub async fn refusal(response: Response) -> VfsError {
-    let status = response.status();
-    let text = timeout(PATIENCE, response.text()).await;
-    let message = text.ok().and_then(Result::ok);
-    let message = message.and_then(|text| xml::message(&text));
-    VfsError::new(
-        kind_of(status.as_u16()),
-        message.unwrap_or_else(|| status.to_string()),
-    )
 }
 
 pub fn kind_of(status: u16) -> ErrorKind {

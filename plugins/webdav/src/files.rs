@@ -1,66 +1,21 @@
 //! Contents of files.
 
-use crate::session::{Session, refusal};
+use crate::session::Session;
 use bytes::Bytes;
 use ferro_plugin::vfs::{ErrorKind, Result, VfsError, WriteStream};
 use futures_util::stream;
-use reqwest::{Body, RequestBuilder, Response, header::CONTENT_LENGTH};
+use reqwest::{Body, RequestBuilder, header::CONTENT_LENGTH};
 use std::{
-    io::{self, Read, Write},
+    io::{self, Write},
     sync::Arc,
     time::Duration,
 };
-use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
+use tokio::{sync::mpsc, task::JoinHandle};
 
-/// How long a server may pause within a file.
-const PATIENCE: Duration = Duration::from_secs(60);
 /// How long it may take to put a complete file into its place.
 const LONG: Duration = Duration::from_secs(24 * 60 * 60);
 /// Bytes to collect before they are sent.
 const BLOCK: usize = 256 << 10;
-
-pub struct Reader {
-    session: Arc<Session>,
-    response: Response,
-    block: Bytes,
-    /// Bytes that nobody asked for.
-    skip: u64,
-}
-
-impl Reader {
-    pub fn new(session: Arc<Session>, response: Response, skip: u64) -> Self {
-        Self {
-            session,
-            response,
-            block: Bytes::new(),
-            skip,
-        }
-    }
-
-    fn fetch(&mut self) -> Result<bool> {
-        let next = async { timeout(PATIENCE, self.response.chunk()).await };
-        let next = self.session.wait(next).map_err(|_| ErrorKind::Timeout)?;
-        let next = next.map_err(|error| self.session.explain(error))?;
-        self.block = next.unwrap_or_default();
-        Ok(!self.block.is_empty())
-    }
-}
-
-impl Read for Reader {
-    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
-        while self.block.is_empty() {
-            if data.is_empty() || !self.fetch()? {
-                return Ok(0);
-            }
-            let skipped = self.skip.min(self.block.len() as u64);
-            drop(self.block.split_to(skipped as usize));
-            self.skip -= skipped;
-        }
-        let len = data.len().min(self.block.len());
-        data[..len].copy_from_slice(&self.block.split_to(len));
-        Ok(len)
-    }
-}
 
 /// Feeds a request that runs at the same time.
 pub struct Writer {
@@ -89,12 +44,12 @@ impl Writer {
                 if response.status().is_success() {
                     Ok(())
                 } else {
-                    Err(refusal(response).await)
+                    Err(session.refusal(response).await)
                 }
             }
         };
         Self {
-            upload: Some(session.spawn(work)),
+            upload: Some(session.http.spawn(work)),
             session,
             sender: Some(sender),
             block: Vec::new(),
@@ -104,7 +59,7 @@ impl Writer {
     fn send(&mut self) -> Result<()> {
         let block = Bytes::from(std::mem::take(&mut self.block));
         let sender = self.sender.as_ref();
-        let sent = sender.map(|sender| self.session.wait(sender.send(Ok(block))));
+        let sent = sender.map(|sender| self.session.http.wait(sender.send(Ok(block))));
         match sent {
             Some(Ok(())) => Ok(()),
             // The request has ended early.
@@ -120,7 +75,7 @@ impl Writer {
         let Some(upload) = self.upload.take() else {
             return Err(ErrorKind::ConnectionFailed.into());
         };
-        let result = self.session.wait(upload);
+        let result = self.session.http.wait(upload);
         result.unwrap_or_else(|error| Err(VfsError::other(error.to_string())))
     }
 }
@@ -157,7 +112,7 @@ impl Drop for Writer {
                 let _ = sender.try_send(Err(io::ErrorKind::ConnectionAborted.into()));
             }
             upload.abort();
-            let _ = self.session.wait(upload);
+            let _ = self.session.http.wait(upload);
         }
     }
 }
