@@ -61,6 +61,7 @@ texts! {
     cmd_hidden: "Show hidden files", "顯示隱藏檔";
     cmd_other_pane: "Other pane", "切換面板";
     cmd_swap: "Swap panes", "左右交換";
+    cmd_together: "Change folders together", "兩側同步切換資料夾";
     cmd_same_folder: "Same folder in other pane", "另一側開啟相同資料夾";
     cmd_open_other: "Open in other pane", "在另一側開啟";
     cmd_new_tab: "New tab", "新增分頁";
@@ -127,6 +128,8 @@ texts! {
     free_of: "{0} free of {1}", "可用 {0}，共 {1}";
     path: "Path", "路徑";
     more_folders: "More folders", "更多資料夾";
+    not_on_other_side: "There is no folder “{0}” on the other side", "另一側沒有「{0}」資料夾";
+    no_longer_together: "The panes do not change folders together anymore.", "已停止兩側同步切換資料夾。";
     cannot_open: "Cannot open {0}", "無法開啟 {0}";
     cannot_change: "Cannot change {0}", "無法修改 {0}";
     fixed_archive: "Archives of this kind can only be read.", "這種壓縮檔只能讀取。";

@@ -90,6 +90,7 @@ commands! {
     OtherPane: cmd_other_pane, icon::ARROWS_LEFT_RIGHT;
     Swap: cmd_swap, icon::SWAP;
     SameFolder: cmd_same_folder, icon::EQUALS;
+    Together: cmd_together, icon::LINK;
     OpenOther: cmd_open_other, icon::ARROW_LINE_RIGHT;
     NewTab: cmd_new_tab, icon::PLUS;
     CloseTab: cmd_close_tab, icon::X;

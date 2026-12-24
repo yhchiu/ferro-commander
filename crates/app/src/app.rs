@@ -74,10 +74,12 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use together::Together;
 
 mod checksums;
 mod comparing;
 mod parts;
+mod together;
 
 const SETTINGS: &str = "settings.json";
 
@@ -185,6 +187,8 @@ pub struct Shared<'a> {
     /// Whether it shows the files of all subfolders.
     pub is_flat: bool,
     pub has_quick_view: bool,
+    /// Whether both panes change folders together.
+    pub is_together: bool,
     /// The pane whose filter has been opened.
     pub filtering: Option<usize>,
 }
@@ -230,6 +234,8 @@ pub struct App {
     /// The last search, to look at its results again.
     search: Option<Box<SearchPage>>,
     filtering: Option<usize>,
+    /// Whether the panes change folders together.
+    together: Option<Together>,
     /// In the place of the pane that is not active.
     quick_view: Option<QuickView>,
     /// Folders whose size is being counted: pane, folder of the tab, key.
@@ -310,6 +316,7 @@ impl App {
             pages: Vec::new(),
             search: None,
             filtering: None,
+            together: None,
             quick_view: None,
             measures: Vec::new(),
             borrowed: Borrowed::default(),
@@ -420,6 +427,7 @@ impl App {
             view: self.panes[self.active].tab().view(),
             is_flat: self.panes[self.active].tab().is_flat(),
             has_quick_view: self.quick_view.is_some(),
+            is_together: self.is_together(),
             filtering: self.filtering,
         }
     }
@@ -515,6 +523,7 @@ impl App {
             view,
             is_flat,
             has_quick_view: self.quick_view.is_some(),
+            is_together: self.is_together(),
             filtering: self.filtering,
         };
         if let Some(quick_view) = &mut self.quick_view {
@@ -753,6 +762,7 @@ impl App {
                 self.poll_tab(side, index);
             }
         }
+        self.keep_together();
         for outcome in self.drives.poll(&context) {
             self.drive_done(outcome);
         }
@@ -850,8 +860,14 @@ impl App {
 
     fn poll_tab(&mut self, side: usize, index: usize) {
         let context = self.context.clone();
+        let arrival = self.panes[side].tabs[index].poll();
+        if let Some(Arrival::Failed(location, error)) = &arrival
+            && self.cannot_follow(side, index, location, error)
+        {
+            return;
+        }
         let tab = &mut self.panes[side].tabs[index];
-        match tab.poll() {
+        match arrival {
             Some(Arrival::Failed(location, error)) => {
                 let is_file = matches!(error.kind, ErrorKind::NotADirectory | ErrorKind::NotFound);
                 if is_file
@@ -2011,6 +2027,7 @@ impl App {
 
             Command::OtherPane => self.activate(other),
             Command::Swap => self.panes.swap(0, 1),
+            Command::Together => self.toggle_together(),
             Command::SameFolder => {
                 let here = self.tab().location.clone();
                 self.go(other, here);

@@ -17,7 +17,10 @@ use ferro_vfs::{Caps, ErrorKind, Kind, Space, VPath, Vfs, VfsError};
 use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -75,6 +78,8 @@ pub enum Row<'a> {
 }
 
 pub struct Tab {
+    /// Different for every tab.
+    pub id: u64,
     pub location: Location,
     source: Source,
     /// Sorted.
@@ -120,7 +125,9 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(location: Location, show_hidden: bool, context: &Context) -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
         let mut tab = Self {
+            id: LAST.fetch_add(1, Ordering::Relaxed),
             location: location.clone(),
             source: Source::Folder,
             entries: Vec::new(),
@@ -363,6 +370,13 @@ impl Tab {
     pub fn arrived(&self) -> usize {
         let loading = self.loading.as_ref();
         loading.map_or(0, |loading| loading.progress.items())
+    }
+
+    /// Stays here instead of going elsewhere.
+    pub fn stop_going(&mut self) {
+        if self.destination().is_some() {
+            self.loading = None;
+        }
     }
 
     pub fn stop_loading(&mut self) {

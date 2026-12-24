@@ -421,6 +421,13 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
                         acts.push(Act::Run(Command::Favorite));
                     }
                 }
+                if shared.is_together {
+                    // Whoever wonders why the other side changes sees it here.
+                    let (sign, title) = (Command::Together.icon(), Command::Together.title());
+                    if super::icon_button_at(ui, sign, title, 28.0, true).clicked() {
+                        acts.push(Act::Run(Command::Together));
+                    }
+                }
                 ui.add_space(4.0);
                 let area = ui.available_rect_before_wrap();
                 if pane.path_edit.is_some() {

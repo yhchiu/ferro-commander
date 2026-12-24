@@ -140,6 +140,7 @@ const GO: Items = &[
     Some(Command::OtherPane),
     Some(Command::Swap),
     Some(Command::SameFolder),
+    Some(Command::Together),
     Some(Command::OpenOther),
     None,
     Some(Command::NewTab),
