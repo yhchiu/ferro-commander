@@ -11,6 +11,8 @@
 | **File type** | A kind of file that a plugin opens as a VFS, such as an archive. See [ADR 0006](docs/adr/0006-archives-as-file-systems.md) |
 | **Origin** | The file that a VFS is the contents of. Servers and the local file system have none |
 | **Question** | What a plugin asks the user while it connects or opens a file. No answer ends the attempt |
+| **Page** | Something the user has to do in the browser while a plugin waits, such as logging in. See [ADR 0008](docs/adr/0008-login-in-the-browser.md) |
+| **Keeper** | Where a plugin puts secrets that it got from a server, such as those of a login in the browser. They end up in the keyring |
 | **Site** | A saved connection: a plugin plus the values of its form fields, without the password |
 | **Session** | An open connection to a site |
 | **Proxy server** | A server that connects to others on behalf of the program. Set once for all plugins that support it |

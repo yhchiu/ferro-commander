@@ -1,7 +1,7 @@
 //! Loads plugins and presents their sessions as ordinary [`Vfs`] objects.
 
 use crate::{
-    ConnectRequest, FileRequest, Manifest, User, abi,
+    ConnectRequest, FileRequest, Keeper, Manifest, User, abi,
     ffi::{self, check, take_result, to_json},
     inspect, serve,
     session::{Session, SessionFs},
@@ -10,7 +10,7 @@ pub use crate::{
     inspect::{LoadError, check as check_file},
     opened::OpenedFile,
 };
-use abi::{Buffer, HostTable, PluginTable, Slice, Status, UserTable};
+use abi::{Buffer, HostTable, IsDone, PluginTable, Slice, Status, UserTable};
 use ferro_vfs::*;
 use std::{
     env::consts::{DLL_PREFIX, DLL_SUFFIX},
@@ -52,6 +52,35 @@ unsafe extern "C" fn ask(context: *mut c_void, question: Slice, result: *mut Buf
             let user = *context.cast::<&dyn User>();
             result.write(ffi::respond(&user.ask(&ffi::parse(question)?)?)?);
             Ok(())
+        })
+    }
+}
+
+/// Shows a page to the [`User`] that `context` points to.
+unsafe extern "C" fn browse(
+    context: *mut c_void,
+    page: Slice,
+    waiting: *mut c_void,
+    is_done: IsDone,
+    error: *mut Buffer,
+) -> Status {
+    // SAFETY: as in `ask`, and the plugin waits here for the answer.
+    unsafe {
+        ffi::guard(error, || {
+            let user = *context.cast::<&dyn User>();
+            user.browse(&ffi::parse(page)?, &mut || is_done(waiting) != 0)
+        })
+    }
+}
+
+/// Passes secrets on to the [`Keeper`] that `keeper` points to.
+unsafe extern "C" fn keep(keeper: *mut c_void, values: Slice, error: *mut Buffer) -> Status {
+    // SAFETY: the plugin does this only as long as its session exists, which has the
+    // keeper, and the other pointers are valid for the call.
+    unsafe {
+        ffi::guard(error, || {
+            let keeper = &*keeper.cast::<Arc<dyn Keeper>>();
+            keeper.keep(&ffi::parse(values)?)
         })
     }
 }
@@ -102,17 +131,18 @@ impl LoadedPlugin {
     pub fn connect(&self, request: &ConnectRequest, user: &dyn User) -> Result<Arc<dyn Vfs>> {
         let json = to_json(request)?;
         let (mut session, mut error) = (std::ptr::null_mut(), Buffer::EMPTY);
+        let keeper = user.keeper().map(Box::new);
         // SAFETY: all pointers are valid for the call.
         let status = unsafe {
             match self.table.connect_asking {
                 Some(connect) => {
-                    let user = user_table(&user);
+                    let user = user_table(&user, keeper.as_deref());
                     connect(Slice::new(&json), &user, &mut session, &mut error)
                 }
                 None => (self.table.connect)(Slice::new(&json), &mut session, &mut error),
             }
         };
-        self.finish(status, session, error)
+        self.finish(status, session, error, keeper)
     }
 
     /// Opens a file in the file system `around`. See [`crate::Plugin::open_file`] for
@@ -126,7 +156,8 @@ impl LoadedPlugin {
         let open = self.table.open_file.ok_or(ErrorKind::Unsupported)?;
         let json = to_json(request)?;
         let (mut session, mut error) = (std::ptr::null_mut(), Buffer::EMPTY);
-        let user = user_table(&user);
+        let keeper = user.keeper().map(Box::new);
+        let user = user_table(&user, keeper.as_deref());
         // SAFETY: all pointers are valid for the call, and the session for the file
         // system around the file belongs to the plugin from now on.
         let status = unsafe {
@@ -141,24 +172,35 @@ impl LoadedPlugin {
                 &mut error,
             )
         };
-        self.finish(status, session, error)
+        self.finish(status, session, error, keeper)
     }
 
-    fn finish(&self, status: Status, session: *mut c_void, error: Buffer) -> Result<Arc<dyn Vfs>> {
+    fn finish(
+        &self,
+        status: Status,
+        session: *mut c_void,
+        error: Buffer,
+        keeper: Option<Box<Arc<dyn Keeper>>>,
+    ) -> Result<Arc<dyn Vfs>> {
         check(self.table.free, status, error)?;
         // SAFETY: the plugin has just opened it.
-        let session = unsafe { Session::new(self.table, session) };
+        let session = unsafe { Session::new(self.table, session) }.with_keeper(keeper);
         Ok(Arc::new(SessionFs::new(session)?.without_local()))
     }
 }
 
-/// Valid as long as `user`.
-fn user_table(user: &&dyn User) -> UserTable {
+/// Valid as long as `user`, and the part about secrets as long as `keeper`.
+fn user_table(user: &&dyn User, keeper: Option<&Arc<dyn Keeper>>) -> UserTable {
     UserTable {
         size: size_of::<UserTable>() as u32,
         context: std::ptr::from_ref(user).cast_mut().cast(),
         ask,
         free: ffi::free,
+        browse: Some(browse),
+        keeper: keeper.map_or(std::ptr::null_mut(), |keeper| {
+            std::ptr::from_ref(keeper).cast_mut().cast()
+        }),
+        keep: keeper.map(|_| keep as _),
     }
 }
 
@@ -197,4 +239,193 @@ pub fn short_name(path: &Path) -> Option<&str> {
 /// The name of the file for a plugin, see [`short_name`].
 pub fn file_name(short_name: &str) -> String {
     format!("{DLL_PREFIX}{PREFIX}{short_name}{DLL_SUFFIX}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Answer, Nobody, Page, Plugin, Question, Text, sdk};
+    use std::{
+        collections::BTreeMap,
+        sync::{Mutex, Weak},
+        time::Duration,
+    };
+
+    /// Logs in with the browser, and gets a new secret whenever it writes to the disk.
+    struct Browsing;
+
+    struct BrowsingFs(Arc<dyn Keeper>);
+
+    impl Plugin for Browsing {
+        fn manifest() -> Manifest {
+            Manifest::default()
+        }
+
+        fn connect(request: &ConnectRequest, user: &dyn User) -> Result<Box<dyn Vfs>> {
+            let mut left = request.get("turns").parse::<u32>().unwrap();
+            let page = Page {
+                title: Text::new("Log in"),
+                address: "https://login.example/".into(),
+                ..Page::default()
+            };
+            user.browse(&page, &mut || {
+                assert_ne!(left, 1, "asked once too often");
+                left -= 1;
+                left == 1
+            })?;
+            let keeper = user.keeper().ok_or(ErrorKind::Unsupported)?;
+            keeper.keep(&[("token".to_owned(), "first".to_owned())].into())?;
+            if request.is_on("fails") {
+                return Err(ErrorKind::AuthFailed.into());
+            }
+            Ok(Box::new(BrowsingFs(keeper)))
+        }
+    }
+
+    impl Vfs for BrowsingFs {
+        fn label(&self) -> String {
+            String::new()
+        }
+        fn caps(&self) -> Caps {
+            Caps::default()
+        }
+        fn list(&self, _: &VPath) -> Result<Vec<Entry>> {
+            Ok(Vec::new())
+        }
+        fn stat(&self, _: &VPath) -> Result<Entry> {
+            Err(ErrorKind::NotFound.into())
+        }
+        fn open_read(&self, _: &VPath, _: u64) -> Result<ReadStream> {
+            Err(ErrorKind::NotFound.into())
+        }
+        fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn create_dir(&self, _: &VPath) -> Result<()> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn remove_file(&self, _: &VPath) -> Result<()> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn remove_dir(&self, _: &VPath) -> Result<()> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn rename(&self, _: &VPath, _: &VPath, _: bool) -> Result<()> {
+            Err(ErrorKind::Unsupported.into())
+        }
+        fn sync(&self, _: &VPath) -> Result<()> {
+            let secrets = [("token".to_owned(), "second".to_owned())];
+            self.0.keep(&secrets.into())
+        }
+    }
+
+    impl Drop for BrowsingFs {
+        fn drop(&mut self) {
+            // The last moment at which that is allowed.
+            let secrets = [("token".to_owned(), "last".to_owned())];
+            let _ = self.0.keep(&secrets.into());
+        }
+    }
+
+    #[derive(Default)]
+    struct Kept(Mutex<Vec<String>>);
+
+    impl Keeper for Kept {
+        fn keep(&self, secrets: &BTreeMap<String, String>) -> Result<()> {
+            let mut kept = self.0.lock().unwrap();
+            kept.push(secrets["token"].clone());
+            Ok(())
+        }
+    }
+
+    /// Waits for as many turns.
+    struct Patient(u32, Mutex<Option<Arc<Kept>>>);
+
+    impl User for Patient {
+        fn ask(&self, _: &Question) -> Result<Answer> {
+            unreachable!("there is no question")
+        }
+
+        fn browse(&self, page: &Page, is_done: &mut dyn FnMut() -> bool) -> Result<()> {
+            assert_eq!(page.address, "https://login.example/");
+            for _ in 0..self.0 {
+                if is_done() {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(ErrorKind::Cancelled.into())
+        }
+
+        fn keeper(&self) -> Option<Arc<dyn Keeper>> {
+            let kept = self.1.lock().unwrap().take()?;
+            Some(kept)
+        }
+    }
+
+    fn connect(values: &[(&str, &str)], user: &dyn User) -> Result<Arc<dyn Vfs>> {
+        // SAFETY: both tables last forever.
+        let table = unsafe { PluginTable::read(sdk::entry::<Browsing>(&HOST)) };
+        let plugin = LoadedPlugin {
+            manifest: Browsing::manifest(),
+            path: PathBuf::new(),
+            table: table.ok().unwrap(),
+        };
+        let values = values.iter();
+        let values = values.map(|(key, value)| (key.to_string(), value.to_string()));
+        let request = ConnectRequest {
+            values: values.collect(),
+        };
+        plugin.connect(&request, user)
+    }
+
+    /// Somebody who keeps secrets, and what they keep.
+    fn patient(turns: u32) -> (Patient, Arc<Kept>, Weak<Kept>) {
+        let kept = Arc::new(Kept::default());
+        let weak = Arc::downgrade(&kept);
+        (Patient(turns, Mutex::new(Some(kept.clone()))), kept, weak)
+    }
+
+    #[test]
+    fn plugins_wait_for_the_browser() {
+        let (user, kept, _) = patient(5);
+        connect(&[("turns", "5")], &user).unwrap();
+        assert_eq!(*kept.0.lock().unwrap(), ["first", "last"]);
+
+        let (user, kept, _) = patient(5);
+        let refusal = connect(&[("turns", "50")], &user).err().unwrap();
+        assert_eq!(refusal.kind, ErrorKind::Cancelled);
+        assert!(kept.0.lock().unwrap().is_empty());
+
+        // Something that goes wrong in the plugin does not end the program.
+        let refusal = connect(&[("turns", "1")], &patient(5).0).err().unwrap();
+        assert!(
+            refusal.message.contains("asked once too often"),
+            "{refusal}"
+        );
+        let refusal = connect(&[("turns", "2")], &Nobody).err().unwrap();
+        assert_eq!(refusal.kind, ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn secrets_are_kept_as_long_as_the_session_exists() {
+        let (user, kept, weak) = patient(9);
+        let fs = connect(&[("turns", "2")], &user).unwrap();
+        drop(user);
+        fs.sync(&VPath::root()).unwrap();
+        assert_eq!(*kept.0.lock().unwrap(), ["first", "second"]);
+        drop(fs);
+        assert_eq!(*kept.0.lock().unwrap(), ["first", "second", "last"]);
+        drop(kept);
+        assert!(weak.upgrade().is_none(), "nobody has it anymore");
+
+        // They stay even if the connection fails, since the server may not take the old
+        // ones anymore.
+        let (user, kept, weak) = patient(9);
+        let refusal = connect(&[("turns", "2"), ("fails", "true")], &user);
+        assert_eq!(refusal.err().unwrap().kind, ErrorKind::AuthFailed);
+        assert_eq!(*kept.0.lock().unwrap(), ["first"]);
+        drop(kept);
+        assert!(weak.upgrade().is_none());
+    }
 }

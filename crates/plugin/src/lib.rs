@@ -48,5 +48,5 @@ mod session;
 pub use ferro_vfs as vfs;
 pub use manifest::{Choice, ConnectRequest, Field, FieldKind, FileType, Manifest, Text, keys};
 pub use protocol::{FileMode, FileRequest, Info, OpenRequest, Request};
-pub use question::{Answer, Nobody, Question, User};
+pub use question::{Answer, Keeper, Nobody, Page, Question, User};
 pub use sdk::Plugin;

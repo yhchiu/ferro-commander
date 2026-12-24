@@ -37,6 +37,11 @@ texts and fields, so the host still knows nothing about protocols. Plugins witho
 the member are connected with `connect`, and a new plugin in an old host finds
 nobody to ask, which it must treat like an answer of "no".
 
+Version 1.6 added members to that second table in the same way. With `browse`, a plugin
+opens a page in the browser and waits for what happens there. With `keep`, it hands over
+secrets for the next connection, also later as long as the session exists. See
+[ADR 0008](0008-login-in-the-browser.md).
+
 Version 1.3 added `open_file`, with which a plugin opens a file, such as an archive,
 instead of connecting to something. See [ADR 0006](0006-archives-as-file-systems.md).
 

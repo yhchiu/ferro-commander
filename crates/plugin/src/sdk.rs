@@ -2,7 +2,7 @@
 //! [`export_plugin!`](crate::export_plugin).
 
 use crate::{
-    Answer, ConnectRequest, FileRequest, Manifest, Nobody, Question, User, abi,
+    Answer, ConnectRequest, FileRequest, Keeper, Manifest, Nobody, Page, Question, User, abi,
     ffi::{self, guard, parse, respond},
     serve,
     session::{Session, SessionFs},
@@ -10,8 +10,10 @@ use crate::{
 use abi::{Buffer, HostTable, PluginTable, Slice, Status, UserTable};
 use ferro_vfs::{ErrorKind, Result, Vfs};
 use std::{
+    collections::BTreeMap,
     ffi::c_void,
     marker::PhantomData,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::{Arc, OnceLock},
 };
 
@@ -19,7 +21,8 @@ pub trait Plugin: 'static {
     fn manifest() -> Manifest;
 
     /// Opens a session. Dropping the returned value closes it. Until this returns,
-    /// the user can be asked.
+    /// the user can be asked. The [`Keeper`] works until then, or until the returned
+    /// value is dropped, and must not be used after that.
     fn connect(_request: &ConnectRequest, _user: &dyn User) -> Result<Box<dyn Vfs>> {
         Err(ErrorKind::Unsupported.into())
     }
@@ -112,20 +115,73 @@ impl log::Log for HostLogger {
 }
 
 /// The user, as far as the host can reach them.
-struct HostUser<'a>(&'a UserTable);
+struct HostUser(UserTable);
 
 // SAFETY: the host allows questions from any thread.
-unsafe impl Send for HostUser<'_> {}
+unsafe impl Send for HostUser {}
 // SAFETY: as above.
-unsafe impl Sync for HostUser<'_> {}
+unsafe impl Sync for HostUser {}
 
-impl User for HostUser<'_> {
+impl User for HostUser {
     fn ask(&self, question: &Question) -> Result<Answer> {
         let json = ffi::to_json(question)?;
         let mut result = Buffer::EMPTY;
         // SAFETY: the table is valid while connecting, and so are the pointers.
         let status = unsafe { (self.0.ask)(self.0.context, Slice::new(&json), &mut result) };
         ffi::take_result(self.0.free, status, result)
+    }
+
+    fn browse(&self, page: &Page, is_done: &mut dyn FnMut() -> bool) -> Result<()> {
+        unsafe extern "C" fn ask(waiting: *mut c_void) -> u8 {
+            // SAFETY: the host passes on what it got below, while that is borrowed.
+            let is_done = unsafe { &mut *waiting.cast::<&mut dyn FnMut() -> bool>() };
+            is_done().into()
+        }
+        let browse = self.0.browse.ok_or(ErrorKind::Unsupported)?;
+        let json = ffi::to_json(page)?;
+        let mut error = Buffer::EMPTY;
+        // A panic must not reach the host, and goes on after that.
+        let mut panic = None;
+        let mut guarded = || match catch_unwind(AssertUnwindSafe(&mut *is_done)) {
+            Ok(is_done) => is_done,
+            Err(payload) => {
+                panic = Some(payload);
+                true
+            }
+        };
+        let mut guarded: &mut dyn FnMut() -> bool = &mut guarded;
+        let waiting = (&raw mut guarded).cast();
+        // SAFETY: as in `ask`.
+        let status = unsafe { browse(self.0.context, Slice::new(&json), waiting, ask, &mut error) };
+        let result = ffi::check(self.0.free, status, error);
+        if let Some(payload) = panic {
+            resume_unwind(payload);
+        }
+        result
+    }
+
+    fn keeper(&self) -> Option<Arc<dyn Keeper>> {
+        self.0.keep?;
+        Some(Arc::new(HostKeeper(self.0)))
+    }
+}
+
+/// Where the host keeps secrets.
+struct HostKeeper(UserTable);
+
+// SAFETY: the host allows this from any thread.
+unsafe impl Send for HostKeeper {}
+// SAFETY: as above.
+unsafe impl Sync for HostKeeper {}
+
+impl Keeper for HostKeeper {
+    fn keep(&self, secrets: &BTreeMap<String, String>) -> Result<()> {
+        let keep = self.0.keep.ok_or(ErrorKind::Unsupported)?;
+        let json = ffi::to_json(secrets)?;
+        let mut error = Buffer::EMPTY;
+        // SAFETY: the plugin only does this as long as the session exists.
+        let status = unsafe { keep(self.0.keeper, Slice::new(&json), &mut error) };
+        ffi::check(self.0.free, status, error)
     }
 }
 
@@ -206,6 +262,6 @@ impl<P: Plugin> Exports<P> {
 /// `user` must be null or valid until this returns.
 unsafe fn with_user<T>(user: *const UserTable, work: impl FnOnce(&dyn User) -> T) -> T {
     // SAFETY: promised by the caller.
-    let host = unsafe { user.as_ref() }.map(HostUser);
+    let host = unsafe { UserTable::read(user) }.map(HostUser);
     work(host.as_ref().map_or(&Nobody as &dyn User, |user| user))
 }

@@ -87,12 +87,16 @@ pub struct HostTable {
     pub log: unsafe extern "C" fn(level: u32, message: Slice),
 }
 
+/// Returns 0 as long as a plugin has to wait for something.
+pub type IsDone = unsafe extern "C" fn(waiting: *mut c_void) -> u8;
+
 /// Lets a plugin ask the user while it opens a session.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct UserTable {
     /// Size of this table in bytes.
     pub size: u32,
-    /// To be passed to `ask`.
+    /// To be passed to `ask` and `browse`.
     pub context: *mut c_void,
 
     /// Shows a [`crate::Question`] and waits for the [`crate::Answer`]. Fails with
@@ -101,8 +105,70 @@ pub struct UserTable {
     pub ask:
         unsafe extern "C" fn(context: *mut c_void, question: Slice, result: *mut Buffer) -> Status,
 
-    /// Releases what `ask` returned.
+    /// Releases what the other functions returned.
     pub free: unsafe extern "C" fn(buffer: Buffer),
+
+    /// Opens a [`crate::Page`] in the browser of the user. Then calls `is_done` with
+    /// `waiting` several times a second, on the same thread, until that returns
+    /// something else than 0. Fails with [`ferro_vfs::ErrorKind::Cancelled`] if the
+    /// user does not want to wait. May be called when `ask` may. Exists since version
+    /// 1.6, and so does everything after it.
+    pub browse: Option<
+        unsafe extern "C" fn(
+            context: *mut c_void,
+            page: Slice,
+            waiting: *mut c_void,
+            is_done: IsDone,
+            error: *mut Buffer,
+        ) -> Status,
+    >,
+
+    /// To be passed to `keep`. Valid until the session is disconnected, or until opening
+    /// it has failed.
+    pub keeper: *mut c_void,
+
+    /// Keeps values that are as secret as passwords, in a JSON object with text for each
+    /// key, and adds them to every later request for the same connection. A value stays
+    /// until another one takes its place, and is forgotten if that is empty. It can be
+    /// called from any thread, as long as the session exists. Missing if nothing can be
+    /// kept.
+    pub keep: Option<
+        unsafe extern "C" fn(keeper: *mut c_void, values: Slice, error: *mut Buffer) -> Status,
+    >,
+}
+
+impl UserTable {
+    /// The size without members that were added later. Those are all optional.
+    pub const MIN_SIZE: usize = offset_of!(UserTable, browse);
+
+    /// Copies the table of a host, which can be an older or newer one. There is none if
+    /// the host has nobody to ask.
+    ///
+    /// # Safety
+    /// `table` must be null or point to a table with the size it claims.
+    pub unsafe fn read(table: *const UserTable) -> Option<UserTable> {
+        if table.is_null() {
+            return None;
+        }
+        // SAFETY: this member exists in every version.
+        let size = unsafe { (&raw const (*table).size).read() } as usize;
+        // SAFETY: promised by the caller, and what stays zero is optional.
+        (size >= Self::MIN_SIZE).then(|| unsafe { copy(table, size) })
+    }
+}
+
+/// Copies as much of a table as there is of it. The rest is zero.
+///
+/// # Safety
+/// `table` must have `size` bytes, and zero must be valid for the members after them.
+unsafe fn copy<T>(table: *const T, size: usize) -> T {
+    let mut copy = std::mem::MaybeUninit::<T>::zeroed();
+    let known = size_of::<T>().min(size);
+    // SAFETY: both sides are at least that large, and the rest is up to the caller.
+    unsafe {
+        std::ptr::copy_nonoverlapping(table.cast::<u8>(), copy.as_mut_ptr().cast(), known);
+        copy.assume_init()
+    }
 }
 
 /// Functions a plugin offers to the host.
@@ -217,14 +283,9 @@ impl PluginTable {
         if (size as usize) < Self::MIN_SIZE {
             return Err(None);
         }
-        let mut copy = std::mem::MaybeUninit::<PluginTable>::zeroed();
-        let known = size_of::<PluginTable>().min(size as usize);
-        // SAFETY: both sides are at least that large. What stays zero is an
-        // optional function, for which that means `None`.
-        unsafe {
-            std::ptr::copy_nonoverlapping(table.cast::<u8>(), copy.as_mut_ptr().cast(), known);
-            Ok(copy.assume_init())
-        }
+        // SAFETY: the table is as large as it says. What stays zero is an optional
+        // function, for which that means `None`.
+        Ok(unsafe { copy(table, size as usize) })
     }
 }
 
@@ -346,5 +407,43 @@ mod tests {
         assert_eq!(refusal(old - 8, ABI_VERSION), None);
         // SAFETY: null is allowed.
         assert!(unsafe { PluginTable::read(std::ptr::null()) }.is_err());
+    }
+
+    #[test]
+    fn older_hosts_lack_the_browser() {
+        unsafe extern "C" fn ask(_: *mut c_void, _: Slice, _: *mut Buffer) -> Status {
+            7
+        }
+        unsafe extern "C" fn keep(_: *mut c_void, _: Slice, _: *mut Buffer) -> Status {
+            8
+        }
+        let now = size_of::<UserTable>();
+        let read = |size: usize| {
+            let table = UserTable {
+                size: size as u32,
+                context: std::ptr::null_mut(),
+                ask,
+                free,
+                browse: None,
+                keeper: std::ptr::dangling_mut(),
+                keep: Some(keep),
+            };
+            let mut memory = vec![0u64; size.div_ceil(8)];
+            // SAFETY: both sides have that many bytes, and the copy says how many.
+            unsafe {
+                let from = (&raw const table).cast::<u8>();
+                let len = size.min(now);
+                std::ptr::copy_nonoverlapping(from, memory.as_mut_ptr().cast(), len);
+                UserTable::read(memory.as_ptr().cast())
+            }
+        };
+        let old = read(UserTable::MIN_SIZE).unwrap();
+        assert!(old.browse.is_none() && old.keep.is_none() && old.keeper.is_null());
+        for size in [now, now + 64] {
+            assert!(read(size).unwrap().keep.is_some());
+        }
+        assert!(read(UserTable::MIN_SIZE - 8).is_none());
+        // SAFETY: null is allowed.
+        assert!(unsafe { UserTable::read(std::ptr::null()) }.is_none());
     }
 }

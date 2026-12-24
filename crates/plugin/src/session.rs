@@ -1,7 +1,7 @@
 //! Presents sessions of the other side of the ABI as ordinary [`Vfs`] objects.
 
 use crate::{
-    Info, OpenRequest, Request,
+    Info, Keeper, OpenRequest, Request,
     abi::{Buffer, PluginTable, Slice},
     ffi::{check, take_result, to_json},
 };
@@ -19,6 +19,8 @@ use std::{
 pub struct Session {
     table: PluginTable,
     handle: *mut c_void,
+    /// The other side has a pointer to it, until the session is disconnected.
+    _keeper: Option<Box<Arc<dyn Keeper>>>,
 }
 
 // SAFETY: the ABI requires sessions to be usable from several threads at once.
@@ -31,7 +33,18 @@ impl Session {
     /// `handle` must be a session of the plugin or host that `table` is from, and
     /// nobody else may disconnect it.
     pub unsafe fn new(table: PluginTable, handle: *mut c_void) -> Self {
-        Self { table, handle }
+        Self {
+            table,
+            handle,
+            _keeper: None,
+        }
+    }
+
+    /// Lets something live as long as the session.
+    #[cfg(any(feature = "host", test))]
+    pub fn with_keeper(mut self, keeper: Option<Box<Arc<dyn Keeper>>>) -> Self {
+        self._keeper = keeper;
+        self
     }
 
     fn call<T: DeserializeOwned>(&self, request: &Request) -> Result<T> {
