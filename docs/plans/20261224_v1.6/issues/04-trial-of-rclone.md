@@ -4,15 +4,16 @@ Google Drive, OneDrive and Dropbox are to be reached through [rclone](https://rc
 which the user installs. The program is then not registered with any of the three services.
 S3 keeps the plugin of its own, and the login in the browser stays for plugins that need it.
 
-To be found out with the real rclone, before the plugin is written:
+The result of the trial is [ADR 0009](../../../adr/0009-cloud-drives-through-rclone.md):
 
-- The oldest version that has everything that is needed
-- Whether `rclone serve webdav` with the WebDAV plugin is good enough, or something else is
-  better
-- Whether a file is really in the cloud when the program says that it has been copied
-- How to log in from the form, and whether the tokens can be kept in the keyring
-- How to make sure that nobody but the program can use the local server, and that it ends
-  with the program
+| Question | Answer |
+|---|---|
+| The oldest version | 1.75.2 |
+| `rclone serve webdav` with the WebDAV plugin | Not good enough: an upload that breaks off leaves the beginning of the file. The remote control of rclone does not have this problem |
+| Is a file in the cloud when it has been copied? | Yes, with the remote control. rclone answers after the service has confirmed the file |
+| Login and tokens | rclone tells the page, the plugin opens it. The settings of rclone are only in memory, and the tokens go to the keyring |
+| Nobody else can use the server | A new password for every start, and only on this computer |
+| It ends with the program | The system ends it, even after a crash |
 
-The result will be a decision record, which replaces the part of
-[ADR 0007](../../../adr/0007-cloud-storage-over-http.md) about these services.
+Not tried: real accounts. The login pages of all three services came up with the
+registration of rclone.

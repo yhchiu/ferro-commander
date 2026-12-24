@@ -1,6 +1,7 @@
 # 0007. The plugins for cloud storage speak HTTP themselves
 
-Status: accepted
+Status: accepted for S3. For Google Drive, OneDrive and Dropbox it was replaced by
+[ADR 0009](0009-cloud-drives-through-rclone.md)
 
 ## Context
 

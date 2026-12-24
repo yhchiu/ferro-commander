@@ -1,6 +1,8 @@
 # 0008. Plugins log in with the browser of the user
 
-Status: accepted
+Status: accepted. rclone logs in to Google Drive, OneDrive and Dropbox itself, see
+[ADR 0009](0009-cloud-drives-through-rclone.md). It uses `browse` and `keep`, but not the part in
+`ferro-net`
 
 ## Context
 
