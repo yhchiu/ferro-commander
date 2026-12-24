@@ -320,6 +320,8 @@ fn files_are_read_while_the_archive_is_replaced() {
 }
 
 /// The list of an old archive does not take the place of the one of the new archive.
+/// This cannot happen on Windows, where files that are open are not replaced.
+#[cfg(not(windows))]
 #[test]
 fn what_was_changed_last_is_known() {
     let late = Arc::new(Late::default());

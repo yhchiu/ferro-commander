@@ -20,7 +20,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const LOOKING: Duration = Duration::from_millis(100);
 /// How often to try to read something while others replace the file.
 const TRIES: usize = 20;
-/// How long that takes.
+/// How long to wait before each of them.
 const REPLACING: Duration = Duration::from_millis(10);
 
 /// Tells versions of the file apart: its size and time.
@@ -171,6 +171,7 @@ impl Inner {
             return Ok(session);
         }
         loop {
+            self.wait_for_the_new_one();
             let (known, request, replacements) = {
                 let state = self.state();
                 let known = state.session.clone().zip(state.version);
@@ -193,6 +194,17 @@ impl Inner {
         }
     }
 
+    /// Some systems do not replace a file that is open, so nobody opens it meanwhile,
+    /// unless it takes too long.
+    fn wait_for_the_new_one(&self) {
+        for _ in 0..TRIES {
+            if !self.state().is_replaced {
+                break;
+            }
+            std::thread::sleep(REPLACING);
+        }
+    }
+
     /// Opens something for reading. A session only knows the places in the file that it is
     /// for, and others may replace that one before it was opened.
     fn read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
@@ -211,7 +223,7 @@ impl Inner {
                 (state.is_replaced, is_same)
             };
             if is_replaced {
-                std::thread::sleep(REPLACING);
+                self.wait_for_the_new_one();
             } else if is_same {
                 return result;
             }
