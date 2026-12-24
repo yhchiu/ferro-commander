@@ -50,6 +50,7 @@ use crate::{
         unlock::UnlockForm,
         viewer::{QuickView, Series, Viewer},
     },
+    visits::{Visit, Visits},
     watcher::Watcher,
 };
 use egui::{
@@ -80,11 +81,13 @@ use together::Together;
 
 mod checksums;
 mod comparing;
+mod history;
 mod links;
 mod parts;
 mod together;
 
 const SETTINGS: &str = "settings.json";
+const HISTORY: &str = "history.json";
 
 /// What a part of the window wants to happen.
 pub enum Act {
@@ -127,7 +130,13 @@ pub enum Act {
     AskForget(Site),
     ForgetSite(u64),
     SaveSite(Site, Option<Secret>),
-    Connected(Session),
+    /// With the folder to go to, and what to look for there, if it is not the usual one.
+    Connected(Session, Option<(VPath, Option<String>)>),
+    /// Goes to a place from the history.
+    Revisit(Visit),
+    /// Whether the history stays until the program is started again.
+    KeepHistory(bool),
+    ForgetVisits,
     Disconnect(u64),
     Start(Action),
     /// Makes an archive.
@@ -221,6 +230,9 @@ pub struct App {
     pub settings: Settings,
     /// As they are on the disk.
     saved: Settings,
+    visits: Visits,
+    /// Whether they are not on the disk like this.
+    is_history_new: bool,
     pub panes: [Pane; 2],
     pub active: usize,
     pub drives: Drives,
@@ -346,6 +358,8 @@ impl App {
             fixed_copies: Vec::new(),
             early: Vec::new(),
             context: context.clone(),
+            visits: options.storage.load(HISTORY),
+            is_history_new: false,
             storage: options.storage,
             saved: settings.clone(),
             settings,
@@ -879,7 +893,13 @@ impl App {
 
     fn poll_tab(&mut self, side: usize, index: usize) {
         let context = self.context.clone();
-        let arrival = self.panes[side].tabs[index].poll();
+        let tab = &mut self.panes[side].tabs[index];
+        let is_going = tab.destination().is_some();
+        let arrival = tab.poll();
+        if is_going && matches!(arrival, Some(Arrival::Loaded)) && !tab.is_mixed() {
+            let place = tab.location.clone();
+            self.visited(&place, false);
+        }
         if let Some(Arrival::Failed(location, error)) = &arrival
             && self.cannot_follow(side, index, location, error)
         {
@@ -1150,11 +1170,23 @@ impl App {
                 let result = self.network.save(site, secret, &context);
                 self.report(result);
             }
-            Act::Connected(session) => {
+            Act::Revisit(visit) => self.revisit(visit),
+            Act::KeepHistory(keep) => {
+                self.settings.keep_history = keep;
+                self.is_history_new = true;
+            }
+            Act::ForgetVisits => {
+                self.visits = Visits::default();
+                self.is_history_new = true;
+            }
+            Act::Connected(session, to) => {
                 self.disconnect(session.site.id);
-                let home = session.home();
+                let (to, select) = match to {
+                    Some((path, select)) => (Location::new(session.fs.clone(), path), select),
+                    None => (session.home(), None),
+                };
                 self.network.add(session);
-                self.go(self.active, home);
+                self.panes[self.active].go(to, select, &context);
             }
             Act::Disconnect(site) => self.disconnect(site),
             Act::Dropped(side, to) => self.transfer(side, to, context.input(|i| i.modifiers.shift)),
@@ -1192,7 +1224,10 @@ impl App {
                 }
             }
             Act::View(series) => match self.settings.viewer.trim() {
-                "" => self.pages.push(Box::new(Viewer::new(series))),
+                "" => {
+                    self.visited(series.place(), true);
+                    self.pages.push(Box::new(Viewer::new(series)));
+                }
                 line => {
                     let program = Program::Line(line.to_owned());
                     self.open_with(series.place().clone(), program);
@@ -1211,6 +1246,7 @@ impl App {
                 self.open_with(place, program);
             }
             Act::OpenEditor(place, entry) => {
+                self.visited(&place, true);
                 let editor = Editor::new(place, entry, &context);
                 self.pages.push(Box::new(editor));
             }
@@ -1721,6 +1757,7 @@ impl App {
 
     /// Opens a file of any file system with another program.
     fn open_with(&mut self, place: Location, program: Program) {
+        self.visited(&place, true);
         match place.fs.native_path(&place.path) {
             Some(path) => self.start_with(&path, &program),
             None => self.fetch_and_open(place, program),
@@ -2058,6 +2095,7 @@ impl App {
                 let text = format::location(&self.tab().location);
                 self.panes[side].path_edit = Some(text);
             }
+            Command::History => self.open_history(),
             Command::Refresh => {
                 self.tab().reload(&context);
                 self.drives.refresh();
@@ -2252,6 +2290,7 @@ impl App {
     }
 
     fn save_settings(&mut self) {
+        self.save_history();
         if self.settings == self.saved {
             return;
         }

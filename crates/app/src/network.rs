@@ -312,6 +312,12 @@ impl Network {
         })
     }
 
+    /// The saved server with a number.
+    pub fn site(&self, id: Option<u64>) -> Option<Site> {
+        let is_it = |site: &&Site| Some(site.id) == id;
+        self.sites.iter().find(is_it).cloned()
+    }
+
     /// Fills the form from an address like `ftp://user@files.example/pub`.
     pub fn parse(&self, address: &str) -> Option<(Site, Secret)> {
         self.plugins

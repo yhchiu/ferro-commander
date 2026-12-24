@@ -91,6 +91,46 @@ fn open_form(window: &mut Window) {
 }
 
 #[test]
+fn the_history_leads_to_servers_and_archives() {
+    let mut window = Window::new(&[]);
+    let archive = zip(&[("inner/b.txt", b"b")]);
+    fs::write(window.path("left/a.zip"), archive).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.double_click("a.zip");
+    window.double_click("inner");
+    window.select("b.txt");
+    window.press(Key::F3);
+    window.press(Key::Escape);
+    let left = window.path("left");
+    window.press_with(CTRL, Key::L);
+    window.type_text(left.to_str().unwrap());
+    window.press(Key::Enter);
+    window.press_with(ALT, Key::ArrowDown);
+    window.type_text("b.txt");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["b.txt"]);
+    assert_eq!(window.cursor(), "b.txt");
+
+    open_form(&mut window);
+    window.type_text("history");
+    window.press(Key::Enter);
+    window.press(Key::F7);
+    window.type_text("far away");
+    window.press(Key::Enter);
+    window.double_click("far away");
+    window.press(Key::F7);
+    window.type_text("found");
+    window.press(Key::Enter);
+    window.click("Disconnect Network");
+    assert!(!window.has("found"));
+    // It connects again.
+    window.press_with(ALT, Key::ArrowDown);
+    window.type_text("far away");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["found"], "{}", window.text());
+}
+
+#[test]
 fn a_server_is_used_like_a_folder() {
     let mut window = Window::new(&[("folder/a.txt", "text"), ("b.txt", "b")]);
     open_form(&mut window);

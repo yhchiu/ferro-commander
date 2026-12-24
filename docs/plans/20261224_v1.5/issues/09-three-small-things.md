@@ -10,3 +10,16 @@ Marks
 Tests
 - Extensions, files without one, folders. Marks that come back, also after another folder
 - With the keys, the menu, and after a copy
+
+History
+- Alt and Down, or "Go", lists folders that were visited and files that were looked at, changed
+  or opened, the last ones first, 200 of each. Words narrow the list down. A file leads to its
+  folder, with the cursor on it
+- Folders in archives and on servers too. The program connects again if the server was saved,
+  and else fills in the form
+- The list is there again next time, unless the user turns that off, and can be cleared
+
+Tests
+- The order, the limit, and what is kept of a place
+- With the keys and the menu, after a restart, not kept, cleared, in an archive, on a server
+  that is not connected any more

@@ -14,7 +14,7 @@ use crate::{
 };
 use egui::{CollapsingHeader, Context, Id, RichText, Ui, vec2};
 use ferro_plugin::{Field, FieldKind, Manifest, keys};
-use ferro_vfs::{ErrorKind, VfsError};
+use ferro_vfs::{ErrorKind, VPath, VfsError};
 
 pub struct ConnectForm {
     site: Site,
@@ -28,6 +28,8 @@ pub struct ConnectForm {
     original: Site,
     /// Connect without waiting for the user.
     is_quick: bool,
+    /// Where to go then, and what to look for there. `None` for the usual folder.
+    pub go_to: Option<(VPath, Option<String>)>,
     /// Whether the field that needs attention shall get the keyboard.
     wants_keyboard: bool,
     work: Option<Connecting>,
@@ -64,6 +66,7 @@ impl ConnectForm {
             save: true,
             keep_secret: false,
             is_quick: false,
+            go_to: None,
             wants_keyboard: true,
             work: None,
             asked: None,
@@ -203,7 +206,7 @@ impl ConnectForm {
                 acts.push(Act::SaveSite(session.site.clone(), secret));
             }
         }
-        acts.push(Act::Connected(session));
+        acts.push(Act::Connected(session, self.go_to.take()));
     }
 
     fn start(&mut self, network: &Network, context: &Context) {

@@ -32,6 +32,7 @@ pub mod theme;
 pub mod thumbnails;
 pub mod toolbar;
 pub mod ui;
+pub mod visits;
 mod watcher;
 mod words;
 

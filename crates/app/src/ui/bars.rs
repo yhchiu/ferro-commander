@@ -140,6 +140,7 @@ const GO: Items = &[
     Some(Command::Root),
     Some(Command::Home),
     Some(Command::GoTo),
+    Some(Command::History),
     Some(Command::OpenTrash),
     Some(Command::Favorite),
     None,

@@ -26,7 +26,7 @@ use crate::{
     i18n::{fill, t},
     network::Site,
     theme::{self, palette},
-    ui::{keys::KeyList, open_with::OpenWith, viewer::Series},
+    ui::{history::History, keys::KeyList, open_with::OpenWith, viewer::Series},
 };
 use egui::{
     Align, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, TextEdit, Ui, WidgetInfo,
@@ -57,6 +57,7 @@ pub enum Dialog {
     },
     Properties(Properties),
     OpenWith(Box<OpenWith>),
+    History(History),
     Extract(ExtractForm),
     Pack(PackForm),
     ArchiveOptions(ArchiveOptions),
@@ -127,6 +128,7 @@ impl Open {
             Dialog::Name(form) => form.show(context, id, is_new, acts),
             Dialog::Properties(form) => form.show(context, id, is_new, acts),
             Dialog::OpenWith(form) => form.show(context, id, is_new, acts),
+            Dialog::History(history) => history.show(context, id, is_new, acts),
             Dialog::Extract(form) => form.show(context, id, is_new, acts),
             Dialog::Pack(form) => form.show(context, id, is_new, acts),
             Dialog::ArchiveOptions(form) => form.show(context, id, is_new, acts),

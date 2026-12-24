@@ -202,6 +202,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub plugins_off: BTreeMap<String, Text>,
     pub favorites: Vec<VPath>,
+    /// Whether to write down where the user has been.
+    pub keep_history: bool,
     pub window: Window,
 }
 
@@ -279,6 +281,7 @@ impl Default for Settings {
             packing: Packing::default(),
             plugins_off: BTreeMap::new(),
             favorites: Vec::new(),
+            keep_history: true,
             window: Window::default(),
         }
     }

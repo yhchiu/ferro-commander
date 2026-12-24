@@ -135,6 +135,45 @@ fn files_with_the_same_extension_are_marked() {
 }
 
 #[test]
+fn places_are_visited_again() {
+    let mut window = Window::new(FILES);
+    window.double_click("photos");
+    window.double_click("2024");
+    window.press_with(ALT, Key::ArrowUp);
+    window.press_with(ALT, Key::ArrowUp);
+    window.select("notes 2.txt");
+    window.press(Key::F3);
+    window.press(Key::Escape);
+    window.press_with(ALT, Key::ArrowDown);
+    window.picture("history");
+    // The last one comes first: the file.
+    window.press(Key::ArrowDown);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["2024", "b.jpg"]);
+    window.press_with(ALT, Key::ArrowDown);
+    window.type_text("NOTES left");
+    window.press(Key::Enter);
+    assert_eq!(window.cursor(), "notes 2.txt");
+
+    // Also next time.
+    let mut window = window.restart();
+    window.choose("Go", "History");
+    window.type_text("2024");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["a.jpg"]);
+    // Unless the user does not want it.
+    window.press_with(ALT, Key::ArrowDown);
+    window.click("Keep the history when the program ends");
+    window.press(Key::Escape);
+    assert!(!window.read("config/history.json").contains("photos"));
+    window.press_with(ALT, Key::ArrowDown);
+    assert!(window.has("notes 2.txt"));
+    window.click("Clear history");
+    window.press_with(ALT, Key::ArrowDown);
+    assert!(window.has("Clear history") && !window.has("notes 2.txt"));
+}
+
+#[test]
 fn a_path_can_be_typed() {
     let mut window = Window::new(FILES);
     window.press_with(CTRL, Key::L);

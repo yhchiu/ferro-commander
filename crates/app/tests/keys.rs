@@ -99,11 +99,11 @@ fn keys_are_changed_by_pressing_new_ones() {
     );
     window.press(Key::Escape);
     window.click("Add keys for “New folder”");
-    window.press_with(ALT, Key::ArrowDown);
+    window.press_with(ALT, Key::End);
     window.click("Close");
 
     let mut window = window.restart();
-    for (modifiers, key, name) in [(CTRL_SHIFT, Key::K, "one"), (ALT, Key::ArrowDown, "two")] {
+    for (modifiers, key, name) in [(CTRL_SHIFT, Key::K, "one"), (ALT, Key::End, "two")] {
         window.press_with(modifiers, key);
         window.type_text(name);
         window.press(Key::Enter);

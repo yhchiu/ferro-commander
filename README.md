@@ -8,9 +8,9 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 
 ## What it does
 
-- **Two panes** with tabs, history, favourites, a path bar and a quick filter,
-  and the keys that Commander users know. <kbd>F1</kbd> lists them all. If you like,
-  both change folders together.
+- **Two panes** with tabs, favourites, a path bar, a quick filter, a list of visited
+  folders and files that can be searched, and the keys that Commander users know.
+  <kbd>F1</kbd> lists them all. If you like, both change folders together.
 - **Copies, moves and deletes in the background**, with progress, pausing and a
   question when a file already exists, between any two places: also from one
   server to another. Interrupted copies can go on where they stopped, and copies

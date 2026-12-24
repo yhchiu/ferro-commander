@@ -13,6 +13,7 @@ pub mod editor;
 pub mod extract;
 pub mod files;
 pub mod find;
+pub mod history;
 pub mod jobs;
 pub mod keys;
 pub mod links;

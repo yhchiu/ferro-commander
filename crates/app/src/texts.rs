@@ -238,6 +238,10 @@ texts! {
     trash_title: "Move {0} to the trash?", "將{0}移到資源回收筒？";
     delete_title: "Delete {0} permanently?", "永久刪除{0}？";
     delete_note: "This cannot be undone.", "此動作無法復原。";
+    cmd_history: "History", "瀏覽紀錄";
+    history_words: "Folder or file", "資料夾或檔案";
+    keep_history: "Keep the history when the program ends", "程式結束後保留瀏覽紀錄";
+    clear_history: "Clear history", "清除紀錄";
     trash: "Trash", "資源回收筒";
     trash_is_empty: "The trash is empty", "資源回收筒是空的";
     empty_trash: "Empty trash", "清空資源回收筒";

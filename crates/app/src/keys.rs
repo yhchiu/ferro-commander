@@ -87,6 +87,7 @@ commands! {
     Root: cmd_root, icon::TREE_STRUCTURE;
     Home: cmd_home, icon::HOUSE;
     GoTo: cmd_go_to, icon::SIGNPOST;
+    History: cmd_history, icon::CLOCK_COUNTER_CLOCKWISE;
     OpenTrash: trash, icon::TRASH;
     Refresh: cmd_refresh, icon::ARROW_CLOCKWISE;
     Filter: cmd_filter, icon::FUNNEL;
@@ -177,6 +178,7 @@ const USUAL: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::Backslash, Command::Root),
     (ALT, Key::Home, Command::Home),
     (CTRL, Key::L, Command::GoTo),
+    (ALT, Key::ArrowDown, Command::History),
     (CTRL, Key::R, Command::Refresh),
     (CTRL, Key::S, Command::Filter),
     (CTRL, Key::B, Command::Favorite),
