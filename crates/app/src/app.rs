@@ -1726,13 +1726,21 @@ impl App {
         let root = match &self.scratch {
             Some(root) => root.clone(),
             None => {
-                let name = format!("ferro-commander-{}", std::process::id());
-                let root = std::env::temp_dir().join(name);
                 #[cfg_attr(windows, expect(unused_mut))]
                 let mut builder = std::fs::DirBuilder::new();
                 #[cfg(unix)]
                 std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-                builder.create(&root)?;
+                let name = format!("ferro-commander-{}", std::process::id());
+                let mut root = std::env::temp_dir().join(&name);
+                let mut number = 0;
+                // A program that crashed can have had the same number.
+                while let Err(error) = builder.create(&root) {
+                    number += 1;
+                    if error.kind() != std::io::ErrorKind::AlreadyExists || number > 1000 {
+                        return Err(error);
+                    }
+                    root.set_file_name(format!("{name}-{number}"));
+                }
                 self.scratch = Some(root.clone());
                 root
             }

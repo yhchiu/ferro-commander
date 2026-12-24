@@ -351,6 +351,27 @@ fn drives_with_archives_can_be_removed() {
 }
 
 #[test]
+fn copies_for_other_programs_are_never_in_a_folder_that_was_there_before() {
+    // All of them have the same process number.
+    let mut folders = Vec::new();
+    let mut windows = Vec::new();
+    for _ in 0..3 {
+        let mut window = window(&[("files.zip", &program())]);
+        window.press(Key::Enter);
+        window.select("a.txt");
+        window.press_with(SHIFT, Key::Enter);
+        window.press(Key::Enter);
+        let started = window.programs.started.lock().unwrap().clone();
+        let file = started.first().map(|(_, file)| file.clone());
+        folders.push(file.unwrap_or_else(|| panic!("{}", window.text())));
+        windows.push(window);
+    }
+    assert!(folders.iter().all(|file| file.exists()));
+    folders.dedup();
+    assert_eq!(folders.len(), 3);
+}
+
+#[test]
 fn other_programs_get_a_copy_that_they_cannot_change() {
     let mut window = window(&[("files.zip", &program())]);
     window.press(Key::Enter);
