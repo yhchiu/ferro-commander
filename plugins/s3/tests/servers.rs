@@ -244,7 +244,8 @@ fn special_names_are_right() {
             ];
             for name in special {
                 let path = folder.child(name);
-                write(fs, &path, WriteMode::CreateNew, name.as_bytes()).unwrap();
+                let written = write(fs, &path, WriteMode::CreateNew, name.as_bytes());
+                written.unwrap_or_else(|error| panic!("{address} {name:?}: {error:?}"));
             }
             let mut expected = special.map(str::to_owned);
             expected.sort();
@@ -284,9 +285,19 @@ fn many_files_are_all_there() {
             fs.rename(&folder.child(&name), &inner.child(&name), false)
                 .unwrap();
         }
+        let deep = |folder: &VPath| folder.child("deep").child("deeper").child("a.txt");
+        write(fs, &deep(&inner), WriteMode::CreateNew, b"a").unwrap();
         fs.rename(&inner, &renamed, false).unwrap();
-        assert_eq!(names(fs, &renamed).len(), 150);
+        assert_eq!(names(fs, &renamed).len(), 151);
+        assert_eq!(read(fs, &deep(&renamed), 0), b"a");
         assert_eq!(kind(fs.stat(&inner)), ErrorKind::NotFound);
+        fs.remove_file(&deep(&renamed)).unwrap();
+        // It moves along, though nothing is left on the server that shows it.
+        fs.rename(&renamed, &inner, false).unwrap();
+        assert_eq!(names(fs, &inner.child("deep")), ["deeper"]);
+        fs.rename(&inner, &renamed, false).unwrap();
+        fs.remove_dir(&deep(&renamed).parent().unwrap()).unwrap();
+        fs.remove_dir(&renamed.child("deep")).unwrap();
         std::thread::scope(|scope| {
             for part in 0..8 {
                 scope.spawn(move || {

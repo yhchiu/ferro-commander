@@ -11,7 +11,7 @@ use futures_util::stream::{self, StreamExt};
 use reqwest::{Method, StatusCode, header::RANGE};
 use std::{
     cell::RefCell,
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -118,6 +118,15 @@ impl S3Fs {
         self.emptied.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether something was taken out of a folder, or out of one in it.
+    fn is_emptied(&self, place: &Place) -> bool {
+        let start = place.folder();
+        let is_there = |folder: &Place| {
+            folder.bucket == start.bucket && folder.folder().key.starts_with(&start.key)
+        };
+        self.emptied().iter().any(is_there)
+    }
+
     /// Lets the folder that something was in stay.
     fn taken_out_of(&self, place: &Place) {
         self.emptied().extend(place.parent());
@@ -155,7 +164,7 @@ impl S3Fs {
     }
 
     async fn has_folder(&self, place: &Place) -> Result<bool> {
-        if self.emptied().contains(place) {
+        if self.is_emptied(place) {
             return Ok(true);
         }
         let folder = place.folder();
@@ -206,7 +215,7 @@ impl S3Fs {
                 });
             }
         }
-        let is_known = place.key.is_empty() || self.emptied().contains(place);
+        let is_known = place.key.is_empty() || self.is_emptied(place);
         if page.files.is_empty() && page.folders.is_empty() && !is_known {
             return Err(self.no_folder(place).await);
         }
@@ -263,6 +272,11 @@ impl S3Fs {
         (tried, failure.take().map_or(Ok(()), Err))
     }
 
+    async fn delete_all(&self, places: Vec<Place>) -> Result<()> {
+        let delete = async |place: &Place| self.client.delete(place).await;
+        self.with_all(places, delete).await.1
+    }
+
     async fn move_folder(&self, from: &Place, to: &Place) -> Result<()> {
         let (start, target) = (from.folder(), to.folder());
         let page = self.client.all(&start, true).await?;
@@ -274,32 +288,46 @@ impl S3Fs {
             Some((file, to.with_key(format!("{}{rest}", target.key))))
         });
         let copy = async |(file, to): &(&Object, Place)| {
+            // Not every server can copy the marker of a folder.
+            if file.key.ends_with('/') && file.size == 0 {
+                return self.client.put(to, Bytes::new(), &[], &[]).await;
+            }
             self.client.copy(&from.bucket, file, to, &self.limits).await
         };
         let (copied, result) = self.with_all(pairs.collect(), copy).await;
         if let Err(error) = result {
             // Everything is still where it was.
             let copies = copied.into_iter().map(|(_, to)| to).collect();
-            let (_, result) = self
-                .with_all(copies, async |to| self.client.delete(to).await)
-                .await;
-            if let Err(error) = result {
+            if let Err(error) = self.delete_all(copies).await {
                 log::warn!("some copies are left over in {}: {error}", target.key);
             }
             return Err(error);
         }
-        let old = copied
+        let old = copied.iter().filter(|(file, _)| !file.key.ends_with('/'));
+        let old = old.map(|(file, _)| from.with_key(&*file.key));
+        self.delete_all(old.collect()).await?;
+        // The markers come last, those of inner folders first. Servers with real folders
+        // have more of them than they tell, and keep those that are not empty.
+        let mut keys: Vec<_> = page.files.into_iter().map(|file| file.key).collect();
+        let emptied = self.emptied().iter().map(Place::folder).collect::<Vec<_>>();
+        let emptied = emptied
             .into_iter()
-            .map(|(file, _)| from.with_key(&*file.key));
-        let old = old.collect();
-        let (_, result) = self
-            .with_all(old, async |from| self.client.delete(from).await)
-            .await;
-        result?;
-        let is_below = |place: &Place| {
-            place.bucket == from.bucket && (place == from || place.key.starts_with(&start.key))
+            .filter(|folder| folder.bucket == from.bucket);
+        keys.extend(emptied.map(|folder| folder.key));
+        for markers in markers(&start.key, &keys).into_values().rev() {
+            let markers = markers.into_iter().map(|key| from.with_key(key));
+            self.delete_all(markers.collect()).await?;
+        }
+        let mut emptied = self.emptied();
+        let all = std::mem::take(&mut *emptied);
+        let moved = |folder: Place| match folder.folder().key.strip_prefix(&start.key) {
+            Some(rest) if folder.bucket == from.bucket => {
+                let key = format!("{}{rest}", target.key);
+                to.with_key(key.trim_end_matches('/'))
+            }
+            _ => folder,
         };
-        self.emptied().retain(|place| !is_below(place));
+        emptied.extend(all.into_iter().map(moved));
         Ok(())
     }
 }
@@ -483,12 +511,12 @@ impl Vfs for S3Fs {
             if self.emptied().iter().any(is_inside) {
                 return Err(ErrorKind::NotEmpty.into());
             }
-            if is_marked {
-                self.client.delete(&marker).await?;
-            }
-            if !self.emptied().remove(&place) && !is_marked {
+            if !is_marked && !self.emptied().contains(&place) {
                 return Err(self.no_folder(&place).await);
             }
+            // Servers with real folders have one even if there was no marker.
+            self.client.delete(&marker).await?;
+            self.emptied().remove(&place);
             self.taken_out_of(&place);
             Ok(())
         })
@@ -526,6 +554,19 @@ impl Vfs for S3Fs {
             Ok(())
         })
     }
+}
+
+/// All folders in keys, as far as they begin with `start`, by their depth.
+fn markers<'a>(start: &'a str, keys: &'a [String]) -> BTreeMap<usize, BTreeSet<&'a str>> {
+    let mut markers = BTreeMap::from([(0, BTreeSet::from([start]))]);
+    for key in keys {
+        let rest = key.strip_prefix(start).unwrap_or_default();
+        for (depth, (index, _)) in rest.match_indices('/').enumerate() {
+            let marker = &key[..=start.len() + index];
+            markers.entry(depth + 1).or_default().insert(marker);
+        }
+    }
+    markers
 }
 
 /// What browsers should do with a file. Servers call everything else just data.
@@ -597,6 +638,14 @@ mod tests {
             let name = if port == 3900 { "garage" } else { "versity" };
             (open(&request, LIMITS).unwrap(), name)
         })
+    }
+
+    #[test]
+    fn folders_are_found_in_keys() {
+        let keys = ["a/", "a/b/c/x", "a/b/y", "a/z", "b/c/"].map(str::to_owned);
+        let found: Vec<_> = markers("a/", &keys).into_values().collect();
+        let expected = [["a/"], ["a/b/"], ["a/b/c/"]];
+        assert_eq!(found, expected.map(BTreeSet::from));
     }
 
     fn data(len: usize) -> Vec<u8> {
