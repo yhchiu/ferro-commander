@@ -774,6 +774,18 @@ impl Window {
         })
     }
 
+    /// The size of the picture of a line of text. It is larger if something is selected.
+    pub fn vertices_of(&self, line: &str) -> usize {
+        let output = self.harness.output();
+        let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(&text.galley),
+            _ => None,
+        });
+        let mut rows = texts.flat_map(|galley| &galley.rows);
+        let row = rows.find(|row| row.text() == line);
+        row.map_or(0, |row| row.visuals.mesh.vertices.len())
+    }
+
     pub fn picture(&mut self, name: &str) {
         if let Some(folder) = std::env::var_os("FERRO_PICTURES") {
             self.save_picture(&Path::new(&folder).join(format!("{name}.png")));

@@ -5,7 +5,7 @@ use super::{
     colored::{Painter, syntaxes},
     complaint,
     dialogs::{Leave, buttons, window},
-    find::FindBar,
+    find::{FindBar, GoBar, Outcome, Step},
     icon_button, line, note,
     pane::select,
     primary_button,
@@ -23,10 +23,12 @@ use egui::{
     Align, FontId, Frame, Id, Key, Label, Layout, Margin, Modifiers, Panel, Rangef, RichText,
     ScrollArea, TextBuffer, TextEdit, TextStyle, Ui,
     text::{CCursor, LayoutJob},
+    text_selection::visuals::paint_text_selection,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
 use ferro_vfs::{Entry, ErrorKind, Need, VfsError};
+use std::ops::Range;
 
 /// Larger texts make typing slow.
 const LIMIT: u64 = 8 << 20;
@@ -46,6 +48,7 @@ pub struct Editor {
     /// The user wants to leave, and there are changes.
     is_leaving: bool,
     find: FindBar,
+    go: GoBar,
     is_new: bool,
 }
 
@@ -91,6 +94,7 @@ impl Editor {
             saving: None,
             is_leaving: false,
             find: FindBar::new("editor-find"),
+            go: GoBar::new("editor-go"),
             is_new: true,
         }
     }
@@ -169,7 +173,14 @@ impl Editor {
             self.save(ui.ctx(), acts);
         }
         if pressed(command, Key::F) {
-            self.find.open();
+            self.open_find(ui, false);
+        }
+        if pressed(command, Key::H) || pressed(command, Key::R) {
+            self.open_find(ui, true);
+        }
+        if pressed(command, Key::G) {
+            self.find.close();
+            self.go.open();
         }
         if pressed(Modifiers::SHIFT, Key::F3) {
             self.find_next(ui, true);
@@ -178,7 +189,7 @@ impl Editor {
             self.find_next(ui, false);
         }
         if pressed(Modifiers::NONE, Key::Escape) {
-            if self.find.close() {
+            if self.find.close() || self.go.close() {
                 ui.memory_mut(|memory| memory.request_focus(text_id()));
             } else {
                 self.leave(acts);
@@ -189,25 +200,136 @@ impl Editor {
         }
     }
 
-    /// Selects the next place with the words, counted from the text cursor.
-    fn find_next(&mut self, ui: &Ui, backwards: bool) {
-        if !self.find.is_open() {
-            return self.find.open();
-        }
+    /// What is selected, in bytes.
+    fn selection(&self, ui: &Ui) -> Range<usize> {
+        let text = self.document.as_ref().map_or("", |document| &document.text);
+        let state = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
+        let range = state.cursor.char_range().unwrap_or_default();
+        let [from, to] = range.sorted_cursors().map(|cursor: CCursor| {
+            let place = text.char_indices().nth(cursor.index);
+            place.map_or(text.len(), |(at, _)| at)
+        });
+        from..to
+    }
+
+    /// Selects a part of the text and makes sure that it can be seen.
+    fn select(&self, ui: &Ui, place: Range<usize>) {
         let Some(document) = &self.document else {
             return;
         };
-        let words = &self.find.words;
-        let state = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
-        let range = state.cursor.char_range().unwrap_or_default();
-        let [from, to] = range.sorted_cursors().map(|cursor: CCursor| cursor.index);
-        let position = if backwards { from } else { to };
-        let place = find(&document.text, words, position, backwards);
-        self.find.not_found = place.is_none();
-        if let Some(place) = place {
-            select(ui, text_id(), place, place + words.chars().count());
-            ui.data_mut(|data| data.insert_temp(text_id().with("reveal"), true));
+        let start = document.text[..place.start].chars().count();
+        let length = document.text[place].chars().count();
+        select(ui, text_id(), start, start + length);
+        ui.data_mut(|data| data.insert_temp(text_id().with("reveal"), true));
+    }
+
+    /// Opens the bar with the words that are selected.
+    fn open_find(&mut self, ui: &Ui, is_replacing: bool) {
+        let selection = self.selection(ui);
+        let words = self.document.as_ref().map(|it| &it.text[selection]);
+        if let Some(words) = words.filter(|words| !words.is_empty() && !words.contains('\n')) {
+            self.find.words = words.to_owned();
         }
+        self.go.close();
+        match is_replacing {
+            true => self.find.open_replace(),
+            false => self.find.open(),
+        }
+    }
+
+    /// Selects the next place with the words, counted from the text cursor.
+    fn find_next(&mut self, ui: &Ui, backwards: bool) {
+        if !self.find.is_open() {
+            return self.open_find(ui, false);
+        }
+        let selection = self.selection(ui);
+        let (Some(document), Some(words)) = (&self.document, self.find.words()) else {
+            return;
+        };
+        let from = if backwards {
+            selection.start
+        } else {
+            selection.end
+        };
+        let place = words.find(&document.text, from, backwards);
+        self.find.outcome = place.is_none().then_some(Outcome::NotFound);
+        if let Some(place) = place {
+            self.select(ui, place);
+        }
+    }
+
+    /// Replaces the words if they are selected, and goes to the next ones.
+    fn replace(&mut self, ui: &Ui) {
+        let selection = self.selection(ui);
+        let (Some(document), Some(words)) = (&self.document, self.find.words()) else {
+            return;
+        };
+        let new = words.replacement(&document.text, selection.clone(), &self.find.replacement);
+        if let Some(new) = new {
+            let mut text = document.text.clone();
+            text.replace_range(selection.clone(), &new);
+            let end = selection.start + new.len();
+            self.change(ui, text, end..end);
+        }
+        self.find_next(ui, false);
+    }
+
+    fn replace_all(&mut self, ui: &Ui) {
+        let (Some(document), Some(words)) = (&self.document, self.find.words()) else {
+            return;
+        };
+        let (text, count) = words.replace_all(&document.text, &self.find.replacement);
+        self.find.outcome = Some(match count {
+            0 => Outcome::NotFound,
+            count => Outcome::Replaced(count),
+        });
+        if count > 0 {
+            let place = self.selection(ui).start.min(text.len());
+            let place = text.floor_char_boundary(place);
+            self.change(ui, text, place..place);
+        }
+    }
+
+    /// Puts another text in the place of the old one, in a single step that can be undone.
+    fn change(&mut self, ui: &Ui, text: String, selection: Range<usize>) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        let mut state = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
+        let mut undoer = state.undoer();
+        let old = std::mem::replace(&mut document.text, text);
+        undoer.add_undo(&(state.cursor.char_range().unwrap_or_default(), old));
+        self.select(ui, selection);
+        // It knows the new selection now.
+        state = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
+        let text = self.document.as_ref().map(|document| document.text.clone());
+        let range = state.cursor.char_range().unwrap_or_default();
+        undoer.add_undo(&(range, text.unwrap_or_default()));
+        state.set_undoer(undoer);
+        state.store(ui.ctx(), text_id());
+        self.compare();
+    }
+
+    /// Goes to a line, and to a column in it if there are two numbers.
+    fn go_to(&mut self, ui: &Ui, place: &str) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let mut numbers = place
+            .split(':')
+            .map(|number| number.trim().parse::<usize>());
+        let Some(Ok(line)) = numbers.next() else {
+            return;
+        };
+        let column = numbers.next().and_then(Result::ok).unwrap_or(1);
+        let lines = document.text.split_inclusive('\n');
+        let start: usize = lines.take(line.saturating_sub(1)).map(str::len).sum();
+        let line = document.text[start..].lines().next().unwrap_or_default();
+        let character = line.char_indices().nth(column.saturating_sub(1));
+        let place = start + character.map_or(line.len(), |(at, _)| at);
+        self.select(ui, place..place);
+        self.go.close();
+        ui.memory_mut(|memory| memory.request_focus(text_id()));
     }
 
     fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
@@ -230,7 +352,10 @@ impl Editor {
                     self.leave(acts);
                 }
                 if icon_button(ui, icon::MAGNIFYING_GLASS, t().find, 28.0).clicked() {
-                    self.find.open();
+                    self.open_find(ui, false);
+                }
+                if icon_button(ui, icon::ARROWS_LEFT_RIGHT, t().replace, 28.0).clicked() {
+                    self.open_find(ui, true);
                 }
                 ui.add_space(6.0);
                 let can_save = self.is_changed && self.saving.is_none();
@@ -302,6 +427,10 @@ impl Editor {
         };
         let mut is_edited = false;
         let (colors, painter) = (&self.colors, &mut self.painter);
+        let state = TextEdit::load_state(ui.ctx(), text_id());
+        let selection = state.and_then(|state| state.cursor.char_range());
+        let has_keyboard = ui.memory(|memory| memory.has_focus(text_id()));
+        let selection = selection.filter(|_| !has_keyboard);
         let mut layout = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
             let p = palette(ui);
             let font = TextStyle::Monospace.resolve(ui.style());
@@ -315,7 +444,12 @@ impl Editor {
             let visible = ui.clip_rect().y_range();
             let top = ui.max_rect().top();
             let visible = Rangef::new(visible.min - top, visible.max - top);
-            painter.paint(galley, visible, colors, p)
+            let mut galley = painter.paint(galley, visible, colors, p);
+            // Without the keyboard, egui does not show what is selected.
+            if let Some(selection) = &selection {
+                paint_text_selection(&mut galley, ui.visuals(), selection, None);
+            }
+            galley
         };
         ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             let output = TextEdit::multiline(&mut document.text)
@@ -380,11 +514,23 @@ impl Page for Editor {
             .show_inside(ui, |ui| self.status(ui));
         if self.find.is_open() {
             Panel::top("editor-find-bar")
+                .exact_size(self.find.height())
+                .frame(frame(6))
+                .show_inside(ui, |ui| match self.find.show(ui, false) {
+                    Some(Step::Next) => self.find_next(ui, false),
+                    Some(Step::Previous) => self.find_next(ui, true),
+                    Some(Step::Replace) => self.replace(ui),
+                    Some(Step::ReplaceAll) => self.replace_all(ui),
+                    None => {}
+                });
+        }
+        if self.go.is_open() {
+            Panel::top("editor-go-bar")
                 .exact_size(42.0)
                 .frame(frame(6))
                 .show_inside(ui, |ui| {
-                    if let Some(backwards) = self.find.show(ui) {
-                        self.find_next(ui, backwards);
+                    if let Some(place) = self.go.show(ui, t().go_to_line) {
+                        self.go_to(ui, &place);
                     }
                 });
         }
@@ -427,43 +573,4 @@ pub(super) fn farewell(context: &egui::Context, name: &str, place: &str) -> Opti
             choice
         })
     })
-}
-
-/// Position of the words in characters, ignoring case. Goes on at the other end
-/// if there is nothing between `from` and the end.
-fn find(text: &str, words: &str, from: usize, backwards: bool) -> Option<usize> {
-    // Lower case can have another length, so characters are compared one by one.
-    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let text: Vec<char> = text.chars().map(fold).collect();
-    let words: Vec<char> = words.chars().map(fold).collect();
-    if words.is_empty() || words.len() > text.len() {
-        return None;
-    }
-    let count = text.len() - words.len() + 1;
-    let is_match = |&start: &usize| text[start..start + words.len()] == words[..];
-    if backwards {
-        let from = from.min(count);
-        (0..from).rev().chain((from..count).rev()).find(is_match)
-    } else {
-        let from = from.min(count);
-        (from..count).chain(0..from).find(is_match)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn words_are_found_in_both_directions() {
-        let text = "Eins zwei EINS drei";
-        assert_eq!(find(text, "eins", 0, false), Some(0));
-        assert_eq!(find(text, "eins", 4, false), Some(10));
-        assert_eq!(find(text, "eins", 14, false), Some(0));
-        assert_eq!(find(text, "eins", 10, true), Some(0));
-        assert_eq!(find(text, "eins", 0, true), Some(10));
-        assert_eq!(find("中文字", "文", 0, false), Some(1));
-        assert_eq!(find("a", "ab", 0, false), None);
-        assert_eq!(find("a", "", 0, false), None);
-    }
 }

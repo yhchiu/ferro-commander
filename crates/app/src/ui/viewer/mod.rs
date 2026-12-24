@@ -6,7 +6,11 @@ mod sheet;
 pub use quick::QuickView;
 pub use sheet::{Mode, Sheet};
 
-use super::{Page, find::FindBar, icon_button};
+use super::{
+    Page,
+    find::{FindBar, GoBar, Outcome, Step},
+    icon_button,
+};
 use crate::{
     app::Act,
     format,
@@ -70,6 +74,7 @@ pub struct Viewer {
     step: isize,
     wrap: bool,
     find: FindBar,
+    go: GoBar,
 }
 
 impl Viewer {
@@ -82,6 +87,7 @@ impl Viewer {
             step: 1,
             wrap: true,
             find: FindBar::new("viewer-find"),
+            go: GoBar::new("viewer-go"),
         }
     }
 
@@ -150,7 +156,7 @@ impl Viewer {
     }
 
     fn keys(&mut self, ui: &Ui, acts: &mut Vec<Act>) {
-        let is_typing = self.find.has_keyboard(ui);
+        let is_typing = self.find.has_keyboard(ui) || self.go.has_keyboard(ui);
         let events = ui.input(|input| input.events.clone());
         for event in events {
             let Event::Key {
@@ -165,11 +171,12 @@ impl Viewer {
             };
             let page = 20;
             match key {
-                Key::Escape if self.find.close() => {}
+                Key::Escape if self.find.close() || self.go.close() => {}
                 Key::Escape | Key::F10 => self.close(acts),
                 Key::F4 => self.edit(acts),
                 Key::F if modifiers.command => self.open_find(),
-                Key::F3 => self.find_next(modifiers.shift),
+                Key::G if modifiers.command => self.open_go(),
+                Key::F3 => self.find_next(modifiers.shift, ui),
                 _ if is_typing => {}
                 Key::ArrowLeft => self.turn(-1, repeat, ui),
                 Key::ArrowRight => self.turn(1, repeat, ui),
@@ -191,17 +198,49 @@ impl Viewer {
     }
 
     fn open_find(&mut self) {
-        self.sheet.set_mode(Mode::Text);
+        if self.sheet.mode() == Some(Mode::Picture) {
+            self.sheet.set_mode(Mode::Bytes);
+        }
+        self.go.close();
         self.find.open();
     }
 
-    fn find_next(&mut self, backwards: bool) {
+    fn open_go(&mut self) {
+        if self.sheet.mode() != Some(Mode::Picture) {
+            self.find.close();
+            self.go.open();
+        }
+    }
+
+    fn find_next(&mut self, backwards: bool, ui: &Ui) {
         if !self.find.is_open() {
             return self.open_find();
         }
-        if let Some(is_found) = self.sheet.find(&self.find.words, backwards) {
-            self.find.not_found = !is_found;
+        if self.sheet.mode() == Some(Mode::Bytes) {
+            if let Some(wanted) = self.find.bytes() {
+                self.find.outcome = None;
+                self.sheet.seek(wanted, backwards, ui.ctx());
+            }
+        } else if let Some(words) = self.find.words()
+            && let Some(is_found) = self.sheet.find(&words, backwards)
+        {
+            self.find.outcome = (!is_found).then_some(Outcome::NotFound);
         }
+    }
+
+    /// Looks whether something was found in the background.
+    fn poll_find(&mut self) {
+        if !self.find.is_open() {
+            self.sheet.stop_seeking();
+        }
+        match self.sheet.take_answer() {
+            Some(Ok(false)) => self.find.outcome = Some(Outcome::NotFound),
+            Some(Err(error)) => {
+                self.find.outcome = Some(Outcome::Wrong(format::error(&error)));
+            }
+            _ => {}
+        }
+        self.find.is_searching = self.sheet.is_seeking();
     }
 
     fn arrows(&mut self, ui: &mut Ui) {
@@ -278,6 +317,7 @@ impl Page for Viewer {
     fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         self.keys(ui, acts);
         self.sheet.poll(ui);
+        self.poll_find();
         self.look_ahead(ui);
         let frame = |vertical: i8| Frame::new().inner_margin(Margin::symmetric(14, vertical));
         Panel::top("viewer-header")
@@ -293,8 +333,27 @@ impl Page for Viewer {
                 .exact_size(42.0)
                 .frame(frame(6))
                 .show_inside(ui, |ui| {
-                    if let Some(backwards) = self.find.show(ui) {
-                        self.find_next(backwards);
+                    let is_bytes = self.sheet.mode() == Some(Mode::Bytes);
+                    match self.find.show(ui, is_bytes) {
+                        Some(Step::Previous) => self.find_next(true, ui),
+                        Some(_) => self.find_next(false, ui),
+                        None => {}
+                    }
+                });
+        }
+        if self.go.is_open() {
+            Panel::top("viewer-go-bar")
+                .exact_size(42.0)
+                .frame(frame(6))
+                .show_inside(ui, |ui| {
+                    let label = match self.sheet.mode() {
+                        Some(Mode::Bytes) => t().go_to_position,
+                        _ => t().go_to_line,
+                    };
+                    if let Some(place) = self.go.show(ui, label)
+                        && self.sheet.go_to(&place)
+                    {
+                        self.go.close();
                     }
                 });
         }

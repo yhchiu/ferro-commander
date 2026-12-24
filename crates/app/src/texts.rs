@@ -353,6 +353,14 @@ texts! {
     find: "Find", "尋找";
     next: "Next", "下一個";
     previous: "Previous", "上一個";
+    regex: "Regular expression", "正規表示式";
+    hexadecimal: "Hexadecimal numbers", "十六進位數字";
+    wrong_hexadecimal: "This is no row of hexadecimal numbers with two digits", "這不是每兩位一組的十六進位數字";
+    replace_all: "Replace all", "全部取代";
+    replaced: "{0} replaced", "已取代 {0} 處";
+    go: "Go", "前往";
+    go_to_line: "Go to line", "跳到行";
+    go_to_position: "Go to position (hexadecimal)", "跳到位置（十六進位）";
     not_found: "Not found", "找不到";
     lines: "{0} lines", "{0} 行";
     only_start: "only the first {0} MB are shown as text", "以文字顯示時只包含前 {0} MB";

@@ -121,22 +121,15 @@ impl Text {
         &self.text
     }
 
-    /// The next row with these words, starting after or before `from`, and
-    /// going on at the other end.
-    pub fn find(&self, words: &str, from: Option<usize>, backwards: bool) -> Option<usize> {
-        let words = words.to_lowercase();
-        let count = self.rows.len();
-        if words.is_empty() || count == 0 {
-            return None;
-        }
-        let first = match (from, backwards) {
-            (None, _) => 0,
-            (Some(from), false) => from + 1,
-            (Some(from), true) => from + count - 1,
-        };
-        (0..count)
-            .map(|step| (first + if backwards { count - step } else { step }) % count)
-            .find(|&index| self.row(index).to_lowercase().contains(&words))
+    /// The row with a certain byte of the text.
+    pub fn row_at(&self, byte: usize) -> usize {
+        let next = self.rows.partition_point(|row| row.range.start <= byte);
+        next.saturating_sub(1)
+    }
+
+    /// The bytes of the text in a row.
+    pub fn range(&self, index: usize) -> Range<usize> {
+        self.rows[index].range.clone()
     }
 }
 
@@ -419,14 +412,15 @@ mod tests {
     }
 
     #[test]
-    fn words_are_found_in_a_circle() {
-        let text = Text::new(b"Foo\nbar\nfoo\nbaz".to_vec(), true, None);
-        assert_eq!(text.find("FOO", None, false), Some(0));
-        assert_eq!(text.find("foo", Some(0), false), Some(2));
-        assert_eq!(text.find("foo", Some(2), false), Some(0));
-        assert_eq!(text.find("foo", Some(2), true), Some(0));
-        assert_eq!(text.find("foo", Some(0), true), Some(2));
-        assert_eq!(text.find("nothing", None, false), None);
+    fn rows_are_found_by_their_bytes() {
+        let text = Text::new("one\r\n\n中文\nlast".into(), true, None);
+        let row = |byte| text.row_at(byte);
+        assert_eq!(
+            [0, 3, 4, 5, 6, 11, 13, 16, 99].map(row),
+            [0, 0, 0, 1, 2, 2, 3, 3, 3]
+        );
+        assert_eq!(&text.whole()[text.range(2)], "中文");
+        assert_eq!(Text::new(Vec::new(), true, None).row_at(0), 0);
     }
 
     #[test]

@@ -444,3 +444,151 @@ fn programs_have_colours() {
     window.settle();
     assert_eq!(window.color_of("let"), plain);
 }
+
+#[test]
+fn words_are_replaced_in_the_editor() {
+    let text = "one = 1\r\ntwo = 2\r\nONE = 3\r\n";
+    let mut window = open(&[("a.txt", text.as_bytes())], Key::F4);
+    window.press_with(CTRL, Key::H);
+    window.type_text("one");
+    window.click_field("By");
+    window.type_text("1st");
+    // The first step only shows what is going to be replaced.
+    window.press(Key::Enter);
+    assert!(!window.has("• changed"));
+    // The words are marked while the bar has the keyboard.
+    let (marked, other) = (window.vertices_of("one = 1"), window.vertices_of("two = 2"));
+    assert_eq!(marked, other + 4);
+    window.press(Key::Enter);
+    assert!(window.has("• changed"), "{}", window.text());
+    window.picture("editor-replace");
+    window.press(Key::Escape);
+    window.press_with(CTRL, Key::S);
+    assert_eq!(
+        window.read("left/a.txt"),
+        "1st = 1\r\ntwo = 2\r\nONE = 3\r\n"
+    );
+
+    // The word that is selected now is the one that the bar is about.
+    window.press_with(CTRL, Key::R);
+    window.type_text("^(\\w+) = (\\d)$");
+    window.click("Regular expression");
+    window.click_field("By");
+    window.press_with(CTRL, Key::A);
+    window.type_text("$2\\t$1");
+    window.click("Replace all");
+    assert!(window.has("3 replaced"), "{}", window.text());
+    window.press(Key::Escape);
+    window.press_with(CTRL, Key::S);
+    assert_eq!(window.read("left/a.txt"), "1\t1st\r\n2\ttwo\r\n3\tONE\r\n");
+    // All of it is one step. After that there can be steps that only move the cursor.
+    window.press_with(CTRL, Key::Z);
+    window.press_with(CTRL, Key::S);
+    assert_eq!(
+        window.read("left/a.txt"),
+        "1st = 1\r\ntwo = 2\r\nONE = 3\r\n"
+    );
+    (0..5).for_each(|_| window.press_with(CTRL, Key::Z));
+    window.press_with(CTRL, Key::S);
+    assert_eq!(window.read("left/a.txt"), text);
+    (0..5).for_each(|_| window.press_with(CTRL, Key::Y));
+    window.press_with(CTRL, Key::S);
+    assert_eq!(window.read("left/a.txt"), "1\t1st\r\n2\ttwo\r\n3\tONE\r\n");
+}
+
+#[test]
+fn a_wrong_expression_changes_nothing() {
+    let mut window = open(&[("a.txt", b"one (two)")], Key::F4);
+    window.press_with(CTRL, Key::H);
+    window.type_text("(");
+    window.click("Regular expression");
+    window.click("Replace all");
+    let wrong = "The regular expression is not valid";
+    assert!(window.text().contains(wrong), "{}", window.text());
+    window.click("Regular expression");
+    assert!(!window.text().contains(wrong));
+    window.click("Replace all");
+    assert!(window.has("1 replaced"));
+    window.click("Match case");
+    window.click_field("Find");
+    window.press_with(CTRL, Key::A);
+    window.type_text("ONE");
+    window.click("Replace all");
+    assert!(window.has("Not found"));
+}
+
+#[test]
+fn the_editor_goes_to_a_line() {
+    let text: String = (1..=300).map(|line| format!("line {line}\n")).collect();
+    let mut window = open(&[("a.txt", text.as_bytes())], Key::F4);
+    window.press_with(CTRL, Key::G);
+    window.type_text("250:3");
+    window.press(Key::Enter);
+    assert!(window.color_of("250:3  ·").is_some());
+    assert!(!window.has("• changed"));
+    window.type_text("x");
+    window.press_with(CTRL, Key::S);
+    let changed = window.read("left/a.txt");
+    assert_eq!(changed.lines().nth(249), Some("lixne 250"));
+    // There are not as many lines.
+    window.press_with(CTRL, Key::G);
+    window.type_text("999");
+    window.press(Key::Enter);
+    assert!(window.color_of("301:1  ·").is_some());
+}
+
+#[test]
+fn the_viewer_finds_expressions_and_goes_to_lines() {
+    let text: String = (1..=300).map(|line| format!("line {line}\n")).collect();
+    let mut window = open(&[("a.txt", text.as_bytes())], Key::F3);
+    window.press_with(CTRL, Key::F);
+    window.type_text("^line 2.5$");
+    window.press(Key::Enter);
+    assert!(window.has("Not found"));
+    window.click("Regular expression");
+    window.press(Key::F3);
+    assert!(window.has("line 205") && !window.has("line 100"));
+    window.press(Key::F3);
+    assert!(window.has("line 215"));
+    window.press_with(SHIFT, Key::F3);
+    window.press_with(SHIFT, Key::F3);
+    assert!(window.has("line 295"), "{}", window.text());
+    window.picture("viewer-found");
+    window.press_with(CTRL, Key::G);
+    window.type_text("120");
+    window.press(Key::Enter);
+    assert!(window.has("line 120") && !window.has("line 295"));
+    assert!(!window.has("Go to line"));
+}
+
+#[test]
+fn bytes_are_found_in_the_viewer() {
+    let mut data = vec![0; 2 << 20];
+    data[1 << 20..][..4].copy_from_slice(b"\xca\xfeOK");
+    let mut window = open(&[("a.bin", &data)], Key::F3);
+    window.press_with(CTRL, Key::F);
+    window.type_text("cafe 4f");
+    window.press(Key::Enter);
+    assert!(window.has("Not found"), "{}", window.text());
+    window.click("Hexadecimal numbers");
+    window.press(Key::F3);
+    assert!(!window.has("Not found"));
+    window.picture("viewer-found-bytes");
+    assert!(window.color_of("ca fe 4f 4b 00").is_some());
+    window.click_field("Find");
+    window.type_text("a");
+    window.press(Key::Enter);
+    assert!(window.text().contains("two digits"));
+
+    window.press_with(CTRL, Key::G);
+    window.type_text("1ffff0");
+    window.press(Key::Enter);
+    assert!(window.color_of("001ffff0").is_some());
+    assert!(window.color_of("ca fe").is_none());
+    // Words are found without hexadecimal numbers.
+    window.press_with(CTRL, Key::F);
+    window.type_text("ok");
+    window.click("Hexadecimal numbers");
+    window.press_with(SHIFT, Key::F3);
+    assert!(window.color_of("ca fe 4f 4b 00").is_some());
+}

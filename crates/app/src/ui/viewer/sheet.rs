@@ -2,7 +2,7 @@
 
 use crate::{
     background::{Task, Wish},
-    content::{self, Blocks, ENCODINGS, Text},
+    content::{self, Blocks, ENCODINGS, Row, Text},
     format,
     i18n::{fill, t},
     picture::{self, is_picture},
@@ -14,17 +14,24 @@ use crate::{
         scroll::Scroll,
         text_width,
     },
+    words::Words,
 };
 use egui::{
-    Align, Color32, ColorImage, ComboBox, FontId, Id, Label, Rect, ScrollArea, Sense, TextFormat,
-    TextureHandle, TextureOptions, Ui, UiBuilder, WidgetInfo, WidgetType, text::LayoutJob, vec2,
+    Align, Color32, ColorImage, ComboBox, Context, FontId, Id, Label, Rect, ScrollArea, Sense,
+    TextFormat, TextureHandle, TextureOptions, Ui, UiBuilder, WidgetInfo, WidgetType,
+    text::LayoutJob, vec2,
 };
-use ferro_core::{Location, encoding::is_binary};
+use ferro_core::{Location, encoding::is_binary, seek::Wanted};
 use ferro_vfs::{Entry, Need, Result, VfsError};
-use std::time::{Duration, Instant};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 /// More than anybody reads. Bytes can be seen up to the end.
 const TEXT_LIMIT: u64 = 32 << 20;
+/// Bytes in a row.
+const WIDTH: u64 = 16;
 const PICTURE_LIMIT: u64 = 256 << 20;
 const PICTURE_MEMORY: u64 = 1 << 30;
 
@@ -80,7 +87,10 @@ pub struct Sheet {
     zoom: Option<f32>,
     text_rows: Scroll,
     byte_rows: Scroll,
-    found: Option<usize>,
+    /// The part of the text that was looked for.
+    found: Option<Range<usize>>,
+    found_bytes: Option<Range<u64>>,
+    seeking: Option<Task<Option<Range<u64>>>>,
     /// Nothing is read before this, as the user may only pass by.
     start: Instant,
     /// Whether the user may be asked for something, such as a password.
@@ -112,6 +122,8 @@ impl Sheet {
             text_rows: Scroll::default(),
             byte_rows: Scroll::default(),
             found: None,
+            found_bytes: None,
+            seeking: None,
             start: Instant::now() + wait,
             asks: wait.is_zero(),
         }
@@ -192,6 +204,7 @@ impl Sheet {
             || matches!(self.text, Part::Loading(_))
             || matches!(self.picture, Part::Loading(_))
             || self.blocks.is_loading()
+            || self.is_seeking()
             || Instant::now() < self.start
     }
 
@@ -254,18 +267,95 @@ impl Sheet {
         *top = top.saturating_add_signed(rows);
     }
 
-    /// Goes to the next row with these words. Returns `None` if there is no
-    /// text to look into.
-    pub fn find(&mut self, words: &str, backwards: bool) -> Option<bool> {
+    /// Goes to the next place with these words. Returns `None` if there is no text to look
+    /// into.
+    pub fn find(&mut self, words: &Words, backwards: bool) -> Option<bool> {
         let Part::Ready(text) = &self.text else {
             return None;
         };
-        self.found = text.find(words, self.found, backwards);
-        if let Some(row) = self.found {
-            // Some lines above it help to understand it.
-            self.text_rows.top = row.saturating_sub(4) as u64;
-        }
+        let from = match &self.found {
+            Some(found) if backwards => found.start,
+            Some(found) => found.end,
+            None => {
+                text.range(self.text_rows.top.min(text.rows.len() as u64 - 1) as usize)
+                    .start
+            }
+        };
+        self.found = words.find(text.whole(), from, backwards);
+        self.reveal();
         Some(self.found.is_some())
+    }
+
+    fn reveal(&mut self) {
+        if let (Part::Ready(text), Some(found)) = (&self.text, &self.found) {
+            // Some lines above it help to understand it.
+            self.text_rows.top = text.row_at(found.start).saturating_sub(4) as u64;
+        }
+    }
+
+    /// Looks for bytes in the whole file, which can take a while.
+    pub fn seek(&mut self, wanted: Wanted, backwards: bool, context: &Context) {
+        let from = match &self.found_bytes {
+            Some(found) if backwards => found.start,
+            Some(found) => found.end,
+            None => self.byte_rows.top * WIDTH,
+        };
+        let (place, size) = (self.place.clone(), self.entry.size);
+        self.seeking = Some(Task::start_with(context, move |wish| {
+            wanted.seek(&place, size, from, backwards, &|| wish.is_gone())
+        }));
+    }
+
+    pub fn is_seeking(&self) -> bool {
+        self.seeking.is_some()
+    }
+
+    /// Whether something was found, once, as soon as this is known.
+    pub fn take_answer(&mut self) -> Option<Result<bool>> {
+        let result = self.seeking.as_ref()?.poll()?;
+        self.seeking = None;
+        Some(result.map(|found| {
+            let is_found = found.is_some();
+            self.found_bytes = found;
+            self.reveal_bytes();
+            is_found
+        }))
+    }
+
+    fn reveal_bytes(&mut self) {
+        if let Some(found) = &self.found_bytes {
+            self.byte_rows.top = (found.start / WIDTH).saturating_sub(4);
+        }
+    }
+
+    /// Nobody waits for what is looked for anymore.
+    pub fn stop_seeking(&mut self) {
+        self.seeking = None;
+    }
+
+    /// Goes to a line of a text or to a position in a file. Returns whether it is one.
+    pub fn go_to(&mut self, place: &str) -> bool {
+        if self.mode == Some(Mode::Bytes) {
+            let digits = place.strip_prefix("0x").unwrap_or(place);
+            let Ok(position) = u64::from_str_radix(digits, 16) else {
+                return false;
+            };
+            let position = position.min(self.entry.size.saturating_sub(1));
+            self.found_bytes = Some(position..position + 1);
+            self.reveal_bytes();
+            return true;
+        }
+        let (Part::Ready(text), Ok(number)) = (&self.text, place.parse::<u32>()) else {
+            return false;
+        };
+        let mut rows = text.rows.iter().enumerate().rev();
+        let is_line = |row: &Row| row.number.is_some_and(|other| other <= number);
+        let index = rows
+            .find(|(_, row)| is_line(row))
+            .map_or(0, |(index, _)| index);
+        self.found = Some(text.range(index));
+        self.reveal();
+        true
     }
 
     /// Lets the user choose the encoding of a text.
@@ -371,6 +461,8 @@ impl Sheet {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
         ui.set_clip_rect(area);
         let mut top = area.top();
+        let found = self.found.clone();
+        let found_row = found.as_ref().map(|found| text.row_at(found.start));
         let mut look = self.colors.as_ref().map(Colors::look);
         let mut draw = |ui: &mut Ui, wrap: bool| {
             for index in self.text_rows.top..count {
@@ -382,10 +474,16 @@ impl Sheet {
                 let (line_index, offset) = text.place(index);
                 let pieces = look.as_mut().map_or(&[][..], |look| look.line(line_index));
                 let mut job = LayoutJob::default();
+                let start = text.range(index).start;
                 for (range, kind) in parts(row, offset, pieces) {
                     let color = kind.map_or(p.text, |kind| kind.color(p));
-                    let format = TextFormat::simple(font.clone(), color);
-                    job.append(&row[range].replace('\t', "    "), 0.0, format);
+                    for (range, is_found) in split(range, start, found.as_ref()) {
+                        let mut format = TextFormat::simple(font.clone(), color);
+                        if is_found {
+                            format.background = p.accent.gamma_multiply(0.45);
+                        }
+                        job.append(&row[range].replace('\t', "    "), 0.0, format);
+                    }
                 }
                 let left = area.left() + gutter;
                 let place = Rect::from_min_max(egui::pos2(left, top), area.right_bottom());
@@ -396,7 +494,7 @@ impl Sheet {
                 let response = row_ui.add(label);
                 let height = response.rect.height().max(HEIGHT);
                 let whole = Rect::from_x_y_ranges(area.x_range(), top..=top + height);
-                if self.found == Some(index) {
+                if found_row == Some(index) {
                     let shape = egui::Shape::rect_filled(whole, 3.0, p.accent_fill());
                     ui.painter().set(background, shape);
                 }
@@ -431,7 +529,6 @@ impl Sheet {
 
     fn show_bytes(&mut self, ui: &mut Ui) {
         const HEIGHT: f32 = 18.0;
-        const WIDTH: u64 = 16;
         let count = self.entry.size.div_ceil(WIDTH);
         let visible = (ui.available_height() / HEIGHT).ceil() as u64;
         let last = (count + 1).saturating_sub(visible);
@@ -444,6 +541,7 @@ impl Sheet {
             return;
         };
         let font = FontId::monospace(13.0);
+        let found = self.found_bytes.clone();
         let painter = ui.painter_at(area);
         let digits = format!("{:x}", self.entry.size).len().max(8);
         let advance = text_width(ui, "0", font.clone());
@@ -454,6 +552,18 @@ impl Sheet {
                 painter.text(place, egui::Align2::LEFT_TOP, text, font.clone(), color);
             };
             let start = offset + index as u64 * WIDTH;
+            let is_found = |at: &u64| found.as_ref().is_some_and(|found| found.contains(at));
+            for at in (start..start + row.len() as u64).filter(is_found) {
+                let column = (at - start) as usize;
+                let mark = |column: usize, width: f32| {
+                    let left = area.left() + advance * column as f32;
+                    let size = vec2(advance * width, HEIGHT);
+                    let place = Rect::from_min_size(egui::pos2(left, top - 1.0), size);
+                    painter.rect_filled(place, 0.0, p.accent.gamma_multiply(0.45));
+                };
+                mark(digits + 2 + column * 3 + column / 8, 2.0);
+                mark(digits + 2 + 51 + column, 1.0);
+            }
             write(0, format!("{start:0digits$x}"), p.faint);
             for (half, bytes) in row.chunks(8).enumerate() {
                 let bytes: Vec<_> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -520,6 +630,23 @@ impl Sheet {
 
 /// The row at the top when the end of a text is on the screen, if rows are
 /// broken after `width` characters.
+/// Cuts a part of a row, which begins at `start` in the text, where `found` begins and ends.
+fn split(
+    part: Range<usize>,
+    start: usize,
+    found: Option<&Range<usize>>,
+) -> impl Iterator<Item = (Range<usize>, bool)> {
+    let found = found.cloned().unwrap_or_default();
+    let place = |at: usize| at.saturating_sub(start).clamp(part.start, part.end);
+    let (from, to) = (place(found.start), place(found.end));
+    let parts = [
+        (part.start..from, false),
+        (from..to, true),
+        (to..part.end, false),
+    ];
+    parts.into_iter().filter(|(part, _)| part.start < part.end)
+}
+
 fn last_top(text: &Text, visible: usize, width: usize) -> usize {
     let mut used = 0;
     for index in (0..text.rows.len()).rev() {

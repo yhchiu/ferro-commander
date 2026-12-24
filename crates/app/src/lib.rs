@@ -32,5 +32,6 @@ pub mod thumbnails;
 pub mod toolbar;
 pub mod ui;
 mod watcher;
+mod words;
 
 pub use app::{App, Options};

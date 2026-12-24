@@ -54,7 +54,7 @@ impl Pattern {
 
 /// What is wrong with a regular expression, in one line. The library also draws
 /// where the mistake is.
-pub(crate) fn reason(error: &regex::Error) -> String {
+pub fn reason(error: &regex::Error) -> String {
     let error = error.to_string();
     let last = error.lines().last().unwrap_or_default();
     last.strip_prefix("error: ").unwrap_or(last).to_owned()

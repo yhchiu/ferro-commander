@@ -2001,6 +2001,7 @@ dependencies = [
  "lexopt",
  "log",
  "notify",
+ "regex",
  "secret-service",
  "serde",
  "serde_json",

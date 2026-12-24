@@ -13,6 +13,7 @@ mod location;
 pub mod pattern;
 pub mod rename;
 pub mod search;
+pub mod seek;
 pub mod sort;
 mod streams;
 pub mod sync;
