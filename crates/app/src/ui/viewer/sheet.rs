@@ -10,7 +10,10 @@ use crate::{
     format,
     i18n::{fill, t},
     long_text::LongText,
-    picture::{self, is_picture},
+    picture::{
+        self, is_picture,
+        svg::{Drawing, is_vector},
+    },
     syntax::Colors,
     theme::palette,
     ui::{
@@ -22,13 +25,15 @@ use crate::{
     words::Words,
 };
 use egui::{
-    Color32, ColorImage, ComboBox, Context, FontId, Rect, ScrollArea, Sense, TextureHandle,
-    TextureOptions, Ui, WidgetInfo, WidgetType, text::LayoutJob, vec2,
+    Color32, ColorImage, ComboBox, Context, FontId, Mesh, Rect, ScrollArea, Sense, TextureHandle,
+    TextureOptions, Ui, Vec2, WidgetInfo, WidgetType, text::LayoutJob, vec2,
 };
 use ferro_core::{Location, encoding::is_binary, seek::Wanted};
 use ferro_vfs::{Entry, Need, Result, VfsError};
+use image::ImageError;
 use std::{
     ops::Range,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -38,6 +43,8 @@ const TEXT_LIMIT: u64 = 32 << 20;
 const WIDTH: u64 = 16;
 const PICTURE_LIMIT: u64 = 256 << 20;
 const PICTURE_MEMORY: u64 = 1 << 30;
+/// Drawings become blurred if they are shown larger than this.
+const DRAWING: u32 = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -74,9 +81,31 @@ enum Reading {
 }
 
 struct Picture {
-    image: ColorImage,
+    contents: Contents,
     /// Before it was made smaller to fit into the memory of the graphics card.
-    size: [u32; 2],
+    size: [f32; 2],
+}
+
+enum Contents {
+    /// Until the graphics card has them.
+    Pixels(ColorImage),
+    /// Is drawn as large as it is shown.
+    Drawing(Arc<Drawing>),
+}
+
+/// What is on the screen of a picture.
+struct Shown {
+    texture: TextureHandle,
+    is_transparent: bool,
+}
+
+impl Shown {
+    fn new(context: &Context, image: ColorImage) -> Self {
+        Self {
+            is_transparent: image.pixels.iter().any(|pixel| !pixel.is_opaque()),
+            texture: context.load_texture("picture", image, TextureOptions::LINEAR),
+        }
+    }
 }
 
 /// One file with what was read of it so far.
@@ -92,7 +121,10 @@ pub struct Sheet {
     colors: Option<Colors>,
     blocks: Blocks,
     picture: Part<Picture>,
-    texture: Option<(TextureHandle, [u32; 2])>,
+    shown: Option<Shown>,
+    /// The longer side of the drawing in pixels, and the task that makes it.
+    drawn: u32,
+    drawing: Option<Task<ColorImage>>,
     /// Factor from pixels to points. `None` fits the picture into the window.
     zoom: Option<f32>,
     text_rows: Scroll,
@@ -110,6 +142,34 @@ pub struct Sheet {
 fn read_long(place: &Location, size: u64, start: &[u8]) -> Reading {
     let text = LongText::new(place.clone(), size, start, None);
     Reading::Long(Box::new(Long::new(place.clone(), text)))
+}
+
+fn broken(error: ImageError) -> VfsError {
+    VfsError::other(error.to_string())
+}
+
+fn largest_texture(ui: &Ui) -> u32 {
+    ui.input(|input| input.max_texture_side) as u32
+}
+
+/// What is seen through a transparent picture. Neither black nor white disappears on it.
+fn squares(ui: &Ui, place: Rect) {
+    const SIDE: f32 = 12.0;
+    let seen = place.intersect(ui.clip_rect());
+    let mut mesh = Mesh::default();
+    mesh.add_colored_rect(seen, Color32::from_gray(0xc8));
+    let index = |at: f32| (at / SIDE).floor() as i32;
+    let (from, to) = (seen.min - place.min, seen.max - place.min);
+    for row in index(from.y)..=index(to.y) {
+        for column in index(from.x)..=index(to.x) {
+            if (row + column) % 2 == 0 {
+                let corner = place.min + vec2(column as f32, row as f32) * SIDE;
+                let square = Rect::from_min_size(corner, Vec2::splat(SIDE)).intersect(seen);
+                mesh.add_colored_rect(square, Color32::from_gray(0xb0));
+            }
+        }
+    }
+    ui.painter().add(mesh);
 }
 
 fn get_ready(place: &Location, asks: bool, wish: &Wish) -> Result<()> {
@@ -132,7 +192,9 @@ impl Sheet {
             text: Part::Unknown,
             colors: None,
             picture: Part::Unknown,
-            texture: None,
+            shown: None,
+            drawn: 0,
+            drawing: None,
             zoom: None,
             text_rows: Scroll::default(),
             byte_rows: Scroll::default(),
@@ -209,16 +271,22 @@ impl Sheet {
 
     pub fn load_picture(&mut self, ui: &Ui) {
         let (place, asks) = (self.place.clone(), self.asks);
-        let largest = ui.input(|input| input.max_texture_side).min(8192) as u32;
+        let largest = largest_texture(ui).min(8192);
         self.picture = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
             get_ready(&place, asks, wish)?;
             let go_on = |_: &[u8]| !wish.is_gone();
             let (data, _) = content::read_start(&place, PICTURE_LIMIT, go_on)?;
-            let picture = picture::decode(&data, largest, PICTURE_MEMORY);
-            let picture = picture.map_err(|error| VfsError::other(error.to_string()))?;
+            if is_vector(&data) {
+                let drawing = Drawing::read(&data).map_err(broken)?;
+                return Ok(Picture {
+                    size: drawing.size(),
+                    contents: Contents::Drawing(drawing.into()),
+                });
+            }
+            let picture = picture::decode(&data, largest, PICTURE_MEMORY).map_err(broken)?;
             Ok(Picture {
-                image: picture::to_egui(&picture.pixels),
-                size: picture.size,
+                contents: Contents::Pixels(picture::to_egui(&picture.pixels)),
+                size: picture.size.map(|side| side as f32),
             })
         }));
     }
@@ -227,6 +295,7 @@ impl Sheet {
         self.look.is_some()
             || matches!(self.text, Part::Loading(_))
             || matches!(self.picture, Part::Loading(_))
+            || self.drawing.is_some()
             || self.blocks.is_loading()
             || self.long().is_some_and(Long::is_loading)
             || self.is_seeking()
@@ -267,6 +336,15 @@ impl Sheet {
         self.text.poll();
         self.blocks.poll();
         self.picture.poll();
+        if let Some(result) = self.drawing.as_ref().and_then(Task::poll) {
+            self.drawing = None;
+            match result {
+                Ok(image) => self.shown = Some(Shown::new(ui.ctx(), image)),
+                // The one that is there has fewer pixels, but it is a picture.
+                Err(_) if self.shown.is_some() => {}
+                Err(error) => self.picture = Part::Failed(error),
+            }
+        }
         if self.mode.is_some() {
             // The user did not wait for the answer.
             self.look = None;
@@ -495,7 +573,8 @@ impl Sheet {
                 }
             }
             (Some(Mode::Picture), _, Part::Ready(picture)) => {
-                facts.push(format!("{} × {}", picture.size[0], picture.size[1]));
+                let [width, height] = picture.size.map(f32::round);
+                facts.push(format!("{width} × {height}"));
             }
             _ => {}
         }
@@ -626,19 +705,15 @@ impl Sheet {
             ui.centered_and_justified(|ui| ui.spinner());
             return;
         };
-        let (texture, size) = self.texture.get_or_insert_with(|| {
-            let image = std::mem::take(&mut picture.image);
-            let options = TextureOptions::LINEAR;
-            (
-                ui.ctx().load_texture("picture", image, options),
-                picture.size,
-            )
-        });
         let area = ui.available_rect_before_wrap();
-        let natural = vec2(size[0] as f32, size[1] as f32) / ui.ctx().pixels_per_point();
-        let fitting = (area.width() / natural.x)
-            .min(area.height() / natural.y)
-            .min(1.0);
+        let points = ui.ctx().pixels_per_point();
+        let natural = Vec2::from(picture.size) / points;
+        let mut fitting = (area.width() / natural.x).min(area.height() / natural.y);
+        if let Contents::Pixels(image) = &mut picture.contents {
+            fitting = fitting.min(1.0);
+            self.shown
+                .get_or_insert_with(|| Shown::new(ui.ctx(), std::mem::take(image)));
+        }
         if ui.rect_contains_pointer(area) {
             let turned = ui.input(|input| input.smooth_scroll_delta().y);
             if turned != 0.0 {
@@ -647,6 +722,26 @@ impl Sheet {
             }
         }
         let shown = natural * self.zoom.unwrap_or(fitting);
+        if let Contents::Drawing(drawing) = &picture.contents {
+            let longest = (shown.max_elem() * points).round() as u32;
+            let longest = longest.clamp(1, DRAWING.min(largest_texture(ui)));
+            if self.drawing.is_none() && self.drawn != longest {
+                self.drawn = longest;
+                let drawing = drawing.clone();
+                self.drawing = Some(Task::start(ui.ctx(), move || {
+                    let pixels = drawing.draw(longest, PICTURE_MEMORY).map_err(broken)?;
+                    Ok(picture::to_egui(&pixels.into()))
+                }));
+            }
+        }
+        let Some(Shown {
+            texture,
+            is_transparent,
+        }) = &self.shown
+        else {
+            ui.centered_and_justified(|ui| ui.spinner());
+            return;
+        };
         let source = egui::scroll_area::ScrollSource {
             mouse_wheel: false,
             ..Default::default()
@@ -658,6 +753,9 @@ impl Sheet {
                 let space = shown.max(ui.available_size());
                 let (place, response) = ui.allocate_exact_size(space, Sense::hover());
                 let place = Rect::from_center_size(place.center(), shown);
+                if *is_transparent {
+                    squares(ui, place);
+                }
                 let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 ui.painter()
                     .image(texture.id(), place, whole, Color32::WHITE);

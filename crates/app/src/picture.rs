@@ -1,5 +1,8 @@
 //! Reading of picture files.
 
+pub mod svg;
+
+use self::svg::Drawing;
 use egui::ColorImage;
 use ferro_vfs::Entry;
 use image::{
@@ -13,7 +16,7 @@ use std::io::Cursor;
 pub fn is_picture(entry: &Entry) -> bool {
     let extension = entry.split_name().1.to_ascii_lowercase();
     [
-        "png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "tif", "tiff",
+        "png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "tif", "tiff", "svg", "svgz",
     ]
     .contains(&extension.as_str())
 }
@@ -25,8 +28,16 @@ pub struct Picture {
 }
 
 /// Reads a picture and makes it smaller if a side is longer than `largest`.
-/// Fails if that needs more than `memory` bytes, as files can claim any size.
+/// Fails if that needs more than `memory` bytes, as files can claim any size. Drawings,
+/// which have no pixels, fill the space.
 pub fn decode(data: &[u8], largest: u32, memory: u64) -> ImageResult<Picture> {
+    if svg::is_vector(data) {
+        let drawing = Drawing::read(data)?;
+        return Ok(Picture {
+            pixels: drawing.draw(largest, memory)?.into(),
+            size: drawing.size().map(|side| side.round() as u32),
+        });
+    }
     let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_alloc = Some(memory);

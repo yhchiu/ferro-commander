@@ -82,6 +82,41 @@ fn pictures_are_shown() {
     assert_eq!(window.cursor(), "b.png");
 }
 
+/// Something with round and transparent parts, a text and a filter.
+const DRAWING: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 30'>
+  <filter id='soft'><feGaussianBlur stdDeviation='1'/></filter>
+  <linearGradient id='sky'><stop stop-color='#28c'/><stop offset='1' stop-color='#e52'/></linearGradient>
+  <circle cx='16' cy='16' r='12' fill='#0006' filter='url(#soft)'/>
+  <circle cx='15' cy='15' r='12' fill='url(#sky)'/>
+  <text x='30' y='19' font-size='12' font-family='sans-serif'>Hi</text>
+</svg>";
+
+#[test]
+fn drawings_are_shown_in_any_size() {
+    let broken = "<svg xmlns='http://www.w3.org/2000/svg'><g>";
+    let files: [(&str, &[u8]); 2] = [("a.svg", DRAWING.as_bytes()), ("b.svg", broken.as_bytes())];
+    let mut window = open(&files, Key::F3);
+    window.wait("the drawing", |window| window.text().contains("60 × 30"));
+    window.settle();
+    window.picture("viewer-drawing");
+    window.click("100 %");
+    window.settle();
+    window.picture("viewer-drawing-small");
+    // It is a text as well.
+    window.click("Text");
+    window.wait("its text", |window| {
+        window.text().contains("feGaussianBlur")
+    });
+    window.press(Key::Escape);
+
+    window.select("b.svg");
+    window.press(Key::F3);
+    window.settle();
+    assert!(!window.text().contains(" × "));
+    window.press(Key::Escape);
+    assert_eq!(window.cursor(), "b.svg");
+}
+
 /// A picture of one color.
 fn png(color: [u8; 3]) -> Vec<u8> {
     let mut data = Vec::new();

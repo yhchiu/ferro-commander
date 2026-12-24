@@ -361,6 +361,9 @@ fn thumbnails_are_shown() {
         ("notes.txt", "text"),
     ]);
     photos(&window);
+    let drawing = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 30'>\
+                   <path d='M4 26L20 4l16 22z' stroke='#111' stroke-width='3' fill='none'/></svg>";
+    std::fs::write(window.path("left/drawing.svg"), drawing).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink("wide.png", window.path("left/link.png")).unwrap();
     window.press_with(CTRL, Key::R);

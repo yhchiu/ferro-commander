@@ -29,12 +29,14 @@ egui_software_backend = "0.0.3"
 encoding_rs = "0.8"
 fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 ttf-parser = "0.25"
+resvg = { version = "0.51", default-features = false, features = ["memmap-fonts", "raster-images", "system-fonts"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jiff = "1"
 lexopt = "0.3"
 log.workspace = true
 notify = { version = "9", default-features = false }
 raw-window-handle = "0.6"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 memchr = "2"
 regex = "1"
 serde.workspace = true

@@ -92,11 +92,12 @@ pub fn draw(
             let room = place.size() / natural;
             // Small pictures stay as they are.
             let shown = natural * room.min_elem().min(1.0);
-            let shape = RectShape::filled(
-                Rect::from_center_size(place.center(), shown),
-                4.0,
-                Color32::WHITE.gamma_multiply(faded),
-            );
+            let shown = Rect::from_center_size(place.center(), shown);
+            // What is transparent would be dark with the dark theme, as many drawings are.
+            let paper = Color32::from_gray(0xd8).gamma_multiply(faded);
+            ui.painter().rect_filled(shown.shrink(0.5), 4.0, paper);
+            let white = Color32::WHITE.gamma_multiply(faded);
+            let shape = RectShape::filled(shown, 4.0, white);
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             ui.painter().add(shape.with_texture(texture.id(), whole));
         }
