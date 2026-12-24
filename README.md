@@ -112,7 +112,7 @@ for Windows 7 are possible with a current Rust.
 | `scripts/integration-tests.sh` | All protocols with real servers, also through proxy servers, and archives of other programs | Docker, and the programs that the script names |
 | `scripts/volume-tests.sh` | Mounting with a real UDisks2 and disk images | root, udisks2 |
 | `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
-| `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, loads its plugins and copies a file with it | Docker |
+| `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, loads its plugins and copies files with it, also out of an archive | Docker |
 | `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7, loads its plugins, copies a file with it and opens a RAR archive | Wine, Xvfb, xdotool, ImageMagick |
 
 ## How it is made

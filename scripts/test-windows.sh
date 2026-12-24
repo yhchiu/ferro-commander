@@ -12,7 +12,9 @@ samples=$(realpath "$(dirname "$0")/../plugins/archive/tests/rar")
 work=$(mktemp -d)
 pictures=$(realpath "${2:-$work}")
 
-# A Wine and a screen of its own, which are gone afterwards.
+# A Wine and a screen of its own, which are gone afterwards. It writes names in the
+# encoding of the system, which has to know all characters.
+export LC_ALL=C.UTF-8
 export WINEPREFIX="$work/wine" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree=;mshtml='
 Xvfb -displayfd 3 -screen 0 1280x800x24 3> "$work/display" 2> /dev/null &
 screen=$!
@@ -77,6 +79,7 @@ import -window root "$pictures/$name-archive.png"
 press ctrl+q
 wait $program
 [ "$(cat "$drive/unpacked/a.txt")" = first ]
+[ "$(ls "$drive/unpacked" | wc -l)" = 6 ]
 
 # Two small windows side by side. Only the first one has a file.
 mkdir "$drive/from" "$drive/to" "$drive/empty"

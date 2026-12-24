@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs the Debian package in a clean system, loads its plugins, starts the program
-# there without a graphics card, and copies a file with it. Needs Docker.
+# there without a graphics card, and copies files with it, also out of an archive. Needs
+# Docker.
 #
 # Usage: test-deb.sh PACKAGE.deb [IMAGE] [FOLDER FOR PICTURES]
 #
@@ -44,20 +45,23 @@ DISPLAY=:$(cat /tmp/display)
 export DISPLAY FERRO_LOG=info
 ferrocmd /tmp/left /tmp/right 2> /tmp/log &
 program=$!
-for _ in $(seq 40); do
-    window=$(xdotool search --onlyvisible --name 'Ferro Commander' || true)
-    [ -n "$window" ] && break
-    sleep 0.25
-done
-[ -n "$window" ] || { cat /tmp/log; echo 'there is no window'; exit 1; }
+find_window() {
+    for _ in $(seq 40); do
+        window=$(xdotool search --onlyvisible --name 'Ferro Commander' || true)
+        [ -n "$window" ] && break
+        sleep 0.25
+    done
+    [ -n "$window" ] || { cat /tmp/log; echo 'there is no window'; exit 1; }
+    sleep 1
+    xdotool windowfocus "$window"
+}
 press() {
     for key in "$@"; do
         xdotool key "$key"
         sleep 0.4
     done
 }
-sleep 1
-xdotool windowfocus "$window"
+find_window
 press ctrl+comma
 import -window root "/pictures/$ID-$VERSION_ID-settings.png"
 press Escape ctrl+a F5 Return
@@ -68,5 +72,17 @@ wait $program
 cat /tmp/log
 [ "$(cat /tmp/right/file.txt)" = content ]
 grep -q '"show_hidden": true' "$HOME/.config/ferro-commander/settings.json"
+
+tar -czf /tmp/sample.tar.gz -C /tmp/left file.txt
+mkdir /tmp/unpacked
+ferrocmd /tmp/sample.tar.gz /tmp/unpacked 2> /tmp/log &
+program=$!
+find_window
+press ctrl+a F5 Return
+sleep 1
+import -window root "/pictures/$ID-$VERSION_ID-archive.png"
+press ctrl+q
+wait $program
+[ "$(cat /tmp/unpacked/file.txt)" = content ]
 echo 'The package works.'
 INSIDE

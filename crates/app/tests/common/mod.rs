@@ -358,6 +358,13 @@ impl Window {
         Self::open(self.folder, self.secrets)
     }
 
+    /// The same, but with other folders or archives.
+    pub fn restart_with(mut self, sides: [&str; 2]) -> Self {
+        self.app().end();
+        drop(self.harness);
+        Self::open_as(self.folder, self.secrets, &sides, None)
+    }
+
     /// The same, but it shows the folders of the last time.
     pub fn restart_as_it_was(mut self) -> Self {
         self.app().end();

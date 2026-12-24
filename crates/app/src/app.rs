@@ -61,7 +61,7 @@ use ferro_core::{
     sort::Column,
 };
 use ferro_plugin::{FileMode, host};
-use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, Vfs};
+use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, Vfs, VfsError};
 use std::{
     collections::{BTreeMap, HashSet},
     env::consts::DLL_SUFFIX,
@@ -242,8 +242,9 @@ pub struct App {
     scratch: Option<PathBuf>,
     /// Those of them that cannot be changed.
     fixed_copies: Vec<PathBuf>,
-    /// Files that somebody wanted to look into before the plugins were there, and the pane.
-    early: Vec<(usize, Location)>,
+    /// Files that somebody wanted to look into before the plugins were there, with the pane
+    /// and what is wrong if they are no archives.
+    early: Vec<(usize, Location, VfsError)>,
 }
 
 impl App {
@@ -772,9 +773,10 @@ impl App {
             }
             Some(Done::Found) => {
                 self.archives.set_plugins(self.network.files.loaded());
-                for (side, file) in std::mem::take(&mut self.early) {
-                    if let Some(inside) = self.archives.enclosed(&file) {
-                        self.go(side, inside);
+                for (side, file, error) in std::mem::take(&mut self.early) {
+                    match self.archives.enclosed(&file) {
+                        Some(inside) => self.go(side, inside),
+                        None => self.cannot_open(&file, &error),
                     }
                 }
             }
@@ -829,13 +831,11 @@ impl App {
         match tab.poll() {
             Some(Arrival::Failed(location, error)) => {
                 let is_file = matches!(error.kind, ErrorKind::NotADirectory | ErrorKind::NotFound);
-                if is_file && (!tab.is_loaded || location != tab.location) {
-                    if let Some(inside) = self.archives.enclosed(&location) {
-                        return tab.go(inside, None, &context);
-                    }
-                    if self.network.files.is_busy() {
-                        self.early.push((side, location.clone()));
-                    }
+                if is_file
+                    && (!tab.is_loaded || location != tab.location)
+                    && let Some(inside) = self.archives.enclosed(&location)
+                {
+                    return tab.go(inside, None, &context);
                 }
                 if let Some(refuge) = tab.refuge(&location, &error) {
                     tab.flee(refuge, &context);
@@ -843,17 +843,13 @@ impl App {
                     // The first folder must show something.
                     tab.go(pane::local(pane::home()), None, &context);
                 }
-                if error.kind != ErrorKind::Cancelled && index == self.panes[side].active {
-                    let title = fill(t().cannot_open, &[&format::location(&location)]);
-                    let is_unknown = error.kind == ErrorKind::Unsupported
-                        && error.message.is_empty()
-                        && location.file().is_some();
-                    let text = if is_unknown {
-                        t().not_an_archive.to_owned()
-                    } else {
-                        format::error(&error)
-                    };
-                    self.toasts.bad(title, text);
+                if error.kind == ErrorKind::Cancelled || index != self.panes[side].active {
+                    return;
+                }
+                if is_file && self.network.files.is_busy() {
+                    self.early.push((side, location, error));
+                } else {
+                    self.cannot_open(&location, &error);
                 }
             }
             Some(Arrival::Loaded) if self.filtering == Some(side) => {
@@ -864,6 +860,19 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn cannot_open(&mut self, location: &Location, error: &VfsError) {
+        let title = fill(t().cannot_open, &[&format::location(location)]);
+        let is_unknown = error.kind == ErrorKind::Unsupported
+            && error.message.is_empty()
+            && location.file().is_some();
+        let text = if is_unknown {
+            t().not_an_archive.to_owned()
+        } else {
+            format::error(error)
+        };
+        self.toasts.bad(title, text);
     }
 
     /// Follows changes in the folders on the screen.

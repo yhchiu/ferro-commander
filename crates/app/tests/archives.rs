@@ -244,6 +244,24 @@ fn a_tab_with_an_archive_comes_back_with_its_folder() {
 }
 
 #[test]
+fn the_program_can_be_started_with_an_archive() {
+    let window = window(&[("files.zip", &zip(FILES)), ("text.txt", b"text")]);
+    let mut window = window.restart_with(["left/files.zip", "right"]);
+    window.wait("the archive", |window| window.names(0) == ["docs", "a.txt"]);
+    // The plugins are loaded after the window is there, and nobody has to know.
+    assert!(!window.text().contains("Cannot open"), "{}", window.text());
+
+    let mut window = window.restart_with(["left/text.txt", "left/missing"]);
+    window.wait("a message", |window| window.text().contains("Cannot open"));
+    let text = window.text();
+    for name in ["text.txt", "missing"] {
+        let title = format!("Cannot open {}", window.path("left").join(name).display());
+        assert!(text.contains(&title), "{text}");
+    }
+    assert_eq!(window.names(0), ["files.zip", "text.txt"], "{text}");
+}
+
+#[test]
 fn any_file_can_be_opened_as_an_archive() {
     let mut window = window(&[("letter.docx", &zip(FILES)), ("text.txt", b"text")]);
     window.press_with(CTRL, Key::PageDown);
