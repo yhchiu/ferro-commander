@@ -20,7 +20,10 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_plugin::Text;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 /// What is needed to draw the dialog.
 #[derive(Clone, Copy)]
@@ -29,6 +32,8 @@ pub struct Sources<'a> {
     pub network: &'a Network,
     /// The folder of the active pane, if it is on this computer.
     pub here: Option<&'a str>,
+    /// The folder with the settings.
+    pub kept_in: Option<&'a Path>,
 }
 
 /// Settings that are shown together.
@@ -236,7 +241,7 @@ fn content(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
             match category {
-                Category::Appearance => appearance(ui, id, settings),
+                Category::Appearance => appearance(ui, id, settings, sources.kept_in),
                 Category::List => list(ui, id, settings),
                 Category::Toolbar => {}
                 Category::Operations => operations(ui, id, settings),
@@ -255,7 +260,7 @@ fn fields(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings) {
+fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, kept_in: Option<&Path>) {
     fields(ui, |ui| {
         let languages = [
             (Language::Auto, t().like_system),
@@ -281,6 +286,9 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings) {
     });
     ui.checkbox(&mut settings.sidebar, t().cmd_sidebar);
     ui.checkbox(&mut settings.function_keys, t().show_function_keys);
+    if let Some(folder) = kept_in {
+        note(ui, fill(t().settings_folder, &[&folder.display()]));
+    }
 }
 
 fn list(ui: &mut Ui, id: Id, settings: &mut Settings) {

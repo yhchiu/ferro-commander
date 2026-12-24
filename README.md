@@ -65,6 +65,10 @@ The Windows version runs on Windows Server 2012. For Windows 7 it was tested wit
 Wine set to that version, and each function it asks for when it starts is known
 to exist there, but nobody has tried it on a real Windows 7 yet.
 
+If there is a file `portable.txt` next to the program, it keeps everything in a folder
+`settings` there, for example on a USB drive. It also runs from a disk that is only
+for reading. Passwords always stay in the keyring of the computer.
+
 OpenGL draws the window. Where it is missing, as in many virtual machines, the
 program draws without it. `ferrocmd --renderer software` asks for that.
 
@@ -75,7 +79,7 @@ RAR archives and rare formats are read by unrar or 7-Zip. The package for Window
 7-Zip in it. On Linux, the program tells which command installs what is missing.
 
 If something goes wrong inside the program, it writes a report to `crash.txt` in
-the folder of its settings, `~/.config/ferro-commander` or
+the folder of its settings, usually `~/.config/ferro-commander` or
 `%APPDATA%\Ferro Commander`, and says so at the next start. The report contains
 no names of files, folders or servers, and is not sent anywhere.
 

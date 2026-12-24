@@ -685,6 +685,8 @@ texts! {
     program_note: "{file} is the item under the cursor, {files} are the chosen items, {folder} is the folder of the active pane, and {other} that of the other one. Put paths with spaces into quotation marks.", "{file} 是游標所在的項目，{files} 是已選取的項目，{folder} 是使用中面板的資料夾，{other} 是另一側的資料夾。路徑含有空格時請加上引號。";
     choose_icon: "Choose an icon", "選擇圖示";
     usual_icon: "Usual icon", "預設圖示";
+    settings_folder: "The settings are kept in {0}", "設定存放在 {0}";
+    settings_problem: "The settings cannot be kept in {0}", "設定無法存到 {0}";
     show_function_keys: "Buttons of the function keys", "顯示功能鍵按鈕列";
     parallel_jobs: "Jobs at the same time", "同時執行的工作數";
     ask_for_large_files: "Ask how to overwrite files larger than", "覆寫大檔案前先詢問方式，門檻為";

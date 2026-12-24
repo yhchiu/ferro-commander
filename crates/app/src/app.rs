@@ -278,6 +278,7 @@ pub struct App {
     may_quit: bool,
     /// Whether the user knows about crashes of the last run.
     has_told_of_crash: bool,
+    has_told_of_settings: bool,
     /// For files that are fetched to be opened. Removed at the end.
     scratch: Option<PathBuf>,
     /// Those of them that cannot be changed.
@@ -356,6 +357,7 @@ impl App {
             pasted: false,
             may_quit: false,
             has_told_of_crash: false,
+            has_told_of_settings: false,
             scratch: None,
             fixed_copies: Vec::new(),
             early: Vec::new(),
@@ -405,6 +407,7 @@ impl App {
             let here = is_local.then(|| format::location(here));
             let sources = Sources {
                 here: here.as_deref(),
+                kept_in: self.storage.folder(),
                 settings: &self.settings,
                 network: &self.network,
             };
@@ -2303,8 +2306,16 @@ impl App {
             return;
         }
         self.saved = self.settings.clone();
-        if let Err(error) = self.storage.save(SETTINGS, &self.settings) {
-            self.toasts.bad(t().error.to_owned(), error.to_string());
+        let Err(error) = self.storage.save(SETTINGS, &self.settings) else {
+            return;
+        };
+        log::warn!("cannot save the settings: {error}");
+        // On a disk that is only for reading, every change would say it again.
+        if !std::mem::replace(&mut self.has_told_of_settings, true) {
+            let folder = self.storage.folder().unwrap_or(Path::new(""));
+            let text = fill(t().settings_problem, &[&folder.display()]);
+            let error = format::error(&error.into());
+            self.toasts.bad(text, error);
         }
     }
 

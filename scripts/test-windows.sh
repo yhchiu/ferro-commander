@@ -81,6 +81,17 @@ wait $program
 [ "$(cat "$drive/unpacked/a.txt")" = first ]
 [ "$(ls "$drive/unpacked" | wc -l)" = 6 ]
 
+# With its settings next to it.
+touch "$work/$name/portable.txt"
+wine "$work/$name/ferrocmd.exe" 'C:\left' 'C:\right' &
+program=$!
+find_window
+press ctrl+h ctrl+q
+wait $program
+grep -q '"show_hidden": true' "$work/$name/settings/settings.json"
+[ -z "$(find "$drive/users" -name 'Ferro Commander')" ]
+rm -r "$work/$name/portable.txt" "$work/$name/settings"
+
 # Two small windows side by side. Only the first one has a file.
 mkdir "$drive/from" "$drive/to" "$drive/empty"
 echo dragged > "$drive/from/dragged.txt"

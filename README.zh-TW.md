@@ -54,6 +54,10 @@ Windows 版可在 Windows Server 2012 上執行。Windows 7 的部分以設定�
 測試過，也逐一確認了它啟動時用到的系統函式在 Windows 7 都存在，但還沒有人在真正的
 Windows 7 上試過。
 
+程式旁邊有名為 `portable.txt` 的檔案時（內容不拘），所有設定都存在同一處的 `settings`
+資料夾，適合放在隨身碟上使用；從唯讀的磁碟也能執行。密碼則一律由所用電腦的密碼管理員
+保管，不會放進這個資料夾。
+
 畫面以 OpenGL 繪製；沒有 OpenGL 時（許多虛擬機器如此）會自動改用軟體繪製，也可用
 `ferrocmd --renderer software` 指定。
 
@@ -63,7 +67,7 @@ Windows 7 上試過。
 RAR 與少見的壓縮格式由 unrar 或 7-Zip 讀取。Windows 套件已附上 7-Zip；在 Linux 上，
 缺少程式時會顯示安裝指令。
 
-程式內部發生錯誤時，會把報告寫到設定資料夾（`~/.config/ferro-commander` 或
+程式內部發生錯誤時，會把報告寫到設定資料夾（通常是 `~/.config/ferro-commander` 或
 `%APPDATA%\Ferro Commander`）的 `crash.txt`，下次啟動時會告知。報告不含檔案、
 資料夾或伺服器的名稱，也不會傳送到任何地方。
 

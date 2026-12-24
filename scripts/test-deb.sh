@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the Debian package in a clean system, loads its plugins, starts the program
-# there without a graphics card, and copies files with it, also out of an archive. Needs
-# Docker.
+# there without a graphics card, and copies files with it, also out of an archive. Also
+# starts the program from a disk that is only for reading. Needs Docker and dpkg-deb.
 #
 # Usage: test-deb.sh PACKAGE.deb [IMAGE] [FOLDER FOR PICTURES]
 #
@@ -11,8 +11,16 @@ package=$(realpath "$1")
 image=${2:-debian:10}
 pictures=$(realpath "${3:-$(mktemp -d)}")
 
+disk=$(mktemp -d)
+trap 'rm -rf "$disk"' EXIT
+dpkg-deb --extract "$package" "$disk"
+touch "$disk/usr/bin/portable.txt"
+mkdir "$disk/usr/bin/settings"
+echo '{"theme": "light"}' > "$disk/usr/bin/settings/settings.json"
+
 docker run --rm --interactive --network host \
     --volume "$package:/package.deb:ro" --volume "$pictures:/pictures" \
+    --volume "$disk:/disk:ro" \
     "$image" sh -eu <<'INSIDE'
 . /etc/os-release
 echo "$PRETTY_NAME"
@@ -84,5 +92,19 @@ import -window root "/pictures/$ID-$VERSION_ID-archive.png"
 press ctrl+q
 wait $program
 [ "$(cat /tmp/unpacked/file.txt)" = content ]
+
+rm -r "$HOME/.config/ferro-commander"
+mkdir /tmp/portable
+/disk/usr/bin/ferrocmd /tmp/left /tmp/portable 2> /tmp/log &
+program=$!
+find_window
+press ctrl+h ctrl+a F5 Return
+sleep 1
+import -window root "/pictures/$ID-$VERSION_ID-portable.png"
+press ctrl+q
+wait $program
+cat /tmp/log
+[ "$(cat /tmp/portable/file.txt)" = content ]
+[ ! -e "$HOME/.config/ferro-commander" ]
 echo 'The package works.'
 INSIDE

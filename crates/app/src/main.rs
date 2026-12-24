@@ -35,6 +35,9 @@ Options:
   -h, --help                    Show this text
   -V, --version                 Show the version
 
+If the file portable.txt is next to the program, everything is kept in the folder
+settings there.
+
 FERRO_PLUGINS names a folder to take plugins from instead of the usual ones.
 FERRO_7ZIP and FERRO_UNRAR name programs that read rare archives.
 FERRO_LOG=info tells more about what happens.";
@@ -57,7 +60,7 @@ struct Arguments {
 fn arguments() -> Result<Option<Arguments>, lexopt::Error> {
     let mut result = Arguments {
         renderer: Renderer::Auto,
-        storage: Storage::of_the_user(),
+        storage: Storage::of_program(std::env::current_exe().ok().as_deref()),
         folders: Vec::new(),
         lists_plugins: false,
     };

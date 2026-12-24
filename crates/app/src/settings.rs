@@ -357,6 +357,9 @@ pub struct Tabs {
     pub active: usize,
 }
 
+/// If this file is next to the program, everything is kept there too.
+pub const PORTABLE: &str = "portable.txt";
+
 /// The folder with the files of the program. Tests keep nothing.
 #[derive(Debug, Clone, Default)]
 pub struct Storage {
@@ -373,7 +376,15 @@ impl Storage {
         }
     }
 
-    pub fn of_the_user() -> Self {
+    /// Where everything is unless the user names another folder.
+    pub fn of_program(program: Option<&Path>) -> Self {
+        match program.and_then(Path::parent) {
+            Some(folder) if folder.join(PORTABLE).is_file() => Self::new(folder.join("settings")),
+            _ => Self::of_the_user(),
+        }
+    }
+
+    fn of_the_user() -> Self {
         let name = if cfg!(windows) {
             "Ferro Commander"
         } else {
@@ -431,6 +442,22 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_portable_program_keeps_everything_next_to_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("ferrocmd");
+        let of_program = || Storage::of_program(Some(&program));
+        let of_the_user = Storage::of_the_user();
+        assert_eq!(of_program().folder(), of_the_user.folder());
+        assert_eq!(Storage::of_program(None).folder(), of_the_user.folder());
+
+        fs::write(folder.path().join(PORTABLE), "").unwrap();
+        let own = folder.path().join("settings");
+        assert_eq!(of_program().folder(), Some(&*own));
+        assert_eq!(of_program().cache(), Some(&*own.join("cache")));
+        assert!(!own.exists());
+    }
 
     #[test]
     fn proxy_servers_have_an_address() {

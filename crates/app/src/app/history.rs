@@ -60,6 +60,9 @@ impl App {
             true => self.storage.save(HISTORY, &self.visits),
             false => self.storage.save(HISTORY, &Visits::default()),
         };
-        self.report(result);
+        // Nobody waits for this, and most of it is not worth a notice.
+        if let Err(error) = result {
+            log::warn!("cannot save the history: {error}");
+        }
     }
 }
