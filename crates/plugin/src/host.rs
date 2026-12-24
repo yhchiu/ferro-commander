@@ -254,7 +254,10 @@ mod tests {
     /// Logs in with the browser, and gets a new secret whenever it writes to the disk.
     struct Browsing;
 
-    struct BrowsingFs(Arc<dyn Keeper>);
+    struct BrowsingFs(Arc<dyn Keeper>, bool);
+
+    /// What the plugin still has after a session that wants that.
+    static LATE: Mutex<Option<Arc<dyn Keeper>>> = Mutex::new(None);
 
     impl Plugin for Browsing {
         fn manifest() -> Manifest {
@@ -278,7 +281,7 @@ mod tests {
             if request.is_on("fails") {
                 return Err(ErrorKind::AuthFailed.into());
             }
-            Ok(Box::new(BrowsingFs(keeper)))
+            Ok(Box::new(BrowsingFs(keeper, request.is_on("late"))))
         }
     }
 
@@ -324,6 +327,9 @@ mod tests {
             // The last moment at which that is allowed.
             let secrets = [("token".to_owned(), "last".to_owned())];
             let _ = self.0.keep(&secrets.into());
+            if self.1 {
+                *LATE.lock().unwrap() = Some(self.0.clone());
+            }
         }
     }
 
@@ -410,7 +416,7 @@ mod tests {
     #[test]
     fn secrets_are_kept_as_long_as_the_session_exists() {
         let (user, kept, weak) = patient(9);
-        let fs = connect(&[("turns", "2")], &user).unwrap();
+        let fs = connect(&[("turns", "2"), ("late", "true")], &user).unwrap();
         drop(user);
         fs.sync(&VPath::root()).unwrap();
         assert_eq!(*kept.0.lock().unwrap(), ["first", "second"]);
@@ -418,6 +424,10 @@ mod tests {
         assert_eq!(*kept.0.lock().unwrap(), ["first", "second", "last"]);
         drop(kept);
         assert!(weak.upgrade().is_none(), "nobody has it anymore");
+        // Whatever the plugin still does with it leads nowhere.
+        let late = LATE.lock().unwrap().take().unwrap();
+        let refusal = late.keep(&BTreeMap::new()).unwrap_err();
+        assert_eq!(refusal.kind, ErrorKind::Unsupported);
 
         // They stay even if the connection fails, since the server may not take the old
         // ones anymore.

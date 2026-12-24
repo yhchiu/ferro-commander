@@ -114,6 +114,8 @@ pub struct FakePrograms {
     pub names: Mutex<Vec<&'static str>>,
     /// Name of the program and the file.
     pub started: Mutex<Vec<(String, PathBuf)>>,
+    /// Pages in the browser, if there is one.
+    pub pages: Mutex<Option<Vec<String>>>,
 }
 
 impl Default for FakePrograms {
@@ -121,6 +123,7 @@ impl Default for FakePrograms {
         Self {
             names: Mutex::new(vec!["Writer", "Painter", "Player"]),
             started: Mutex::default(),
+            pages: Mutex::new(Some(Vec::new())),
         }
     }
 }
@@ -149,6 +152,12 @@ impl programs::Provider for FakePrograms {
         }
         let started = (program.name.clone(), file.to_owned());
         self.started.lock().unwrap().push(started);
+        Ok(())
+    }
+    fn browse(&self, address: &str) -> io::Result<()> {
+        let mut pages = self.pages.lock().unwrap();
+        let pages = pages.as_mut().ok_or(io::ErrorKind::NotFound)?;
+        pages.push(address.to_owned());
         Ok(())
     }
     fn can_change_usual(&self) -> bool {

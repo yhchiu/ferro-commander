@@ -5,9 +5,10 @@
 //!
 //! A file system can also be kept in a file, which is then opened like an archive.
 
+use ferro_net::browser::{Browser, WayBack, random_letters};
 use ferro_plugin::{
-    ConnectRequest, Field, FieldKind, FileMode, FileRequest, FileType, Manifest, Plugin, Question,
-    Text, User, keys, vfs::*,
+    ConnectRequest, Field, FieldKind, FileMode, FileRequest, FileType, Manifest, Page, Plugin,
+    Question, Text, User, keys, vfs::*,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,6 +20,10 @@ use std::{
 /// File systems by name, with the password that was used first. They last as
 /// long as the program runs.
 static KNOWN: Mutex<BTreeMap<String, (String, Nodes)>> = Mutex::new(BTreeMap::new());
+
+/// What lets somebody in without the browser, by the name of the file system. Each one
+/// can be used once.
+static TICKETS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 struct MemoryPlugin;
 
@@ -35,6 +40,34 @@ fn ask_for_password(user: &dyn User) -> Result<String> {
         ..Default::default()
     })?;
     Ok(answer.get(keys::PASSWORD).to_owned())
+}
+
+/// Lets the user log in with the browser, unless there is a ticket from the last time.
+fn log_in(name: &str, request: &ConnectRequest, user: &dyn User) -> Result<()> {
+    let tickets = || TICKETS.lock().unwrap_or_else(PoisonError::into_inner);
+    let ticket = tickets().remove(name);
+    if ticket.is_none_or(|ticket| request.get("ticket") != ticket) {
+        let mut browser = Browser::new(WayBack {
+            host: "127.0.0.1",
+            port: 0,
+            path: "/",
+        })?;
+        // There is no service, so the browser comes back at once.
+        let address = format!("{}?state={}", browser.address(), browser.state());
+        let page = Page {
+            title: Text::new(&format!("Log in to {name}")).with("zh-TW", &format!("登入 {name}")),
+            address,
+            ..Page::default()
+        };
+        user.browse(&page, &mut || browser.poll().is_some())?;
+    }
+    let ticket = random_letters()?;
+    tickets().insert(name.to_owned(), ticket.clone());
+    if let Some(keeper) = user.keeper() {
+        // Without it the user has to log in again the next time.
+        let _ = keeper.keep(&[("ticket".to_owned(), ticket)].into());
+    }
+    Ok(())
 }
 
 impl Plugin for MemoryPlugin {
@@ -63,8 +96,15 @@ impl Plugin for MemoryPlugin {
                     FieldKind::Toggle,
                 )
                 .advanced(),
+                Field::new(
+                    "browser",
+                    Text::new("Log in with the browser").with("zh-TW", "用瀏覽器登入"),
+                    FieldKind::Toggle,
+                )
+                .advanced(),
             ],
             asks_for_password: true,
+            keeps_login: true,
             files: vec![FileType {
                 id: "memory".into(),
                 name: Text::new("Memory").with("zh-TW", "記憶體"),
@@ -90,6 +130,9 @@ impl Plugin for MemoryPlugin {
                 Some(size.map_err(|error| VfsError::other(format!("size: {error}")))?)
             }
         };
+        if request.is_on("browser") {
+            log_in(name, request, user)?;
+        }
         let mut password = request.raw(keys::PASSWORD).to_owned();
         let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
         let expected = known().get(name).map(|(password, _)| password.clone());

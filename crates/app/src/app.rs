@@ -130,6 +130,8 @@ pub enum Act {
     AskForget(Site),
     ForgetSite(u64),
     SaveSite(Site, Option<Secret>),
+    /// Opens a page in the browser.
+    Browse(String),
     /// With the folder to go to, and what to look for there, if it is not the usual one.
     Connected(Session, Option<(VPath, Option<String>)>),
     /// All rules for renaming that shall be there next time.
@@ -1174,6 +1176,12 @@ impl App {
             Act::SaveSite(site, secret) => {
                 let result = self.network.save(site, secret, &context);
                 self.report(result);
+            }
+            Act::Browse(address) => {
+                if let Err(error) = self.programs.browse(&address) {
+                    let error = format::error(&error.into());
+                    self.toasts.bad(t().no_browser.to_owned(), error);
+                }
             }
             Act::SaveRules(rules) => self.settings.renaming = rules,
             Act::Revisit(visit) => self.revisit(visit),

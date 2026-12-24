@@ -11,8 +11,9 @@ use crate::{
     format,
     i18n::{fill, t},
     network::{Connected, Connecting, Network, Secret, Session, Site},
+    questions::Waiting,
 };
-use egui::{CollapsingHeader, Context, Id, RichText, Ui, vec2};
+use egui::{CollapsingHeader, Context, Id, RichText, Spinner, Ui, vec2};
 use ferro_plugin::{Field, FieldKind, Manifest, keys};
 use ferro_vfs::{ErrorKind, VPath, VfsError};
 
@@ -35,6 +36,8 @@ pub struct ConnectForm {
     work: Option<Connecting>,
     /// What the plugin wants to know before it goes on.
     asked: Option<QuestionForm>,
+    /// What has to happen in the browser before that.
+    waiting: Option<Waiting>,
     /// Passwords that were asked for.
     answered: Secret,
     error: Option<VfsError>,
@@ -44,6 +47,7 @@ enum Step {
     Connect,
     Trust,
     Answer,
+    Browse,
     Save,
     Leave,
 }
@@ -51,6 +55,26 @@ enum Step {
 impl Leave for Step {
     fn leave() -> Option<Self> {
         Some(Self::Leave)
+    }
+}
+
+fn has_password(manifest: &Manifest) -> bool {
+    let mut fields = manifest.fields.iter();
+    fields.any(|field| field.kind == FieldKind::Password)
+}
+
+/// Whether there is nothing to type. Then there is not much use in a connection without
+/// the login.
+fn only_logs_in(manifest: &Manifest) -> bool {
+    manifest.keeps_login && !has_password(manifest)
+}
+
+/// How to ask whether the keyring shall have the secret, if there can be one.
+fn to_keep(manifest: &Manifest) -> Option<&'static str> {
+    match (has_password(manifest), manifest.keeps_login) {
+        (true, _) => Some(t().keep_password),
+        (false, true) => Some(t().keep_login),
+        (false, false) => None,
     }
 }
 
@@ -70,6 +94,7 @@ impl ConnectForm {
             wants_keyboard: true,
             work: None,
             asked: None,
+            waiting: None,
             answered: Secret::new(),
             error: None,
         }
@@ -85,10 +110,8 @@ impl ConnectForm {
 
     /// Connects at once if nothing is missing.
     pub fn quick(site: Site, manifest: Option<&Manifest>) -> Self {
-        let needs_password = manifest.is_some_and(|manifest| {
-            let mut fields = manifest.fields.iter();
-            fields.any(|field| field.kind == FieldKind::Password) && !manifest.asks_for_password
-        });
+        let needs_password =
+            manifest.is_some_and(|manifest| has_password(manifest) && !manifest.asks_for_password);
         let user = site.values.get(keys::USER).map_or("", String::as_str);
         let is_quick = site.has_secret || !needs_password || user.trim().is_empty();
         Self {
@@ -98,7 +121,7 @@ impl ConnectForm {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.work.is_none() || self.asked.is_some()
+        self.work.is_none() || self.asked.is_some() || self.waiting.is_some()
     }
 
     /// Draws the form. Returns whether it stays.
@@ -115,9 +138,17 @@ impl ConnectForm {
         {
             self.asked = Some(QuestionForm::new(asked));
         }
-        if let Some(result) = self.work.as_ref().and_then(Connecting::poll) {
-            self.work = None;
-            self.asked = None;
+        if self.waiting.as_ref().is_some_and(Waiting::is_over) {
+            self.waiting = None;
+        }
+        if let Some(waiting) = self.work.as_ref().and_then(Connecting::page) {
+            acts.push(Act::Browse(waiting.page.address.clone()));
+            self.waiting = Some(waiting);
+        }
+        if let Some(result) = self.work.as_ref().and_then(Connecting::poll)
+            && let Some(work) = self.work.take()
+        {
+            (self.asked, self.waiting) = (None, None);
             match result {
                 Ok(connected) => {
                     self.done(connected, acts);
@@ -125,14 +156,21 @@ impl ConnectForm {
                 }
                 Err(error) => {
                     let answered = std::mem::take(&mut self.answered);
-                    if !answered.is_empty() && !self.uses_kept_secret() {
-                        self.secret.extend(answered);
-                        self.is_secret_typed = true;
+                    if !self.uses_kept_secret() {
+                        // The plugin may have got further than ever before.
+                        work.keeping.add(&answered);
+                        let secret = work.keeping.secret();
+                        self.is_secret_typed |= secret != self.secret;
+                        self.secret = secret;
                     }
                     self.error = Some(error);
                     self.wants_keyboard = true;
                 }
             }
+        }
+        if is_new && !self.is_saved {
+            let plugin = network.plugin(&self.site.plugin);
+            self.keep_secret = plugin.is_some_and(|plugin| only_logs_in(&plugin.manifest));
         }
         if is_new && self.is_quick {
             self.start(network, context);
@@ -140,6 +178,8 @@ impl ConnectForm {
 
         let title = if let Some(asked) = &self.asked {
             asked.title().to_owned()
+        } else if let Some(waiting) = &self.waiting {
+            waiting.page.title.get(t().code).to_owned()
         } else if self.work.is_some() {
             fill(t().connecting_to, &[&self.site.title()])
         } else {
@@ -149,6 +189,9 @@ impl ConnectForm {
             if self.asked.is_some() {
                 return self.question(ui, id, network);
             }
+            if self.waiting.is_some() {
+                return self.browser(ui, network);
+            }
             let is_busy = self.work.is_some();
             ui.add_enabled_ui(!is_busy, |ui| self.fields(ui, id, network))
                 .inner
@@ -157,6 +200,10 @@ impl ConnectForm {
         match step {
             Some(Step::Connect) => self.start(network, context),
             Some(Step::Answer) => self.answer(network),
+            Some(Step::Browse) => {
+                let page = self.waiting.as_ref().map(|waiting| &waiting.page);
+                acts.extend(page.map(|page| Act::Browse(page.address.clone())));
+            }
             Some(Step::Trust) => {
                 let fingerprint = self.error.take().and_then(|error| error.detail);
                 let key = keys::TRUSTED_CERTIFICATE.to_owned();
@@ -167,7 +214,9 @@ impl ConnectForm {
             }
             Some(Step::Save) => {
                 self.site.values.retain(|_, value| !value.trim().is_empty());
-                self.site.has_secret = self.keep_secret && self.has_secret();
+                let plugin = network.plugin(&self.site.plugin);
+                let can_come = plugin.is_some_and(|plugin| plugin.manifest.keeps_login);
+                self.site.has_secret = self.keep_secret && (self.has_secret() || can_come);
                 let secret = self.is_secret_typed.then(|| self.secret.clone());
                 acts.push(Act::SaveSite(self.site.clone(), secret));
                 return false;
@@ -190,23 +239,22 @@ impl ConnectForm {
     }
 
     fn done(&mut self, connected: Connected, acts: &mut Vec<Act>) {
-        let Connected { fs, mut secret } = connected;
+        let Connected { fs, keeping } = connected;
+        keeping.add(&std::mem::take(&mut self.answered));
         // It may have changed because of answers.
-        let mut session = Session {
-            site: self.site.clone(),
+        let mut site = self.site.clone();
+        site.has_secret = self.keep_secret && (self.has_secret() || !keeping.is_empty());
+        let is_secret_new = site.has_secret && keeping.is_new();
+        let is_new = !self.is_saved || site != self.original || is_secret_new;
+        let session = Session {
+            site: site.clone(),
             fs,
+            keeping,
         };
-        if self.save {
-            let is_answered = !self.answered.is_empty();
-            secret.append(&mut self.answered);
-            session.site.has_secret = self.keep_secret && (self.has_secret() || is_answered);
-            let is_secret_new = self.is_secret_typed || is_answered || !self.original.has_secret;
-            if !self.is_saved || session.site != self.original || is_secret_new {
-                let secret = is_secret_new.then_some(secret);
-                acts.push(Act::SaveSite(session.site.clone(), secret));
-            }
-        }
         acts.push(Act::Connected(session, self.go_to.take()));
+        if self.save && is_new {
+            acts.push(Act::SaveSite(site, None));
+        }
     }
 
     fn start(&mut self, network: &Network, context: &Context) {
@@ -248,6 +296,39 @@ impl ConnectForm {
         reply.map(|reply| match reply {
             Reply::Answer => Step::Answer,
             Reply::Leave => Step::Leave,
+        })
+    }
+
+    /// Says that something has to happen in the browser.
+    fn browser(&mut self, ui: &mut Ui, network: &Network) -> Option<Step> {
+        let page = &self.waiting.as_ref()?.page;
+        let text = page.text.get(t().code);
+        if !text.is_empty() {
+            ui.label(text);
+        }
+        ui.horizontal(|ui| {
+            ui.add(Spinner::new().size(14.0));
+            ui.label(t().waiting_for_browser);
+        });
+        note(ui, t().page_note);
+        if self.save
+            && let Some(plugin) = network.plugin(&self.site.plugin)
+            && let Some(text) = to_keep(&plugin.manifest)
+        {
+            ui.checkbox(&mut self.keep_secret, text);
+        }
+        buttons(ui, |ui| {
+            let mut step = None;
+            if ui.button(t().cancel).clicked() {
+                step = Some(Step::Leave);
+            }
+            if ui.button(t().open_page_again).clicked() {
+                step = Some(Step::Browse);
+            }
+            if ui.button(t().copy_address).clicked() {
+                ui.ctx().copy_text(page.address.clone());
+            }
+            step
         })
     }
 
@@ -353,9 +434,8 @@ impl ConnectForm {
         if self.save {
             let name_id = id.with("site-name");
             submitted |= field(ui, name_id, t().site_name, &mut self.site.name, false, None);
-            let mut fields = manifest.fields.iter();
-            if fields.any(|field| field.kind == FieldKind::Password) {
-                ui.checkbox(&mut self.keep_secret, t().keep_password);
+            if let Some(text) = to_keep(manifest) {
+                ui.checkbox(&mut self.keep_secret, text);
             }
         }
         (submitted || is_confirmed(ui)).then_some(Step::Connect)
@@ -381,6 +461,7 @@ impl ConnectForm {
         }
         site.name = std::mem::take(&mut self.site.name);
         site.without_proxy = self.site.without_proxy;
+        self.keep_secret = only_logs_in(manifest);
         self.site = site;
         self.error = None;
         self.wants_keyboard = true;
@@ -468,4 +549,26 @@ pub fn forget(context: &Context, id: Id, site: &Site, acts: &mut Vec<Act>) -> bo
         acts.push(Act::ForgetSite(site.id));
     }
     step.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferro_plugin::Text;
+
+    #[test]
+    fn logins_are_kept_unless_there_is_a_password() {
+        let password = Field::new(keys::PASSWORD, Text::default(), FieldKind::Password);
+        let manifest = |fields: &[Field], keeps_login| Manifest {
+            fields: fields.to_vec(),
+            keeps_login,
+            ..Manifest::default()
+        };
+        let [none, password] = [vec![], vec![password]];
+        assert!(only_logs_in(&manifest(&none, true)));
+        assert!(!only_logs_in(&manifest(&password, true)));
+        assert_eq!(to_keep(&manifest(&none, false)), None);
+        assert_eq!(to_keep(&manifest(&none, true)), Some(t().keep_login));
+        assert_eq!(to_keep(&manifest(&password, true)), Some(t().keep_password));
+    }
 }

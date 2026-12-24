@@ -4,8 +4,9 @@
 use crate::{
     background::Task,
     i18n::t,
+    keeping::Keeping,
     plugins::{Done, Files},
-    questions::{Asked, Asker},
+    questions::{Asked, Asker, Waiting},
     secrets::Secrets,
     settings::{Proxy, Storage},
 };
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc,
+        Arc, Weak,
         mpsc::{Receiver, channel},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -75,12 +76,13 @@ impl Site {
     }
 }
 
-/// What must not be written into a file, by the key of its field.
-pub type Secret = BTreeMap<String, String>;
+pub use crate::keeping::Secret;
 
 pub struct Session {
     pub site: Site,
     pub fs: Arc<dyn Vfs>,
+    /// Its secret, for as long as the plugin may change it.
+    pub keeping: Arc<Keeping>,
 }
 
 impl Session {
@@ -92,8 +94,7 @@ impl Session {
 /// A connection that has just been made.
 pub struct Connected {
     pub fs: Arc<dyn Vfs>,
-    /// The secret that was used, without answers to questions.
-    pub secret: Secret,
+    pub keeping: Arc<Keeping>,
 }
 
 /// A connection that is being made. Dropping it leaves questions unanswered, which
@@ -101,6 +102,9 @@ pub struct Connected {
 pub struct Connecting {
     work: Task<Connected>,
     questions: Receiver<Asked>,
+    pages: Receiver<Waiting>,
+    /// The secret, without answers to questions.
+    pub keeping: Arc<Keeping>,
 }
 
 impl Connecting {
@@ -113,6 +117,11 @@ impl Connecting {
     pub fn question(&self) -> Option<Asked> {
         self.questions.try_recv().ok()
     }
+
+    /// The next page that belongs into the browser.
+    pub fn page(&self) -> Option<Waiting> {
+        self.pages.try_recv().ok()
+    }
 }
 
 pub struct Network {
@@ -123,6 +132,9 @@ pub struct Network {
     pub files: Files,
     pub sites: Vec<Site>,
     pub sessions: Vec<Session>,
+    /// Everything that may still write into the keyring, which jobs can do longer than
+    /// there is a session.
+    keepings: Vec<(u64, Weak<Keeping>)>,
     pub proxy: Proxy,
     /// The password for it, if it was typed since the program was started.
     pub proxy_password: Option<String>,
@@ -141,6 +153,7 @@ impl Network {
             plugins: Vec::new(),
             files,
             sessions: Vec::new(),
+            keepings: Vec::new(),
             proxy,
             proxy_password: None,
             is_password_new: false,
@@ -201,19 +214,22 @@ impl Network {
         let proxy = Some(&self.proxy).filter(|proxy| is_proxy_used && proxy.is_on());
         let proxy = proxy.map(|proxy| (proxy.clone(), self.proxy_password.clone()));
         let (site, secrets) = (site.clone(), self.secrets.clone());
+        let keeping = Arc::new(Keeping::new(site.id, secrets.clone()));
         let (sender, questions) = channel();
-        let user = Asker::new(sender, context);
+        let mut user = Asker::new(sender, context);
+        let pages = user.with_browser(keeping.clone());
+        let kept = keeping.clone();
         let work = Task::start(context, move || {
-            let secret = match secret {
-                Some(secret) => secret,
-                None if site.has_secret => {
-                    let text = secrets.load(site.id)?.unwrap_or_default();
-                    serde_json::from_str(&text).unwrap_or_default()
-                }
-                None => Secret::new(),
+            let secret = if let Some(secret) = secret {
+                keeping.start(secret.clone());
+                secret
+            } else if site.has_secret {
+                keeping.load(site.title())?
+            } else {
+                Secret::new()
             };
             let mut values = site.values;
-            values.extend(secret.clone());
+            values.extend(secret);
             if let Some((proxy, password)) = proxy {
                 let password = match password {
                     None if proxy.has_password => secrets.load(PROXY)?,
@@ -223,9 +239,14 @@ impl Network {
                 values.insert(keys::PROXY.into(), address);
             }
             let fs = plugin.connect(&ConnectRequest { values }, &user)?;
-            Ok(Connected { fs, secret })
+            Ok(Connected { fs, keeping })
         });
-        Some(Connecting { work, questions })
+        Some(Connecting {
+            work,
+            questions,
+            pages,
+            keeping: kept,
+        })
     }
 
     /// Uses another password for the proxy server from now on.
@@ -253,6 +274,10 @@ impl Network {
     /// Adds a session, in place of an older one with the same site.
     pub fn add(&mut self, session: Session) {
         self.sessions.retain(|old| old.site.id != session.site.id);
+        self.keepings
+            .retain(|(_, keeping)| keeping.strong_count() > 0);
+        let keeping = Arc::downgrade(&session.keeping);
+        self.keepings.push((session.site.id, keeping));
         self.sessions.push(session);
     }
 
@@ -262,7 +287,19 @@ impl Network {
         Some(self.sessions.remove(index))
     }
 
-    /// Keeps a site, and its secret if the site says so.
+    /// Takes a secret out of the keyring, and lets nothing put it there again.
+    fn remove_secret(&mut self, site: u64, context: &Context) {
+        let keepings = self.keepings.iter().filter(|(id, _)| *id == site);
+        let keepings: Vec<_> = keepings.filter_map(|(_, one)| one.upgrade()).collect();
+        let secrets = self.secrets.clone();
+        self.working.push(Task::start(context, move || {
+            keepings.iter().for_each(|keeping| keeping.stop());
+            secrets.remove(site)
+        }));
+    }
+
+    /// Keeps a site, and its secret if the site says so. Without a new one that is the
+    /// one of the session.
     pub fn save(
         &mut self,
         site: Site,
@@ -271,23 +308,27 @@ impl Network {
     ) -> std::io::Result<()> {
         let old = self.sites.iter_mut().find(|old| old.id == site.id);
         let had_secret = old.as_ref().is_some_and(|old| old.has_secret);
-        let (secrets, id, name) = (self.secrets.clone(), site.id, site.title());
-        if let Some(secret) = secret.filter(|_| site.has_secret) {
-            self.working.push(Task::start(context, move || {
-                let text = serde_json::to_string(&secret);
-                let text = text.map_err(|error| VfsError::other(error.to_string()))?;
-                secrets.save(id, &format!("Ferro Commander: {name}"), &text)
-            }));
-        } else if had_secret && !site.has_secret {
+        let is_removed = had_secret && !site.has_secret;
+        let session = self.sessions.iter_mut().find(|s| s.site.id == site.id);
+        if site.has_secret {
+            let keeping = match &session {
+                Some(session) => session.keeping.clone(),
+                None => Arc::new(Keeping::new(site.id, self.secrets.clone())),
+            };
+            let name = site.title();
             self.working
-                .push(Task::start(context, move || secrets.remove(id)));
+                .push(Task::start(context, move || keeping.save(name, secret)));
         }
-        if let Some(session) = self.sessions.iter_mut().find(|s| s.site.id == id) {
+        if let Some(session) = session {
             session.site = site.clone();
         }
+        let id = site.id;
         match old {
             Some(old) => *old = site,
             None => self.sites.push(site),
+        }
+        if is_removed {
+            self.remove_secret(id, context);
         }
         self.storage.save(SITES, &self.sites)
     }
@@ -295,9 +336,7 @@ impl Network {
     pub fn forget(&mut self, site: u64, context: &Context) -> std::io::Result<()> {
         let is_kept = |old: &Site| old.id == site && old.has_secret;
         if self.sites.iter().any(is_kept) {
-            let secrets = self.secrets.clone();
-            self.working
-                .push(Task::start(context, move || secrets.remove(site)));
+            self.remove_secret(site, context);
         }
         self.sites.retain(|old| old.id != site);
         self.storage.save(SITES, &self.sites)

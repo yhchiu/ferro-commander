@@ -438,6 +438,12 @@ texts! {
     save_connection: "Save this connection", "儲存這個連線";
     site_name: "Name (optional)", "名稱（可省略）";
     keep_password: "Keep the password in the keyring of the system", "將密碼存入系統的密碼管理員";
+    keep_login: "Stay logged in, with the keyring of the system", "保持登入（存入系統的密碼管理員）";
+    waiting_for_browser: "Waiting for the browser…", "正在等候瀏覽器…";
+    page_note: "The page should be open in your browser now. This goes on by itself as soon as you are done there.", "網頁應該已經在瀏覽器中開啟。在那裡完成後，這裡會自動繼續。";
+    open_page_again: "Open the page again", "再次開啟網頁";
+    copy_address: "Copy its address", "複製網址";
+    no_browser: "The browser cannot be opened", "無法開啟瀏覽器";
     kept_password: "kept by the system", "由系統保存";
     fingerprint_note: "Continue only if the administrator of the server confirms this fingerprint:", "請先向伺服器管理者確認以下指紋，再繼續：";
     trust: "Trust and connect", "信任並連線";

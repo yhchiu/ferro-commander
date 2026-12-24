@@ -7,6 +7,7 @@ use crate::{
 };
 use ferro_vfs::{ErrorKind, ReadStream, Result, Vfs, WriteStream};
 use std::{
+    any::Any,
     ffi::c_void,
     io::{self, Read, Write},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -31,9 +32,21 @@ pub const TABLE: PluginTable = PluginTable {
     open_file: None,
 };
 
+/// What a session is on this side. Dropped in this order.
+struct Opened {
+    fs: Arc<dyn Vfs>,
+    _guard: Box<dyn Any + Send + Sync>,
+}
+
 /// A handle that the other side gives back to `disconnect` exactly once.
 pub fn open_session(fs: Arc<dyn Vfs>) -> *mut c_void {
-    Box::into_raw(Box::new(fs)).cast()
+    open_guarded(fs, ())
+}
+
+/// The same, but `guard` is dropped when the session is disconnected.
+pub fn open_guarded(fs: Arc<dyn Vfs>, guard: impl Any + Send + Sync) -> *mut c_void {
+    let guard = Box::new(guard);
+    Box::into_raw(Box::new(Opened { fs, _guard: guard })).cast()
 }
 
 enum Stream {
@@ -77,15 +90,15 @@ unsafe extern "C" fn no_connection(_: Slice, _: *mut *mut c_void, error: *mut Bu
 
 unsafe extern "C" fn disconnect(session: *mut c_void) {
     // SAFETY: each session is passed exactly once.
-    let fs = unsafe { Box::from_raw(session.cast::<Arc<dyn Vfs>>()) };
-    let _ = catch_unwind(AssertUnwindSafe(|| drop(fs)));
+    let session = unsafe { Box::from_raw(session.cast::<Opened>()) };
+    let _ = catch_unwind(AssertUnwindSafe(|| drop(session)));
 }
 
 unsafe extern "C" fn call(session: *mut c_void, request: Slice, result: *mut Buffer) -> Status {
     // SAFETY: the session is alive and all pointers are valid for the call.
     unsafe {
         guard(result, || {
-            let fs = &*session.cast::<Arc<dyn Vfs>>();
+            let fs = &(*session.cast::<Opened>()).fs;
             result.write(perform(&**fs, parse(request)?)?);
             Ok(())
         })
@@ -101,7 +114,7 @@ unsafe extern "C" fn open(
     // SAFETY: as in `call`.
     unsafe {
         guard(error, || {
-            let fs = &*session.cast::<Arc<dyn Vfs>>();
+            let fs = &(*session.cast::<Opened>()).fs;
             let opened = match parse(request)? {
                 OpenRequest::Read { path, offset } => Stream::Read(fs.open_read(&path, offset)?),
                 OpenRequest::Write { path, options } => {

@@ -40,6 +40,11 @@ pub trait Provider: Send + Sync {
 
     fn start(&self, program: &Registered, file: &Path) -> io::Result<()>;
 
+    /// Opens a page in the browser.
+    fn browse(&self, address: &str) -> io::Result<()> {
+        crate::system::browse(address)
+    }
+
     /// Whether another program can become the usual one.
     fn can_change_usual(&self) -> bool;
 

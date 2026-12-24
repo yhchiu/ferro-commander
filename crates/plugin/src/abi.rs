@@ -123,8 +123,8 @@ pub struct UserTable {
         ) -> Status,
     >,
 
-    /// To be passed to `keep`. Valid until the session is disconnected, or until opening
-    /// it has failed.
+    /// To be passed to `keep`. Valid until `disconnect` returns, or until opening the
+    /// session has failed.
     pub keeper: *mut c_void,
 
     /// Keeps values that are as secret as passwords, in a JSON object with text for each

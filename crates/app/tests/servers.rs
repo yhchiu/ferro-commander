@@ -11,9 +11,10 @@ use ferro_app::settings::Settings;
 use ferro_app::toolbar::Item;
 #[cfg(unix)]
 use ferro_vfs::{WriteMode, WriteOptions};
-use std::fs;
-#[cfg(unix)]
-use std::io::Write;
+use std::{
+    fs,
+    io::{Read, Write},
+};
 
 /// Copies the file under the cursor to a server with room for 20 bytes, on which
 /// there is another file with this name.
@@ -313,6 +314,76 @@ fn plugins_ask_before_they_go_on() {
     window.wait("the connection", |w| w.has("Disconnect Network"));
     let sites = window.read("config/sites.json");
     assert!(sites.contains(r#""confirmed": "questions""#), "{sites}");
+}
+
+/// Opens an address like a browser.
+fn visit(address: &str) {
+    let rest = address.strip_prefix("http://").unwrap();
+    let (host, target) = rest.split_once('/').unwrap();
+    let mut stream = std::net::TcpStream::connect(host).unwrap();
+    write!(stream, "GET /{target} HTTP/1.1\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+}
+
+#[test]
+fn plugins_can_log_in_with_the_browser() {
+    const WAITING: &str = "Waiting for the browser…";
+    let connect = |window: &mut Window| {
+        open_form(window);
+        window.type_text("browsing");
+        window.click_field("Name (optional)");
+        window.type_text("My server");
+        window.click("More options");
+        window.click("Log in with the browser");
+        window.click("Connect");
+        window.wait("the page", |w| w.has(WAITING));
+        assert!(window.has("Log in to browsing"), "{}", window.text());
+    };
+    let pages = |window: &Window| window.programs.pages.lock().unwrap().clone().unwrap();
+    let mut window = Window::new(&[]);
+    connect(&mut window);
+    window.picture("browser");
+    window.click("Open the page again");
+    let opened = pages(&window);
+    assert!(opened.len() == 2 && opened[0] == opened[1], "{opened:?}");
+    window.answer("Cancel");
+    assert!(!window.has(WAITING) && !window.has("Connect to a server"));
+    assert!(!window.has("Disconnect My server"));
+
+    connect(&mut window);
+    window.click("Keep the password in the keyring of the system");
+    visit(&pages(&window)[2]);
+    window.wait("the connection", |w| w.has("Disconnect My server"));
+    let kept = |window: &Window| window.secrets.0.lock().unwrap().values().next().cloned();
+    let first = kept(&window).unwrap();
+    assert!(first.contains(r#""ticket":""#), "{first}");
+    assert!(!window.read("config/sites.json").contains("ticket"));
+
+    // The ticket is good for the next time, and then replaced.
+    let mut window = window.restart();
+    window.click("My server");
+    window.wait("the connection", |w| w.has("Disconnect My server"));
+    assert!(pages(&window).is_empty());
+    let second = kept(&window).unwrap();
+    assert!(second.contains(r#""ticket":""#) && second != first);
+    window.click("Disconnect My server");
+
+    // The old one is worthless.
+    for secret in window.secrets.0.lock().unwrap().values_mut() {
+        secret.clone_from(&first);
+    }
+    *window.programs.pages.lock().unwrap() = None;
+    window.click("My server");
+    window.wait("the page", |w| w.has(WAITING));
+    window.wait("the failure", |w| w.has("The browser cannot be opened"));
+    *window.programs.pages.lock().unwrap() = Some(Vec::new());
+    window.click("Open the page again");
+    visit(&pages(&window)[0]);
+    window.wait("the connection", |w| w.has("Disconnect My server"));
+    let third = kept(&window).unwrap();
+    assert!(third != first && third != second, "{third}");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Other programs and the desktop.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io,
     path::Path,
     process::{Child, Command},
@@ -62,30 +62,39 @@ pub fn allow_changes(path: &Path) {
 }
 
 /// Opens a file with the program that the desktop has for it.
-#[cfg(not(windows))]
 pub fn open(path: &Path) -> io::Result<()> {
+    let root = if cfg!(windows) { path } else { Path::new("/") };
+    open_in(path.as_os_str(), path.parent().unwrap_or(root))
+}
+
+/// Opens a page in the browser.
+pub fn browse(address: &str) -> io::Result<()> {
+    open_in(OsStr::new(address), &std::env::temp_dir())
+}
+
+/// Opens a file or an address. Whatever that starts is in the folder.
+#[cfg(not(windows))]
+fn open_in(target: &OsStr, folder: &Path) -> io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
-    let folder = path.parent().unwrap_or(Path::new("/"));
-    launch(Command::new(opener).arg(path).current_dir(folder))
+    launch(Command::new(opener).arg(target).current_dir(folder))
 }
 
 #[cfg(windows)]
-pub fn open(path: &Path) -> io::Result<()> {
+fn open_in(target: &OsStr, folder: &Path) -> io::Result<()> {
     use std::{os::windows::ffi::OsStrExt, ptr::null};
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
-    let folder = wide(path.parent().unwrap_or(path));
-    let file = wide(path);
+    let wide = |text: &OsStr| -> Vec<u16> { text.encode_wide().chain([0]).collect() };
+    let (target, folder) = (wide(target), wide(folder.as_os_str()));
     // SAFETY: the strings are NUL-terminated and outlive the call.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             null(),
-            file.as_ptr(),
+            target.as_ptr(),
             null(),
             folder.as_ptr(),
             SW_SHOWNORMAL,

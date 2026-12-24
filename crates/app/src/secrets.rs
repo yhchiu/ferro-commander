@@ -102,8 +102,15 @@ mod system {
         text.encode_utf16().chain([0]).collect()
     }
 
-    fn target(site: u64) -> Vec<u16> {
-        wide(&format!("Ferro Commander/{site}"))
+    /// Windows takes no more bytes at once. A longer secret is in several pieces, all of
+    /// this size but the last.
+    const PIECE: usize = 2560;
+
+    fn target(site: u64, piece: usize) -> Vec<u16> {
+        wide(&match piece {
+            0 => format!("Ferro Commander/{site}"),
+            _ => format!("Ferro Commander/{site}/{piece}"),
+        })
     }
 
     /// The error of the last call, or `None` if there was just nothing.
@@ -112,55 +119,88 @@ mod system {
         (error.raw_os_error() != Some(ERROR_NOT_FOUND as i32)).then_some(error)
     }
 
+    fn load(target: &[u16]) -> Result<Option<Vec<u8>>> {
+        let mut credential: *mut CREDENTIALW = ptr::null_mut();
+        // SAFETY: the name ends with a zero, and the result is freed below.
+        let success = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) };
+        if success == 0 {
+            return last_error().map_or(Ok(None), |error| Err(error.into()));
+        }
+        // SAFETY: the call succeeded, so the pointers and the size are valid.
+        unsafe {
+            let size = (*credential).CredentialBlobSize as usize;
+            let secret = if size == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts((*credential).CredentialBlob, size).to_vec()
+            };
+            CredFree(credential.cast());
+            Ok(Some(secret))
+        }
+    }
+
+    fn save(target: &mut [u16], name: &str, secret: &[u8]) -> Result<()> {
+        let (mut name, mut secret) = (wide(name), secret.to_vec());
+        // SAFETY: zero is valid for every field.
+        let mut credential: CREDENTIALW = unsafe { std::mem::zeroed() };
+        credential.Type = CRED_TYPE_GENERIC;
+        credential.TargetName = target.as_mut_ptr();
+        credential.Comment = name.as_mut_ptr();
+        credential.CredentialBlob = secret.as_mut_ptr();
+        credential.CredentialBlobSize = secret.len() as u32;
+        credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+        // SAFETY: all pointers are valid during the call.
+        if unsafe { CredWriteW(&credential, 0) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+
+    /// Removes a piece and all after it.
+    fn remove(site: u64, first: usize) -> Result<()> {
+        for piece in first.. {
+            // SAFETY: the name ends with a zero.
+            let success =
+                unsafe { CredDeleteW(target(site, piece).as_ptr(), CRED_TYPE_GENERIC, 0) };
+            if success == 0 {
+                return last_error().map_or(Ok(()), |error| Err(error.into()));
+            }
+        }
+        Ok(())
+    }
+
     impl Secrets for Keyring {
         fn load(&self, site: u64) -> Result<Option<String>> {
-            let mut credential: *mut CREDENTIALW = ptr::null_mut();
-            // SAFETY: the name ends with a zero, and the result is freed below.
-            let success =
-                unsafe { CredReadW(target(site).as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) };
-            if success == 0 {
-                return last_error().map_or(Ok(None), |error| Err(error.into()));
-            }
-            // SAFETY: the call succeeded, so the pointers and the size are valid.
-            let secret = unsafe {
-                let size = (*credential).CredentialBlobSize as usize;
-                let secret = if size == 0 {
-                    Vec::new()
-                } else {
-                    std::slice::from_raw_parts((*credential).CredentialBlob, size).to_vec()
+            let mut secret = Vec::new();
+            for index in 0.. {
+                let Some(piece) = load(&target(site, index))? else {
+                    if index == 0 {
+                        return Ok(None);
+                    }
+                    break;
                 };
-                CredFree(credential.cast());
-                secret
-            };
+                secret.extend_from_slice(&piece);
+                if piece.len() < PIECE {
+                    break;
+                }
+            }
             Ok(String::from_utf8(secret).ok())
         }
 
         fn save(&self, site: u64, name: &str, secret: &str) -> Result<()> {
-            let (mut target, mut name) = (target(site), wide(name));
-            let mut secret = secret.as_bytes().to_vec();
-            // SAFETY: zero is valid for every field.
-            let mut credential: CREDENTIALW = unsafe { std::mem::zeroed() };
-            credential.Type = CRED_TYPE_GENERIC;
-            credential.TargetName = target.as_mut_ptr();
-            credential.Comment = name.as_mut_ptr();
-            credential.CredentialBlob = secret.as_mut_ptr();
-            credential.CredentialBlobSize = secret.len() as u32;
-            credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
-            // SAFETY: all pointers are valid during the call.
-            if unsafe { CredWriteW(&credential, 0) } == 0 {
-                return Err(io::Error::last_os_error().into());
+            let secret = secret.as_bytes();
+            let count = secret.len().div_ceil(PIECE).max(1);
+            for index in 0..count {
+                let end = secret.len().min((index + 1) * PIECE);
+                let piece = &secret[index * PIECE..end];
+                save(&mut target(site, index), name, piece)?;
             }
-            Ok(())
+            // The one before may have been longer.
+            remove(site, count)
         }
 
         fn remove(&self, site: u64) -> Result<()> {
-            // SAFETY: the name ends with a zero.
-            if unsafe { CredDeleteW(target(site).as_ptr(), CRED_TYPE_GENERIC, 0) } == 0
-                && let Some(error) = last_error()
-            {
-                return Err(error.into());
-            }
-            Ok(())
+            remove(site, 0)
         }
     }
 }
@@ -200,6 +240,13 @@ mod tests {
         Keyring.save(SITE, "test", "old").unwrap();
         Keyring.save(SITE, "test", secret).unwrap();
         assert_eq!(Keyring.load(SITE).unwrap().as_deref(), Some(secret));
+        // Those of some services are longer than Windows allows.
+        for len in [6000, 2 * 2560, 2560, 0, 10] {
+            let long = "x".repeat(len);
+            Keyring.save(SITE, "test", &long).unwrap();
+            assert_eq!(Keyring.load(SITE).unwrap(), Some(long), "{len}");
+        }
+        Keyring.save(SITE, "test", &"x".repeat(6000)).unwrap();
         Keyring.remove(SITE).unwrap();
         Keyring.remove(SITE).unwrap();
         assert_eq!(Keyring.load(SITE).unwrap(), None);

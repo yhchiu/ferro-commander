@@ -14,7 +14,7 @@ use std::{
     ffi::c_void,
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, PoisonError, RwLock},
 };
 
 pub trait Plugin: 'static {
@@ -22,7 +22,7 @@ pub trait Plugin: 'static {
 
     /// Opens a session. Dropping the returned value closes it. Until this returns,
     /// the user can be asked. The [`Keeper`] works until then, or until the returned
-    /// value is dropped, and must not be used after that.
+    /// value has been dropped, and does nothing after that.
     fn connect(_request: &ConnectRequest, _user: &dyn User) -> Result<Box<dyn Vfs>> {
         Err(ErrorKind::Unsupported.into())
     }
@@ -115,7 +115,7 @@ impl log::Log for HostLogger {
 }
 
 /// The user, as far as the host can reach them.
-struct HostUser(UserTable);
+struct HostUser(UserTable, Arc<Line>);
 
 // SAFETY: the host allows questions from any thread.
 unsafe impl Send for HostUser {}
@@ -162,26 +162,39 @@ impl User for HostUser {
 
     fn keeper(&self) -> Option<Arc<dyn Keeper>> {
         self.0.keep?;
-        Some(Arc::new(HostKeeper(self.0)))
+        Some(self.1.clone())
     }
 }
 
-/// Where the host keeps secrets.
-struct HostKeeper(UserTable);
+/// Where the host keeps secrets, until the session ends. Threads of a plugin may live
+/// longer than that.
+struct Line(RwLock<Option<UserTable>>);
 
 // SAFETY: the host allows this from any thread.
-unsafe impl Send for HostKeeper {}
+unsafe impl Send for Line {}
 // SAFETY: as above.
-unsafe impl Sync for HostKeeper {}
+unsafe impl Sync for Line {}
 
-impl Keeper for HostKeeper {
+impl Keeper for Line {
     fn keep(&self, secrets: &BTreeMap<String, String>) -> Result<()> {
-        let keep = self.0.keep.ok_or(ErrorKind::Unsupported)?;
+        // Held until the end, so that the host does not go away meanwhile.
+        let table = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let table = table.as_ref().ok_or(ErrorKind::Unsupported)?;
+        let keep = table.keep.ok_or(ErrorKind::Unsupported)?;
         let json = ffi::to_json(secrets)?;
         let mut error = Buffer::EMPTY;
-        // SAFETY: the plugin only does this as long as the session exists.
-        let status = unsafe { keep(self.0.keeper, Slice::new(&json), &mut error) };
-        ffi::check(self.0.free, status, error)
+        // SAFETY: the session exists as long as there is a table.
+        let status = unsafe { keep(table.keeper, Slice::new(&json), &mut error) };
+        ffi::check(table.free, status, error)
+    }
+}
+
+/// Dropped when a session ends, or when there is none.
+struct HangUp(Arc<Line>);
+
+impl Drop for HangUp {
+    fn drop(&mut self) {
+        *self.0.0.write().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -226,8 +239,8 @@ impl<P: Plugin> Exports<P> {
         // SAFETY: all pointers are valid for the call.
         unsafe {
             guard(error, || {
-                let fs = with_user(user, |user| P::connect(&parse(request)?, user))?;
-                session.write(serve::open_session(fs.into()));
+                let open = |user: &dyn User| P::connect(&parse(request)?, user);
+                session.write(open_session(user, open)?);
                 Ok(())
             })
         }
@@ -248,20 +261,29 @@ impl<P: Plugin> Exports<P> {
                 let around = SessionFs::new(Session::new(table, around))?;
                 let request = parse(request)?;
                 let around = Arc::new(around);
-                let fs = with_user(user, |user| P::open_file(&request, around, user))?;
-                session.write(serve::open_session(fs.into()));
+                let open = |user: &dyn User| P::open_file(&request, around, user);
+                session.write(open_session(user, open)?);
                 Ok(())
             })
         }
     }
 }
 
-/// Runs `work` with the user of the host, if there is one.
+/// Opens a session with the user of the host, if there is one.
 ///
 /// # Safety
-/// `user` must be null or valid until this returns.
-unsafe fn with_user<T>(user: *const UserTable, work: impl FnOnce(&dyn User) -> T) -> T {
+/// `user` must be null or valid until this returns, and what it says about secrets until
+/// the session is disconnected.
+unsafe fn open_session(
+    user: *const UserTable,
+    open: impl FnOnce(&dyn User) -> Result<Box<dyn Vfs>>,
+) -> Result<*mut c_void> {
     // SAFETY: promised by the caller.
-    let host = unsafe { UserTable::read(user) }.map(HostUser);
-    work(host.as_ref().map_or(&Nobody as &dyn User, |user| user))
+    let Some(table) = (unsafe { UserTable::read(user) }) else {
+        return Ok(serve::open_session(open(&Nobody)?.into()));
+    };
+    let line = Arc::new(Line(RwLock::new(Some(table))));
+    let end = HangUp(line.clone());
+    let fs = open(&HostUser(table, line))?;
+    Ok(serve::open_guarded(fs.into(), end))
 }

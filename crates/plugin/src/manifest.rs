@@ -61,6 +61,10 @@ pub struct Manifest {
     /// all. Otherwise the form insists on it before connecting.
     #[serde(default)]
     pub asks_for_password: bool,
+    /// Whether the plugin lets the user log in with [`crate::User::browse`] and keeps
+    /// that with [`crate::User::keeper`]. The form then asks whether that is wanted.
+    #[serde(default)]
+    pub keeps_login: bool,
     /// Whether the plugin heeds [`keys::PROXY`].
     #[serde(default)]
     pub uses_proxy: bool,
