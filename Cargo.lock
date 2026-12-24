@@ -2071,8 +2071,10 @@ dependencies = [
  "ferro-vfs",
  "log",
  "reqwest",
+ "ring",
  "rustls",
  "rustls-native-certs",
+ "serde_json",
  "tokio",
  "webpki-roots",
 ]
@@ -2132,6 +2134,7 @@ dependencies = [
 name = "ferro-plugin-memory"
 version = "1.5.0"
 dependencies = [
+ "ferro-net",
  "ferro-plugin",
  "log",
  "serde",
