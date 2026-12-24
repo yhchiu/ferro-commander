@@ -216,6 +216,9 @@ impl Vfs for LocalFs {
         if let Some(mode) = change.mode {
             os::set_mode(&native, mode)?;
         }
+        if change.readonly.is_some() || change.hidden.is_some() {
+            os::set_marks(&native, change.readonly, change.hidden)?;
+        }
         Ok(())
     }
 

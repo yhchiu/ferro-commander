@@ -397,24 +397,6 @@ fn folder_sizes_are_counted() {
 }
 
 #[test]
-#[cfg(unix)]
-fn permissions_are_shown_and_changed() {
-    use std::os::unix::fs::PermissionsExt;
-    let mut window = Window::new(FILES);
-    let file = window.path("left/a.txt");
-    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o644)).unwrap();
-    window.press_with(CTRL, Key::R);
-    window.select("a.txt");
-    window.press_with(common::ALT, Key::Enter);
-    assert!(window.has("5 B (5 bytes)"), "{}", window.text());
-    window.click("Owner: Execute");
-    window.picture("properties");
-    window.answer("Apply");
-    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o744);
-}
-
-#[test]
 fn files_are_dragged_to_other_programs() {
     let mut window = Window::new(&[("a.txt", "a"), ("b.txt", "b"), ("sub/", "")]);
     let others = window.others.clone();

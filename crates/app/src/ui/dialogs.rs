@@ -11,6 +11,7 @@ use super::{
     pane::select,
     parts::{CombineForm, SplitForm},
     primary_button,
+    properties::Properties,
     question::{QuestionForm, Reply},
     report::Report,
     settings::{self, SettingsPage, Sources},
@@ -25,17 +26,16 @@ use crate::{
     ui::{keys::KeyList, open_with::OpenWith, viewer::Series},
 };
 use egui::{
-    Align, Context, Frame, Grid, Id, Key, Layout, Margin, Modal, RichText, Stroke, TextEdit, Ui,
-    WidgetInfo, WidgetType,
+    Align, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, TextEdit, Ui, WidgetInfo,
+    WidgetType,
 };
 use ferro_core::{
     Location,
     jobs::{Action, CopyOptions, Transfer},
     pattern::Pattern,
     rename,
-    search::Measure,
 };
-use ferro_vfs::{Caps, Entry, Kind, LocalFs, MetaChange, VPath, VfsError, WriteMode, WriteOptions};
+use ferro_vfs::{Caps, LocalFs, VPath, VfsError, WriteMode, WriteOptions};
 use std::path::PathBuf;
 
 pub enum Dialog {
@@ -103,7 +103,6 @@ impl Open {
     pub fn is_idle(&self) -> bool {
         match &self.dialog {
             Dialog::Name(form) => form.work.is_none(),
-            Dialog::Properties(form) => form.work.is_none(),
             Dialog::Connect(form) => form.is_idle(),
             Dialog::OpenWith(form) => form.is_idle(),
             Dialog::Pack(form) => form.is_idle(),
@@ -353,7 +352,7 @@ pub fn footer_with(
     choice
 }
 
-fn close_footer(ui: &mut Ui, take_keyboard: bool) -> Option<Choice> {
+pub fn close_footer(ui: &mut Ui, take_keyboard: bool) -> Option<Choice> {
     let close = buttons(ui, |ui| ui.button(t().close));
     if take_keyboard {
         close.request_focus();
@@ -653,183 +652,4 @@ impl NameForm {
         self.error = None;
         self.work = Some(Task::start(context, work));
     }
-}
-
-pub struct Properties {
-    dir: Location,
-    /// The items and the folders they are in.
-    items: Vec<(Location, Entry)>,
-    folders: Vec<Measure>,
-    mode: Option<u32>,
-    work: Option<Task<()>>,
-    error: Option<VfsError>,
-}
-
-impl Properties {
-    /// `dir` is the folder that has all of the items in it or below it.
-    pub fn new(mut dir: Location, items: Vec<(Location, Entry)>, context: &Context) -> Self {
-        let folders = items
-            .iter()
-            .filter(|(_, entry)| entry.kind == Kind::Dir)
-            .map(|(folder, entry)| {
-                let context = context.clone();
-                Measure::start(folder.child(&entry.name), move || context.request_repaint())
-            })
-            .collect();
-        if let [(folder, _)] = &items[..] {
-            dir = folder.clone();
-        }
-        let mode = match &items[..] {
-            [(_, entry)] if dir.fs.caps().has(Caps::SET_MODE) && !entry.kind.is_link() => {
-                entry.mode
-            }
-            _ => None,
-        };
-        Self {
-            dir,
-            items,
-            folders,
-            mode,
-            work: None,
-            error: None,
-        }
-    }
-
-    fn show(&mut self, context: &Context, id: Id, is_new: bool, acts: &mut Vec<Act>) -> bool {
-        if let Some(result) = self.work.as_ref().and_then(Task::poll) {
-            self.work = None;
-            match result {
-                Ok(()) => {
-                    let name = self.items[0].1.name.clone();
-                    acts.push(Act::Created(self.dir.clone(), name));
-                    return false;
-                }
-                Err(error) => self.error = Some(error),
-            }
-        }
-        let names = self.items.iter().map(|(_, entry)| format::name(entry));
-        let names: Vec<_> = names.collect();
-        let title = match &names[..] {
-            [name] => name.clone(),
-            _ => fill(t().items, &[&names.len()]),
-        };
-        let choice = window(context, id, 440.0, &title, |ui| {
-            let grid = Grid::new(id.with("facts")).num_columns(2);
-            grid.spacing([24.0, 8.0]).show(ui, |ui| self.facts(ui));
-            let has_change = match (&self.items[..], self.mode) {
-                ([(_, entry)], Some(mode)) => entry.mode != Some(mode),
-                _ => false,
-            };
-            if let Some(mode) = &mut self.mode {
-                ui.add_space(4.0);
-                permissions(ui, mode);
-            }
-            if let Some(error) = &self.error {
-                complaint(ui, &format::error(error));
-            }
-            if has_change {
-                footer(ui, t().apply, false, self.work.is_none(), false, false)
-            } else {
-                close_footer(ui, is_new)
-            }
-        });
-        if choice == Some(Choice::Go) {
-            let place = self.dir.child(&self.items[0].1.name);
-            let change = MetaChange {
-                mode: self.mode,
-                modified: None,
-            };
-            let work = move || place.fs.set_meta(&place.path, &change);
-            self.work = Some(Task::start(context, work));
-            return true;
-        }
-        choice.is_none()
-    }
-
-    fn facts(&self, ui: &mut Ui) {
-        let mut fact = |label: &str, value: String| {
-            note(ui, label);
-            ui.add(egui::Label::new(value).wrap().selectable(true));
-            ui.end_row();
-        };
-        fact(t().location, format::location(&self.dir));
-        if let [(_, entry)] = &self.items[..] {
-            let target = entry.link_target.clone().unwrap_or_default();
-            fact(
-                t().kind,
-                match entry.kind {
-                    Kind::Dir => t().folder.to_owned(),
-                    Kind::File => t().kind_file.to_owned(),
-                    Kind::LinkToFile | Kind::LinkToDir => fill(t().kind_link, &[&target]),
-                    Kind::Other => t().kind_special.to_owned(),
-                },
-            );
-            if let Some(time) = entry.modified {
-                fact(t().col_modified, format::time(time));
-            }
-        }
-        let mut bytes: u64 = self.items.iter().map(|(_, entry)| entry.size).sum();
-        let (mut files, mut folders, mut complete) = (0, 0, true);
-        for measure in &self.folders {
-            let size = measure.size();
-            bytes += size.bytes;
-            files += size.files;
-            folders += size.folders;
-            complete &= size.complete;
-        }
-        let text = fill(t().bytes, &[&format::size(bytes), &format::exact(bytes)]);
-        fact(
-            t().col_size,
-            if complete {
-                text
-            } else {
-                fill(t().at_least, &[&text])
-            },
-        );
-        if !self.folders.is_empty() {
-            let numbers = [&format::exact(files), &format::exact(folders)];
-            fact(
-                t().contains,
-                fill(t().files_and_folders, &[numbers[0], numbers[1]]),
-            );
-        }
-    }
-}
-
-fn permissions(ui: &mut Ui, mode: &mut u32) {
-    let p = palette(ui);
-    let frame = Frame::new()
-        .stroke(Stroke::new(1.0_f32, p.border))
-        .corner_radius(theme::RADIUS)
-        .inner_margin(12);
-    frame.show(ui, |ui| {
-        Grid::new("mode")
-            .num_columns(4)
-            .spacing([20.0, 6.0])
-            .show(ui, |ui| {
-                let text = format!("{} {:03o}", format::mode(*mode), *mode & 0o777);
-                ui.label(RichText::new(text).monospace().color(p.dim));
-                for title in [t().read, t().write, t().execute] {
-                    note(ui, title);
-                }
-                ui.end_row();
-                for (row, who) in [t().owner, t().group, t().others].into_iter().enumerate() {
-                    ui.label(who);
-                    for (column, what) in [t().read, t().write, t().execute].into_iter().enumerate()
-                    {
-                        let bit = 1 << (8 - (row * 3 + column));
-                        let mut on = *mode & bit != 0;
-                        let response = ui.checkbox(&mut on, "");
-                        let label = format!("{who}: {what}");
-                        response.widget_info(|| {
-                            WidgetInfo::selected(WidgetType::Checkbox, true, on, &label)
-                        });
-                        if response.changed() {
-                            *mode ^= bit;
-                        }
-                    }
-                    ui.end_row();
-                }
-            });
-    });
 }

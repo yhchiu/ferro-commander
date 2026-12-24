@@ -179,6 +179,7 @@ fn write(fs: &dyn Vfs, to: &str, data: &[u8]) -> Result<()> {
         meta: MetaChange {
             modified: Some(TIME),
             mode: Some(0o640),
+            ..MetaChange::default()
         },
         ..WriteOptions::new(WriteMode::Overwrite)
     };
@@ -450,6 +451,7 @@ fn several_changes_take_effect_together() {
         let change = MetaChange {
             modified: Some(TIME),
             mode: Some(0o700),
+            ..MetaChange::default()
         };
         changes.set_meta(&path("four"), &change).unwrap();
         changes.set_meta(&path("b/c"), &change).unwrap();
@@ -592,6 +594,7 @@ fn attributes_can_be_changed() {
     let change = |time, mode| MetaChange {
         modified: time,
         mode,
+        ..MetaChange::default()
     };
     // Old programs only knew the time on the clock, and no permissions.
     let mut zip = RawZip::default();
@@ -657,7 +660,7 @@ fn encrypted_archives_stay_encrypted() {
     file.rename(&path("new"), &path("newer"), false).unwrap();
     let change = MetaChange {
         modified: Some(TIME),
-        mode: None,
+        ..MetaChange::default()
     };
     file.set_meta(&path("old/way"), &change).unwrap();
     // But this would not be encrypted.

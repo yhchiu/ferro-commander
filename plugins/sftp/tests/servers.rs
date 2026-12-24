@@ -137,7 +137,11 @@ fn permissions_can_be_changed() {
         let file = folder.child("file");
         write(fs, &file, WriteMode::CreateNew, b"old").unwrap();
         let set = |mode, modified| {
-            let change = MetaChange { mode, modified };
+            let change = MetaChange {
+                mode,
+                modified,
+                ..MetaChange::default()
+            };
             fs.set_meta(&file, &change)
         };
         set(Some(0o400), Some(86_400_000)).unwrap();

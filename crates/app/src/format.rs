@@ -4,7 +4,11 @@ use crate::i18n::{fill, t};
 use ferro_core::Location;
 use ferro_plugin::{abi::ABI_VERSION, host::LoadError};
 use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, VfsError};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{
+    Timestamp,
+    civil::{Date, Time},
+    tz::TimeZone,
+};
 use std::path::MAIN_SEPARATOR_STR;
 
 /// Three significant digits and a unit.
@@ -47,13 +51,46 @@ pub fn time(milliseconds: i64) -> String {
 }
 
 fn time_in(milliseconds: i64, zone: &TimeZone) -> String {
+    write_time(milliseconds, zone, "%Y-%m-%d %H:%M")
+}
+
+fn write_time(milliseconds: i64, zone: &TimeZone, format: &str) -> String {
     match Timestamp::from_millisecond(milliseconds) {
         Ok(time) => time
             .to_zoned_datetime(zone.clone())
-            .strftime("%Y-%m-%d %H:%M")
+            .strftime(format)
             .to_string(),
         Err(_) => String::new(),
     }
+}
+
+/// Local time with seconds, which [`parse_time`] understands.
+pub fn exact_time(milliseconds: i64) -> String {
+    write_time(milliseconds, &TimeZone::system(), "%Y-%m-%d %H:%M:%S")
+}
+
+/// The time it is, like [`exact_time`].
+pub fn now() -> String {
+    exact_time(Timestamp::now().as_millisecond())
+}
+
+/// Reads a local time, such as `2026-12-31 23:59`. Everything after the day can be missing.
+pub fn parse_time(text: &str) -> Option<i64> {
+    parse_time_in(text, &TimeZone::system())
+}
+
+fn parse_time_in(text: &str, zone: &TimeZone) -> Option<i64> {
+    let text = text.trim().replace('/', "-");
+    let time = match text.split_once(' ') {
+        None => Date::strptime("%Y-%m-%d", &text).ok()?.at(0, 0, 0, 0),
+        Some((date, time)) => {
+            let formats = ["%H:%M:%S", "%H:%M"].iter();
+            let mut times = formats.filter_map(|format| Time::strptime(format, time.trim()).ok());
+            let date = Date::strptime("%Y-%m-%d", date).ok()?;
+            date.to_datetime(times.next()?)
+        }
+    };
+    Some(zone.to_timestamp(time).ok()?.as_millisecond())
 }
 
 pub fn duration(seconds: u64) -> String {
@@ -234,6 +271,25 @@ mod tests {
         assert_eq!(duration(59), "0:59");
         assert_eq!(duration(3661), "1:01:01");
         assert_eq!(mode(0o754), "rwxr-xr--");
+    }
+
+    #[test]
+    fn times_can_be_typed() {
+        let day = 86_400_000;
+        for (text, expected) in [
+            ("1970-01-02", Some(day)),
+            (" 1970-01-02 00:01 ", Some(day + 60_000)),
+            ("1970/1/2 1:02:03", Some(day + 3_723_000)),
+            ("1969-12-31 23:59:59", Some(-1000)),
+            ("1970-02-30", None),
+            ("1970-01-02 25:00", None),
+            ("yesterday", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_time_in(text, &TimeZone::UTC), expected, "{text}");
+        }
+        let now = now();
+        assert_eq!(parse_time(&now).map(exact_time), Some(now));
     }
 
     #[test]

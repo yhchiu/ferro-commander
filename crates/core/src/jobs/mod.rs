@@ -6,7 +6,9 @@
 mod run;
 
 use crate::{
-    Location, checksum,
+    Location,
+    attributes::Attributes,
+    checksum,
     sync::{Plan, Side, Step},
 };
 use ferro_vfs::{Entry, VPath, Vfs, VfsError};
@@ -52,8 +54,9 @@ pub struct Package {
     pub folder: Option<String>,
 }
 
-/// Something in an archive that cannot be read, found by [`Action::Check`], or a file
-/// that is not like its checksum, found by [`Action::Verify`].
+/// Something in an archive that cannot be read, found by [`Action::Check`], a file that is
+/// not like its checksum, found by [`Action::Verify`], or something that keeps its
+/// attributes in spite of [`Action::Change`].
 #[derive(Debug, Clone)]
 pub struct Problem {
     /// Which of the archives this is about.
@@ -102,6 +105,12 @@ pub enum Action {
         fs: Arc<dyn Vfs>,
         items: Vec<VPath>,
         to: Location,
+    },
+    /// Changes permissions and the like. [`Job::problems`] tells where that failed.
+    Change {
+        fs: Arc<dyn Vfs>,
+        items: Vec<VPath>,
+        attributes: Attributes,
     },
     Delete {
         fs: Arc<dyn Vfs>,
@@ -195,6 +204,18 @@ impl Action {
                     folders
                 }
             },
+            Action::Change {
+                fs,
+                items,
+                attributes,
+            } => {
+                let mut folders = parents(fs, items);
+                if attributes.inside.is_some() {
+                    let items = items.iter().cloned();
+                    folders.extend(items.map(|item| Location::new(fs.clone(), item)));
+                }
+                folders
+            }
             Action::Delete { fs, items } | Action::Trash { fs, items } => parents(fs, items),
             Action::Sync { plan, .. } => Side::BOTH.map(|side| changed_by(plan, side)).concat(),
         };
@@ -563,7 +584,7 @@ impl Job {
         }
     }
 
-    /// What [`Action::Check`] or [`Action::Verify`] has found so far.
+    /// What [`Action::Check`], [`Action::Verify`] or [`Action::Change`] has found so far.
     pub fn problems(&self) -> Vec<Problem> {
         self.shared.lock().problems.clone()
     }

@@ -146,10 +146,7 @@ impl Plugin for MemoryPlugin {
             }
             nodes.extend(content.items.into_iter().map(|(path, data)| {
                 let node = match data {
-                    Some(data) => Node::File {
-                        data: data.into(),
-                        modified: None,
-                    },
+                    Some(data) => Node::file(data.into()),
                     None => Node::Dir,
                 };
                 (path, node)
@@ -177,7 +174,20 @@ enum Node {
     File {
         data: Arc<Vec<u8>>,
         modified: Option<i64>,
+        readonly: bool,
+        hidden: bool,
     },
+}
+
+impl Node {
+    fn file(data: Arc<Vec<u8>>) -> Self {
+        Self::File {
+            data,
+            modified: None,
+            readonly: false,
+            hidden: false,
+        }
+    }
 }
 
 /// Every item but the root, which always exists.
@@ -259,9 +269,16 @@ fn entry(path: &VPath, node: &Node) -> Entry {
     let name = path.name().unwrap_or("/");
     match node {
         Node::Dir => Entry::new(name, Kind::Dir),
-        Node::File { data, modified } => Entry {
+        Node::File {
+            data,
+            modified,
+            readonly,
+            hidden,
+        } => Entry {
             size: data.len() as u64,
             modified: *modified,
+            readonly: *readonly,
+            hidden: *hidden,
             ..Entry::new(name, Kind::File)
         },
     }
@@ -301,6 +318,8 @@ impl Vfs for MemoryFs {
             // Changes in a file take effect together. As a server, this wants to be treated
             // like most others.
             caps |= Caps::APPEARS_COMPLETE;
+        } else {
+            caps |= Caps::SET_MARKS;
         }
         match self.size {
             Some(_) => caps | Caps::SPACE,
@@ -437,8 +456,15 @@ impl Vfs for MemoryFs {
 
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
         match lock(&self.nodes).get_mut(path) {
-            Some(Node::File { modified, .. }) => {
+            Some(Node::File {
+                modified,
+                readonly,
+                hidden,
+                ..
+            }) => {
                 *modified = change.modified.or(*modified);
+                *readonly = change.readonly.unwrap_or(*readonly);
+                *hidden = change.hidden.unwrap_or(*hidden);
                 Ok(())
             }
             Some(Node::Dir) => Ok(()),
@@ -494,10 +520,7 @@ impl Write for Writer {
 
 impl WriteStream for Writer {
     fn finish(self: Box<Self>) -> Result<()> {
-        let node = Node::File {
-            data: Arc::new(self.data),
-            modified: None,
-        };
+        let node = Node::file(Arc::new(self.data));
         lock(&self.nodes).insert(self.path, node);
         Ok(())
     }

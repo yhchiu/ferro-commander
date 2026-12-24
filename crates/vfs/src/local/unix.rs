@@ -8,7 +8,7 @@ use std::{
         fs::{MetadataExt, PermissionsExt},
     },
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub const CAPS: Caps = Caps(Caps::SET_MODE.0 | Caps::SYMLINK.0);
@@ -107,12 +107,47 @@ fn rename_no_replace(_from: &Path, _to: &Path) -> io::Result<Option<()>> {
 }
 
 pub fn set_modified(path: &Path, time: SystemTime) -> io::Result<()> {
-    // Opening for reading is enough on Unix and also works for folders.
-    File::open(path)?.set_modified(time)
+    let path = c_path(path)?;
+    // Whole seconds are rounded down, also before the epoch.
+    let (seconds, nanos) = match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => (after.as_secs() as i64, after.subsec_nanos()),
+        Err(before) => match before.duration() {
+            exact if exact.subsec_nanos() == 0 => (-(exact.as_secs() as i64), 0),
+            before => {
+                let nanos = 1_000_000_000 - before.subsec_nanos();
+                (-(before.as_secs() as i64) - 1, nanos)
+            }
+        },
+    };
+    let unchanged = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: libc::UTIME_OMIT,
+    };
+    let modified = libc::timespec {
+        tv_sec: seconds as libc::time_t,
+        tv_nsec: nanos as libc::c_long,
+    };
+    // Nothing is opened: one may own a file without being allowed to read it, and a pipe
+    // would wait for somebody at its other end.
+    // SAFETY: the path is NUL-terminated, and there are the two times that are needed.
+    let result = unsafe {
+        let times = [unchanged, modified];
+        libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0)
+    };
+    match result {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+/// There are no such marks here: the permissions tell who can write, and the name whether
+/// a file is hidden.
+pub fn set_marks(_path: &Path, _readonly: Option<bool>, _hidden: Option<bool>) -> Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 pub fn create_symlink(path: &Path, target: &Path) -> Result<()> {

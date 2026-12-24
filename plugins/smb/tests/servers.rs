@@ -119,21 +119,11 @@ fn read_only_files_can_be_deleted() {
     let file = VPath::new("/files/smb-read-only");
     let options = WriteOptions::new(WriteMode::CreateNew);
     fs.open_write(&file, &options).unwrap().finish().unwrap();
-    // The program has no use for setting the attribute, so go around it.
-    let runtime = tokio::runtime::Runtime::new();
-    runtime.unwrap().block_on(async {
-        let server = std::env::var("FERRO_TEST_SERVER").unwrap();
-        let mut client = smb2::connect(&format!("{server}:4455"), TESTER[0].1, TESTER[1].1)
-            .await
-            .unwrap();
-        let share = client.connect_share("files").await.unwrap();
-        let attributes = smb2::FileAttributes(smb2::FileAttributes::READONLY);
-        let change = smb2::FileTimes::new().set_attributes(attributes);
-        client
-            .set_times(&share, "smb-read-only", change)
-            .await
-            .unwrap();
-    });
+    let change = MetaChange {
+        readonly: Some(true),
+        ..MetaChange::default()
+    };
+    fs.set_meta(&file, &change).unwrap();
     assert!(fs.stat(&file).unwrap().readonly);
     fs.remove_file(&file).unwrap();
     assert_eq!(fs.stat(&file).unwrap_err().kind, ErrorKind::NotFound);

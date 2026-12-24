@@ -187,17 +187,68 @@ fn attributes(fs: &dyn Vfs, root: &VPath) {
         write(fs, &file, WriteMode::CreateNew, b"x").unwrap();
         let change = MetaChange {
             modified: Some(1_234_567_890_000),
-            mode: None,
+            ..MetaChange::default()
         };
         fs.set_meta(&file, &change).unwrap();
         assert_eq!(fs.stat(&file).unwrap().modified, change.modified);
         assert_eq!(fs.list(root).unwrap()[0].modified, change.modified);
         fs.remove_file(&file).unwrap();
     }
+    if fs.caps().has(Caps::SET_MODE) {
+        let (file, folder) = (root.child("limited"), root.child("limited folder"));
+        write(fs, &file, WriteMode::CreateNew, b"x").unwrap();
+        fs.create_dir(&folder).unwrap();
+        for (item, mode) in [(&file, 0o640), (&folder, 0o750), (&file, 0o600)] {
+            let change = MetaChange {
+                mode: Some(mode),
+                ..MetaChange::default()
+            };
+            fs.set_meta(item, &change).unwrap();
+            let is_right = |entry: &Entry| entry.mode.map(|found| found & 0o777) == Some(mode);
+            let entries = fs.list(root).unwrap();
+            let listed = entries
+                .iter()
+                .find(|entry| Some(&*entry.name) == item.name());
+            assert!(is_right(listed.unwrap()), "{listed:?} instead of {mode:o}");
+            let entry = fs.stat(item).unwrap();
+            assert!(entry.mode.is_none() || is_right(&entry), "{entry:?}");
+        }
+        fs.remove_file(&file).unwrap();
+        fs.remove_dir(&folder).unwrap();
+    }
+    if fs.caps().has(Caps::SET_MARKS) {
+        marks(fs, root);
+    }
     if fs.caps().has(Caps::SPACE) {
         let space = fs.space(root).unwrap();
         assert!(space.total > 0 && space.free <= space.total, "{space:?}");
     }
+}
+
+fn marks(fs: &dyn Vfs, root: &VPath) {
+    let file = root.child("marked");
+    write(fs, &file, WriteMode::CreateNew, b"x").unwrap();
+    let before = fs.stat(&file).unwrap();
+    assert!(!before.readonly && !before.hidden, "{before:?}");
+    // Each of them leaves the other one alone.
+    for (readonly, hidden, expected) in [
+        (Some(true), None, (true, false)),
+        (None, Some(true), (true, true)),
+        (Some(false), None, (false, true)),
+        (Some(true), Some(false), (true, false)),
+        (Some(false), Some(false), (false, false)),
+    ] {
+        let change = MetaChange {
+            readonly,
+            hidden,
+            ..MetaChange::default()
+        };
+        fs.set_meta(&file, &change).unwrap();
+        let found = fs.stat(&file).unwrap();
+        assert_eq!((found.readonly, found.hidden), expected, "{change:?}");
+        assert_eq!(found.modified, before.modified, "{change:?}");
+    }
+    fs.remove_file(&file).unwrap();
 }
 
 fn abandoned_streams(fs: &dyn Vfs, root: &VPath) {

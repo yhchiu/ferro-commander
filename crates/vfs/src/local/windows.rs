@@ -7,19 +7,22 @@ use std::{
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
     },
     path::{Component, Path, PathBuf, Prefix},
     time::SystemTime,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_NO_BUFFERING, FILE_WRITE_ATTRIBUTES, GetDiskFreeSpaceExW, GetLogicalDrives,
-    MoveFileExW,
+    FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+    FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
+    FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_TEMPORARY, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_NO_BUFFERING, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES, FileBasicInfo,
+    GetDiskFreeSpaceExW, GetLogicalDrives, MoveFileExW, SetFileInformationByHandle,
 };
 
 /// Creating symbolic links needs a privilege that ordinary accounts lack, so
 /// links are copied as the files they point to.
-pub const CAPS: Caps = Caps(0);
+pub const CAPS: Caps = Caps::SET_MARKS;
 
 /// Folder of the virtual tree that holds network shares: `\\server\share`
 /// is `/UNC/server/share`.
@@ -227,6 +230,59 @@ pub fn set_modified(path: &Path, time: SystemTime) -> io::Result<()> {
 
 pub fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
     Ok(())
+}
+
+pub fn set_marks(path: &Path, readonly: Option<bool>, hidden: Option<bool>) -> Result<()> {
+    /// What can be set at all. The rest describes how a file is stored.
+    const SETTABLE: u32 = FILE_ATTRIBUTE_READONLY
+        | FILE_ATTRIBUTE_HIDDEN
+        | FILE_ATTRIBUTE_SYSTEM
+        | FILE_ATTRIBUTE_ARCHIVE
+        | FILE_ATTRIBUTE_TEMPORARY
+        | FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+    // Follows a link, like everything else that is changed here.
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let old = file.metadata()?.file_attributes() & SETTABLE;
+    let mut new = old;
+    for (mark, is_set) in [
+        (FILE_ATTRIBUTE_READONLY, readonly),
+        (FILE_ATTRIBUTE_HIDDEN, hidden),
+    ] {
+        match is_set {
+            Some(true) => new |= mark,
+            Some(false) => new &= !mark,
+            None => {}
+        }
+    }
+    if new == old {
+        return Ok(());
+    }
+    if new == 0 {
+        // Zero means that nothing changes, which it does for the times.
+        new = FILE_ATTRIBUTE_NORMAL;
+    }
+    let info = FILE_BASIC_INFO {
+        CreationTime: 0,
+        LastAccessTime: 0,
+        LastWriteTime: 0,
+        ChangeTime: 0,
+        FileAttributes: new,
+    };
+    // SAFETY: the file is open, and the pointer is to a value of the kind and size that
+    // the call is told.
+    let success = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    Ok(check(success)?)
 }
 
 pub fn create_symlink(_path: &Path, _target: &Path) -> Result<()> {

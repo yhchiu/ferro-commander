@@ -532,6 +532,7 @@ fn add_small(state: &State, path: &Path, output: &mut Output) -> Result<(Header,
     let change = MetaChange {
         modified: entry.modified,
         mode: entry.mode,
+        ..MetaChange::default()
     };
     let item = Item::new(path.path.clone(), &change);
     let target = match &entry.content {

@@ -37,7 +37,11 @@ pub fn parse_mlsx(line: &str) -> Option<Entry> {
             }
             "size" => entry.size = value.parse().unwrap_or(0),
             "modify" => entry.modified = parse_time(value),
-            "unix.mode" => entry.mode = u32::from_str_radix(value, 8).ok().map(|m| m & 0o7777),
+            "unix.mode" => {
+                // Some servers that are written in Python have `0o755` here.
+                let digits = value.strip_prefix("0o").unwrap_or(value);
+                entry.mode = u32::from_str_radix(digits, 8).ok().map(|m| m & 0o7777);
+            }
             _ => {}
         }
     }
@@ -144,12 +148,28 @@ fn unix_date(month: i8, day: &str, time: &str, now: DateTime) -> Option<i64> {
     to_millis(this_year.or_else(|| date(now.year() - 1))?)
 }
 
+/// Asks for the permissions, too, if a server only tells them on demand. `offered` is what
+/// it can tell, such as `size*;modify*;UNIX.mode;`, with a mark for what it tells already.
+pub fn with_mode(offered: &str) -> Option<String> {
+    let facts = || offered.split(';').map(str::trim);
+    let mode = facts().find(|fact| fact.eq_ignore_ascii_case("UNIX.mode"))?;
+    let told = facts().filter_map(|fact| fact.strip_suffix('*'));
+    Some(told.chain([mode]).map(|fact| format!("{fact};")).collect())
+}
+
 /// Turns `-rwxr-x---` into its number.
 fn mode(permissions: &str) -> Option<u32> {
     let bits = permissions.as_bytes().get(1..10)?;
     Some(bits.iter().enumerate().fold(0, |mode, (index, flag)| {
         let is_set = !matches!(flag, b'-' | b'S' | b'T');
-        mode | u32::from(is_set) << (8 - index)
+        // The place of `x` tells about another bit as well.
+        let special = match flag {
+            b's' | b'S' if index == 2 => 0o4000,
+            b's' | b'S' if index == 5 => 0o2000,
+            b't' | b'T' if index == 8 => 0o1000,
+            _ => 0,
+        };
+        mode | special | u32::from(is_set) << (8 - index)
     }))
 }
 
@@ -222,6 +242,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn permissions_are_asked_for_if_the_server_can_tell_them() {
+        let asked = with_mode("type*;perm*;size*;modify*;unique;unix.mode;unix.uid;");
+        assert_eq!(asked.unwrap(), "type;perm;size;modify;unix.mode;");
+        assert_eq!(with_mode("type*;size*;modify*;UNIX.mode*;"), None);
+        assert_eq!(with_mode("Type*;Size*;Modify*"), None);
+    }
+
+    #[test]
     fn machine_listings() {
         let line = "type=file;size=1024;modify=20240131101500;UNIX.mode=0644; my; file.txt\r\n";
         let entry = parse_mlsx(line).unwrap();
@@ -236,6 +264,8 @@ mod tests {
             parse_mlsx("Type=dir;Size=4096; sub").unwrap().kind,
             Kind::Dir
         );
+        let entry = parse_mlsx("type=dir;unix.mode=0o755; sub").unwrap();
+        assert_eq!(entry.mode, Some(0o755));
         assert_eq!(parse_mlsx("type=cdir; /pub"), None);
         assert_eq!(
             parse_mlsx("type=dir; /pub/incoming").unwrap().name,
@@ -286,7 +316,7 @@ mod tests {
         assert_eq!(name("-rw-r--r--+ 1 u g 9999999999 Jan 01 2020 big"), "big");
         assert_eq!(
             list("-rwsr-xr-T 1 u g 1 Jan 01 2020 x").unwrap().mode,
-            Some(0o754)
+            Some(0o5754)
         );
     }
 

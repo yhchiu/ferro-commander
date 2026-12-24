@@ -1,5 +1,5 @@
 use crate::{
-    convert::{Item, from_millis},
+    convert::{Item, from_millis, with_marks},
     session::{Repeat, Session, split},
 };
 use ferro_plugin::vfs::*;
@@ -97,7 +97,7 @@ impl Vfs for SmbFs {
     }
 
     fn caps(&self) -> Caps {
-        Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::SPACE
+        Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::SPACE | Caps::SET_MARKS
     }
 
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
@@ -236,12 +236,22 @@ impl Vfs for SmbFs {
     }
 
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
-        let Some(modified) = change.modified else {
+        let mut times = FileTimes::new();
+        if let Some(modified) = change.modified {
+            times = times.set_modified(from_millis(modified));
+        }
+        let has_marks = change.readonly.is_some() || change.hidden.is_some();
+        if !has_marks && change.modified.is_none() {
             return Ok(());
-        };
+        }
         self.session
             .with_share(path, Repeat::Safe, async |client, tree, path| {
-                let times = FileTimes::new().set_modified(from_millis(modified));
+                let mut times = times;
+                if has_marks {
+                    // The server only takes all attributes together.
+                    let old = client.stat(tree, path).await?.attributes;
+                    times = times.set_attributes(with_marks(old, change));
+                }
                 client.set_times(tree, path, times).await
             })
     }

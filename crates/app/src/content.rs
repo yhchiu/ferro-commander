@@ -366,9 +366,11 @@ pub fn replace(place: &Location, entry: &Entry, data: &[u8]) -> Result<()> {
     let new = parent.child(&format!(".{}.ferro-new", entry.name));
     let result = match write(&new, WriteMode::Overwrite) {
         Ok(()) => {
+            let is_marked = entry.hidden && fs.caps().has(Caps::SET_MARKS);
             let change = MetaChange {
                 mode: entry.mode,
-                modified: None,
+                hidden: is_marked.then_some(true),
+                ..MetaChange::default()
             };
             // Not everywhere possible, and not worth losing the text.
             let _ = fs.set_meta(&new, &change);

@@ -59,7 +59,8 @@ pub trait Vfs: Send + Sync {
     /// Lists a folder, without `.` and `..`, in no particular order.
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>>;
 
-    /// Describes one item. A symbolic link is described itself, not its target.
+    /// Describes one item. A symbolic link is described itself, not its target. Some
+    /// servers tell the permissions only in the listing of its folder.
     fn stat(&self, path: &VPath) -> Result<Entry>;
 
     /// Opens a file for reading, starting at `offset`.
@@ -88,7 +89,7 @@ pub trait Vfs: Send + Sync {
     /// and with [`ErrorKind::CrossDevice`] if the data would have to be copied.
     fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()>;
 
-    /// Applies a time or permissions.
+    /// Applies a time, permissions or marks. Those of a link are the ones of its target.
     fn set_meta(&self, _path: &VPath, _change: &MetaChange) -> Result<()> {
         Err(ErrorKind::Unsupported.into())
     }

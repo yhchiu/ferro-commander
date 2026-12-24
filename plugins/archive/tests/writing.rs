@@ -97,6 +97,7 @@ fn meta(mode: u32) -> MetaChange {
     MetaChange {
         modified: Some(TIME),
         mode: Some(mode),
+        ..MetaChange::default()
     }
 }
 

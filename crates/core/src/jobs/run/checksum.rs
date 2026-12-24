@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    checksum::{self, Hasher, read_list, relative, write_list},
+    checksum::{self, Hasher, common_folder, read_list, relative, write_list},
     jobs::{Proof, Save},
     sort::natural,
 };
@@ -366,16 +366,4 @@ fn find(fs: &dyn Vfs, path: &VPath, listings: &mut HashMap<VPath, Names>) -> Res
         true => Err(ErrorKind::IsADirectory.into()),
         false => Ok(entry),
     }
-}
-
-/// The folder that all items are in.
-fn common_folder(items: &[VPath]) -> VPath {
-    let mut folders = items.iter().filter_map(VPath::parent);
-    let mut common = folders.next().unwrap_or_else(VPath::root);
-    for folder in folders {
-        while !folder.starts_with(&common) {
-            common = common.parent().unwrap_or_else(VPath::root);
-        }
-    }
-    common
 }

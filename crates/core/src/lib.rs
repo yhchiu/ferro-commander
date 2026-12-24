@@ -3,6 +3,7 @@
 //! Everything here works on [`ferro_vfs::Vfs`], so it makes no difference
 //! whether a folder is local or on a server.
 
+pub mod attributes;
 pub mod checksum;
 pub mod compare;
 pub mod diff;

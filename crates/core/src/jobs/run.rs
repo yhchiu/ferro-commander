@@ -1,5 +1,6 @@
 //! The work of a job.
 
+mod attributes;
 mod checksum;
 mod parts;
 mod sync;
@@ -92,6 +93,11 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
             with_notes,
         } => runner.split(fs, items, to, *part, *with_notes),
         Action::Combine { fs, items, to } => runner.combine(fs, items, to),
+        Action::Change {
+            fs,
+            items,
+            attributes,
+        } => runner.change(fs, items, attributes),
         Action::Delete { fs, items } => runner.delete(fs, items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
         Action::Sync {
@@ -715,9 +721,9 @@ impl Runner<'_> {
                 Err(error) => error,
             };
             problem = Some(error.clone());
-            match error.kind {
-                ErrorKind::ConnectionFailed | ErrorKind::Timeout => Err(error),
-                _ => Ok(None),
+            match is_lost(&error) {
+                true => Err(error),
+                false => Ok(None),
             }
         })?;
         // Everything fails once the job is cancelled.
@@ -1760,6 +1766,11 @@ enum Outcome {
     Exists(Entry),
 }
 
+/// Whether the connection is lost, which may come back.
+fn is_lost(error: &VfsError) -> bool {
+    matches!(error.kind, ErrorKind::ConnectionFailed | ErrorKind::Timeout)
+}
+
 /// Where the archive `to` is, if that is in `from`.
 fn archive_among(from: &Arc<dyn Vfs>, to: &Arc<dyn Vfs>) -> Option<VPath> {
     let (fs, path) = to.origin()?;
@@ -1905,5 +1916,6 @@ fn attributes(fs: &dyn Vfs, entry: &Entry) -> MetaChange {
     MetaChange {
         modified: entry.modified.filter(|_| caps.has(Caps::SET_MODIFIED)),
         mode: entry.mode.filter(|_| caps.has(Caps::SET_MODE)),
+        ..MetaChange::default()
     }
 }

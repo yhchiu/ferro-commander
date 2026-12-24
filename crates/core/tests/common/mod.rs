@@ -26,6 +26,7 @@ pub struct Remote {
     pub damage: Option<Arc<AtomicU64>>,
     /// Refuses to append, like WebDAV.
     pub needs_whole_files: bool,
+    pub lists_modes: bool,
 }
 
 impl Default for Remote {
@@ -36,6 +37,7 @@ impl Default for Remote {
             line: None,
             damage: None,
             needs_whole_files: false,
+            lists_modes: false,
         }
     }
 }
@@ -416,6 +418,14 @@ impl Remote {
         })
     }
 
+    /// Tells permissions only in listings, like some FTP servers.
+    pub fn listing_modes() -> Arc<dyn Vfs> {
+        Arc::new(Self {
+            lists_modes: true,
+            ..Self::default()
+        })
+    }
+
     /// A tree without folders on a volume of `total` bytes.
     pub fn with_disk(tree: &Tree, total: u64) -> (Location, Arc<Disk>) {
         let disk = Arc::new(Disk {
@@ -449,13 +459,20 @@ impl Vfs for Remote {
         if self.needs_whole_files {
             caps |= Caps::WHOLE_FILES;
         }
+        if self.lists_modes {
+            caps |= Caps::SET_MODE;
+        }
         caps
     }
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
         self.check("list", dir)?.list(dir)
     }
     fn stat(&self, path: &VPath) -> Result<Entry> {
-        self.check("stat", path)?.stat(path)
+        let entry = self.check("stat", path)?.stat(path)?;
+        Ok(Entry {
+            mode: entry.mode.filter(|_| !self.lists_modes),
+            ..entry
+        })
     }
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
         let stream = self.check("read", path)?.open_read(path, offset)?;
@@ -575,7 +592,7 @@ impl Tree {
     pub fn set_time(&self, name: &str, seconds: i64) {
         let change = MetaChange {
             modified: Some(seconds * 1000),
-            mode: None,
+            ..MetaChange::default()
         };
         LocalFs.set_meta(&self.path(name), &change).unwrap();
     }

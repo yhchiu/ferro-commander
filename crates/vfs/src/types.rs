@@ -119,6 +119,8 @@ impl Caps {
     /// A file appears once it is written completely, and what was there before stays
     /// until then. There is no use in writing it under another name first.
     pub const APPEARS_COMPLETE: Caps = Caps(1 << 8);
+    /// Items can be marked as read-only and as hidden, like on Windows.
+    pub const SET_MARKS: Caps = Caps(1 << 9);
 
     pub const fn has(self, other: Caps) -> bool {
         self.0 & other.0 == other.0
@@ -187,6 +189,11 @@ pub struct MetaChange {
     pub modified: Option<i64>,
     #[serde(default)]
     pub mode: Option<u32>,
+    /// The mark of Windows, which has nothing to do with the permissions.
+    #[serde(default)]
+    pub readonly: Option<bool>,
+    #[serde(default)]
+    pub hidden: Option<bool>,
 }
 
 #[cfg(test)]

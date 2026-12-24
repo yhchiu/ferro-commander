@@ -30,15 +30,14 @@ use crate::{
         archive_options::ArchiveOptions,
         compare::File,
         connect::ConnectForm,
-        dialogs::{
-            Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm, describe,
-        },
+        dialogs::{Dialog, NameForm, NameKind, Open, RemoveForm, TransferForm, describe},
         duplicates::DuplicatesPage,
         editor::Editor,
         extract::{Chosen, ExtractForm},
         files::naming::Naming,
         open_with::OpenWith,
         pack::{How, Order, PackForm},
+        properties::Properties,
         question::QuestionForm,
         rename::RenamePage,
         report::Report,
@@ -822,6 +821,9 @@ impl App {
                 Action::Verify(proofs) if finished.success => {
                     self.report_proofs(proofs, &finished.problems, finished.items);
                 }
+                Action::Change { items, .. } if finished.success => {
+                    self.report_changes(items, &finished.problems, finished.items);
+                }
                 Action::Sum { kind, save, .. } => {
                     self.report_sums(*kind, save, &finished.sums);
                 }
@@ -1528,6 +1530,20 @@ impl App {
         let archives = files.into_iter().map(|file| self.archives.to_check(file));
         let action = Action::Check(archives.collect());
         self.jobs.start(action, Then::Nothing, &self.context);
+    }
+
+    /// Tells what has the same attributes as before in spite of a change.
+    fn report_changes(
+        &mut self,
+        items: &[VPath],
+        problems: &[ferro_core::jobs::Problem],
+        count: u64,
+    ) {
+        if !problems.is_empty() {
+            let folder = ferro_core::checksum::common_folder(items);
+            let report = Report::of_changes(&folder, problems, count);
+            self.open_dialog(Dialog::Report(report));
+        }
     }
 
     fn report_check(

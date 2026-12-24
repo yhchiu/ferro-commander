@@ -70,6 +70,7 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Combine { .. } => (t().combining, icon::ARROWS_MERGE),
         Action::Trash { .. } => (t().trashing, icon::TRASH),
         Action::Delete { .. } => (t().deleting, icon::TRASH),
+        Action::Change { .. } => (t().changing, icon::SLIDERS_HORIZONTAL),
         Action::Sync { .. } => (t().syncing, icon::ARROWS_CLOCKWISE),
     }
 }
@@ -80,6 +81,7 @@ fn items(action: &Action) -> Vec<VPath> {
         Action::Copy(transfer) | Action::Move(transfer) => transfer.items.clone(),
         Action::Trash { items, .. }
         | Action::Delete { items, .. }
+        | Action::Change { items, .. }
         | Action::Sum { items, .. }
         | Action::Split { items, .. } => items.clone(),
         Action::Combine { items, .. } => {

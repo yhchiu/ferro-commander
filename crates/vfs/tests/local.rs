@@ -49,7 +49,7 @@ fn listing_describes_entries() {
     write(&dir.child("file.bin"), WriteMode::CreateNew, &[0; 1234]).unwrap();
     let change = MetaChange {
         modified: Some(1_500_000_000_000),
-        mode: None,
+        ..MetaChange::default()
     };
     LocalFs.set_meta(&dir.child("file.bin"), &change).unwrap();
     LocalFs.set_meta(&dir.child("folder"), &change).unwrap();

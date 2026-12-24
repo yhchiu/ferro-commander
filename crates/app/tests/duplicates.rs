@@ -19,7 +19,7 @@ fn window() -> Window {
     for (index, (name, _)) in files.iter().enumerate() {
         let change = MetaChange {
             modified: Some(2_000_000_000 + index as i64 * 60_000),
-            mode: None,
+            ..MetaChange::default()
         };
         let path = LocalFs::from_native(&window.path(&format!("left/{name}")));
         LocalFs.set_meta(&path, &change).unwrap();

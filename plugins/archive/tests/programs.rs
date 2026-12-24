@@ -244,6 +244,7 @@ fn pack(place: &Place, archive: &str, kind: &str, values: &[(&str, &str)]) {
     let meta = |mode| MetaChange {
         modified: Some(1_234_567_890_000),
         mode: Some(mode),
+        ..MetaChange::default()
     };
     let write = |path: &VPath, mode, data: &[u8]| {
         let options = WriteOptions {
@@ -380,6 +381,7 @@ fn the_usual_programs_understand_changed_archives() {
         let time = MetaChange {
             modified: Some(1_234_567_890_000),
             mode: Some(0o640),
+            ..MetaChange::default()
         };
         let touched = VPath::root().child(&plain[1].name);
         changes.set_meta(&touched, &time).unwrap();

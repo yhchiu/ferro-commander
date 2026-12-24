@@ -173,7 +173,11 @@ fn refusals_have_a_reason() {
         assert_eq!(kind(missing), ErrorKind::NotFound);
 
         let set = |mode, modified| {
-            let change = MetaChange { mode, modified };
+            let change = MetaChange {
+                mode,
+                modified,
+                ..MetaChange::default()
+            };
             fs.set_meta(&file, &change)
         };
         set(Some(0o440), Some(1_234_567_890_123)).unwrap();
@@ -194,7 +198,7 @@ fn the_user_is_who_the_form_says() {
     write(&*owner, &file, WriteMode::CreateNew, b"secret").unwrap();
     let change = MetaChange {
         mode: Some(0o600),
-        modified: None,
+        ..MetaChange::default()
     };
     owner.set_meta(&file, &change).unwrap();
     assert_eq!(read(&*owner, &file), b"secret");

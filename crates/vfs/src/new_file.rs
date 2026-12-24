@@ -122,14 +122,19 @@ impl NewFile {
             return Ok(());
         }
         let caps = self.fs.caps();
-        if replace && caps.has(Caps::SET_MODE) {
-            let mode = self.fs.stat(&self.target).ok().and_then(|old| old.mode);
-            if mode.is_some() {
-                let modified = None;
+        let is_known = caps.has(Caps::SET_MODE) || caps.has(Caps::SET_MARKS);
+        if replace
+            && is_known
+            && let Ok(old) = self.fs.stat(&self.target)
+        {
+            let change = MetaChange {
+                mode: old.mode.filter(|_| caps.has(Caps::SET_MODE)),
+                hidden: (old.hidden && caps.has(Caps::SET_MARKS)).then_some(true),
+                ..MetaChange::default()
+            };
+            if change != MetaChange::default() {
                 // No reason to give up on a file that is complete.
-                let _ = self
-                    .fs
-                    .set_meta(&self.place, &MetaChange { modified, mode });
+                let _ = self.fs.set_meta(&self.place, &change);
             }
         }
         self.put_in_place(replace)?;

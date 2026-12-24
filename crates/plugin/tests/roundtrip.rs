@@ -130,7 +130,7 @@ fn whole_surface_works_through_the_abi() {
 
     let change = MetaChange {
         modified: Some(42_000),
-        mode: None,
+        ..MetaChange::default()
     };
     fs.set_meta(&VPath::new("/文件/a.txt"), &change).unwrap();
     let entries = fs.list(&VPath::new("/文件")).unwrap();

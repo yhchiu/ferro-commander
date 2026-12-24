@@ -20,6 +20,7 @@ pub mod open_with;
 pub mod pack;
 pub mod pane;
 pub mod parts;
+pub mod properties;
 pub mod question;
 pub mod rename;
 pub mod report;

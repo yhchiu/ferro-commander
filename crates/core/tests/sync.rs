@@ -156,7 +156,7 @@ fn small_differences_of_time_are_rounding() {
         for (tree, time) in [(&a, left * 1000), (&b, right * 1000 + millis)] {
             let change = MetaChange {
                 modified: Some(time),
-                mode: None,
+                ..MetaChange::default()
             };
             LocalFs.set_meta(&tree.path("file"), &change).unwrap();
         }

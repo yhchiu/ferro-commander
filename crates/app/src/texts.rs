@@ -251,6 +251,24 @@ texts! {
     write: "Write", "寫入";
     execute: "Execute", "執行";
     apply: "Apply", "套用";
+    set_user_id: "Set user ID", "設定使用者 ID";
+    set_group_id: "Set group ID", "設定群組 ID";
+    sticky: "Sticky", "黏著位元";
+    as_a_number: "As a number", "以數字表示";
+    not_octal: "Permissions are three or four digits from 0 to 7.", "權限是三或四位數字，每一位是 0 到 7。";
+    readonly: "Read-only", "唯讀";
+    hidden: "Hidden", "隱藏";
+    unchanged: "Unchanged", "不變更";
+    set_to_now: "Set to now", "設為現在";
+    no_time: "The time has to look like 2026-12-31 23:59:00.", "時間的寫法必須像 2026-12-31 23:59:00。";
+    change_inside: "Also change everything in the folders", "資料夾內的所有項目也一併變更";
+    what_changes: "What changes", "變更對象";
+    files_and_folders_too: "Files and folders", "檔案與資料夾";
+    only_files: "Only files", "只有檔案";
+    only_folders: "Only folders", "只有資料夾";
+    links_stay: "Links stay as they are.", "連結維持不變。";
+    not_changed_title: "Not everything could be changed", "有些項目無法變更";
+    not_changed: "{0} of {1} items are as before:", "{1} 個項目中有 {0} 個維持原狀：";
     counting: "counting…", "計算中…";
     at_least: "at least {0}", "至少 {0}";
 
@@ -262,6 +280,7 @@ texts! {
     moving: "Moving {0} to {1}", "正在移動{0}到 {1}";
     trashing: "Moving {0} to the trash", "正在將{0}移到資源回收筒";
     deleting: "Deleting {0}", "正在刪除{0}";
+    changing: "Changing the attributes of {0}", "正在變更{0}的屬性";
     queued: "Waiting for other work", "等待其他工作";
     scanning: "Counting files", "計算檔案數量";
     verifying: "Verifying", "驗證中";

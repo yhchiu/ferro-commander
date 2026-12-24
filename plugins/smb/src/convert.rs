@@ -1,6 +1,6 @@
 //! Translation between the terms of the protocol and those of the program.
 
-use ferro_plugin::vfs::{Entry, ErrorKind, Kind, VfsError};
+use ferro_plugin::vfs::{Entry, ErrorKind, Kind, MetaChange, VfsError};
 use smb2::{FileAttributes, pack::FileTime, types::status::NtStatus};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -62,6 +62,22 @@ pub fn from_millis(millis: i64) -> SystemTime {
     }
 }
 
+/// The attributes that a file with those of `old` gets.
+pub fn with_marks(old: FileAttributes, change: &MetaChange) -> FileAttributes {
+    let marks = [
+        (FileAttributes::READONLY, change.readonly),
+        (FileAttributes::HIDDEN, change.hidden),
+    ];
+    let new = marks
+        .iter()
+        .fold(old.0, |all, (mark, is_set)| match is_set {
+            Some(true) => all | mark,
+            Some(false) => all & !mark,
+            None => all,
+        });
+    FileAttributes(new)
+}
+
 pub struct Item {
     pub name: String,
     pub size: u64,
@@ -94,6 +110,19 @@ impl From<Item> for Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marks_leave_other_attributes_alone() {
+        let old = FileAttributes(FileAttributes::SYSTEM | FileAttributes::HIDDEN);
+        let change = MetaChange {
+            readonly: Some(true),
+            hidden: Some(false),
+            ..MetaChange::default()
+        };
+        let new = with_marks(old, &change);
+        assert_eq!(new.0, FileAttributes::SYSTEM | FileAttributes::READONLY);
+        assert_eq!(with_marks(old, &MetaChange::default()), old);
+    }
 
     #[test]
     fn times_convert_both_ways() {

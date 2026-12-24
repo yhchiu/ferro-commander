@@ -83,6 +83,16 @@ impl Report {
         Self::errors(title, note, lines.collect())
     }
 
+    /// What has the same attributes as before. `items` is how many should have others.
+    pub fn of_changes(folder: &VPath, problems: &[Problem], items: u64) -> Self {
+        let lines = problems.iter().map(|problem| {
+            let place = relative(folder, &problem.path);
+            (display(&place).into_owned(), reason(problem))
+        });
+        let note = fill(t().not_changed, &[&problems.len(), &items]);
+        Self::errors(t().not_changed_title.to_owned(), note, lines.collect())
+    }
+
     /// Checksums of files, and where they were saved.
     pub fn of_sums(
         kind: checksum::Kind,

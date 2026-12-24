@@ -378,6 +378,18 @@ fn escape(file: &str) -> String {
     file.replace('\n', "\\n").replace('\r', "\\r")
 }
 
+/// The folder that all items are in.
+pub fn common_folder(items: &[VPath]) -> VPath {
+    let mut folders = items.iter().filter_map(VPath::parent);
+    let mut common = folders.next().unwrap_or_else(VPath::root);
+    for folder in folders {
+        while !folder.starts_with(&common) {
+            common = common.parent().unwrap_or_else(VPath::root);
+        }
+    }
+    common
+}
+
 /// The way from a folder to a file.
 pub fn relative(folder: &VPath, file: &VPath) -> String {
     let common = folder.segments().zip(file.segments());

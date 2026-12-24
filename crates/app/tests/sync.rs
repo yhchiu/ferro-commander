@@ -21,7 +21,7 @@ fn window(files: &[(&str, &str)]) -> Window {
         };
         let change = MetaChange {
             modified: Some(seconds * 1000),
-            mode: None,
+            ..MetaChange::default()
         };
         let path = LocalFs::from_native(&window.path(name));
         LocalFs.set_meta(&path, &change).unwrap();
