@@ -4,7 +4,7 @@ mod common;
 
 use common::{Remote, Tree, run_job};
 use ferro_core::{
-    attributes::{ALL_BITS, Attributes, Which},
+    attributes::{Attributes, Which},
     jobs::*,
 };
 use ferro_vfs::*;
@@ -159,7 +159,12 @@ mod permissions {
         assert_eq!(problems(&tree, &job), [""; 0]);
         assert_eq!(modes(&tree, &names), ["600", "600", "600", "4600"]);
 
-        let action = change(strict(), &tree, &["top"], to(ALL_BITS, 0o710));
+        let action = change(
+            strict(),
+            &tree,
+            &["top"],
+            to(ferro_core::attributes::ALL_BITS, 0o710),
+        );
         let (end, _, job) = run_job(action, &[]);
         assert_eq!(problems(&tree, &job), [""; 0]);
         assert_eq!((end.progress.items_done, end.progress.items_total), (4, 4));

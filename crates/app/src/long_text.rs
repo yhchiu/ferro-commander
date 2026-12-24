@@ -627,7 +627,7 @@ mod tests {
     use crate::content::{Text, encode};
     use encoding_rs::WINDOWS_1252;
     use ferro_vfs::LocalFs;
-    use std::fs::{self, File};
+    use std::fs;
 
     struct Long {
         _folder: tempfile::TempDir,
@@ -858,7 +858,7 @@ mod tests {
             .fs
             .native_path(&long.text.place.path)
             .unwrap();
-        let file = File::options().write(true).open(path).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
         file.set_len(SIZE).unwrap();
         file.write_all_at("\nin the 中 middle\n".as_bytes(), 3 << 30)
             .unwrap();

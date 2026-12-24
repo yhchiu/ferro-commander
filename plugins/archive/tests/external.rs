@@ -17,7 +17,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -587,23 +586,23 @@ fn the_middle_of_a_large_archive_is_not_far() {
     }
     let path = make(folder.path(), "a.wim", "7z a -twim -mx0 {} * >&2");
     let fs = open(&path, &Nobody).unwrap();
-    let started = Instant::now();
+    let started = std::time::Instant::now();
     for number in [4999, 20, 3000, 3001, 3002, 2000] {
         let found = read(&fs, &format!("f{number:05}")).unwrap();
         assert!(found == data(number), "{number}");
     }
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",
         started.elapsed()
     );
-    let started = Instant::now();
+    let started = std::time::Instant::now();
     for number in 1000..count {
         let found = read(&fs, &format!("f{number:05}")).unwrap();
         assert!(found == data(number), "{number}");
     }
     assert!(
-        started.elapsed() < Duration::from_secs(20),
+        started.elapsed() < std::time::Duration::from_secs(20),
         "{:?}",
         started.elapsed()
     );

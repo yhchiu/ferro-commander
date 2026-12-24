@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Remote, Tree, run};
+use common::{Tree, run};
 use ferro_core::jobs::*;
 use ferro_vfs::*;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ mod links {
     /// This computer tells where something really is. For a server, the program has to
     /// find out itself.
     fn places() -> [Arc<dyn Vfs>; 2] {
-        [Arc::new(LocalFs), Remote::working()]
+        [Arc::new(LocalFs), common::Remote::working()]
     }
 
     /// Copies everything without the links that lead back, and tells which ones those are.
