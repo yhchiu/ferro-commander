@@ -2,17 +2,17 @@
 
 mod common;
 
-use common::{Packed, Remote, Tree};
-use ferro_core::{Location, pattern::Pattern, sync::*};
+use common::{Archive, Packed, Remote, Tree, run};
+use ferro_core::{Location, jobs::*, pattern::Pattern, sync::*};
 use ferro_vfs::*;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
 
 const EVERYTHING: fn() -> Rules = || Rules {
     hidden: true,
     ..Rules::default()
 };
 
-fn compare(places: Pair<Location>, rules: Rules) -> Result<Plan> {
+fn compare(places: Pair<Location>, rules: Rules) -> Result<Plan, Failure> {
     let (over, wait) = mpsc::channel();
     let comparison = Comparison::start(places, rules, move || {
         let _ = over.send(());
@@ -20,6 +20,10 @@ fn compare(places: Pair<Location>, rules: Rules) -> Result<Plan> {
     wait.recv().unwrap();
     assert!(comparison.status().over);
     comparison.take().unwrap()
+}
+
+fn is_unreadable(failure: &Failure, kind: ErrorKind) -> bool {
+    matches!(failure, Failure::Unreadable(error) if error.kind == kind)
 }
 
 fn local(left: &Tree, right: &Tree) -> Pair<Location> {
@@ -330,10 +334,10 @@ fn a_lost_connection_ends_the_comparison() {
     let mut places = local(&left, &right);
     places.right.fs = Remote::refusing(refuse);
     let error = compare(places, EVERYTHING()).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::ConnectionFailed);
+    assert!(is_unreadable(&error, ErrorKind::ConnectionFailed));
     let missing = Pair::new(left.local().child("missing"), right.local());
     let error = compare(missing, EVERYTHING()).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::NotFound);
+    assert!(is_unreadable(&error, ErrorKind::NotFound));
 }
 
 /// A server on which files have the time when they were written, or which cannot be
@@ -544,7 +548,7 @@ fn passwords_need_not_be_given() {
     };
     let places = Pair::new(Location::new(Arc::new(packed), VPath::root()), left.local());
     let error = compare(places, EVERYTHING()).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Cancelled);
+    assert!(is_unreadable(&error, ErrorKind::Cancelled));
 }
 
 #[test]
@@ -572,17 +576,221 @@ fn a_comparison_can_be_stopped() {
 fn folders_in_each_other_are_noticed() {
     let tree = Tree::new("a/b/\nab/");
     let place = |name: &str| Location::new(Arc::new(LocalFs), tree.path(name));
-    assert!(overlap(&Pair::new(place("a"), place("a/b"))));
-    assert!(overlap(&Pair::new(place("a/b"), place("a"))));
-    assert!(overlap(&Pair::new(place("a"), place("a"))));
-    assert!(!overlap(&Pair::new(place("a"), place("ab"))));
+    let overlap = |left: Location, right: Location| {
+        let result = compare(Pair::new(left, right), EVERYTHING());
+        matches!(result, Err(Failure::Overlap))
+    };
+    assert!(overlap(place("a"), place("a/b")));
+    assert!(overlap(place("a/b"), place("a")));
+    assert!(overlap(place("a"), place("a")));
+    assert!(!overlap(place("a"), place("ab")));
     #[cfg(unix)]
     {
         tree.add("link->a/b");
-        assert!(overlap(&Pair::new(place("link"), place("a"))));
+        assert!(overlap(place("link"), place("a")));
     }
     let server = Remote::working();
     let there = |name: &str| Location::new(server.clone(), tree.path(name));
-    assert!(overlap(&Pair::new(there("a"), there("a/b"))));
-    assert!(!overlap(&Pair::new(place("a"), there("a/b"))));
+    assert!(overlap(there("a"), there("a/b")));
+    assert!(!overlap(place("a"), there("a/b")));
+}
+
+/// The plan for these folders, carried out as it is.
+fn carry_out(plan: Plan, answers: &[Answer]) -> (Snapshot, Vec<Question>) {
+    let action = Action::Sync {
+        plan: Arc::new(plan),
+        trash: false,
+        options: CopyOptions::default(),
+    };
+    run(action, answers)
+}
+
+fn plan(places: Pair<Location>, mode: Mode) -> Plan {
+    let mut plan = compare(places, EVERYTHING()).unwrap();
+    plan.suggest(mode);
+    plan
+}
+
+#[test]
+fn both_sides_get_what_they_miss() {
+    let (left, right) = different();
+    let plan = plan(local(&left, &right), Mode::Both);
+    let touched = Action::Sync {
+        plan: Arc::new(plan.clone()),
+        trash: false,
+        options: CopyOptions::default(),
+    }
+    .touched();
+    assert!(touched.contains(&left.local()));
+    assert!(touched.contains(&right.local().child("both").child("deep")));
+    assert!(!touched.contains(&right.local().child("both")));
+    let (end, _) = carry_out(plan, &[]);
+    let common = "both/deep/only left=1\nboth/deep/same=1\nboth/same=1\nleft/a=1\nleft/b/c=1
+        left/empty/\nnewer left=new\nnewer right=new\nonly left=1\nonly right=1\nright/a=1
+        right/b/\nsame=1";
+    left.expect(&format!("{common}\nclash/file=1\nother size=1"));
+    right.expect(&format!("{common}\nclash=1\nother size=22"));
+    let progress = end.progress;
+    assert_eq!((progress.items_done, progress.items_total), (13, 13));
+    assert_eq!(progress.bytes_done, progress.bytes_total);
+    assert_eq!(progress.skipped, 0);
+    // Nothing is left to do.
+    let plan = self::plan(local(&left, &right), Mode::Both);
+    assert!(plan.totals().is_nothing(), "{}", describe(&plan));
+}
+
+#[test]
+fn one_side_becomes_like_the_other() {
+    let (left, right) = different();
+    let before = left.text();
+    let (end, _) = carry_out(plan(local(&left, &right), Mode::Mirror(Side::Right)), &[]);
+    assert_eq!(end.progress.skipped, 0);
+    assert_eq!(left.text(), before);
+    right.expect(&before.replace("clash/file=1", "clash=1"));
+}
+
+#[test]
+fn updating_deletes_nothing() {
+    let (left, right) = different();
+    let before = right.text();
+    carry_out(plan(local(&left, &right), Mode::Update(Side::Left)), &[]);
+    assert_eq!(right.text(), before);
+    let text = left.text();
+    for line in [
+        "newer left=new",
+        "newer right=new",
+        "right/a=1",
+        "left/a=1",
+        "other size=22",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line} in {text}");
+    }
+}
+
+#[test]
+fn what_changed_meanwhile_is_not_lost() {
+    let left = Tree::new("replaced=newer\nnew=1");
+    let right = Tree::new("replaced=old\ndeleted=1\ngone=1\nfolder/deleted=1");
+    left.set_time("replaced", 2_000_000);
+    right.set_time("replaced", 1_000_000);
+    let plan = plan(local(&left, &right), Mode::Mirror(Side::Right));
+    right.add("replaced=changed\ndeleted=changed\nnew=other\nfolder/new=1");
+    std::fs::remove_file(right.native("gone")).unwrap();
+    let (end, asked) = carry_out(plan, &vec![Answer::Skip; 4]);
+    right.expect("replaced=changed\ndeleted=changed\nnew=other\nfolder/new=1");
+    assert_eq!(end.progress.skipped, 4);
+    let kinds: Vec<_> = asked
+        .iter()
+        .map(|question| match question {
+            Question::Failed { path, error, .. } => (path.name().unwrap(), Some(error.kind)),
+            Question::Exists { path, .. } => (path.name().unwrap(), None),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let expected = [
+        ("folder", Some(ErrorKind::NotEmpty)),
+        ("deleted", Some(ErrorKind::Other)),
+        ("new", None),
+        ("replaced", None),
+    ];
+    assert_eq!(kinds, expected);
+}
+
+#[test]
+fn a_folder_stays_if_something_in_it_does() {
+    let left = Tree::new("");
+    let right = Tree::new("a/b/stuck=1\na/b/c=1\na/d=1\ne=1");
+    let refuse = |operation: &str, path: &VPath| {
+        let is_stuck = operation == "remove" && path.name() == Some("stuck");
+        is_stuck.then_some(ErrorKind::PermissionDenied)
+    };
+    let mut places = local(&left, &right);
+    places.right.fs = Remote::refusing(refuse);
+    let (end, asked) = carry_out(plan(places, Mode::Mirror(Side::Right)), &[Answer::Skip]);
+    right.expect("a/b/stuck=1");
+    // The file and the two folders it is in.
+    assert_eq!(end.progress.skipped, 3);
+    assert_eq!(end.progress.items_done, 3);
+    assert_eq!(asked.len(), 1);
+}
+
+#[test]
+fn copies_keep_the_time_even_of_folders() {
+    let left = Tree::new("dir/sub/a=1");
+    let right = Tree::new("");
+    for name in ["dir/sub/a", "dir/sub", "dir"] {
+        left.set_time(name, 1_000_000);
+    }
+    let mut places = local(&left, &right);
+    places.right.fs = Remote::working();
+    carry_out(plan(places, Mode::Both), &[]);
+    for name in ["dir/sub/a", "dir/sub", "dir"] {
+        let time = LocalFs.stat(&right.path(name)).unwrap().modified;
+        assert_eq!(time, Some(1_000_000_000), "{name}");
+    }
+}
+
+#[test]
+fn archives_change_once() {
+    let left = Tree::new("a=1\nb/c=1\nchanged=new");
+    let archive = Archive::new(
+        "b/old=1\nchanged=old\ngone/x=1",
+        Location::new(Remote::working(), VPath::new("/files.zip")),
+    );
+    left.set_time("changed", 2_000_000);
+    archive.content.set_time("changed", 1_000_000);
+    let places = Pair::new(left.local(), archive.at("/"));
+    let plan = plan(places, Mode::Mirror(Side::Right));
+    // An archive that cannot be written stays as it was.
+    archive.failures.lock().unwrap().push(ErrorKind::NoSpace);
+    let before = archive.content.text();
+    let (end, _) = carry_out(plan.clone(), &[Answer::Skip]);
+    assert_eq!(archive.content.text(), before);
+    assert_eq!((end.progress.items_done, end.progress.skipped), (0, 6));
+    let (end, _) = carry_out(plan, &[]);
+    archive.content.expect("a=1\nb/c=1\nchanged=new");
+    assert_eq!((end.progress.items_done, end.progress.skipped), (6, 0));
+    assert_eq!(archive.syncs.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn too_little_space_is_noticed_before_the_first_copy() {
+    let left = Tree::new("a=12345678\nb=12345678");
+    let right = Tree::new("b=1234\ngone=1234");
+    left.set_time("b", 2_000_000);
+    right.set_time("b", 1_000_000);
+    let (place, disk) = Remote::with_disk(&right, 18);
+    let places = Pair::new(left.local(), place);
+    let plan = plan(places, Mode::Mirror(Side::Right));
+    // What is deleted makes room, so 14 bytes are free.
+    let action = Action::Sync {
+        plan: Arc::new(plan.clone()),
+        trash: false,
+        options: CopyOptions::default(),
+    };
+    disk.total.store(15, Ordering::Relaxed);
+    let job = Job::start(action, &Queue::new(1), || {});
+    let asking = common::wait_until(&job, |s| s.question.is_some());
+    let question = asking.question.unwrap();
+    let is_right = matches!(
+        question,
+        Question::NoSpace {
+            needed: 12,
+            free: 11
+        }
+    );
+    assert!(is_right, "{question:?}");
+    job.cancel();
+    common::wait_until(&job, |s| s.state.is_over());
+    right.expect("b=1234");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_go_along() {
+    let left = Tree::new("file=1\nlink->file\nto dir->/");
+    let right = Tree::new("link->elsewhere");
+    let plan = plan(local(&left, &right), Mode::Mirror(Side::Right));
+    carry_out(plan, &[]);
+    right.expect("file=1\nlink->file\nto dir->/");
 }

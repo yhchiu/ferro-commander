@@ -1,5 +1,7 @@
 //! The work of a job.
 
+mod sync;
+
 use super::{
     Action, Answer, CopyOptions, Direct, Names, Package, Problem, Progress, Question, Shared,
     State, Transfer,
@@ -75,6 +77,14 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         Action::Check(archives) => runner.check(archives),
         Action::Delete { fs, items } => runner.delete(fs, items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
+        Action::Sync {
+            plan,
+            trash,
+            options,
+        } => {
+            runner.use_options(*options);
+            runner.sync(plan, *trash)
+        }
     }
 }
 

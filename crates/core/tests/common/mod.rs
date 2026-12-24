@@ -264,7 +264,10 @@ fn copy_folder(from: &Path, to: &Path) {
             #[cfg(unix)]
             std::os::unix::fs::symlink(fs::read_link(item.path()).unwrap(), target).unwrap();
         } else {
-            fs::copy(item.path(), target).unwrap();
+            fs::copy(item.path(), &target).unwrap();
+            let time = item.metadata().unwrap().modified().unwrap();
+            let copy = fs::File::options().write(true).open(target).unwrap();
+            copy.set_modified(time).unwrap();
         }
     }
 }

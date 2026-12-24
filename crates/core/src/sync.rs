@@ -130,7 +130,7 @@ pub struct Item {
     pub relation: Relation,
     pub step: Step,
     /// The index of the folder that this is in, if that is an item as well.
-    folder: Option<usize>,
+    pub(crate) folder: Option<usize>,
     /// How many of the items after this one are in it.
     inside: usize,
     /// Whether these are all there is in this folder. Something may have been left out.
@@ -324,10 +324,20 @@ pub struct Status {
     pub bytes_total: u64,
 }
 
+/// Why there is no plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// One of the folders is in the other one, or both are the same.
+    Overlap,
+    /// One of the folders cannot be read. This is [`ErrorKind::Cancelled`] if the user did
+    /// not want to give a password.
+    Unreadable(VfsError),
+}
+
 #[derive(Default)]
 struct Shared {
     status: Status,
-    plan: Option<Result<Plan>>,
+    plan: Option<Result<Plan, Failure>>,
 }
 
 /// Two folders being compared in the background. Dropping it stops that.
@@ -350,8 +360,12 @@ impl Comparison {
             // Folders can be nested deeply.
             .stack_size(16 << 20)
             .spawn(move || {
-                let comparer = Comparer::new(&places, &rules, &shared, &stop);
-                let plan = comparer.run();
+                let plan = if overlap(&places) {
+                    Err(Failure::Overlap)
+                } else {
+                    let comparer = Comparer::new(&places, &rules, &shared, &stop);
+                    comparer.run().map_err(Failure::Unreadable)
+                };
                 let mut shared = lock(&shared);
                 shared.plan = Some(plan);
                 shared.status.over = true;
@@ -366,9 +380,8 @@ impl Comparison {
         lock(&self.shared).status.clone()
     }
 
-    /// The result, once it is there. Fails if one of the two folders cannot be read, and
-    /// with [`ErrorKind::Cancelled`] if the user did not want to give a password.
-    pub fn take(&self) -> Option<Result<Plan>> {
+    /// The result, once it is there.
+    pub fn take(&self) -> Option<Result<Plan, Failure>> {
         lock(&self.shared).plan.take()
     }
 }
@@ -384,7 +397,7 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 }
 
 /// Whether one of the folders is in the other one, so that they cannot become the same.
-pub fn overlap(places: &Pair<Location>) -> bool {
+fn overlap(places: &Pair<Location>) -> bool {
     let native = Pair::of(|side| {
         let place = &places[side];
         let path = place.fs.native_path(&place.path)?;

@@ -43,6 +43,7 @@ use crate::{
         search::SearchPage,
         settings::{Category, SettingsPage, Sources},
         sidebar::Place,
+        sync::SyncPage,
         toasts::Toasts,
         viewer::{QuickView, Series, Viewer},
     },
@@ -59,6 +60,7 @@ use ferro_core::{
     pattern::Pattern,
     search::Measure,
     sort::Column,
+    sync::Pair,
 };
 use ferro_plugin::{FileMode, host};
 use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, Vfs, VfsError};
@@ -793,6 +795,9 @@ impl App {
                 && finished.success
             {
                 self.report_check(archives, &finished.problems, finished.items);
+            }
+            if matches!(finished.action, Action::Sync { .. }) && finished.success {
+                self.toasts.good(t().synced.to_owned());
             }
             match finished.then {
                 Then::Open {
@@ -1911,6 +1916,14 @@ impl App {
                 } else {
                     fill(t().differences, &[&counts.0, &counts.1])
                 });
+            }
+            Command::Sync => {
+                let [left, right] =
+                    [0, 1].map(|side: usize| self.panes[side].tab().location.clone());
+                let hidden = self.settings.show_hidden;
+                let options = self.settings.copying();
+                let page = SyncPage::new(Pair::new(left, right), hidden, options, &context);
+                self.pages.push(Box::new(page));
             }
             Command::Sizes => {
                 let folders = self.tab().shown().filter(|item| item.kind.is_dir_like());

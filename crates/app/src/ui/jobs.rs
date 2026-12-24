@@ -18,6 +18,7 @@ use egui_phosphor::regular as icon;
 use ferro_core::{
     Location,
     jobs::{Action, Answer, Direct, Job, Question, Snapshot, State},
+    sync::Side,
 };
 use ferro_vfs::{Entry, VPath};
 use std::time::Duration;
@@ -64,6 +65,7 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Check(_) => (t().testing, icon::SEAL_CHECK),
         Action::Trash { .. } => (t().trashing, icon::TRASH),
         Action::Delete { .. } => (t().deleting, icon::TRASH),
+        Action::Sync { .. } => (t().syncing, icon::ARROWS_CLOCKWISE),
     }
 }
 
@@ -80,10 +82,15 @@ fn items(action: &Action) -> Vec<VPath> {
             let files = archives.iter().filter_map(Location::file);
             files.map(|file| file.path).collect()
         }
+        Action::Sync { .. } => Vec::new(),
     }
 }
 
 fn title(action: &Action) -> String {
+    if let Action::Sync { plan, .. } = action {
+        let places = Side::BOTH.map(|side| format::location(&plan.places[side]));
+        return fill(kind(action).0, &[&places[0], &places[1]]);
+    }
     let name = |path: &VPath| ferro_vfs::names::display(path.name().unwrap_or("/")).into_owned();
     let names: Vec<_> = items(action).iter().map(name).collect();
     fill(
@@ -432,6 +439,10 @@ fn versions(ui: &mut Ui, job: &Job, source: (&VPath, &Entry), target: (&VPath, &
         Action::Extract { packages, to, .. } => {
             let package = job.snapshot().progress.package;
             (&packages[package].top.fs, to)
+        }
+        Action::Sync { plan, .. } => {
+            let side = Side::BOTH[job.snapshot().progress.package];
+            (&plan.places[side.other()].fs, &plan.places[side])
         }
         Action::Check(_) | Action::Trash { .. } | Action::Delete { .. } => return,
     };

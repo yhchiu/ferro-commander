@@ -5,10 +5,13 @@
 
 mod run;
 
-use crate::Location;
+use crate::{
+    Location,
+    sync::{Plan, Side, Step},
+};
 use ferro_vfs::{Entry, VPath, Vfs, VfsError};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fmt,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -81,6 +84,13 @@ pub enum Action {
         fs: Arc<dyn Vfs>,
         items: Vec<VPath>,
     },
+    /// Makes two folders the same, as far as the user agreed to it.
+    Sync {
+        plan: Arc<Plan>,
+        /// Whether local files that have to go end up in the trash.
+        trash: bool,
+        options: CopyOptions,
+    },
 }
 
 impl Action {
@@ -111,6 +121,7 @@ impl Action {
             }
             Action::Check(_) => Vec::new(),
             Action::Delete { fs, items } | Action::Trash { fs, items } => parents(fs, items),
+            Action::Sync { plan, .. } => Side::BOTH.map(|side| changed_by(plan, side)).concat(),
         };
         // An archive has another size after that.
         for place in folders.clone() {
@@ -119,6 +130,20 @@ impl Action {
         }
         folders
     }
+}
+
+/// The folders on one side in which something changes.
+fn changed_by(plan: &Plan, side: Side) -> Vec<Location> {
+    let is_changed = |step: Step| matches!(step, Step::Copy(to) | Step::Delete(to) if to == side);
+    let changed = plan.items().iter().filter(|item| is_changed(item.step));
+    let folders: BTreeSet<_> = changed
+        .filter_map(|item| item.paths[side].parent())
+        .collect();
+    let fs = &plan.places[side].fs;
+    let folders = folders.into_iter();
+    folders
+        .map(|path| Location::new(fs.clone(), path))
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +181,7 @@ pub struct Progress {
     pub bytes_checked: u64,
     /// Whether this is what happens to the current item right now.
     pub is_checking: bool,
-    /// Which of several archives this is about.
+    /// Which of several archives this is about, or which of two sides changes.
     pub package: usize,
     /// Items left out because of an answer.
     pub skipped: u64,

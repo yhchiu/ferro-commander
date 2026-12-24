@@ -42,6 +42,7 @@ texts! {
     cmd_mark_pattern: "Mark by pattern", "依樣式選取";
     cmd_unmark_pattern: "Unmark by pattern", "依樣式取消選取";
     cmd_compare: "Compare folders", "比較資料夾";
+    cmd_sync: "Synchronise folders…", "同步資料夾…";
     cmd_sizes: "Calculate folder sizes", "計算資料夾大小";
     cmd_parent: "Parent folder", "上層資料夾";
     cmd_back: "Back", "上一個位置";
@@ -403,6 +404,51 @@ texts! {
     nothing_found: "Nothing found", "沒有找到任何項目";
     results_to_pane: "Show in pane", "送到面板";
     archives_to_pane: "Files in archives are represented by the archive", "壓縮檔內的檔案會以壓縮檔代表";
+
+    // Synchronising folders
+    sync_title: "Synchronise folders", "同步資料夾";
+    sync_mode: "Direction", "方向";
+    sync_both: "Both ways", "雙向";
+    update_right: "Update the right side", "更新右側";
+    update_left: "Update the left side", "更新左側";
+    mirror_right: "Make right like left", "讓右側與左側相同";
+    mirror_left: "Make left like right", "讓左側與右側相同";
+    sync_names: "Files | what to leave out", "檔案 | 要排除的項目";
+    by_content: "Compare contents", "比對內容";
+    by_content_hint: "Reads all files that have the same size on both sides. Otherwise, files with the same size and time are the same.", "讀取兩側大小相同的所有檔案。若不勾選，大小與時間相同就視為相同。";
+    show_same: "Show what is the same", "顯示相同的項目";
+    compare_again: "Compare again", "重新比對";
+    differences_list: "Differences", "差異";
+    left_side: "Left", "左側";
+    right_side: "Right", "右側";
+    sync_step: "What to do", "動作";
+    sync_found: "{0} items in {1} folders", "{1} 個資料夾，{0} 個項目";
+    sync_overlap: "One of the folders is in the other one, or both are the same.", "其中一個資料夾在另一個裡面，或兩者相同。";
+    sync_deleted: "{0} to delete", "刪除 {0} 個";
+    nothing_to_do: "Nothing to do", "沒有要做的動作";
+    not_compared: "{0} left out", "略過 {0} 個未比對";
+    sync_go: "Synchronise…", "同步…";
+    sync_ask: "Synchronise the folders now?", "現在要同步資料夾嗎？";
+    sync_now: "Synchronise", "開始同步";
+    sync_copies: "Copied into it: {0} ({1})", "複製過來：{0} 個（{1}）";
+    sync_replaces: "Of these, replacing other files: {0}", "其中取代原有檔案：{0} 個";
+    sync_deletes: "Deleted in it: {0}", "刪除：{0} 個";
+    sync_trash: "Move files of this computer to the trash", "本機的檔案移到資源回收筒";
+    syncing: "Synchronising {0} and {1}", "正在同步 {0} 與 {1}";
+    synced: "The folders are synchronised", "資料夾已同步";
+    rel_same: "same", "相同";
+    rel_only_left: "only on the left", "只在左側";
+    rel_only_right: "only on the right", "只在右側";
+    rel_newer_left: "newer on the left", "左側較新";
+    rel_newer_right: "newer on the right", "右側較新";
+    rel_different: "different, but none is newer", "內容不同，但分不出新舊";
+    rel_clash: "a folder on one side only", "一側是資料夾，另一側不是";
+    rel_unknown: "cannot be read", "無法讀取";
+    step_nothing: "Leave as it is", "不處理";
+    step_copy_left: "Copy to the left", "複製到左側";
+    step_copy_right: "Copy to the right", "複製到右側";
+    step_delete_left: "Delete on the left", "刪除左側";
+    step_delete_right: "Delete on the right", "刪除右側";
 
     // Renaming many files
     rename_name: "Name", "主檔名";

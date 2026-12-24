@@ -180,6 +180,7 @@ const TOOLS: Items = &[
     Some(Command::Search),
     Some(Command::MultiRename),
     Some(Command::Compare),
+    Some(Command::Sync),
     Some(Command::Connect),
     Some(Command::Terminal),
 ];

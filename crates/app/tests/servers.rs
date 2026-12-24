@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, SHIFT, Window, zip};
+use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window, zip};
 use egui::{Key, pos2};
 #[cfg(unix)]
 use ferro_app::settings::Settings;
@@ -412,6 +412,7 @@ fn ftp_with_tls() {
     let content = fs::read_to_string(window.path("left/back.txt")).unwrap();
     assert_eq!(content, "changed over the wire");
 
+    synchronise(&mut window);
     window.press(Key::Backspace);
     window.press(Key::F8);
     window.press(Key::Enter);
@@ -613,10 +614,67 @@ fn use_server(address: &str, title: &str, password: Option<&str>) {
         window.press_with(SHIFT, Key::Delete);
         window.press(Key::Enter);
     }
+    synchronise(&mut window);
     window.press(Key::Backspace);
     window.press_with(SHIFT, Key::Delete);
     window.press(Key::Enter);
     assert!(!window.names(1).contains(&folder));
+}
+
+/// Makes a folder on the server like one of this computer, first an empty one and then one
+/// with other files. The right pane shows a folder of the server, and is active.
+fn synchronise(window: &mut Window) {
+    window.press(Key::F7);
+    window.type_text("sync");
+    window.press(Key::Enter);
+    window.press(Key::Enter);
+    let folder = window.path("left/to sync");
+    fs::create_dir_all(folder.join("deep")).unwrap();
+    fs::write(folder.join("a.txt"), "one").unwrap();
+    fs::write(folder.join("deep/b.txt"), "two").unwrap();
+    window.press(Key::Tab);
+    window.press_with(CTRL, Key::L);
+    window.type_text(&format!("file://{}", folder.display()));
+    window.press(Key::Enter);
+    window.press_with(CTRL_SHIFT, Key::S);
+    assert!(
+        window.has("deep/b.txt: Copy to the right"),
+        "{}",
+        window.text()
+    );
+    window.press_with(CTRL, Key::Enter);
+    window.answer("Synchronise");
+    window.settle();
+    // Even if the server does not know when the files were changed.
+    let done = "Both folders have the same files";
+    window.press_with(CTRL_SHIFT, Key::S);
+    assert!(window.has(done), "{}", window.text());
+    window.press(Key::Escape);
+
+    fs::write(folder.join("a.txt"), "changed").unwrap();
+    fs::remove_dir_all(folder.join("deep")).unwrap();
+    window.press_with(CTRL_SHIFT, Key::S);
+    window.click_combo("Direction");
+    window.click("Make right like left");
+    assert!(window.has("a.txt: Copy to the right"), "{}", window.text());
+    assert!(window.has("deep/b.txt: Delete on the right"));
+    window.press_with(CTRL, Key::Enter);
+    window.answer("Synchronise");
+    window.settle();
+    assert_eq!(window.names(1), ["a.txt"]);
+    window.press_with(CTRL_SHIFT, Key::S);
+    window.click("Compare contents");
+    window.click("Compare again");
+    assert!(window.has(done), "{}", window.text());
+    window.press(Key::Escape);
+
+    window.press(Key::Backspace);
+    window.press(Key::Tab);
+    window.press(Key::Backspace);
+    window.select("sync");
+    window.press_with(SHIFT, Key::Delete);
+    window.press(Key::Enter);
+    assert!(!window.names(1).contains(&"sync".into()));
 }
 
 /// Where the servers of `scripts/test-servers` are.

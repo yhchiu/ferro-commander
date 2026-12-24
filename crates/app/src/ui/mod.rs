@@ -20,6 +20,7 @@ pub mod rename;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
+pub mod sync;
 pub mod toasts;
 pub mod toolbar;
 mod toolbar_editor;
