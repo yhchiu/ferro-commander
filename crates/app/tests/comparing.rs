@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, SHIFT, Window};
+use common::{ALT, CTRL, SHIFT, Window};
 use egui::Key;
 use std::{fmt::Write, fs};
 
@@ -196,7 +196,7 @@ fn a_file_that_was_changed_is_compared_again() {
     window.press_with(SHIFT, Key::F3);
     assert!(window.has("The files are the same"), "{}", window.text());
     fs::write(window.path("right/a.txt"), "same\nmore\n").unwrap();
-    window.press_with(common::CTRL, Key::R);
+    window.press_with(CTRL, Key::R);
     window.settle();
     assert!(
         window.has("1 difference") && window.has("more"),
@@ -204,7 +204,7 @@ fn a_file_that_was_changed_is_compared_again() {
         window.text()
     );
     fs::remove_file(window.path("right/a.txt")).unwrap();
-    window.press_with(common::CTRL, Key::R);
+    window.press_with(CTRL, Key::R);
     window.settle();
     assert!(
         window.text().contains("Cannot open a.txt"),
@@ -244,4 +244,117 @@ fn another_program_can_compare_files() {
         fs::read_to_string(&file).is_ok_and(|text| text == "left right")
     });
     assert!(window.has("Left pane"));
+}
+
+/// Two versions of a text with three differences, and different ways to write it.
+fn versions() -> Window {
+    let left = "eins\nzwei\ndrei\nvier\nfünf\n";
+    let right = "eins\r\n2\r\nzwei und\r\ndrei\r\nfünf\r\nsechs\r\n";
+    let right = encoding_rs::WINDOWS_1252.encode(right).0.into_owned();
+    let mut window = window(&[("a.txt", left.as_bytes())], &[("a.txt", &right)]);
+    window.select("a.txt");
+    window.press_with(SHIFT, Key::F3);
+    assert!(window.has("3 differences"), "{}", window.text());
+    window
+}
+
+fn right_file(window: &Window) -> String {
+    let data = fs::read(window.path("right/a.txt")).unwrap();
+    encoding_rs::WINDOWS_1252.decode(&data).0.into_owned()
+}
+
+#[test]
+fn differences_are_merged_taken_back_and_saved() {
+    let mut window = versions();
+    window.press_with(ALT, Key::ArrowRight);
+    assert!(window.has("2 differences") && window.has("1 / 2"));
+    window.picture("merging");
+    window.press_with(ALT, Key::ArrowDown);
+    window.press_with(ALT, Key::ArrowLeft);
+    assert!(window.has("1 difference") && window.text().matches("changed").count() == 2);
+    window.click("Undo");
+    assert!(window.has("2 / 2") && window.text().matches("changed").count() == 1);
+    window.press_with(CTRL, Key::Z);
+    assert!(window.has("1 / 3") && !window.text().contains("changed"));
+    assert!(!window.is_enabled("Undo"));
+    window.press_with(CTRL, Key::Y);
+    assert!(window.has("2 differences") && window.has("1 / 2"));
+
+    window.press_with(CTRL, Key::S);
+    // The file is written as it was before.
+    let expected = "eins\r\nzwei\r\ndrei\r\nfünf\r\nsechs\r\n";
+    assert_eq!(right_file(&window), expected);
+    assert_eq!(window.read("left/a.txt"), "eins\nzwei\ndrei\nvier\nfünf\n");
+    assert!(!window.text().contains("changed"), "{}", window.text());
+    // Undoing what was saved is a change again.
+    window.press_with(CTRL, Key::Z);
+    assert!(window.has("3 differences") && window.text().contains("changed"));
+    window.press_with(CTRL, Key::S);
+    assert_eq!(
+        right_file(&window),
+        expected.replace("zwei", "2\r\nzwei und")
+    );
+    window.press(Key::Escape);
+    assert_eq!(window.names(1), ["a.txt"]);
+}
+
+#[test]
+fn everything_can_be_merged_at_once() {
+    let mut window = versions();
+    window.click("Copy all");
+    window.click("All to the left");
+    let same = "The texts are the same, but the files are not";
+    assert!(window.has(same), "{}", window.text());
+    // Changes are not lost by accident.
+    window.press(Key::Escape);
+    assert!(
+        window.has("Save the changes to “a.txt”?"),
+        "{}",
+        window.text()
+    );
+    window.click("Cancel");
+    assert!(window.has(same));
+    window.press(Key::F10);
+    window.answer("Save");
+    window.settle();
+    assert!(window.has("Left pane"));
+    let expected = "eins\n2\nzwei und\ndrei\nfünf\nsechs\n";
+    assert_eq!(window.read("left/a.txt"), expected);
+
+    window.press_with(SHIFT, Key::F3);
+    assert!(window.has(same));
+    window.press(Key::Escape);
+    assert!(window.has("Left pane"));
+}
+
+#[test]
+fn changes_can_be_thrown_away() {
+    let mut window = versions();
+    let before = right_file(&window);
+    // The buttons of the second difference.
+    let count = |window: &Window| window.text().matches("Button Copy to the right").count();
+    assert_eq!(count(&window), 3);
+    window.press_with(ALT, Key::ArrowRight);
+    window.press_with(ALT, Key::ArrowRight);
+    window.press_with(ALT, Key::ArrowRight);
+    assert_eq!(count(&window), 0);
+    window.press(Key::Escape);
+    window.click("Discard");
+    assert!(window.has("Left pane"));
+    assert_eq!(right_file(&window), before);
+}
+
+#[test]
+fn files_that_cannot_be_written_back_stay_as_they_are() {
+    // The bytes are no text in the encoding that the file has otherwise.
+    let broken = [b"\xef\xbb\xbfone\ntwo ".as_slice(), b"\xff\xfe\nthree\n"].concat();
+    let mut window = window(&[("a.txt", b"one\n2\nthree\n")], &[("a.txt", &broken)]);
+    window.select("a.txt");
+    window.press_with(SHIFT, Key::F3);
+    assert!(window.has("1 difference"), "{}", window.text());
+    assert!(!window.is_enabled("Copy to the right"));
+    window.press_with(ALT, Key::ArrowRight);
+    assert!(window.has("1 difference"));
+    window.click("Copy to the left");
+    assert!(window.has("The texts are the same, but the files are not"));
 }

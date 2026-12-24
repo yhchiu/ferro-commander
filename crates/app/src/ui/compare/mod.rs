@@ -4,7 +4,14 @@ mod bytes;
 mod text;
 
 use self::{bytes::ByteView, text::TextView};
-use super::{Page, bars::close_button, complaint, icon_button, scroll::Scroll};
+use super::{
+    Page,
+    bars::close_button,
+    complaint,
+    editor::{Farewell, farewell},
+    icon_button, primary_button,
+    scroll::Scroll,
+};
 use crate::{
     app::Act,
     background::{Task, Wish},
@@ -14,8 +21,8 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, CentralPanel, Color32, ComboBox, Context, FontId, Frame, Key, Label, Layout, Margin,
-    Modifiers, Panel, Rect, RichText, TextFormat, Ui, pos2, text::LayoutJob,
+    Align, Button, CentralPanel, Color32, ComboBox, Context, FontId, Frame, Key, Label, Layout,
+    Margin, Modifiers, Panel, Rect, RichText, TextFormat, Ui, pos2, text::LayoutJob,
 };
 use egui_phosphor::regular as icon;
 use encoding_rs::Encoding;
@@ -25,7 +32,7 @@ use ferro_core::{
     encoding::is_binary,
     sync::{Pair, Side},
 };
-use ferro_vfs::{Entry, ErrorKind, Need, VfsError};
+use ferro_vfs::{Caps, Entry, ErrorKind, Need, VfsError};
 use std::ops::Range;
 
 /// Larger files are compared byte by byte only.
@@ -50,6 +57,14 @@ type Failure = (Side, VfsError);
 /// Nothing if the files are no texts.
 type Found = Result<Option<TextView>, Failure>;
 
+/// A file that is being written.
+struct Saving {
+    task: Task<()>,
+    /// The state of the text that it gets.
+    state: u64,
+    size: u64,
+}
+
 pub struct ComparePage {
     files: Pair<File>,
     /// `None` until it is known what the files are.
@@ -61,6 +76,11 @@ pub struct ComparePage {
     options: Options,
     /// What the user chose instead of what was found out.
     encodings: Pair<Option<&'static Encoding>>,
+    saving: Pair<Option<Saving>>,
+    /// Files that were just written and are known already.
+    written: Vec<Location>,
+    /// The user wants to leave, and there are changes.
+    is_leaving: bool,
 }
 
 impl ComparePage {
@@ -74,12 +94,19 @@ impl ComparePage {
             failure: None,
             options: Options::default(),
             encodings: Pair::default(),
+            saving: Pair::default(),
+            written: Vec::new(),
+            is_leaving: false,
         };
         page.load(context);
         page
     }
 
+    /// Reads the files, unless changes would get lost.
     fn load(&mut self, context: &Context) {
+        if self.has_changes() || self.is_saving() {
+            return;
+        }
         let (files, options) = (self.files.clone(), self.options);
         let encodings = self.encodings;
         let load = move |wish: &Wish| Ok(read(&files, encodings, options, wish));
@@ -95,6 +122,11 @@ impl ComparePage {
                 Ok(Ok(Some(mut text))) => {
                     if let Some(old) = &self.text {
                         text.stay_at(old);
+                    }
+                    for side in Side::BOTH {
+                        if !self.files[side].place.fs.caps().has(Caps::WRITE) {
+                            text.forbid(side);
+                        }
                     }
                     self.text = Some(text);
                     self.mode.get_or_insert(Mode::Text);
@@ -117,6 +149,104 @@ impl ComparePage {
         if let Some(bytes) = &mut self.bytes {
             bytes.poll(context);
         }
+    }
+
+    fn is_saving(&self) -> bool {
+        self.saving.left.is_some() || self.saving.right.is_some()
+    }
+
+    /// Writes a file if it was changed.
+    fn save(&mut self, side: Side, context: &Context, acts: &mut Vec<Act>) {
+        let Some(text) = self.text.as_ref().filter(|text| text.is_changed(side)) else {
+            return;
+        };
+        if self.saving[side].is_some() {
+            return;
+        }
+        let (data, state) = text.contents(side);
+        match data {
+            Ok(data) => {
+                let File { place, entry } = self.files[side].clone();
+                let size = data.len() as u64;
+                let work = move || content::replace(&place, &entry, &data);
+                let task = Task::start(context, work);
+                self.saving[side] = Some(Saving { task, state, size });
+            }
+            Err(error) => self.complain(side, &error, acts),
+        }
+    }
+
+    fn save_all(&mut self, context: &Context, acts: &mut Vec<Act>) {
+        for side in Side::BOTH {
+            self.save(side, context, acts);
+        }
+    }
+
+    fn complain(&mut self, side: Side, error: &VfsError, acts: &mut Vec<Act>) {
+        self.is_leaving = false;
+        let title = fill(t().save_failed, &[&format::name(&self.files[side].entry)]);
+        acts.push(Act::Complain(title, format::error(error)));
+    }
+
+    /// Looks whether files were written.
+    fn poll_saving(&mut self, acts: &mut Vec<Act>) {
+        for side in Side::BOTH {
+            let Some(saving) = self.saving[side].take() else {
+                continue;
+            };
+            let Some(result) = saving.task.poll() else {
+                self.saving[side] = Some(saving);
+                continue;
+            };
+            match result {
+                Ok(()) => {
+                    if let Some(text) = &mut self.text {
+                        text.set_saved(side, saving.state);
+                    }
+                    self.files[side].entry.size = saving.size;
+                    // The bytes are not the ones that were compared.
+                    self.bytes = None;
+                    let place = self.files[side].place.clone();
+                    self.written.push(place.clone());
+                    acts.push(Act::Changed(place));
+                }
+                Err(error) => self.complain(side, &error, acts),
+            }
+            if self.is_leaving && !self.has_changes() && !self.is_saving() {
+                acts.push(Act::ClosePage);
+            }
+        }
+    }
+
+    fn leave(&mut self, acts: &mut Vec<Act>) {
+        match self.has_changes() || self.is_saving() {
+            true => self.is_leaving = true,
+            false => acts.push(Act::ClosePage),
+        }
+    }
+
+    /// Asks what to do with changes when the user leaves.
+    fn ask(&mut self, context: &Context, acts: &mut Vec<Act>) {
+        if !self.is_leaving || self.is_saving() || !self.has_changes() {
+            return;
+        }
+        let is_changed = |side: &Side| self.is_changed(*side);
+        let changed: Vec<_> = Side::BOTH.into_iter().filter(is_changed).collect();
+        let name = |side: &Side| format::name(&self.files[*side].entry);
+        let mut names: Vec<_> = changed.iter().map(name).collect();
+        names.dedup();
+        let place = |side: &Side| format::location(&self.files[*side].place);
+        let places: Vec<_> = changed.iter().map(place).collect();
+        match farewell(context, &names.join(", "), &places.join("\n")) {
+            Some(Farewell::Save) => self.save_all(context, acts),
+            Some(Farewell::Discard) => acts.push(Act::ClosePage),
+            Some(Farewell::Stay) => self.is_leaving = false,
+            None => {}
+        }
+    }
+
+    fn is_changed(&self, side: Side) -> bool {
+        self.text.as_ref().is_some_and(|text| text.is_changed(side))
     }
 
     /// Goes to another difference.
@@ -161,7 +291,26 @@ impl ComparePage {
             }
         }
         if press(Modifiers::NONE, Key::Escape) || press(Modifiers::NONE, Key::F10) {
-            acts.push(Act::ClosePage);
+            return self.leave(acts);
+        }
+        if press(Modifiers::COMMAND, Key::S) || press(Modifiers::NONE, Key::F2) {
+            self.save_all(ui.ctx(), acts);
+        }
+        if self.mode == Some(Mode::Text)
+            && let Some(text) = &mut self.text
+        {
+            for (key, to) in [(Key::ArrowRight, Side::Right), (Key::ArrowLeft, Side::Left)] {
+                if press(Modifiers::ALT, key) {
+                    text.copy(to, false);
+                }
+            }
+            let is_redo = press(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+            if is_redo || press(Modifiers::COMMAND, Key::Y) {
+                text.redo();
+            }
+            if press(Modifiers::COMMAND, Key::Z) {
+                text.undo();
+            }
         }
         if press(Modifiers::COMMAND, Key::R) {
             self.load(ui.ctx());
@@ -232,11 +381,43 @@ impl ComparePage {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if close_button(ui) {
-                    acts.push(Act::ClosePage);
+                    self.leave(acts);
                 }
                 ui.add_space(8.0);
                 self.arrows(ui);
+                if self.mode == Some(Mode::Text) {
+                    self.merging(ui);
+                }
             });
+        });
+    }
+
+    /// Buttons for what was copied from one file to the other.
+    fn merging(&mut self, ui: &mut Ui) {
+        let Some(text) = &mut self.text else { return };
+        ui.add_space(8.0);
+        let redo = ui.add_enabled_ui(text.can_redo(), |ui| {
+            icon_button(ui, icon::ARROW_CLOCKWISE, t().redo, 28.0)
+        });
+        let undo = ui.add_enabled_ui(text.can_undo(), |ui| {
+            icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, t().undo, 28.0)
+        });
+        if redo.inner.clicked() {
+            text.redo();
+        }
+        if undo.inner.clicked() {
+            text.undo();
+        }
+        ui.menu_button(t().copy_all_differences, |ui| {
+            for (to, label) in [
+                (Side::Right, t().all_to_the_right),
+                (Side::Left, t().all_to_the_left),
+            ] {
+                let button = Button::new(label);
+                if ui.add_enabled(text.can_copy(to), button).clicked() {
+                    text.copy(to, true);
+                }
+            }
         });
     }
 
@@ -275,22 +456,36 @@ impl ComparePage {
             for (ui, side) in columns.iter_mut().zip(Side::BOTH) {
                 let layout = Layout::right_to_left(Align::Center);
                 ui.with_layout(layout, |ui| {
-                    if icon_button(ui, icon::PENCIL_SIMPLE, t().cmd_edit, 26.0).clicked() {
+                    // The editor would not know what was copied and is not saved.
+                    let is_free = !self.has_changes() && !self.is_saving();
+                    let edit = ui.add_enabled_ui(is_free, |ui| {
+                        icon_button(ui, icon::PENCIL_SIMPLE, t().cmd_edit, 26.0)
+                    });
+                    if edit.inner.clicked() {
                         let File { place, entry } = self.files[side].clone();
                         acts.push(Act::OpenEditor(place, entry));
+                    }
+                    if self.saving[side].is_some() {
+                        ui.spinner();
+                    } else if self.is_changed(side) && primary_button(ui, t().save, false).clicked()
+                    {
+                        self.save(side, ui.ctx(), acts);
                     }
                     if self.mode == Some(Mode::Text)
                         && let Some(text) = &self.text
                     {
                         let mut encoding = text.document(side).encoding;
-                        ComboBox::from_id_salt(("encoding", side))
-                            .selected_text(encoding.name())
-                            .width(90.0)
-                            .show_ui(ui, |ui| {
-                                for choice in ENCODINGS {
-                                    ui.selectable_value(&mut encoding, *choice, choice.name());
-                                }
-                            });
+                        let combo = |ui: &mut Ui| {
+                            ComboBox::from_id_salt(("encoding", side))
+                                .selected_text(encoding.name())
+                                .width(90.0)
+                                .show_ui(ui, |ui| {
+                                    for choice in ENCODINGS {
+                                        ui.selectable_value(&mut encoding, *choice, choice.name());
+                                    }
+                                });
+                        };
+                        ui.add_enabled_ui(is_free, combo);
                         if encoding != text.document(side).encoding {
                             chosen = Some((side, encoding));
                         }
@@ -313,6 +508,11 @@ impl ComparePage {
         let color = palette(ui).text;
         let format = TextFormat::simple(theme::semibold(13.0), color);
         job.append(&format::name(entry), 0.0, format);
+        if self.is_changed(side) {
+            let color = palette(ui).warning;
+            let format = TextFormat::simple(FontId::proportional(12.5), color);
+            job.append(&format!("• {}", t().changed_note), 10.0, format);
+        }
         if let Some(folder) = place.path.parent() {
             let folder = format::location(&Location::new(place.fs.clone(), folder));
             let format = TextFormat::simple(FontId::proportional(12.0), palette(ui).dim);
@@ -396,8 +596,12 @@ fn read(
 
 impl Page for ComparePage {
     fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
-        self.poll(&ui.ctx().clone());
-        self.keys(ui, acts);
+        let context = ui.ctx().clone();
+        self.poll(&context);
+        self.poll_saving(acts);
+        if !self.is_leaving {
+            self.keys(ui, acts);
+        }
         let frame = |vertical: i8| Frame::new().inner_margin(Margin::symmetric(14, vertical));
         Panel::top("compare-header")
             .exact_size(44.0)
@@ -414,15 +618,29 @@ impl Page for ComparePage {
         CentralPanel::default()
             .frame(frame(6))
             .show_inside(ui, |ui| self.body(ui));
+        self.ask(&context, acts);
     }
 
     fn is_idle(&self) -> bool {
         self.loading.is_none()
+            && !self.is_saving()
             && self.text.as_ref().is_none_or(TextView::is_idle)
             && self.bytes.as_ref().is_none_or(ByteView::is_idle)
     }
 
+    fn has_changes(&self) -> bool {
+        Side::BOTH.into_iter().any(|side| self.is_changed(side))
+    }
+
+    fn want_to_leave(&mut self, acts: &mut Vec<Act>) {
+        self.leave(acts);
+    }
+
     fn changed(&mut self, place: &Location, context: &Context) {
+        if let Some(at) = self.written.iter().position(|written| written == place) {
+            self.written.remove(at);
+            return;
+        }
         if Side::BOTH
             .iter()
             .any(|&side| self.files[side].place == *place)

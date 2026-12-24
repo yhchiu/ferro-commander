@@ -466,6 +466,9 @@ texts! {
     many_differences: "More than {0} differences. The rest was not compared.", "差異超過 {0} 處，其餘部分未比較。";
     same_files: "The files are the same", "兩個檔案完全相同";
     same_texts: "The texts are the same, but the files are not", "文字內容相同，但檔案不完全相同";
+    copy_all_differences: "Copy all", "全部複製";
+    all_to_the_right: "All to the right", "全部複製到右側";
+    all_to_the_left: "All to the left", "全部複製到左側";
     copy_lines: "Copy these lines", "複製這幾行";
     nothing_to_compare: "Nothing to compare", "沒有可比較的檔案";
     what_to_compare: "Mark two files, or go to one in each pane.", "請選取兩個檔案，或在兩個面板各移到一個檔案上。";
@@ -544,6 +547,7 @@ texts! {
     names_impossible: "{0} names are not possible", "{0} 個名稱無法使用";
     not_renamed: "{0} items kept their names", "{0} 個項目未能重新命名";
     name_twice: "Several items would have this name.", "會有多個項目同名。";
+    redo: "Redo", "重做";
     undo: "Undo", "復原";
 
     // Comparing folders

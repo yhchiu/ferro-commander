@@ -7,7 +7,7 @@ use crate::{
     i18n::{fill, t},
     theme::{Palette, palette},
     ui::{
-        line,
+        icon_button_at, line,
         scroll::{Scroll, sideways},
         text_width,
     },
@@ -15,20 +15,24 @@ use crate::{
 use egui::{
     Align, Color32, Context, FontId, Rect, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
+use egui_phosphor::regular as icon;
 use ferro_core::{
-    diff::{Options, Texts, words},
+    diff::{Line, Options, Texts, words},
     sync::{Pair, Side},
 };
+use ferro_vfs::Result;
 use std::{collections::HashMap, ops::Range};
 
 /// Space between the columns.
-const MIDDLE: f32 = 26.0;
+const MIDDLE: f32 = 46.0;
 /// Rows above a difference that help to understand it.
 const ABOVE: u64 = 4;
 
 pub struct TextView {
     /// The texts of these are empty, as `texts` has them.
     documents: Pair<Document>,
+    /// Whether a file can take lines from the other one.
+    can_change: Pair<bool>,
     texts: Texts,
     /// Whether the files are the same, byte by byte.
     is_same: bool,
@@ -48,10 +52,12 @@ pub struct TextView {
 }
 
 impl TextView {
+    /// What cannot be written back exactly cannot be changed.
     pub fn new(documents: Pair<(Document, bool)>, texts: Texts, is_same: bool) -> Self {
         let lines = Side::BOTH.into_iter().flat_map(|side| texts.lines(side));
         let width = lines.map(|line| content::width(line)).max();
         Self {
+            can_change: Pair::new(documents.left.1, documents.right.1),
             documents: Pair::new(documents.left.0, documents.right.0),
             is_same,
             comparing: None,
@@ -93,6 +99,82 @@ impl TextView {
             texts.set_options(options);
             Ok(texts)
         }));
+    }
+
+    /// The view is not to change lines on this side.
+    pub fn forbid(&mut self, side: Side) {
+        self.can_change[side] = false;
+    }
+
+    /// Whether the other side can take a difference from this one.
+    pub fn can_copy(&self, to: Side) -> bool {
+        self.can_change[to] && self.is_idle() && !self.texts.hunks().is_empty()
+    }
+
+    /// Makes the current difference on this side the same as on the other one, or all.
+    pub fn copy(&mut self, to: Side, all: bool) {
+        if !self.can_copy(to) {
+            return;
+        }
+        // Lines keep a part of their ends if these are not the same everywhere.
+        let is_mixed = self.texts.lines(to).iter().any(|line| line.ends_with('\r'));
+        let adapt = |line: &Line| match line.strip_suffix('\r') {
+            Some(line) if !is_mixed => Line::from(line),
+            _ => line.clone(),
+        };
+        if all {
+            self.texts.copy_all(to, adapt);
+        } else if let Some(hunk) = self.current {
+            self.texts.copy(hunk, to, adapt);
+        }
+        self.after_change(self.current);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.is_idle() && self.texts.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.is_idle() && self.texts.can_redo()
+    }
+
+    pub fn undo(&mut self) {
+        if self.can_undo() {
+            let hunk = self.texts.undo();
+            self.after_change(hunk.or(self.current));
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.can_redo() {
+            self.texts.redo();
+            self.after_change(self.current);
+        }
+    }
+
+    fn after_change(&mut self, current: Option<usize>) {
+        self.words.clear();
+        let last = self.texts.hunks().len().checked_sub(1);
+        self.current = last.map(|last| current.unwrap_or(0).min(last));
+        self.is_same = last.is_none()
+            && self.documents.left.is_written_like(&self.documents.right)
+            && self.texts.lines(Side::Left) == self.texts.lines(Side::Right);
+        self.reveal();
+    }
+
+    pub fn is_changed(&self, side: Side) -> bool {
+        self.texts.is_changed(side)
+    }
+
+    /// The contents of a file, and which state of it that is.
+    pub fn contents(&self, side: Side) -> (Result<Vec<u8>>, u64) {
+        let text = self.texts.lines(side).join("\n");
+        let data = self.documents[side].write_text(&text);
+        (data, self.texts.state(side))
+    }
+
+    pub fn set_saved(&mut self, side: Side, state: u64) {
+        self.texts.set_saved(side, state);
     }
 
     pub fn poll(&mut self) {
@@ -175,7 +257,9 @@ impl TextView {
             let rows = self.texts.rows_of(hunk);
             rows.start as u64..rows.end as u64
         });
-        Scroll::mark(ui, area, places, count);
+        if count > self.room {
+            Scroll::mark(ui, area, places, count);
+        }
         let area = sideways(ui, area, &mut self.column, columns, self.width);
 
         let start = area.left() + half + MIDDLE;
@@ -185,6 +269,7 @@ impl TextView {
         };
         let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
         ui.set_clip_rect(area);
+        let mut clicked = None;
         for index in self.rows.top..count {
             let top = area.top() + HEIGHT * (index - self.rows.top) as f32;
             if top >= area.bottom() {
@@ -195,7 +280,43 @@ impl TextView {
                 let cell = Rect::from_min_size(pos2(area.left(), top), vec2(half, HEIGHT));
                 self.cell(&mut ui, cell, index as usize, side, gutter, advance);
             }
+            let hunk = self.texts.row(index as usize).hunk;
+            let is_first = |hunk| self.texts.rows_of(hunk).start as u64 == index;
+            // The buttons stay in sight while a part of the difference does.
+            if let Some(hunk) = hunk.filter(|&hunk| is_first(hunk) || index == self.rows.top) {
+                let left = area.left() + half;
+                let place = Rect::from_min_size(pos2(left, top), vec2(MIDDLE, HEIGHT));
+                clicked = clicked.or(self.arrows(&mut ui, place, hunk));
+            }
         }
+        if let Some((hunk, to)) = clicked {
+            self.current = Some(hunk);
+            self.copy(to, false);
+        }
+    }
+
+    /// Buttons that copy a difference. Returns whether one was clicked.
+    fn arrows(&self, ui: &mut Ui, area: Rect, hunk: usize) -> Option<(usize, Side)> {
+        /// They are a little higher than a row.
+        const SIZE: f32 = 22.0;
+        let place = |offset: f32| {
+            let center = area.center() + vec2(offset * (SIZE + 1.0) / 2.0, 0.0);
+            Rect::from_center_size(center, vec2(SIZE, SIZE))
+        };
+        let (left, right) = (place(-1.0), place(1.0));
+        let buttons = [
+            (Side::Right, right, icon::ARROW_RIGHT, t().step_copy_right),
+            (Side::Left, left, icon::ARROW_LEFT, t().step_copy_left),
+        ];
+        let clicked = buttons.into_iter().filter(|&(to, area, symbol, label)| {
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(area).id_salt((hunk, to)));
+            ui.add_enabled_ui(self.can_copy(to), |ui| {
+                icon_button_at(ui, symbol, label, SIZE, self.current == Some(hunk))
+            })
+            .inner
+            .clicked()
+        });
+        clicked.map(|(to, ..)| (hunk, to)).last()
     }
 
     fn cell(

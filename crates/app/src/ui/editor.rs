@@ -22,10 +22,7 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
-use ferro_vfs::{
-    Caps, Entry, ErrorKind, Kind, MetaChange, Need, Result, VfsError, WriteMode, WriteOptions,
-};
-use std::io::Write;
+use ferro_vfs::{Entry, ErrorKind, Need, VfsError};
 
 /// Larger texts make typing slow.
 const LIMIT: u64 = 8 << 20;
@@ -46,7 +43,8 @@ pub struct Editor {
     is_new: bool,
 }
 
-enum Farewell {
+/// What the user wants to do with changes when they leave.
+pub(super) enum Farewell {
     Save,
     Discard,
     Stay,
@@ -133,7 +131,7 @@ impl Editor {
         match document.write() {
             Ok(data) => {
                 let (place, entry) = (self.place.clone(), self.entry.clone());
-                let work = move || replace(&place, &entry, &data);
+                let work = move || content::replace(&place, &entry, &data);
                 self.saving = Some((Task::start(context, work), document.text.clone()));
             }
             Err(error) => {
@@ -323,23 +321,8 @@ impl Editor {
         if !self.is_leaving || self.saving.is_some() {
             return;
         }
-        let title = fill(t().unsaved_title, &[&format::name(&self.entry)]);
-        let choice = window(context, Id::new("unsaved"), 420.0, &title, |ui| {
-            note(ui, format::location(&self.place));
-            buttons(ui, |ui| {
-                let mut choice = None;
-                if primary_button(ui, t().save, false).clicked() {
-                    choice = Some(Farewell::Save);
-                }
-                if ui.button(t().discard).clicked() {
-                    choice = Some(Farewell::Discard);
-                }
-                if ui.button(t().cancel).clicked() {
-                    choice = Some(Farewell::Stay);
-                }
-                choice
-            })
-        });
+        let name = format::name(&self.entry);
+        let choice = farewell(context, &name, &format::location(&self.place));
         match choice {
             Some(Farewell::Save) => self.save(context, acts),
             Some(Farewell::Discard) => acts.push(Act::ClosePage),
@@ -393,6 +376,27 @@ impl Page for Editor {
     }
 }
 
+/// Asks what to do with changes that were not saved.
+pub(super) fn farewell(context: &egui::Context, name: &str, place: &str) -> Option<Farewell> {
+    let title = fill(t().unsaved_title, &[&name]);
+    window(context, Id::new("unsaved"), 420.0, &title, |ui| {
+        note(ui, place);
+        buttons(ui, |ui| {
+            let mut choice = None;
+            if primary_button(ui, t().save, false).clicked() {
+                choice = Some(Farewell::Save);
+            }
+            if ui.button(t().discard).clicked() {
+                choice = Some(Farewell::Discard);
+            }
+            if ui.button(t().cancel).clicked() {
+                choice = Some(Farewell::Stay);
+            }
+            choice
+        })
+    })
+}
+
 /// Position of the words in characters, ignoring case. Goes on at the other end
 /// if there is nothing between `from` and the end.
 fn find(text: &str, words: &str, from: usize, backwards: bool) -> Option<usize> {
@@ -412,50 +416,6 @@ fn find(text: &str, words: &str, from: usize, backwards: bool) -> Option<usize> 
         let from = from.min(count);
         (from..count).chain(0..from).find(is_match)
     }
-}
-
-/// Writes a file so that the old contents survive if something goes wrong.
-fn replace(place: &Location, entry: &Entry, data: &[u8]) -> Result<()> {
-    let (fs, path) = (&place.fs, &place.path);
-    let write = |path: &ferro_vfs::VPath, mode| -> Result<()> {
-        let mut stream = fs.open_write(path, &WriteOptions::new(mode))?;
-        stream.write_all(data)?;
-        stream.finish()
-    };
-    if fs.caps().has(Caps::APPEARS_COMPLETE) {
-        let mut options = WriteOptions::new(WriteMode::Overwrite);
-        options.meta.mode = entry.mode;
-        options.size = Some(data.len() as u64);
-        let mut stream = fs.open_write(path, &options)?;
-        stream.write_all(data)?;
-        return stream.finish();
-    }
-    let Some(parent) = path.parent().filter(|_| entry.kind == Kind::File) else {
-        // Replacing a link would leave the file it leads to as it is.
-        return write(path, WriteMode::Overwrite);
-    };
-    let new = parent.child(&format!(".{}.ferro-new", entry.name));
-    let result = match write(&new, WriteMode::Overwrite) {
-        Ok(()) => {
-            let change = MetaChange {
-                mode: entry.mode,
-                modified: None,
-            };
-            // Not everywhere possible, and not worth losing the text.
-            let _ = fs.set_meta(&new, &change);
-            fs.rename(&new, path, true)
-        }
-        Err(error) => Err(error),
-    };
-    if let Err(error) = &result {
-        let _ = fs.remove_file(&new);
-        // The folder can be protected while the file is not. After any other
-        // error, writing to the file itself could destroy it.
-        if error.kind == ErrorKind::PermissionDenied {
-            return write(path, WriteMode::Overwrite);
-        }
-    }
-    result
 }
 
 #[cfg(test)]

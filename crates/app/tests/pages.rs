@@ -186,6 +186,10 @@ fn the_other_pane_shows_the_file_under_the_cursor() {
     // The view goes to the side that is not used.
     window.press(Key::Tab);
     assert!(window.has("Right pane") && !window.has("Left pane"));
+    // Nobody asked for this list to be read again, so it takes a moment.
+    window.wait("the new file", |w| {
+        w.names(1).iter().any(|name| name == "other.txt")
+    });
     window.select("other.txt");
     window.settle();
     assert!(window.has("on the other side"));

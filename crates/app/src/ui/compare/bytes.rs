@@ -134,7 +134,9 @@ impl ByteView {
         let area = self.rows.show(ui, count.saturating_sub(self.room), HEIGHT);
         let runs = self.runs.runs.iter();
         let places = runs.map(|run| run.start / width..run.end.div_ceil(width));
-        Scroll::mark(ui, area, places, count);
+        if count > self.room {
+            Scroll::mark(ui, area, places, count);
+        }
 
         let offset = self.rows.top * width;
         let wanted = total.saturating_sub(offset).min((self.room + 1) * width);

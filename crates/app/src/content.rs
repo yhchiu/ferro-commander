@@ -10,8 +10,14 @@ use ferro_core::{
     Location,
     encoding::{detect, is_binary},
 };
-use ferro_vfs::{ErrorKind, Result, VfsError};
-use std::{collections::HashMap, io::Read, ops::Range};
+use ferro_vfs::{
+    Caps, Entry, ErrorKind, Kind, MetaChange, Result, VfsError, WriteMode, WriteOptions,
+};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    ops::Range,
+};
 
 /// Encodings to choose from.
 pub static ENCODINGS: &[&Encoding] = &[
@@ -278,6 +284,12 @@ impl Document {
         Ok(document)
     }
 
+    /// Whether the same text gives the same data.
+    pub fn is_written_like(&self, other: &Self) -> bool {
+        let form = |document: &Self| (document.encoding, document.line_end, document.has_mark);
+        form(self) == form(other)
+    }
+
     /// Reads whatever it is as text. Also returns whether writing it back would give the
     /// same data.
     pub fn read_as(data: &[u8], encoding: Option<&'static Encoding>) -> (Self, bool) {
@@ -306,9 +318,14 @@ impl Document {
     }
 
     pub fn write(&self) -> Result<Vec<u8>> {
+        self.write_text(&self.text)
+    }
+
+    /// Writes another text in the same way.
+    pub fn write_text(&self, text: &str) -> Result<Vec<u8>> {
         let text = match self.line_end {
-            LineEnd::Unix => self.text.clone(),
-            LineEnd::Windows => self.text.replace('\n', "\r\n"),
+            LineEnd::Unix => text.to_owned(),
+            LineEnd::Windows => text.replace('\n', "\r\n"),
         };
         let text = if self.has_mark {
             format!("\u{feff}{text}")
@@ -317,6 +334,50 @@ impl Document {
         };
         encode(&text, self.encoding)
     }
+}
+
+/// Writes a file so that the old contents survive if something goes wrong.
+pub fn replace(place: &Location, entry: &Entry, data: &[u8]) -> Result<()> {
+    let (fs, path) = (&place.fs, &place.path);
+    let write = |path: &ferro_vfs::VPath, mode| -> Result<()> {
+        let mut stream = fs.open_write(path, &WriteOptions::new(mode))?;
+        stream.write_all(data)?;
+        stream.finish()
+    };
+    if fs.caps().has(Caps::APPEARS_COMPLETE) {
+        let mut options = WriteOptions::new(WriteMode::Overwrite);
+        options.meta.mode = entry.mode;
+        options.size = Some(data.len() as u64);
+        let mut stream = fs.open_write(path, &options)?;
+        stream.write_all(data)?;
+        return stream.finish();
+    }
+    let Some(parent) = path.parent().filter(|_| entry.kind == Kind::File) else {
+        // Replacing a link would leave the file it leads to as it is.
+        return write(path, WriteMode::Overwrite);
+    };
+    let new = parent.child(&format!(".{}.ferro-new", entry.name));
+    let result = match write(&new, WriteMode::Overwrite) {
+        Ok(()) => {
+            let change = MetaChange {
+                mode: entry.mode,
+                modified: None,
+            };
+            // Not everywhere possible, and not worth losing the text.
+            let _ = fs.set_meta(&new, &change);
+            fs.rename(&new, path, true)
+        }
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &result {
+        let _ = fs.remove_file(&new);
+        // The folder can be protected while the file is not. After any other
+        // error, writing to the file itself could destroy it.
+        if error.kind == ErrorKind::PermissionDenied {
+            return write(path, WriteMode::Overwrite);
+        }
+    }
+    result
 }
 
 #[cfg(test)]

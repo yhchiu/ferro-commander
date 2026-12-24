@@ -57,7 +57,22 @@ pub struct Row {
     pub hunk: Option<usize>,
 }
 
-/// Two texts, and how they differ.
+/// Hunks that were copied to one side at once.
+#[derive(Debug, Clone)]
+struct Step {
+    number: u64,
+    to: Side,
+    /// What there was before, beginning with the hunk at this place among all of them.
+    first: usize,
+    hunks: Vec<Hunk>,
+    /// The hunks were found with these.
+    options: Options,
+    /// The lines on the side that was changed, for each hunk.
+    old: Vec<Vec<Line>>,
+    new: Vec<Vec<Line>>,
+}
+
+/// Two texts, how they differ, and what was copied from one to the other.
 #[derive(Clone)]
 pub struct Texts {
     lines: Pair<Vec<Line>>,
@@ -65,6 +80,12 @@ pub struct Texts {
     hunks: Vec<Hunk>,
     /// The first row of every hunk.
     rows: Vec<usize>,
+    done: Vec<Step>,
+    undone: Vec<Step>,
+    /// How many steps there ever were.
+    steps: u64,
+    /// The last step in what is on the disk.
+    saved: Pair<u64>,
 }
 
 impl Texts {
@@ -74,6 +95,10 @@ impl Texts {
             options,
             hunks: Vec::new(),
             rows: Vec::new(),
+            done: Vec::new(),
+            undone: Vec::new(),
+            steps: 0,
+            saved: Pair::default(),
         };
         texts.compare();
         texts
@@ -127,6 +152,120 @@ impl Texts {
             row
         });
         self.rows = rows.collect();
+    }
+
+    /// Makes a hunk on this side the same as on the other one. `adapt` gets each line that
+    /// is copied.
+    pub fn copy(&mut self, hunk: usize, to: Side, adapt: impl Fn(&Line) -> Line) {
+        self.copy_hunks(hunk..hunk + 1, to, adapt);
+    }
+
+    /// The same for all hunks, as one step.
+    pub fn copy_all(&mut self, to: Side, adapt: impl Fn(&Line) -> Line) {
+        self.copy_hunks(0..self.hunks.len(), to, adapt);
+    }
+
+    fn copy_hunks(&mut self, hunks: Range<usize>, to: Side, adapt: impl Fn(&Line) -> Line) {
+        let first = hunks.start;
+        let Some(hunks) = self.hunks.get(hunks).filter(|hunks| !hunks.is_empty()) else {
+            return;
+        };
+        let lines = |hunk: &Hunk, side: Side| &self.lines[side][hunk.lines[side].clone()];
+        let new = |hunk: &Hunk| lines(hunk, to.other()).iter().map(&adapt).collect();
+        self.steps += 1;
+        let step = Step {
+            number: self.steps,
+            to,
+            first,
+            hunks: hunks.to_vec(),
+            options: self.options,
+            old: hunks.iter().map(|hunk| lines(hunk, to).to_vec()).collect(),
+            new: hunks.iter().map(new).collect(),
+        };
+        self.undone.clear();
+        self.apply(step);
+    }
+
+    fn apply(&mut self, step: Step) {
+        let places = step.hunks.iter().map(|hunk| hunk.lines[step.to].clone());
+        replace(&mut self.lines[step.to], places, &step.new);
+        if step.options == self.options {
+            self.hunks.drain(step.first..step.first + step.hunks.len());
+            self.shift(&step, &step.old, &step.new);
+            self.arrange();
+        } else {
+            self.compare();
+        }
+        self.done.push(step);
+    }
+
+    /// Takes back the last step. Returns the first hunk that is there again, if it is known.
+    pub fn undo(&mut self) -> Option<usize> {
+        let step = self.done.pop()?;
+        let mut at = step.hunks[0].lines[step.to].start;
+        let mut end = at;
+        let places = step.hunks.iter().zip(&step.new).map(|(hunk, new)| {
+            // The equal lines in between are the same as before.
+            at += hunk.lines[step.to].start - end;
+            end = hunk.lines[step.to].end;
+            let place = at..at + new.len();
+            at = place.end;
+            place
+        });
+        replace(&mut self.lines[step.to], places, &step.old);
+        let is_known = step.options == self.options;
+        if is_known {
+            self.shift(&step, &step.new, &step.old);
+            let hunks = step.hunks.iter().cloned();
+            self.hunks.splice(step.first..step.first, hunks);
+            self.arrange();
+        } else {
+            self.compare();
+        }
+        let first = step.first;
+        self.undone.push(step);
+        is_known.then_some(first)
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(step) = self.undone.pop() {
+            self.apply(step);
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.done.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.undone.is_empty()
+    }
+
+    /// Moves the hunks from the place of a step on, if there were as many lines as in
+    /// `before` and there are as many as in `after`.
+    fn shift(&mut self, step: &Step, before: &[Vec<Line>], after: &[Vec<Line>]) {
+        let count = |lines: &[Vec<Line>]| lines.iter().map(Vec::len).sum::<usize>();
+        let (before, after) = (count(before), count(after));
+        for hunk in &mut self.hunks[step.first..] {
+            let lines = &mut hunk.lines[step.to];
+            *lines = lines.start + after - before..lines.end + after - before;
+        }
+    }
+
+    /// What a side is like now, for [`Texts::set_saved`].
+    pub fn state(&self, side: Side) -> u64 {
+        let step = self.done.iter().rev().find(|step| step.to == side);
+        step.map_or(0, |step| step.number)
+    }
+
+    /// Remembers that a side was written to the disk when it was in this state.
+    pub fn set_saved(&mut self, side: Side, state: u64) {
+        self.saved[side] = state;
+    }
+
+    /// Whether a side is different from what is on the disk.
+    pub fn is_changed(&self, side: Side) -> bool {
+        self.state(side) != self.saved[side]
     }
 
     /// Rows of both texts side by side.
@@ -186,6 +325,20 @@ impl Texts {
             None => row + line - lines.start,
         }
     }
+}
+
+/// Puts other lines in several places, which are in their order.
+fn replace(lines: &mut Vec<Line>, places: impl Iterator<Item = Range<usize>>, new: &[Vec<Line>]) {
+    // Everything moves once, however many places there are.
+    let mut old = std::mem::take(lines).into_iter();
+    let mut at = 0;
+    for (place, new) in places.zip(new) {
+        lines.extend(old.by_ref().take(place.start - at));
+        lines.extend(new.iter().cloned());
+        old.by_ref().take(place.len()).for_each(drop);
+        at = place.end;
+    }
+    lines.extend(old);
 }
 
 #[cfg(test)]
@@ -267,6 +420,101 @@ mod tests {
         assert!(show(&texts).iter().all(|row| row.starts_with('*')));
     }
 
+    fn side(texts: &Texts, side: Side) -> String {
+        texts.lines(side).join("\n")
+    }
+
+    fn same(line: &Line) -> Line {
+        line.clone()
+    }
+
+    /// Whether the hunks are what a new comparison finds.
+    fn check(texts: &Texts) {
+        let lines = Pair::of(|side| texts.lines(side).to_vec());
+        let new = Texts::new(lines, texts.options());
+        assert_eq!(texts.hunks(), new.hunks());
+        assert_eq!(show(texts), show(&new));
+    }
+
+    #[test]
+    fn differences_are_copied_and_taken_back() {
+        let (left, right) = ("a\nb\nc\nd\ne\nf", "a\nB1\nB2\nc\ne\nF");
+        let mut texts = texts(left, right, Options::default());
+        assert_eq!(texts.hunks().len(), 3);
+        texts.copy(1, Side::Right, same);
+        assert_eq!(side(&texts, Side::Right), "a\nB1\nB2\nc\nd\ne\nF");
+        check(&texts);
+        texts.copy(0, Side::Left, same);
+        assert_eq!(side(&texts, Side::Left), "a\nB1\nB2\nc\nd\ne\nf");
+        check(&texts);
+        assert!(texts.is_changed(Side::Left) && texts.is_changed(Side::Right));
+        assert_eq!(texts.undo(), Some(0));
+        assert_eq!(side(&texts, Side::Left), left);
+        assert!(!texts.is_changed(Side::Left) && texts.is_changed(Side::Right));
+        check(&texts);
+        texts.redo();
+        assert_eq!(side(&texts, Side::Left), "a\nB1\nB2\nc\nd\ne\nf");
+        check(&texts);
+        texts.undo();
+        assert_eq!(texts.undo(), Some(1));
+        assert_eq!(texts.undo(), None);
+        assert_eq!(side(&texts, Side::Right), right);
+        check(&texts);
+
+        texts.copy_all(Side::Right, same);
+        assert_eq!(side(&texts, Side::Right), left);
+        assert!(texts.hunks().is_empty() && !texts.can_redo());
+        texts.undo();
+        assert_eq!(side(&texts, Side::Right), right);
+        check(&texts);
+        texts.redo();
+        assert_eq!(side(&texts, Side::Right), left);
+    }
+
+    #[test]
+    fn copying_works_when_other_things_are_ignored_later() {
+        let mut texts = texts("A\nx\nb", "a\nx\nc", Options::default());
+        texts.copy(1, Side::Right, same);
+        let options = Options {
+            ignore_case: true,
+            ..Options::default()
+        };
+        texts.set_options(options);
+        assert!(texts.hunks().is_empty());
+        assert_eq!(texts.undo(), None);
+        assert_eq!(side(&texts, Side::Right), "a\nx\nc");
+        check(&texts);
+        texts.redo();
+        assert_eq!(side(&texts, Side::Right), "a\nx\nb");
+        check(&texts);
+    }
+
+    #[test]
+    fn it_is_known_what_was_saved() {
+        let mut texts = texts("a\nx\nb", "1\nx\n2", Options::default());
+        texts.copy(0, Side::Left, same);
+        let state = texts.state(Side::Left);
+        texts.copy(0, Side::Left, same);
+        // The disk is slow, and the user is not.
+        texts.set_saved(Side::Left, state);
+        assert!(texts.is_changed(Side::Left));
+        texts.undo();
+        assert!(!texts.is_changed(Side::Left));
+        texts.undo();
+        assert!(texts.is_changed(Side::Left));
+        // Another change at the same place is another state.
+        texts.copy(1, Side::Left, same);
+        assert!(texts.is_changed(Side::Left) && !texts.is_changed(Side::Right));
+    }
+
+    #[test]
+    fn copied_lines_can_be_adapted() {
+        let mut texts = texts("a\r\nb", "x\nb", Options::default());
+        let without_end = |line: &Line| Line::from(line.trim_end_matches('\r'));
+        texts.copy(0, Side::Right, without_end);
+        assert_eq!(side(&texts, Side::Right), "a\nb");
+    }
+
     #[test]
     fn large_texts_are_compared_in_a_moment() {
         let line = |number: usize| format!("line {number} of a long text with some words in it");
@@ -287,7 +535,9 @@ mod tests {
             let lines = (0..70_000).map(|number| ((number * step) % 1009).to_string());
             lines.collect::<Vec<_>>().join("\n")
         };
-        texts(&mixed(7), &mixed(13), Options::default());
+        let mut mixed = texts(&mixed(7), &mixed(13), Options::default());
+        mixed.copy_all(Side::Left, same);
+        assert_eq!(mixed.lines(Side::Left), mixed.lines(Side::Right));
         // Generous, because this also runs without optimisation on busy computers.
         assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
     }
