@@ -22,6 +22,11 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   and WebDAV can go through an HTTP or SOCKS5 proxy server. Passwords are only kept
   if you ask for it, in the keyring of the system. The settings install, turn off
   and remove plugins, and say what is wrong with those that cannot be used.
+- **Archives like folders**: zip, 7z and tar with every usual compression, RAR, and with
+  7-Zip also iso, cab, deb and many others. Files can be copied out of them, searched and
+  viewed right in the archive, also on a server or in another archive. New archives can
+  be made, with a password if you like, and zip archives can be changed in place. A test
+  tells which files are damaged.
 - **Tools**: search by name, content, size and date, also with regular
   expressions, with results that can be worked with like a folder; renaming many
   files with a preview; comparing two folders; a viewer for text, pictures and
@@ -55,6 +60,9 @@ program draws without it. `ferrocmd --renderer software` asks for that.
 
 On Linux, UDisks2 does the mounting, and a Secret Service such as GNOME Keyring
 keeps passwords. Neither is required for the rest.
+
+RAR archives and rare formats are read by unrar or 7-Zip. The package for Windows has
+7-Zip in it. On Linux, the program tells which command installs what is missing.
 
 If something goes wrong inside the program, it writes a report to `crash.txt` in
 the folder of its settings, `~/.config/ferro-commander` or
@@ -101,11 +109,11 @@ for Windows 7 are possible with a current Rust.
 | Command | What it does | What it needs |
 |---------|--------------|---------------|
 | `scripts/check.sh` | Formatting, lints and all tests that need nothing else, also of the user interface | |
-| `scripts/integration-tests.sh` | All protocols with real servers, also through proxy servers | Docker |
+| `scripts/integration-tests.sh` | All protocols with real servers, also through proxy servers, and archives of other programs | Docker, and the programs that the script names |
 | `scripts/volume-tests.sh` | Mounting with a real UDisks2 and disk images | root, udisks2 |
 | `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
 | `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, loads its plugins and copies a file with it | Docker |
-| `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7, loads its plugins and copies a file with it | Wine, Xvfb, xdotool, ImageMagick |
+| `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7, loads its plugins, copies a file with it and opens a RAR archive | Wine, Xvfb, xdotool, ImageMagick |
 
 ## How it is made
 
