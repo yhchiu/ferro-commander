@@ -16,8 +16,12 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   server to another. Interrupted copies can go on where they stopped, and copies
   can be verified by reading them again. Files can also be dragged to other programs
   and from them.
+- **Every detail of files**: permissions, times and attributes of many items at once,
+  also of everything inside folders. Copies keep them. Symbolic and hard links can be
+  made. The trash shows what is in it, and puts things back to where they were.
 - **Removable drives** appear when they are plugged in, and can be mounted,
-  unmounted and ejected at the side.
+  unmounted and ejected at the side. On Linux, encrypted ones (LUKS) are unlocked and
+  locked there too.
 - **Servers through plugins**: SFTP, FTP (with and without TLS), Samba or Windows
   shares (SMB 2 and 3), WebDAV and NFS (versions 3 and 4) come with it. SFTP, FTP
   and WebDAV can go through an HTTP or SOCKS5 proxy server. Passwords are only kept

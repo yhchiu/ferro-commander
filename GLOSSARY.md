@@ -16,6 +16,7 @@
 | **Proxy server** | A server that connects to others on behalf of the program. Set once for all plugins that support it |
 | **Volume** | A partition or disc known to the operating system, mounted or not |
 | **Eject** | Unmount every volume of a drive and make the drive safe to remove |
+| **Locked volume** | An encrypted volume whose password the system does not have yet. Unlocking it makes the volume inside of it known |
 | **Pane** | One of the two halves of the main window |
 | **Tab** | One location with its history, cursor and marks, inside a pane |
 | **Source** | Where the items of a tab come from: its folder, or places anywhere below it |
@@ -23,6 +24,7 @@
 | **View** | How a tab shows its folder: with details, brief or with thumbnails. All views share the cursor, the marks and what the mouse does |
 | **Cursor** | The highlighted entry, moved by the arrow keys |
 | **Marked** | Chosen for the next operation, independent of the cursor. Without marks, operations apply to the cursor |
+| **Visit** | A folder that the user went to, or a file that they looked at, changed or opened. The history lists them |
 | **Job** | One background copy, move or delete with its progress |
 | **Conflict** | A job found that a target already exists and needs a decision |
 | **Overwrite safely** | Write the new file next to the old one, and replace the old one once the new one is complete. For a while there must be room for both |
@@ -31,3 +33,5 @@
 | **Mirror** | Make one folder the same as another one, and delete what the other one does not have |
 | **Duplicates** | Files with the same contents that take up space more than once. Other names of one file (hard links) are none |
 | **Part** | One of several files, numbered from `.001`, that together are a larger one |
+| **Drawing** | A picture that is made of shapes (SVG) instead of pixels, and is drawn in the size that is needed |
+| **Portable** | Keeping everything that the program writes for itself in a folder next to it, because there is a file `portable.txt` |
