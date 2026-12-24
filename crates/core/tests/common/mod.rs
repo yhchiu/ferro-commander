@@ -27,6 +27,8 @@ pub struct Remote {
     /// Refuses to append, like WebDAV.
     pub needs_whole_files: bool,
     pub lists_modes: bool,
+    /// Wants to know the time of a file beforehand, and cannot change it later.
+    pub keeps_times: bool,
 }
 
 impl Default for Remote {
@@ -38,6 +40,7 @@ impl Default for Remote {
             damage: None,
             needs_whole_files: false,
             lists_modes: false,
+            keeps_times: false,
         }
     }
 }
@@ -348,6 +351,8 @@ struct Writer {
     position: u64,
     path: VPath,
     remote: Remote,
+    /// For the file, once it is there.
+    meta: MetaChange,
     stream: Box<dyn WriteStream>,
 }
 
@@ -387,7 +392,11 @@ impl Write for Writer {
 
 impl WriteStream for Writer {
     fn finish(self: Box<Self>) -> Result<()> {
-        self.stream.finish()
+        self.stream.finish()?;
+        match self.remote.keeps_times {
+            true => LocalFs.set_meta(&self.path, &self.meta),
+            false => Ok(()),
+        }
     }
 }
 
@@ -452,7 +461,11 @@ impl Vfs for Remote {
         "remote://server.example".into()
     }
     fn caps(&self) -> Caps {
-        let mut caps = Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED | Caps::SYMLINK;
+        let mut caps = Caps::WRITE | Caps::RENAME | Caps::SYMLINK;
+        caps |= match self.keeps_times {
+            true => Caps::KEEPS_MODIFIED,
+            false => Caps::SET_MODIFIED,
+        };
         if self.disk.is_some() {
             caps |= Caps::SPACE;
         }
@@ -494,6 +507,7 @@ impl Vfs for Remote {
             position,
             path: path.clone(),
             remote: self.clone(),
+            meta: options.meta.clone(),
             stream,
         }))
     }
@@ -510,7 +524,11 @@ impl Vfs for Remote {
         self.check("rename", from)?.rename(from, to, overwrite)
     }
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
-        self.check("set_meta", path)?.set_meta(path, change)
+        let fs = self.check("set_meta", path)?;
+        match self.keeps_times {
+            true => Err(ErrorKind::Unsupported.into()),
+            false => fs.set_meta(path, change),
+        }
     }
     fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
         self.check("write", path)?.create_symlink(path, target)

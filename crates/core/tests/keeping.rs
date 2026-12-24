@@ -213,6 +213,27 @@ mod extras {
 }
 
 #[test]
+fn a_server_can_get_the_time_before_the_contents() {
+    let tree = Tree::new("a=1\nfolder/b=2");
+    tree.set_time("a", 1_000_000);
+    tree.set_time("folder/b", 2_000_000);
+    let to = Tree::new("");
+    let mut action = copy(Arc::new(LocalFs), &tree, &["a", "folder"], &to, false);
+    let Action::Copy(transfer) = &mut action else {
+        unreachable!()
+    };
+    transfer.to.fs = Arc::new(common::Remote {
+        keeps_times: true,
+        ..common::Remote::default()
+    });
+    let (end, asked) = run(action, &[]);
+    assert!(asked.is_empty() && end.progress.skipped == 0);
+    let time = |name| LocalFs.stat(&to.path(name)).unwrap().modified;
+    assert_eq!(time("a"), Some(1_000_000_000));
+    assert_eq!(time("folder/b"), Some(2_000_000_000));
+}
+
+#[test]
 #[cfg(windows)]
 fn windows_marks_are_copied() {
     let tree = Tree::new("a=1\nfolder/b=2\nplain=3");

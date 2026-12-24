@@ -450,7 +450,8 @@ impl<'a> Comparer<'a> {
             keeps_links: Pair::of(|side| keeps_links(&places[side].fs, &places[side.other()].fs)),
             forgets_times: Pair::of(|side| {
                 let caps = places[side].fs.caps();
-                caps.has(Caps::WRITE) && !caps.has(Caps::SET_MODIFIED)
+                let keeps_times = caps.has(Caps::SET_MODIFIED) || caps.has(Caps::KEEPS_MODIFIED);
+                caps.has(Caps::WRITE) && !keeps_times
             }),
             items: Vec::new(),
             folder: None,

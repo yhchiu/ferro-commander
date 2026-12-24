@@ -1508,9 +1508,13 @@ impl Runner<'_> {
         // there is something to put into it.
         let mut count = read(reader, &mut buffer)?;
         let size = (mode != WriteMode::Append).then_some(entry.size);
+        let mut meta = attributes(to, entry);
+        if to.caps().has(Caps::KEEPS_MODIFIED) {
+            meta.modified = entry.modified;
+        }
         let options = WriteOptions {
             size,
-            meta: attributes(to, entry),
+            meta,
             ..WriteOptions::new(mode)
         };
         let mut writer = to.open_write(target, &options)?;

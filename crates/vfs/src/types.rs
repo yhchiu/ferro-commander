@@ -121,6 +121,9 @@ impl Caps {
     pub const APPEARS_COMPLETE: Caps = Caps(1 << 8);
     /// Items can be marked as read-only and as hidden, like on Windows.
     pub const SET_MARKS: Caps = Caps(1 << 9);
+    /// A file gets the time in [`WriteOptions::meta`], even if that of a file which is
+    /// already there cannot be changed.
+    pub const KEEPS_MODIFIED: Caps = Caps(1 << 10);
 
     pub const fn has(self, other: Caps) -> bool {
         self.0 & other.0 == other.0
@@ -166,7 +169,8 @@ pub struct WriteOptions {
     #[serde(default)]
     pub size: Option<u64>,
     /// Attributes that the file will get by [`crate::Vfs::set_meta`]. Some file
-    /// systems have to know them before the data.
+    /// systems have to know them before the data. Those with
+    /// [`Caps::KEEPS_MODIFIED`] get the time only this way.
     #[serde(default)]
     pub meta: MetaChange,
 }

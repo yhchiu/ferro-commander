@@ -411,6 +411,15 @@ fn a_copy_on_a_server_without_times_is_no_newer_version() {
         "copied: same: -",
     ];
     expect(&plan, &expected);
+    // Others keep the time, even if it cannot be changed later.
+    places.right.fs = simple(Caps::WRITE | Caps::KEEPS_MODIFIED);
+    let plan = compare(places.clone(), EVERYTHING()).unwrap();
+    let expected = [
+        "changed here: newer left: copy right",
+        "changed there: newer right: copy left",
+        "copied: newer right: copy left",
+    ];
+    expect(&plan, &expected);
     // Nothing goes to a place that cannot be written to.
     places.right.fs = simple(Caps::default());
     let mut plan = compare(places, EVERYTHING()).unwrap();
