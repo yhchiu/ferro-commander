@@ -61,7 +61,7 @@ impl Plugin for S3Plugin {
                 .advanced(),
                 Field::new(
                     STYLE,
-                    text("Name of the bucket", "儲存桶名稱的位置"),
+                    text("Bucket in the address", "儲存桶在位址中的位置"),
                     FieldKind::Choice {
                         options: vec![
                             Choice::new("auto", text("Automatic", "自動")),

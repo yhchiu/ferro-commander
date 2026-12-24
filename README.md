@@ -23,10 +23,11 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   unmounted and ejected at the side. On Linux, encrypted ones (LUKS) are unlocked and
   locked there too.
 - **Servers through plugins**: SFTP, FTP (with and without TLS), Samba or Windows
-  shares (SMB 2 and 3), WebDAV and NFS (versions 3 and 4) come with it. SFTP, FTP
-  and WebDAV can go through an HTTP or SOCKS5 proxy server. Passwords are only kept
-  if you ask for it, in the keyring of the system. The settings install, turn off
-  and remove plugins, and say what is wrong with those that cannot be used.
+  shares (SMB 2 and 3), WebDAV, NFS (versions 3 and 4) and storage that is compatible
+  with Amazon S3 come with it. SFTP, FTP, WebDAV and S3 can go through an HTTP or
+  SOCKS5 proxy server. Passwords are only kept if you ask for it, in the keyring of
+  the system. The settings install, turn off and remove plugins, and say what is wrong
+  with those that cannot be used.
 - **Archives like folders**: zip, 7z and tar with every usual compression, RAR, and with
   7-Zip also iso, cab, deb and many others. Files can be copied out of them, searched and
   viewed right in the archive, also on a server or in another archive. New archives can

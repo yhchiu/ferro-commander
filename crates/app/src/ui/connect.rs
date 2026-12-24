@@ -260,7 +260,8 @@ impl ConnectForm {
     fn start(&mut self, network: &Network, context: &Context) {
         self.site.values.retain(|_, value| !value.trim().is_empty());
         let host = self.site.values.get(keys::HOST).cloned();
-        if let Some((site, secret)) = host.and_then(|host| network.parse(&host)) {
+        let plugin = Some(self.site.plugin.as_str());
+        if let Some((site, secret)) = host.and_then(|host| network.parse(&host, plugin)) {
             // A whole address was pasted into the field for the server.
             self.site.plugin = site.plugin;
             self.site.values.extend(site.values);

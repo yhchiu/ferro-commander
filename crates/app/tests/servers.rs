@@ -825,6 +825,56 @@ fn webdav_server() {
 }
 
 #[test]
+#[ignore = "needs servers"]
+fn s3_storage() {
+    let title = format!("tester@{}", server());
+    let address = format!("s3+http://{title}:7070/files");
+    use_server(&address, &title, Some("not-a-secret"));
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn s3_storage_with_another_region() {
+    let title = format!("GK000000000000000000000001@{}", server());
+    let address = format!("s3+http://{title}:3900/files");
+    use_server(&address, &title, Some(&format!("{:064}", 1)));
+}
+
+/// Other plugins know such addresses too, but this one was chosen.
+#[test]
+#[ignore = "needs servers"]
+fn buckets_are_listed_if_none_is_given() {
+    let host = server();
+    let mut window = Window::new(&[]);
+    window.press_with(CTRL, Key::N);
+    window.click("S3");
+    window.click("More options");
+    window.click_field("Address (empty for Amazon)");
+    window.picture("s3-form");
+    window.type_text(&format!("http://{host}:7070"));
+    window.click_field("Access key");
+    window.type_text("tester");
+    window.click_field("Secret key");
+    window.type_text("not-a-secret");
+    window.press(Key::Enter);
+    let button = format!("Disconnect tester@{host}");
+    window.wait("the connection", |w| w.has(&button));
+    assert_eq!(window.names(0), ["files", "small"]);
+    window.double_click("small");
+    assert_eq!(window.names(0), [""; 0]);
+    window.picture("s3-buckets");
+    window.press(Key::Backspace);
+    window.press(Key::F7);
+    window.type_text("e2e-bucket");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["e2e-bucket", "files", "small"]);
+    window.select("e2e-bucket");
+    window.press_with(SHIFT, Key::Delete);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["files", "small"]);
+}
+
+#[test]
 fn other_programs_do_not_see_files_of_servers() {
     let mut window = Window::new(&[]);
     window.app().settings.toolbar_items = Some(vec![Item::Program {

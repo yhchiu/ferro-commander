@@ -1113,7 +1113,7 @@ impl App {
             Act::GoToText(side, text) => {
                 if let Some(to) = self.network.find(text.trim()) {
                     self.go(side, to);
-                } else if let Some((site, secret)) = self.network.parse(&text) {
+                } else if let Some((site, secret)) = self.network.parse(&text, None) {
                     self.activate(side);
                     self.open_connect(ConnectForm::new(site, secret));
                 } else {

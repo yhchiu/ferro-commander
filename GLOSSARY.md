@@ -16,6 +16,9 @@
 | **Site** | A saved connection: a plugin plus the values of its form fields, without the password |
 | **Session** | An open connection to a site |
 | **Proxy server** | A server that connects to others on behalf of the program. Set once for all plugins that support it |
+| **Bucket** | What an S3 storage keeps objects in. It looks like a folder at the top |
+| **Object** | A file in a bucket. Its key is its whole path: there are no folders on the server, only keys with slashes |
+| **Marker** | An empty object whose key ends with a slash, so that a folder exists before anything is in it |
 | **Volume** | A partition or disc known to the operating system, mounted or not |
 | **Eject** | Unmount every volume of a drive and make the drive safe to remove |
 | **Locked volume** | An encrypted volume whose password the system does not have yet. Unlocking it makes the volume inside of it known |

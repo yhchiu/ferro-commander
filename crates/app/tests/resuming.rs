@@ -27,8 +27,9 @@ struct Relay {
     left: Arc<AtomicU64>,
     forwarded: Arc<AtomicU64>,
     is_ftp: bool,
-    /// How often the user is asked what to do when the connection breaks.
-    questions: u32,
+    /// How often the user is asked what to do when the connection breaks, on the way to
+    /// the server and back.
+    questions: [u32; 2],
 }
 
 impl Relay {
@@ -38,8 +39,13 @@ impl Relay {
             left: Arc::new(u64::MAX.into()),
             forwarded: Arc::default(),
             is_ftp: protocol == "ftp",
-            // With NFS, open files survive this without anybody noticing.
-            questions: u32::from(protocol != "nfs"),
+            questions: match protocol {
+                // Open files survive this without anybody noticing.
+                "nfs" => [0, 0],
+                // Single parts are sent again.
+                "s3" => [0, 1],
+                _ => [1, 1],
+            },
         }
     }
 
@@ -130,6 +136,7 @@ impl Relay {
         let port = self.listen(port, self.is_ftp).to_string();
         let host = match protocol {
             "webdav" => "http://127.0.0.1/dav",
+            "s3" => "http://127.0.0.1",
             _ => "127.0.0.1",
         };
         for (key, value) in [
@@ -155,8 +162,8 @@ impl User for Trusting {
     }
 }
 
-/// Copies one file while the connection breaks, and tries again once.
-fn copy(relay: &Relay, from: Location, to: Location) {
+/// Copies one file while the connection breaks, and tries again if there is a question.
+fn copy(relay: &Relay, from: Location, to: Location, questions: u32) {
     relay.left.store(CUT, Ordering::Relaxed);
     let before = relay.forwarded.load(Ordering::Relaxed);
     let to_caps = to.fs.caps();
@@ -191,7 +198,7 @@ fn copy(relay: &Relay, from: Location, to: Location) {
         assert!(start.elapsed() < Duration::from_secs(60), "stuck");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(errors, relay.questions);
+    assert_eq!(errors, questions);
     assert_eq!(relay.left.load(Ordering::Relaxed), u64::MAX, "it did break");
     // What was compared, and what was lost on its way, goes twice.
     let forwarded = relay.forwarded.load(Ordering::Relaxed) - before;
@@ -225,6 +232,7 @@ fn check(protocol: &str, port: u16, folder: &str) {
         &relay,
         here("film"),
         Location::new(fs.clone(), folder.clone()),
+        relay.questions[0],
     );
     let names: Vec<_> = fs.list(&folder).unwrap();
     assert_eq!(names.len(), 1, "nothing else is left: {names:?}");
@@ -234,6 +242,7 @@ fn check(protocol: &str, port: u16, folder: &str) {
         &relay,
         Location::new(fs.clone(), film.clone()),
         here("back"),
+        relay.questions[1],
     );
     let back = fs::read(local.path().join("back/film")).unwrap();
     assert!(back == data, "it is the same after both ways");
@@ -276,4 +285,10 @@ fn nfs() {
 #[ignore = "needs servers"]
 fn webdav() {
     check("webdav", 8480, "/resuming");
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn s3() {
+    check("s3", 7070, "/files/resuming");
 }

@@ -67,6 +67,11 @@ impl Site {
         let value = |key: &str| self.values.get(key).map_or("", String::as_str);
         let host = value(keys::HOST);
         let host = host.split_once("://").map_or(host, |(_, host)| host);
+        // Services do not need the name of a server.
+        let host = match host {
+            "" => value(keys::PATH).trim_matches('/'),
+            host => host,
+        };
         match (self.name.trim(), host, value(keys::USER)) {
             ("", "", _) => t().network.to_owned(),
             ("", host, "") => host.to_owned(),
@@ -357,15 +362,20 @@ impl Network {
         self.sites.iter().find(is_it).cloned()
     }
 
-    /// Fills the form from an address like `ftp://user@files.example/pub`.
-    pub fn parse(&self, address: &str) -> Option<(Site, Secret)> {
-        self.plugins
-            .iter()
-            .find_map(|plugin| parse(&plugin.manifest, address.trim()))
+    /// Fills the form from an address like `ftp://user@files.example/pub`. If several
+    /// plugins know such addresses, it is for the `preferred` one, or the one that
+    /// thinks of them first.
+    pub fn parse(&self, address: &str, preferred: Option<&str>) -> Option<(Site, Secret)> {
+        let manifests = self.plugins.iter().map(|plugin| &plugin.manifest);
+        parse_with(manifests, address.trim(), preferred)
     }
 }
 
-fn parse(manifest: &Manifest, address: &str) -> Option<(Site, Secret)> {
+fn parse_with<'a>(
+    manifests: impl Iterator<Item = &'a Manifest>,
+    address: &str,
+    preferred: Option<&str>,
+) -> Option<(Site, Secret)> {
     // The way Windows writes it.
     let unc = address
         .strip_prefix(r"\\")
@@ -373,7 +383,14 @@ fn parse(manifest: &Manifest, address: &str) -> Option<(Site, Secret)> {
     let address = unc.as_deref().unwrap_or(address);
     let (scheme, rest) = address.split_once("://")?;
     let is_known = |known: &String| known.eq_ignore_ascii_case(scheme);
-    let known = manifest.schemes.iter().position(is_known)?;
+    let known = manifests.filter_map(|manifest| {
+        let position = manifest.schemes.iter().position(is_known)?;
+        Some((manifest, position))
+    });
+    let (manifest, known) = known.min_by_key(|(manifest, position)| {
+        let is_preferred = preferred == Some(&*manifest.id);
+        (!is_preferred, *position)
+    })?;
     let (server, path) = match rest.find('/') {
         Some(index) => rest.split_at(index),
         None => (rest, ""),
@@ -465,7 +482,7 @@ mod tests {
     }
 
     fn values(address: &str) -> Option<String> {
-        let (site, secret) = parse(&manifest(), address)?;
+        let (site, secret) = parse_with([&manifest()].into_iter(), address, None)?;
         let all = site.values.iter().chain(&secret);
         let all: Vec<_> = all.map(|(key, value)| format!("{key}={value}")).collect();
         Some(all.join(" "))
@@ -500,6 +517,58 @@ mod tests {
     }
 
     #[test]
+    fn addresses_are_for_the_plugin_that_fits_best() {
+        let with = |id: &str, schemes: &[&str]| Manifest {
+            id: id.into(),
+            schemes: schemes.iter().map(|scheme| scheme.to_string()).collect(),
+            ..manifest()
+        };
+        let all = [
+            with("s3", &["s3+https", "s3", "https"]),
+            with("webdav", &["https", "http"]),
+        ];
+        let found = |address, preferred| {
+            let (site, _) = parse_with(all.iter(), address, preferred).unwrap();
+            (site.plugin.clone(), site.values[keys::HOST].clone())
+        };
+        let is = |plugin: &str, host: &str| (plugin.to_owned(), host.to_owned());
+        let address = "https://files.example/x";
+        assert_eq!(found(address, None), is("webdav", "files.example"));
+        assert_eq!(found(address, Some("ftp")), is("webdav", "files.example"));
+        assert_eq!(
+            found(address, Some("s3")),
+            is("s3", "https://files.example")
+        );
+        assert_eq!(
+            found("s3://bucket/x", Some("webdav")),
+            is("s3", "s3://bucket")
+        );
+    }
+
+    #[test]
+    fn titles_tell_where_it_leads() {
+        let mut site = Site::new(&manifest());
+        let title = |values: &[(&str, &str)], site: &mut Site| {
+            site.values = values
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            site.title()
+        };
+        assert_eq!(title(&[], &mut site), t().network);
+        let host = (keys::HOST, "https://files.example");
+        assert_eq!(
+            title(&[host, (keys::PATH, "/x")], &mut site),
+            "files.example"
+        );
+        let user = (keys::USER, "me");
+        assert_eq!(title(&[host, user], &mut site), "me@files.example");
+        assert_eq!(title(&[(keys::PATH, "/bucket/x/")], &mut site), "bucket/x");
+        site.name = "Mine".into();
+        assert_eq!(title(&[host], &mut site), "Mine");
+    }
+
+    #[test]
     fn broken_escapes_stay() {
         assert_eq!(decode("100%"), "100%");
         assert_eq!(decode("%zz%4"), "%zz%4");
@@ -511,7 +580,8 @@ mod tests {
 
     #[test]
     fn passwords_are_no_part_of_a_site() {
-        let (site, secret) = parse(&manifest(), "smb://me:geheim@nas.example").unwrap();
+        let address = "smb://me:geheim@nas.example";
+        let (site, secret) = parse_with([&manifest()].into_iter(), address, None).unwrap();
         assert!(!serde_json::to_string(&site).unwrap().contains("geheim"));
         assert_eq!(secret["password"], "geheim");
         assert_eq!(site.title(), "me@nas.example");
