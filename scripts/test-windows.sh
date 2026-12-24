@@ -138,7 +138,7 @@ xdotool mouseup 1
 sleep 1
 import -window root "$pictures/$name-dropped.png"
 # The button that copies, in the window that asks.
-go 1190 320 1191 326
+go 1190 340 1191 346
 xdotool click 1
 sleep 1
 [ "$(cat "$drive/to/dragged.txt")" = dragged ]
