@@ -39,8 +39,9 @@ What is the same for all of them:
 ## Decision
 
 The plugins use the services directly, with the HTTP client that the WebDAV plugin
-already has. The client, reading, waiting and trying again are in `ferro-net`, so that all
-of these plugins share them.
+already has. The client, reading and logging in are in `ferro-net`, so that all of these
+plugins share them. Each plugin tries again on its own, since the services tell in
+different ways that they are busy, and S3 needs a new signature for every try.
 
 What OpenDAL would take off our hands is small: it is the signature of S3, and lists in
 XML or JSON. What is missing is most of what makes such a service useful as a drive, and
