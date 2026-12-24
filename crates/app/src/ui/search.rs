@@ -532,7 +532,7 @@ impl SearchPage {
             line(ui, area, text, FontId::proportional(13.0), color, align);
         };
         let (left, right) = (area.left() + 10.0, area.right() - 10.0);
-        let middle = left + (right - left - 210.0) * 0.45;
+        let middle = left + (right - left - 224.0) * 0.45;
         let symbol = Rect::from_min_size(pos2(left, area.top()), vec2(18.0, area.height()));
         file_icon(ui, symbol, entry);
         write(ui, left + 26.0, middle - 12.0, &name, p.text, Align::Min);
@@ -540,14 +540,14 @@ impl SearchPage {
         let paths = archives.iter().chain([dir]);
         let folder: Vec<_> = paths.flat_map(VPath::segments).skip(depth).collect();
         let folder = ferro_vfs::names::display(&folder.join("/")).into_owned();
-        write(ui, middle, right - 210.0, &folder, p.dim, Align::Min);
+        write(ui, middle, right - 224.0, &folder, p.dim, Align::Min);
         if !entry.kind.is_dir_like() {
             let size = format::size(entry.size);
-            write(ui, right - 200.0, right - 126.0, &size, p.dim, Align::Max);
+            write(ui, right - 214.0, right - 140.0, &size, p.dim, Align::Max);
         }
         if let Some(time) = entry.modified {
             let time = format::time(time);
-            write(ui, right - 112.0, right, &time, p.dim, Align::Max);
+            write(ui, right - 126.0, right, &time, p.dim, Align::Max);
         }
 
         if response.clicked() {
