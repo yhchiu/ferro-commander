@@ -4,11 +4,16 @@ use super::{
     Action, Answer, CopyOptions, Direct, Names, Package, Problem, Progress, Question, Shared,
     State, Transfer,
 };
-use crate::{Location, location::same_fs, trash::trash};
+use crate::{
+    Location,
+    location::{keeps_links, same_fs},
+    streams::{is_same, read},
+    trash::trash,
+};
 use ferro_vfs::*;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    io::{self, Read, Write},
+    io::Write,
     sync::{Arc, PoisonError},
     time::Instant,
 };
@@ -20,7 +25,6 @@ const BUFFER: usize = 1 << 20;
 /// was on its way when a connection broke may have left holes, and some of our
 /// plugins send this much without waiting for an answer.
 const COMPARED: u64 = 4 << 20;
-const COMPARED_BLOCK: usize = 256 << 10;
 /// How often the speed is measured.
 const SPEED_INTERVAL: f64 = 0.25;
 
@@ -1706,13 +1710,6 @@ enum Outcome {
     Exists(Entry),
 }
 
-/// Whether links from one file system make sense in the other. Those on a server lead
-/// nowhere elsewhere, but the links of an archive belong to the files in it.
-fn keeps_links(from: &Arc<dyn Vfs>, to: &Arc<dyn Vfs>) -> bool {
-    let has_archive = from.origin().is_some() || to.origin().is_some();
-    to.caps().has(Caps::SYMLINK) && (same_fs(from, to) || has_archive)
-}
-
 /// Where the archive `to` is, if that is in `from`.
 fn archive_among(from: &Arc<dyn Vfs>, to: &Arc<dyn Vfs>) -> Option<VPath> {
     let (fs, path) = to.origin()?;
@@ -1803,52 +1800,6 @@ fn is_unchanged(fs: &dyn Vfs, path: &VPath, before: &Entry) -> Result<bool> {
         .iter()
         .find(|entry| Some(&*entry.name) == path.name());
     Ok(now.is_some_and(is_same))
-}
-
-/// Whether both streams go on with the same `count` bytes, and the second one
-/// ends there. `progress` gets every block.
-fn is_same(
-    original: &mut ReadStream,
-    copy: &mut ReadStream,
-    mut count: u64,
-    mut progress: impl FnMut(&[u8]) -> Result<()>,
-) -> Result<bool> {
-    let mut blocks = [vec![0; COMPARED_BLOCK], vec![0; COMPARED_BLOCK]];
-    let [first, second] = &mut blocks;
-    while count > 0 {
-        let length = count.min(COMPARED_BLOCK as u64) as usize;
-        let (first, second) = (&mut first[..length], &mut second[..length]);
-        if read_full(original, first)? != length
-            || read_full(copy, second)? != length
-            || first != second
-        {
-            return Ok(false);
-        }
-        count -= length as u64;
-        progress(first)?;
-    }
-    Ok(read(copy, &mut second[..1])? == 0)
-}
-
-/// Reads until the buffer is full or the file ends.
-fn read_full(reader: &mut ReadStream, buffer: &mut [u8]) -> Result<usize> {
-    let mut count = 0;
-    while count < buffer.len() {
-        match read(reader, &mut buffer[count..])? {
-            0 => break,
-            more => count += more,
-        }
-    }
-    Ok(count)
-}
-
-fn read(reader: &mut ReadStream, buffer: &mut [u8]) -> Result<usize> {
-    loop {
-        match reader.read(buffer) {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            result => return Ok(result?),
-        }
-    }
 }
 
 /// Free bytes on the volume of a folder, if the file system knows them.

@@ -50,6 +50,13 @@ pub(crate) fn same_fs(a: &Arc<dyn Vfs>, b: &Arc<dyn Vfs>) -> bool {
     Arc::ptr_eq(a, b) || (a.caps().has(Caps::LOCAL) && b.caps().has(Caps::LOCAL))
 }
 
+/// Whether links from one file system make sense in the other. Those on a server lead
+/// nowhere elsewhere, but the links of an archive belong to the files in it.
+pub(crate) fn keeps_links(from: &Arc<dyn Vfs>, to: &Arc<dyn Vfs>) -> bool {
+    let has_archive = from.origin().is_some() || to.origin().is_some();
+    to.caps().has(Caps::SYMLINK) && (same_fs(from, to) || has_archive)
+}
+
 impl PartialEq for Location {
     fn eq(&self, other: &Self) -> bool {
         self.path == other.path && same_fs(&self.fs, &other.fs)

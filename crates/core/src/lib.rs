@@ -11,6 +11,8 @@ pub mod pattern;
 pub mod rename;
 pub mod search;
 pub mod sort;
+mod streams;
+pub mod sync;
 mod trash;
 mod walk;
 

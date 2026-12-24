@@ -44,6 +44,12 @@ impl Pattern {
         let any = |masks: &[Vec<char>]| masks.iter().any(|mask| matches(mask, &name));
         (self.include.is_empty() || any(&self.include)) && !any(&self.exclude)
     }
+
+    /// Whether this is one of the names after `|`.
+    pub fn excludes(&self, name: &str) -> bool {
+        let name = fold(name);
+        self.exclude.iter().any(|mask| matches(mask, &name))
+    }
 }
 
 /// What is wrong with a regular expression, in one line. The library also draws

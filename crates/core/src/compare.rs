@@ -41,7 +41,8 @@ pub fn compare(left: &[Entry], right: &[Entry]) -> Differences {
     result
 }
 
-fn newer(left: &Entry, right: &Entry) -> (bool, bool) {
+/// Which of two files was changed later. Both means that they differ, but nobody can tell.
+pub(crate) fn newer(left: &Entry, right: &Entry) -> (bool, bool) {
     let same_size = left.size == right.size;
     let (Some(a), Some(b)) = (left.modified, right.modified) else {
         return (!same_size, !same_size);
