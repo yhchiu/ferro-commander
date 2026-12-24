@@ -25,8 +25,8 @@ pub struct QuickView {
 }
 
 impl QuickView {
-    pub fn is_loading(&self) -> bool {
-        self.sheet.as_ref().is_some_and(Sheet::is_loading)
+    pub fn is_busy(&self) -> bool {
+        self.sheet.as_ref().is_some_and(Sheet::is_busy)
     }
 
     /// Makes sure that it is about the item under the cursor.

@@ -357,6 +357,8 @@ texts! {
     lines: "{0} lines", "{0} 行";
     only_start: "only the first {0} MB are shown as text", "以文字顯示時只包含前 {0} MB";
     not_editable: "This is not a text, or it is larger than {0} MB.", "這不是文字檔，或是大於 {0} MB。";
+    syntax: "Colours for", "語法上色";
+    no_syntax: "Plain text", "純文字";
     unsaved_title: "Save the changes to “{0}”?", "要儲存「{0}」的變更嗎？";
     discard: "Discard", "捨棄";
     changed_note: "changed", "已變更";

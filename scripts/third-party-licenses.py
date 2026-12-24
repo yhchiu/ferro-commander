@@ -57,5 +57,9 @@ def main():
         print(", ".join(names) + "\n")
         print(text)
 
+    print("\n" + "=" * 80)
+    syntaxes = pathlib.Path(__file__).parent.parent / "packaging/syntax-licenses.txt"
+    print(syntaxes.read_text(encoding="utf-8").strip())
+
 
 main()

@@ -358,3 +358,24 @@ fn files_that_cannot_be_written_back_stay_as_they_are() {
     window.click("Copy to the left");
     assert!(window.has("The texts are the same, but the files are not"));
 }
+
+#[test]
+fn compared_programs_have_colours() {
+    let left = "fn a() {}\nfn b() {}\n";
+    let right = "/* fn a() {}\nfn b() {} */\n";
+    let mut window = window(&[("a.rs", left.as_bytes())], &[("a.rs", right.as_bytes())]);
+    window.select("a.rs");
+    window.press_with(SHIFT, Key::F3);
+    let p = window.palette();
+    assert_eq!(
+        window.color_of("b() {}"),
+        Some(p.function),
+        "{}",
+        window.text()
+    );
+    assert_eq!(window.color_of("fn b() {} */"), Some(p.comment));
+    window.picture("comparing-colors");
+    // Merging changes the colours too.
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.color_of("fn b() {}"), Some(p.comment));
+}

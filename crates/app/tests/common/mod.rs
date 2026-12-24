@@ -12,6 +12,7 @@ use ferro_app::{
     programs::{self, Offer, Registered},
     secrets::Secrets,
     settings::{Settings, Storage},
+    theme::Palette,
 };
 use ferro_vfs::{ErrorKind, Result};
 use ferro_volumes::{Kind, Volume};
@@ -753,6 +754,26 @@ impl Window {
     }
 
     /// Saves a picture if a folder for them is given.
+    pub fn palette(&self) -> &'static Palette {
+        Palette::of(self.harness.ctx.theme())
+    }
+
+    /// The colour that a word is drawn with.
+    pub fn color_of(&self, word: &str) -> Option<egui::Color32> {
+        let output = self.harness.output();
+        output.shapes.iter().find_map(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else {
+                return None;
+            };
+            text.galley.rows.iter().find_map(|row| {
+                let text = row.text();
+                let at = text[..text.find(word)?].chars().count();
+                let vertex = row.glyphs[at].first_vertex as usize;
+                Some(row.visuals.mesh.vertices[vertex].color)
+            })
+        })
+    }
+
     pub fn picture(&mut self, name: &str) {
         if let Some(folder) = std::env::var_os("FERRO_PICTURES") {
             self.save_picture(&Path::new(&folder).join(format!("{name}.png")));

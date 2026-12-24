@@ -224,7 +224,7 @@ impl ByteView {
             let bar = bar.with_max_x(bar.left() + 3.0);
             ui.painter().rect_filled(bar, 0.0, p.accent);
         }
-        write(ui, area, &text, &marks, 0, advance);
+        write(ui, area, &text, &marks, &[], 0, advance);
         if response.clicked() {
             let next = runs.partition_point(|run| run.end <= row.start);
             if next < runs.len() && is_here(next) {

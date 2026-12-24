@@ -23,6 +23,7 @@ pub mod questions;
 pub mod secrets;
 pub mod settings;
 pub mod source;
+pub mod syntax;
 mod system;
 mod system_fonts;
 pub mod tab;

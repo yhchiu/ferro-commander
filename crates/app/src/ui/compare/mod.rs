@@ -7,6 +7,7 @@ use self::{bytes::ByteView, text::TextView};
 use super::{
     Page,
     bars::close_button,
+    colored::parts,
     complaint,
     editor::{Farewell, farewell},
     icon_button, primary_button,
@@ -18,6 +19,7 @@ use crate::{
     content::{self, Document, ENCODINGS},
     format,
     i18n::{fill, t},
+    syntax::{Colors, Piece},
     theme::{self, palette},
 };
 use egui::{
@@ -109,7 +111,8 @@ impl ComparePage {
         }
         let (files, options) = (self.files.clone(), self.options);
         let encodings = self.encodings;
-        let load = move |wish: &Wish| Ok(read(&files, encodings, options, wish));
+        let owned = context.clone();
+        let load = move |wish: &Wish| Ok(read(&files, encodings, options, &owned, wish));
         self.failure = None;
         self.bytes = None;
         self.loading = Some(Task::start_with(context, load));
@@ -569,6 +572,7 @@ fn read(
     files: &Pair<File>,
     encodings: Pair<Option<&'static Encoding>>,
     options: Options,
+    context: &Context,
     wish: &Wish,
 ) -> Found {
     let mut contents = Pair::<Vec<u8>>::default();
@@ -589,9 +593,13 @@ fn read(
     let is_same = contents.left == contents.right;
     let mut documents = Pair::of(|side| Document::read_as(&contents[side], encodings[side]));
     drop(contents);
-    let lines = Pair::of(|side| to_lines(&std::mem::take(&mut documents[side].0.text)));
-    let texts = Texts::new(lines, options);
-    Ok(Some(TextView::new(documents, texts, is_same)))
+    let contents = Pair::of(|side| std::mem::take(&mut documents[side].0.text));
+    let colors = Pair::of(|side| {
+        let name = format::name(&files[side].entry);
+        Colors::new(context, &name, &contents[side])
+    });
+    let texts = Texts::new(Pair::of(|side| to_lines(&contents[side])), options);
+    Ok(Some(TextView::new(documents, texts, colors, is_same)))
 }
 
 impl Page for ComparePage {
@@ -624,7 +632,10 @@ impl Page for ComparePage {
     fn is_idle(&self) -> bool {
         self.loading.is_none()
             && !self.is_saving()
-            && self.text.as_ref().is_none_or(TextView::is_idle)
+            && self
+                .text
+                .as_ref()
+                .is_none_or(|text| text.is_idle() && !text.is_coloring())
             && self.bytes.as_ref().is_none_or(ByteView::is_idle)
     }
 
@@ -658,7 +669,15 @@ struct Mark {
 
 /// Writes a part of one line. `column` is the first character that can be seen, and
 /// `advance` the width of a character.
-fn write(ui: &Ui, area: Rect, text: &str, marks: &[Mark], column: u64, advance: f32) {
+fn write(
+    ui: &Ui,
+    area: Rect,
+    text: &str,
+    marks: &[Mark],
+    pieces: &[Piece],
+    column: u64,
+    advance: f32,
+) {
     /// Longer lines are cut to what can be seen before they are drawn.
     const LONG: usize = 2000;
     let (mut range, mut before) = (0..text.len(), 0);
@@ -680,9 +699,11 @@ fn write(ui: &Ui, area: Rect, text: &str, marks: &[Mark], column: u64, advance: 
     let p = palette(ui);
     let mut job = LayoutJob::default();
     let mut add = |range: Range<usize>, background: Color32| {
-        if range.start < range.end {
-            let text = text[range].replace('\t', "    ").replace('\r', "\\r");
-            let mut format = TextFormat::simple(FontId::monospace(13.0), p.text);
+        let text = &text[range.clone()];
+        for (part, kind) in parts(text, range.start, pieces) {
+            let text = text[part].replace('\t', "    ").replace('\r', "\\r");
+            let color = kind.map_or(p.text, |kind| kind.color(p));
+            let mut format = TextFormat::simple(FontId::monospace(13.0), color);
             format.background = background;
             job.append(&text, 0.0, format);
         }

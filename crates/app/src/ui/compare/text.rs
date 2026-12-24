@@ -5,6 +5,7 @@ use crate::{
     background::Task,
     content::{self, Document, LineEnd},
     i18n::{fill, t},
+    syntax::Colors,
     theme::{Palette, palette},
     ui::{
         icon_button_at, line,
@@ -34,6 +35,7 @@ pub struct TextView {
     /// Whether a file can take lines from the other one.
     can_change: Pair<bool>,
     texts: Texts,
+    colors: Pair<Colors>,
     /// Whether the files are the same, byte by byte.
     is_same: bool,
     comparing: Option<Task<Texts>>,
@@ -53,12 +55,18 @@ pub struct TextView {
 
 impl TextView {
     /// What cannot be written back exactly cannot be changed.
-    pub fn new(documents: Pair<(Document, bool)>, texts: Texts, is_same: bool) -> Self {
+    pub fn new(
+        documents: Pair<(Document, bool)>,
+        texts: Texts,
+        colors: Pair<Colors>,
+        is_same: bool,
+    ) -> Self {
         let lines = Side::BOTH.into_iter().flat_map(|side| texts.lines(side));
         let width = lines.map(|line| content::width(line)).max();
         Self {
             can_change: Pair::new(documents.left.1, documents.right.1),
             documents: Pair::new(documents.left.0, documents.right.0),
+            colors,
             is_same,
             comparing: None,
             rows: Scroll::default(),
@@ -79,6 +87,10 @@ impl TextView {
         self.is_new = false;
         let last = self.texts.hunks().len().checked_sub(1);
         self.current = old.current.min(last).or(last.map(|_| 0));
+    }
+
+    pub fn is_coloring(&self) -> bool {
+        self.colors.left.is_busy() || self.colors.right.is_busy()
     }
 
     pub fn is_idle(&self) -> bool {
@@ -154,6 +166,9 @@ impl TextView {
 
     fn after_change(&mut self, current: Option<usize>) {
         self.words.clear();
+        for side in Side::BOTH {
+            self.colors[side].set_text(&self.texts.lines(side).join("\n"));
+        }
         let last = self.texts.hunks().len().checked_sub(1);
         self.current = last.map(|last| current.unwrap_or(0).min(last));
         self.is_same = last.is_none()
@@ -374,7 +389,10 @@ impl TextView {
         let shown = (number + 1).to_string();
         line(ui, place, &shown, font, p.faint, Align::Max);
         let place = area.with_min_x(area.left() + gutter);
-        write(ui, place, text, &marks, self.column, advance);
+        let mut look = self.colors[side].look();
+        let pieces = look.line(number);
+        write(ui, place, text, &marks, pieces, self.column, advance);
+        drop(look);
         if response.clicked() && row.hunk.is_some() {
             self.current = row.hunk;
         }

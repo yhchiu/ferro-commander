@@ -396,3 +396,51 @@ fn binary_files_are_not_edited() {
     window.press(Key::F3);
     assert!(window.has("9 B") || window.text().contains("Hex"));
 }
+
+const PROGRAM: &str = "// About\nfn main() {\n\tlet name = \"x\"; // why\n}\n";
+
+#[test]
+fn programs_have_colours() {
+    // The viewer cuts long lines, and the editor wraps them.
+    let long = format!(
+        "{PROGRAM}const LONG: &str = \"{}\"; //far\n",
+        "x ".repeat(700)
+    );
+    let mut window = open(&[("a.rs", long.as_bytes())], Key::F3);
+    let p = window.palette();
+    assert_eq!(window.color_of("//far"), Some(p.comment));
+    assert_eq!(
+        window.color_of("// About"),
+        Some(p.comment),
+        "{}",
+        window.text()
+    );
+    assert_eq!(window.color_of("main"), Some(p.function));
+    // The words after a tab are not somewhere else.
+    assert_eq!(window.color_of("let"), Some(p.keyword));
+    assert_eq!(window.color_of("\"x\""), Some(p.string));
+    assert_eq!(window.color_of("name ="), Some(p.text));
+    window.picture("viewer-colors");
+    window.press(Key::Escape);
+
+    window.press(Key::F4);
+    assert_eq!(window.color_of("let"), Some(p.keyword), "{}", window.text());
+    assert_eq!(window.color_of("// why"), Some(p.comment));
+    assert_eq!(window.color_of("//far"), Some(p.comment));
+    let plain = window.color_of("name =");
+    // The colours follow what is typed, also in the lines after it.
+    window.press_with(CTRL, Key::Home);
+    window.type_text("/* ");
+    assert_eq!(window.color_of("let"), Some(p.comment));
+    window.type_text("*/ ");
+    assert_eq!(window.color_of("let"), Some(p.keyword));
+    window.press(Key::Enter);
+    assert_eq!(window.color_of("let"), Some(p.keyword));
+    assert_eq!(window.color_of("name ="), plain);
+    window.picture("editor-colors");
+
+    window.click_combo("Colours for");
+    window.click("Plain text");
+    window.settle();
+    assert_eq!(window.color_of("let"), plain);
+}

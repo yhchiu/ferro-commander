@@ -27,6 +27,14 @@ pub struct Palette {
     pub danger: Color32,
     pub success: Color32,
     pub warning: Color32,
+    // Parts of programs.
+    pub comment: Color32,
+    pub keyword: Color32,
+    pub string: Color32,
+    pub number: Color32,
+    pub function: Color32,
+    pub class: Color32,
+    pub name: Color32,
 }
 
 const fn rgb(value: u32) -> Color32 {
@@ -49,6 +57,13 @@ static DARK: Palette = Palette {
     danger: rgb(0xF0616D),
     success: rgb(0x4CC38A),
     warning: rgb(0xE5B454),
+    comment: rgb(0x858E9B),
+    keyword: rgb(0xCF9BEB),
+    string: rgb(0x9CC97C),
+    number: rgb(0xE8AC73),
+    function: rgb(0x74B7F3),
+    class: rgb(0x5FC9C0),
+    name: rgb(0xEE9A9F),
 };
 
 static LIGHT: Palette = Palette {
@@ -67,10 +82,17 @@ static LIGHT: Palette = Palette {
     danger: rgb(0xC93440),
     success: rgb(0x1F8A57),
     warning: rgb(0xA87413),
+    comment: rgb(0x6A727E),
+    keyword: rgb(0x8A33B0),
+    string: rgb(0x3D7420),
+    number: rgb(0xA0500C),
+    function: rgb(0x1E63B0),
+    class: rgb(0x0E6E68),
+    name: rgb(0xA93347),
 };
 
 impl Palette {
-    fn of(theme: Theme) -> &'static Self {
+    pub fn of(theme: Theme) -> &'static Self {
         match theme {
             Theme::Dark => &DARK,
             Theme::Light => &LIGHT,

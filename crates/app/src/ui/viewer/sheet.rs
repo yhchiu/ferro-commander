@@ -6,12 +6,18 @@ use crate::{
     format,
     i18n::{fill, t},
     picture::{self, is_picture},
+    syntax::Colors,
     theme::palette,
-    ui::{complaint, line, scroll::Scroll, text_width},
+    ui::{
+        colored::{parts, syntaxes},
+        complaint, line,
+        scroll::Scroll,
+        text_width,
+    },
 };
 use egui::{
-    Align, Color32, ColorImage, ComboBox, FontId, Id, Label, Rect, RichText, ScrollArea, Sense,
-    TextureHandle, TextureOptions, Ui, UiBuilder, WidgetInfo, WidgetType, vec2,
+    Align, Color32, ColorImage, ComboBox, FontId, Id, Label, Rect, ScrollArea, Sense, TextFormat,
+    TextureHandle, TextureOptions, Ui, UiBuilder, WidgetInfo, WidgetType, text::LayoutJob, vec2,
 };
 use ferro_core::{Location, encoding::is_binary};
 use ferro_vfs::{Entry, Need, Result, VfsError};
@@ -65,6 +71,8 @@ pub struct Sheet {
     /// Finds out what the file is. `None` means that it is no text.
     look: Option<Task<Option<Text>>>,
     text: Part<Text>,
+    /// As soon as there is a text.
+    colors: Option<Colors>,
     blocks: Blocks,
     picture: Part<Picture>,
     texture: Option<(TextureHandle, [u32; 2])>,
@@ -97,6 +105,7 @@ impl Sheet {
             entry,
             look: None,
             text: Part::Unknown,
+            colors: None,
             picture: Part::Unknown,
             texture: None,
             zoom: None,
@@ -186,6 +195,11 @@ impl Sheet {
             || Instant::now() < self.start
     }
 
+    /// Whether the picture on the screen is going to change without the user.
+    pub fn is_busy(&self) -> bool {
+        self.is_loading() || self.colors.as_ref().is_some_and(Colors::is_busy)
+    }
+
     pub fn has_picture(&self) -> bool {
         matches!(self.picture, Part::Ready(_))
     }
@@ -219,6 +233,10 @@ impl Sheet {
             }
         } else {
             self.look = Some(self.look(ui));
+        }
+        if let (Part::Ready(text), None) = (&self.text, &self.colors) {
+            let name = format::name(&self.entry);
+            self.colors = Some(Colors::new(ui.ctx(), &name, text.whole()));
         }
         match self.mode {
             Some(Mode::Text) if matches!(self.text, Part::Unknown) => self.load_text(ui, None),
@@ -266,7 +284,17 @@ impl Sheet {
         if encoding != text.encoding {
             let data = std::mem::take(&mut text.data);
             *text = Text::new(data, text.is_complete, Some(encoding));
+            if let Some(colors) = &self.colors {
+                colors.set_text(text.whole());
+            }
             self.found = None;
+        }
+    }
+
+    /// Lets the user choose the syntax of a text.
+    pub fn syntaxes(&mut self, ui: &mut Ui) {
+        if let Some(colors) = &self.colors {
+            syntaxes(ui, "viewer-syntax", colors);
         }
     }
 
@@ -343,18 +371,27 @@ impl Sheet {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
         ui.set_clip_rect(area);
         let mut top = area.top();
+        let mut look = self.colors.as_ref().map(Colors::look);
         let mut draw = |ui: &mut Ui, wrap: bool| {
             for index in self.text_rows.top..count {
                 if top > area.bottom() {
                     break;
                 }
                 let index = index as usize;
-                let row = text.row(index).replace('\t', "    ");
+                let row = text.row(index);
+                let (line_index, offset) = text.place(index);
+                let pieces = look.as_mut().map_or(&[][..], |look| look.line(line_index));
+                let mut job = LayoutJob::default();
+                for (range, kind) in parts(row, offset, pieces) {
+                    let color = kind.map_or(p.text, |kind| kind.color(p));
+                    let format = TextFormat::simple(font.clone(), color);
+                    job.append(&row[range].replace('\t', "    "), 0.0, format);
+                }
                 let left = area.left() + gutter;
                 let place = Rect::from_min_max(egui::pos2(left, top), area.right_bottom());
                 let mut row_ui = ui.new_child(UiBuilder::new().max_rect(place).id_salt(index));
                 let background = ui.painter().add(egui::Shape::Noop);
-                let label = Label::new(RichText::new(row).font(font.clone())).selectable(true);
+                let label = Label::new(job).selectable(true);
                 let label = if wrap { label.wrap() } else { label.extend() };
                 let response = row_ui.add(label);
                 let height = response.rect.height().max(HEIGHT);

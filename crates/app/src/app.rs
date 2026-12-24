@@ -2218,7 +2218,7 @@ impl App {
             && self.network.is_idle()
             && self.thumbnails.is_idle()
             && self.pages.iter().all(|page| page.is_idle())
-            && !self.quick_view.as_ref().is_some_and(QuickView::is_loading)
+            && !self.quick_view.as_ref().is_some_and(QuickView::is_busy)
     }
 }
 

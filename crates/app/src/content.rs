@@ -107,6 +107,20 @@ impl Text {
         &self.text[self.rows[index].range.clone()]
     }
 
+    /// The line that a row belongs to, counted from 0, and where in it the row begins.
+    pub fn place(&self, index: usize) -> (usize, usize) {
+        let rows = self.rows[..=index].iter().rev();
+        let first = rows
+            .clone()
+            .find_map(|row| Some((row.number? as usize - 1, row.range.start)));
+        let (line, start) = first.unwrap_or_default();
+        (line, self.rows[index].range.start - start)
+    }
+
+    pub fn whole(&self) -> &str {
+        &self.text
+    }
+
     /// The next row with these words, starting after or before `from`, and
     /// going on at the other end.
     pub fn find(&self, words: &str, from: Option<usize>, backwards: bool) -> Option<usize> {

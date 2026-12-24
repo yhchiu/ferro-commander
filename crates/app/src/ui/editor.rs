@@ -1,7 +1,9 @@
 //! Changes a text file.
 
 use super::{
-    Page, complaint,
+    Page,
+    colored::{Painter, syntaxes},
+    complaint,
     dialogs::{Leave, buttons, window},
     find::FindBar,
     icon_button, line, note,
@@ -14,11 +16,13 @@ use crate::{
     content::{self, Document, LineEnd},
     format,
     i18n::{fill, t},
+    syntax::Colors,
     theme::{self, palette},
 };
 use egui::{
-    Align, FontId, Frame, Id, Key, Label, Layout, Margin, Modifiers, Panel, RichText, ScrollArea,
-    TextEdit, TextStyle, Ui, text::CCursor,
+    Align, FontId, Frame, Id, Key, Label, Layout, Margin, Modifiers, Panel, Rangef, RichText,
+    ScrollArea, TextBuffer, TextEdit, TextStyle, Ui,
+    text::{CCursor, LayoutJob},
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
@@ -32,6 +36,8 @@ pub struct Editor {
     entry: Entry,
     loading: Option<Task<Document>>,
     document: Option<Document>,
+    colors: Option<Colors>,
+    painter: Painter,
     error: Option<VfsError>,
     /// The text on the disk.
     saved: String,
@@ -77,6 +83,8 @@ impl Editor {
             place,
             entry,
             document: None,
+            colors: None,
+            painter: Painter::default(),
             error: None,
             saved: String::new(),
             is_changed: false,
@@ -87,12 +95,14 @@ impl Editor {
         }
     }
 
-    fn poll(&mut self, acts: &mut Vec<Act>) {
+    fn poll(&mut self, context: &egui::Context, acts: &mut Vec<Act>) {
         if let Some(result) = self.loading.as_ref().and_then(Task::poll) {
             self.loading = None;
             match result {
                 Ok(document) => {
                     self.saved = document.text.clone();
+                    let name = format::name(&self.entry);
+                    self.colors = Some(Colors::new(context, &name, &document.text));
                     self.document = Some(document);
                 }
                 Err(error) => self.error = Some(error),
@@ -231,6 +241,10 @@ impl Editor {
                 if self.saving.is_some() {
                     ui.spinner();
                 }
+                if let Some(colors) = &self.colors {
+                    ui.add_space(6.0);
+                    syntaxes(ui, "editor-syntax", colors);
+                }
             });
         });
     }
@@ -287,10 +301,27 @@ impl Editor {
             return;
         };
         let mut is_edited = false;
+        let (colors, painter) = (&self.colors, &mut self.painter);
+        let mut layout = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
+            let p = palette(ui);
+            let font = TextStyle::Monospace.resolve(ui.style());
+            let color = ui.visuals().widgets.inactive.text_color();
+            let job = LayoutJob::simple(text.as_str().to_owned(), font, color, width);
+            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+            let Some(colors) = colors else {
+                return galley;
+            };
+            colors.set_text(text.as_str());
+            let visible = ui.clip_rect().y_range();
+            let top = ui.max_rect().top();
+            let visible = Rangef::new(visible.min - top, visible.max - top);
+            painter.paint(galley, visible, colors, p)
+        };
         ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             let output = TextEdit::multiline(&mut document.text)
                 .id(text_id())
                 .font(TextStyle::Monospace)
+                .layouter(&mut layout)
                 .frame(Frame::NONE)
                 .lock_focus(true)
                 .desired_width(f32::INFINITY)
@@ -334,7 +365,7 @@ impl Editor {
 
 impl Page for Editor {
     fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
-        self.poll(acts);
+        self.poll(&ui.ctx().clone(), acts);
         if !self.is_leaving {
             self.keys(ui, acts);
         }
@@ -364,7 +395,8 @@ impl Page for Editor {
     }
 
     fn is_idle(&self) -> bool {
-        self.loading.is_none() && self.saving.is_none()
+        let is_busy = self.colors.as_ref().is_some_and(Colors::is_busy);
+        self.loading.is_none() && self.saving.is_none() && !is_busy
     }
 
     fn has_changes(&self) -> bool {

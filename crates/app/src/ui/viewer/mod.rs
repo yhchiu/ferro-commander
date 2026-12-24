@@ -244,6 +244,7 @@ impl Viewer {
                 if self.sheet.mode() == Some(Mode::Text) {
                     ui.toggle_value(&mut self.wrap, t().wrap);
                     self.sheet.encodings(ui);
+                    self.sheet.syntaxes(ui);
                 }
                 if self.sheet.mode() == Some(Mode::Picture) {
                     self.sheet.sizes(ui);
@@ -303,6 +304,6 @@ impl Page for Viewer {
     }
 
     fn is_idle(&self) -> bool {
-        !self.sheet.is_loading() && !self.near.iter().any(Sheet::is_loading)
+        !self.sheet.is_busy() && !self.near.iter().any(Sheet::is_busy)
     }
 }

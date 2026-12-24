@@ -4,6 +4,7 @@
 pub mod archive_options;
 pub mod bars;
 pub mod checksum;
+mod colored;
 pub mod compare;
 pub mod connect;
 pub mod dialogs;
