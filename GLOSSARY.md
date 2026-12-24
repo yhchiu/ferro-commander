@@ -29,3 +29,5 @@
 | **Overwrite directly** | Write the new data right over the old file, which is lost if something interrupts it |
 | **Plan** | What synchronising two folders is going to do: one step for each item that differs. Nothing happens until the user agrees to it |
 | **Mirror** | Make one folder the same as another one, and delete what the other one does not have |
+| **Duplicates** | Files with the same contents that take up space more than once. Other names of one file (hard links) are none |
+| **Part** | One of several files, numbered from `.001`, that together are a larger one |

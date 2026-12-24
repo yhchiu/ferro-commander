@@ -9,7 +9,8 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 ## What it does
 
 - **Two panes** with tabs, history, favourites, a path bar and a quick filter,
-  and the keys that Commander users know. <kbd>F1</kbd> lists them all.
+  and the keys that Commander users know. <kbd>F1</kbd> lists them all. If you like,
+  both change folders together.
 - **Copies, moves and deletes in the background**, with progress, pausing and a
   question when a file already exists, between any two places: also from one
   server to another. Interrupted copies can go on where they stopped, and copies
@@ -29,10 +30,17 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   tells which files are damaged.
 - **Tools**: search by name, content, size and date, also with regular
   expressions, with results that can be worked with like a folder; renaming many
-  files with a preview; comparing two folders; a viewer for text, pictures and
-  bytes, also in the place of the other pane; a text editor. Other programs can
-  take their places, and what they change in files of servers is uploaded again.
-  Files open with the usual program or with another one that the system knows.
+  files with a preview; a viewer for text, pictures and bytes, also in the place of
+  the other pane; a text editor that finds and replaces. Both show programs in
+  colours. Other programs can take their places, and what they change in files of
+  servers is uploaded again. Files open with the usual program or with another one that
+  the system knows.
+- **Comparing**: folders can be synchronised in both directions or in one, also with
+  servers and archives, and nothing happens before you have seen the plan. Two files
+  are shown side by side, and differences between texts can be merged. Files that are
+  there more than once are found by their contents.
+- **Checksums**: calculated and verified in the formats of `sha256sum`, its relatives
+  and SFV. Large files can be cut into parts and put together again.
 - **Views**: with details, names only in several columns, or with thumbnails.
   Every tab remembers its own. The files of all subfolders can be shown in one
   list. Tabs can be locked, named and moved.
@@ -40,6 +48,8 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   the chosen files. The keys of all commands can be changed.
 - **Looks**: light and dark, sharp on every screen, in English and Traditional
   Chinese.
+
+![Two versions of a program side by side](docs/images/compare-en.png)
 
 ![Renaming many files with a preview](docs/images/rename-en.png)
 

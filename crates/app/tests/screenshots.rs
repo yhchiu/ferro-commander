@@ -3,13 +3,17 @@
 
 mod common;
 
-use common::{ALT, CTRL, Window};
+use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
     settings::{Settings, Storage, Theme},
 };
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant, SystemTime},
+};
 
 const SIZE: [f32; 2] = [1180.0, 720.0];
 
@@ -64,6 +68,53 @@ const CHINESE: [&[&str]; 2] = [
         "影片.mp4",
     ],
 ];
+
+const BEFORE: &str = r#"//! Counts the words of a text.
+
+use std::{collections::HashMap, fs};
+
+fn count(text: &str) -> HashMap<&str, usize> {
+    let mut words = HashMap::new();
+    for word in text.split(' ') {
+        *words.entry(word).or_insert(0) += 1;
+    }
+    words
+}
+
+fn main() {
+    let text = fs::read_to_string("readme.md").unwrap();
+    let mut words: Vec<_> = count(&text).into_iter().collect();
+    words.sort();
+    for (word, number) in words {
+        println!("{number} {word}");
+    }
+}
+"#;
+
+const AFTER: &str = r#"//! Counts the words of a text.
+
+use std::{collections::HashMap, env, fs};
+
+/// How often each word is there.
+fn count(text: &str) -> HashMap<&str, usize> {
+    let mut words = HashMap::new();
+    for word in text.split_whitespace() {
+        *words.entry(word).or_insert(0) += 1;
+    }
+    words
+}
+
+fn main() {
+    let name = env::args().nth(1).expect("the name of a file");
+    let text = fs::read_to_string(name).unwrap();
+    let mut words: Vec<_> = count(&text).into_iter().collect();
+    // The most frequent ones first.
+    words.sort_by_key(|(_, number)| std::cmp::Reverse(*number));
+    for (word, number) in words {
+        println!("{number} {word}");
+    }
+}
+"#;
 
 /// A window with a few files, drives and saved servers.
 fn open(language: Language, theme: Theme) -> Window {
@@ -133,6 +184,21 @@ fn english() {
     window.press_with(CTRL, Key::A);
     window.type_text("[Y]-[M] [N] [C]");
     save(&mut window, "rename-en");
+    window.press(Key::Escape);
+    window.select("Meeting notes.docx");
+    for _ in 0..3 {
+        window.press(Key::Insert);
+    }
+    fs::write(window.path("Projects/main.rs"), AFTER).unwrap();
+    fs::write(window.path("Stick/main.rs"), BEFORE).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.select("main.rs");
+    window.press_with(SHIFT, Key::F3);
+    // The colours come a moment later.
+    window.wait("the texts", |w| w.has("5 differences"));
+    let start = Instant::now();
+    window.wait("colours", |_| start.elapsed() > Duration::from_secs(2));
+    save(&mut window, "compare-en");
 }
 
 #[test]
@@ -151,4 +217,26 @@ fn chinese() {
     window.type_text("*.txt; *.md");
     window.press(Key::Enter);
     save(&mut window, "search-zh-TW");
+    window.press(Key::Escape);
+    window.press(Key::Escape);
+    let folders = [window.path("專案"), window.path("隨身碟")];
+    let hour = Duration::from_secs(3600);
+    // Three files that differ, and one that is the same.
+    for (name, texts, ages) in [
+        ("readme.md", ["Ferro Commander", "Ferro"], [1, 30]),
+        ("第 2 章.txt", ["春天", "春天來了，花都開了"], [50, 2]),
+        ("網站/index.html", ["<html lang=zh>", "<html>"], [3, 90]),
+        ("簡報.pdf", ["PDF", "PDF"], [70, 70]),
+    ] {
+        for ((folder, text), age) in folders.iter().zip(texts).zip(ages) {
+            let path = folder.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::now() - hour * age).unwrap();
+        }
+    }
+    window.press_with(CTRL, Key::R);
+    window.press_with(CTRL_SHIFT, Key::S);
+    save(&mut window, "sync-zh-TW");
 }

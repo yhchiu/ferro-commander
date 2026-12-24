@@ -11,5 +11,6 @@ Suggests: fonts-noto-cjk, gnome-keyring, unrar
 Description: modern dual-pane file manager
  Ferro Commander shows two folders side by side and copies, moves, compares,
  searches and renames files between them, with the keyboard or the mouse. It
- mounts and ejects removable drives, opens archives like folders, and connects
- to SFTP, FTP, WebDAV and NFS servers and Samba shares through plugins.
+ mounts and ejects removable drives, opens archives like folders, synchronises
+ folders, compares files, and connects to SFTP, FTP, WebDAV and NFS servers and
+ Samba shares through plugins.
