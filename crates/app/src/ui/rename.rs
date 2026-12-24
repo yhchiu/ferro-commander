@@ -1,25 +1,29 @@
 //! Renames many files by a rule, showing the result beforehand.
 
 use super::{
-    Page, bars::close_button, complaint, dialogs::field, dropdown, files::file_icon, line, note,
-    primary_button,
+    Page, bars::close_button, complaint, dialogs::field, dropdown, files::file_icon, icon_button,
+    line, note, primary_button,
 };
 use crate::{
     app::Act,
     background::Task,
     format,
     i18n::{fill, t},
+    settings::Renaming,
     source::follow,
     theme::{self, palette},
 };
+use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{
-    Align, CentralPanel, Context, DragValue, FontId, Frame, Id, Key, Label, Layout, Margin,
-    Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Button, CentralPanel, Context, DragValue, FontId, Frame, Id, Key, Label, Layout, Margin,
+    Modifiers, Panel, PopupCloseBehavior, Rect, RichText, ScrollArea, Sense, Ui, WidgetInfo,
+    WidgetType, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{
     Location,
     rename::{self, Case, Problem, Row, Rule},
+    sort::natural,
 };
 use ferro_vfs::{Entry, VPath, VfsError};
 use std::collections::{HashMap, HashSet};
@@ -36,6 +40,9 @@ pub struct RenamePage {
     /// Finds the others.
     look: Option<Task<HashSet<VPath>>>,
     rule: Rule,
+    saved: Vec<Renaming>,
+    /// What the user calls a rule to save.
+    title: String,
     /// What the rule does, or what is wrong with it.
     rows: Result<Vec<Row>, String>,
     /// Why items kept their names.
@@ -50,13 +57,20 @@ pub struct RenamePage {
 impl RenamePage {
     /// `items` are given with the folders that they are in, which are `folder`
     /// or below it.
-    pub fn new(folder: Location, items: Vec<(VPath, Entry)>, context: &Context) -> Self {
+    pub fn new(
+        folder: Location,
+        items: Vec<(VPath, Entry)>,
+        saved: Vec<Renaming>,
+        context: &Context,
+    ) -> Self {
         let mut page = Self {
             others: HashSet::new(),
             look: Some(look_around(&folder, &items, context)),
             folder,
             items,
             rule: Rule::default(),
+            saved,
+            title: String::new(),
             rows: Ok(Vec::new()),
             errors: HashMap::new(),
             work: None,
@@ -172,12 +186,72 @@ impl RenamePage {
         });
     }
 
-    fn form(&mut self, ui: &mut Ui) -> bool {
+    /// The saved rules, and a way to save this one.
+    fn rules(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        const WIDTH: f32 = 288.0;
+        ui.set_width(WIDTH);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let mut removed = None;
+        for (index, saved) in self.saved.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let width = WIDTH - 28.0 - ui.spacing().item_spacing.x;
+                let left = Layout::top_down_justified(Align::Min);
+                let button = ui.allocate_ui_with_layout(vec2(width, 28.0), left, |ui| {
+                    let button = Button::selectable(self.rule == saved.rule, &saved.name);
+                    ui.add(button.truncate().min_size(vec2(0.0, 28.0)))
+                });
+                if button.inner.clicked() {
+                    self.rule = saved.rule.clone();
+                    self.title.clone_from(&saved.name);
+                    ui.close();
+                }
+                let label = fill(t().forget_rule, &[&saved.name]);
+                if icon_button(ui, icon::TRASH, &label, 28.0).clicked() {
+                    removed = Some(index);
+                }
+            });
+        }
+        if let Some(index) = removed {
+            self.saved.remove(index);
+            acts.push(Act::SaveRules(self.saved.clone()));
+        }
+        if !self.saved.is_empty() {
+            ui.separator();
+        }
+        let id = Id::new("rename many").with("title");
+        let submitted = field(ui, id, t().rule_name, &mut self.title, false, None);
+        let title = self.title.trim();
+        let is_known = self.saved.iter().any(|saved| saved.name == title);
+        let label = if is_known {
+            t().replace_rule
+        } else {
+            t().save_rule
+        };
+        let can_save = !title.is_empty() && self.rows.is_ok();
+        let button = Button::new(label).frame_when_inactive(true);
+        let button = ui.add_enabled(can_save, button);
+        if can_save && (submitted || button.clicked()) {
+            self.saved.retain(|saved| saved.name != title);
+            self.saved.push(Renaming {
+                name: title.to_owned(),
+                rule: self.rule.clone(),
+            });
+            self.saved.sort_by(|a, b| natural(&a.name, &b.name));
+            acts.push(Act::SaveRules(self.saved.clone()));
+            ui.close();
+        }
+    }
+
+    fn form(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) -> bool {
         let id = Id::new("rename many");
         let is_new = std::mem::take(&mut self.is_new);
         let before = self.rule.clone();
-        let rule = &mut self.rule;
         ui.spacing_mut().item_spacing.y = 10.0;
+        let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        MenuButton::new(format!("{}  {}", icon::BOOKMARK_SIMPLE, t().saved_rules))
+            .config(config)
+            .ui(ui, |ui| self.rules(ui, acts));
+        let rule = &mut self.rule;
         let mut submitted = field(
             ui,
             id.with("name"),
@@ -428,7 +502,7 @@ impl Page for RenamePage {
             .frame(frame(12))
             .show_inside(ui, |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_enabled_ui(!is_busy, |ui| submitted = self.form(ui));
+                    ui.add_enabled_ui(!is_busy, |ui| submitted = self.form(ui, acts));
                 });
             });
         Panel::bottom("rename-footer")

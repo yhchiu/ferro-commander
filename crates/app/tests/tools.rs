@@ -238,6 +238,43 @@ fn many_files_are_renamed_and_back() {
 }
 
 #[test]
+fn rules_for_renaming_are_saved() {
+    let mut window = Window::new(&[("b.JPG", "b"), ("a.JPG", "a")]);
+    window.press_with(CTRL, Key::A);
+    window.press_with(CTRL, Key::M);
+    window.press_with(CTRL, Key::A);
+    window.type_text("photo [C]");
+    window.click_menu("Saved rules");
+    window.click_field("Name of this rule");
+    window.type_text("Photos");
+    window.click("Save rule");
+    window.click_menu("Saved rules");
+    window.click_field("Name of this rule");
+    window.press_with(CTRL, Key::A);
+    window.type_text("Another");
+    window.press(Key::Enter);
+    window.press(Key::Escape);
+
+    let mut window = window.restart();
+    window.press_with(CTRL, Key::A);
+    window.press_with(CTRL, Key::M);
+    assert!(!window.has("→ photo 1.JPG"));
+    window.click_menu("Saved rules");
+    window.picture("rename-rules");
+    window.click("Photos");
+    assert!(window.has("→ photo 1.JPG") && window.has("→ photo 2.JPG"));
+    window.click_menu("Saved rules");
+    window.click("Remove “Another”");
+    let names = |window: &mut Window| {
+        let rules = window.app().settings.renaming.iter();
+        rules.map(|rule| rule.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&mut window), ["Photos"]);
+    // Nothing was renamed so far.
+    assert!(window.path("left/a.JPG").exists());
+}
+
+#[test]
 fn folders_are_compared() {
     let mut window = Window::new(&[("same", "1"), ("other", "22"), ("left only", "")]);
     for (name, content) in [("same", "1"), ("other", "1"), ("right only", "")] {

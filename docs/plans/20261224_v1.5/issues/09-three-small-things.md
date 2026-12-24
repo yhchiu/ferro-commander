@@ -23,3 +23,10 @@ Tests
 - The order, the limit, and what is kept of a place
 - With the keys and the menu, after a restart, not kept, cleared, in an archive, on a server
   that is not connected any more
+
+Saved rules for renaming
+- The page for renaming many files keeps rules by name, and lists them in a menu. Saving under
+  a name that is there replaces the rule. They are a part of the settings
+
+Test
+- Saving with the button and with Enter, using one after a restart, removing one

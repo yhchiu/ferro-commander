@@ -17,7 +17,7 @@ use crate::{
     plugins::{self, Done},
     programs,
     secrets::Secrets,
-    settings::{Settings, Storage, Theme, ThumbnailSize, View},
+    settings::{Renaming, Settings, Storage, Theme, ThumbnailSize, View},
     source::{Item, Source},
     system, system_fonts,
     tab::{Arrival, Row, Tab},
@@ -132,6 +132,8 @@ pub enum Act {
     SaveSite(Site, Option<Secret>),
     /// With the folder to go to, and what to look for there, if it is not the usual one.
     Connected(Session, Option<(VPath, Option<String>)>),
+    /// All rules for renaming that shall be there next time.
+    SaveRules(Vec<Renaming>),
     /// Goes to a place from the history.
     Revisit(Visit),
     /// Whether the history stays until the program is started again.
@@ -1170,6 +1172,7 @@ impl App {
                 let result = self.network.save(site, secret, &context);
                 self.report(result);
             }
+            Act::SaveRules(rules) => self.settings.renaming = rules,
             Act::Revisit(visit) => self.revisit(visit),
             Act::KeepHistory(keep) => {
                 self.settings.keep_history = keep;
@@ -1972,13 +1975,14 @@ impl App {
                 ui::files::naming::start(self.tab());
             }
             Command::MultiRename => {
+                let saved = self.settings.renaming.clone();
                 let tab = self.tab();
                 let items = tab.chosen().into_iter();
                 let items: Vec<_> = items
                     .map(|item| (tab.holder(item).path, item.clone().into()))
                     .collect();
                 if !items.is_empty() {
-                    let page = RenamePage::new(tab.location.clone(), items, &context);
+                    let page = RenamePage::new(tab.location.clone(), items, saved, &context);
                     self.pages.push(Box::new(page));
                 }
             }

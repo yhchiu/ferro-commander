@@ -617,6 +617,11 @@ texts! {
     token_counter: "Counter", "流水號";
     token_folder: "Name of the folder", "資料夾名稱";
     token_date: "Date of the last change", "修改日期";
+    saved_rules: "Saved rules", "已儲存的規則";
+    rule_name: "Name of this rule", "這個規則的名稱";
+    save_rule: "Save rule", "儲存規則";
+    replace_rule: "Replace rule", "取代規則";
+    forget_rule: "Remove “{0}”", "移除「{0}」";
     token_time: "Time of the last change", "修改時刻";
     replace_this: "Replace", "尋找";
     replace_by: "By", "取代為";

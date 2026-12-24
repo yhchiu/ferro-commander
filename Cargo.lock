@@ -2053,6 +2053,7 @@ dependencies = [
  "md-5",
  "regex",
  "same-file",
+ "serde",
  "sha1",
  "sha2",
  "tempfile",

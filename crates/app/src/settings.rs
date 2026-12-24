@@ -5,7 +5,7 @@ use crate::{
     keys,
     toolbar::{self, Item},
 };
-use ferro_core::jobs::CopyOptions;
+use ferro_core::{jobs::CopyOptions, rename::Rule};
 use ferro_plugin::{Field, FieldKind, FileType, Text};
 use ferro_vfs::VPath;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -197,6 +197,9 @@ pub struct Settings {
     /// What new archives are like.
     #[serde(skip_serializing_if = "Packing::is_usual")]
     pub packing: Packing,
+    /// Rules for renaming many files that were saved, in the order of their names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub renaming: Vec<Renaming>,
     /// Plugins that are turned off, by the short names of their files, with the names
     /// they had.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -205,6 +208,14 @@ pub struct Settings {
     /// Whether to write down where the user has been.
     pub keep_history: bool,
     pub window: Window,
+}
+
+/// A rule for renaming many files with a name from the user.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Renaming {
+    pub name: String,
+    pub rule: Rule,
 }
 
 /// What was chosen for the last new archive.
@@ -280,6 +291,7 @@ impl Default for Settings {
             proxy: Proxy::default(),
             packing: Packing::default(),
             plugins_off: BTreeMap::new(),
+            renaming: Vec::new(),
             favorites: Vec::new(),
             keep_history: true,
             window: Window::default(),

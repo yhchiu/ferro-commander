@@ -30,11 +30,11 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   tells which files are damaged.
 - **Tools**: search by name, content, size and date, also with regular
   expressions, with results that can be worked with like a folder; renaming many
-  files with a preview; a viewer for texts of any length, pictures (SVG as well) and bytes, also in
-  the place of the other pane; a text editor that finds and replaces. Both show programs in
-  colours. Other programs can take their places, and what they change in files of
-  servers is uploaded again. Files open with the usual program or with another one that
-  the system knows.
+  files with a preview, by rules that can be saved; a viewer for texts of any length,
+  pictures (SVG as well) and bytes, also in the place of the other pane; a text editor
+  that finds and replaces. Both show programs in colours. Other programs can take their
+  places, and what they change in files of servers is uploaded again. Files open with
+  the usual program or with another one that the system knows.
 - **Comparing**: folders can be synchronised in both directions or in one, also with
   servers and archives, and nothing happens before you have seen the plan. Two files
   are shown side by side, and differences between texts can be merged. Files that are

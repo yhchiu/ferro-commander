@@ -3,12 +3,14 @@
 use ferro_vfs::{Entry, ErrorKind, Result, VPath, Vfs};
 use jiff::{Timestamp, tz::TimeZone};
 use regex::{Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Case {
     #[default]
     Keep,
@@ -30,7 +32,8 @@ pub enum Case {
 /// - `[[]`: an opening bracket
 ///
 /// Then `find` is replaced by `replace`, and the case is changed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Rule {
     pub name: String,
     pub extension: String,
