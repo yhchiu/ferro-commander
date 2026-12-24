@@ -65,6 +65,11 @@ mean that thumbnails or the quick view could bring up questions at any time.
 Passwords of archives are kept as long as the program runs, so that the archive can be
 opened again, and are never stored.
 
+Not everybody who opens an archive wants the same answers. Whoever tests it must not go on
+when the plugin asks whether to show what is left of a damaged one, and a search must not
+bring up a question for every archive on the way. Both open the archive for themselves, so
+that their answers are not those of the panes.
+
 ### Programs for RAR and rare formats
 
 The license of the only complete code for RAR does not allow it to become a part of a

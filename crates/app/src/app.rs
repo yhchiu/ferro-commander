@@ -29,12 +29,15 @@ use crate::{
         Page,
         archive_options::ArchiveOptions,
         connect::ConnectForm,
-        dialogs::{Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm},
+        dialogs::{
+            Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm, describe,
+        },
         editor::Editor,
         extract::{Chosen, ExtractForm},
         files::naming::Naming,
         open_with::OpenWith,
         pack::{How, Order, PackForm},
+        problems::Problems,
         question::QuestionForm,
         rename::RenamePage,
         search::SearchPage,
@@ -128,6 +131,8 @@ pub enum Act {
     ShowFile(Location, String),
     /// Leaves the page and lists items from below a folder.
     ShowPlaces(Location, Vec<VPath>),
+    /// Something that is only possible after archives were found.
+    WithArchives(Box<dyn FnOnce(&mut Archives) -> Act>),
     /// Opens an archive anew with these values for its fields.
     ChooseForArchive(Location, BTreeMap<String, String>),
     ClosePage,
@@ -782,6 +787,11 @@ impl App {
             let touched = finished.action.touched();
             self.reload_where(|tab| jobs::is_touched(&touched, tab));
             self.drives.refresh();
+            if let Action::Check(archives) = &finished.action
+                && finished.success
+            {
+                self.report_check(archives, &finished.problems, finished.items);
+            }
             match finished.then {
                 Then::Open {
                     copy,
@@ -1131,6 +1141,10 @@ impl App {
                 let source = Source::Places(Arc::new(places));
                 self.panes[self.active].show(base, source, None, &context);
             }
+            Act::WithArchives(find) => {
+                let act = find(&mut self.archives);
+                self.act(act);
+            }
             Act::ChooseForArchive(at, values) => {
                 if let Some(archive) = self.archives.find(&at.fs) {
                     archive.choose(values);
@@ -1432,11 +1446,9 @@ impl App {
         self.jobs.start(action, then, &self.context);
     }
 
-    /// Unpacks the chosen archives, or what is chosen in the archive that is shown.
-    fn extract(&mut self, side: usize) {
-        let to = self.panes[1 - side].tab().location.clone();
+    /// The chosen files, of which some or all may be archives.
+    fn chosen_archives(&mut self, side: usize) -> Vec<Location> {
         let tab = self.panes[side].tab();
-        let shown = tab.location.file();
         let chosen = tab.chosen();
         // Every part of an archive leads to the whole of it, so the first one is enough.
         let is_chosen = |name: String| {
@@ -1447,16 +1459,61 @@ impl App {
             let is_rest = ferro_vfs::names::first_part(&item.name).is_some_and(is_chosen);
             !item.kind.is_dir_like() && !is_rest
         });
-        let mut files: Vec<_> = files.map(|item| tab.place(item)).collect();
-        if let Some(shown) = shown {
-            let has_archive = |file: &Location| {
-                let name = file.path.name().unwrap_or_default();
-                self.archives.is_archive(name)
-            };
-            if !chosen.is_empty() && !files.iter().any(has_archive) {
+        files.map(|item| tab.place(item)).collect()
+    }
+
+    fn has_archive(&self, files: &[Location]) -> bool {
+        let mut names = files.iter().filter_map(|file| file.path.name());
+        names.any(|name| self.archives.is_archive(name))
+    }
+
+    /// Reads everything in the chosen archives, or in the one that is shown.
+    fn test_archives(&mut self, side: usize) {
+        let mut files = self.chosen_archives(side);
+        if !self.has_archive(&files)
+            && let Some(shown) = self.panes[side].tab().location.file()
+        {
+            files = vec![shown];
+        }
+        if files.is_empty() {
+            let title = t().nothing_to_test.to_owned();
+            return self.toasts.bad(title, String::new());
+        }
+        let archives = files.into_iter().map(|file| self.archives.to_check(file));
+        let action = Action::Check(archives.collect());
+        self.jobs.start(action, Then::Nothing, &self.context);
+    }
+
+    fn report_check(
+        &mut self,
+        archives: &[Location],
+        problems: &[ferro_core::jobs::Problem],
+        files: u64,
+    ) {
+        if !problems.is_empty() {
+            let problems = Problems::new(archives, problems);
+            return self.open_dialog(Dialog::Problems(problems));
+        }
+        let files_of = archives.iter().filter_map(Location::file);
+        let names = files_of.map(|file| {
+            let name = file.path.name().unwrap_or_default();
+            ferro_vfs::names::display(name).into_owned()
+        });
+        let names = describe(&names.collect::<Vec<_>>());
+        self.toasts.good(fill(t().intact, &[&names, &files]));
+    }
+
+    /// Unpacks the chosen archives, or what is chosen in the archive that is shown.
+    fn extract(&mut self, side: usize) {
+        let to = self.panes[1 - side].tab().location.clone();
+        let mut files = self.chosen_archives(side);
+        let tab = self.panes[side].tab();
+        if let Some(shown) = tab.location.file() {
+            let is_nothing_chosen = tab.chosen().is_empty();
+            if !is_nothing_chosen && !self.has_archive(&files) {
                 return self.transfer(side, to, false);
             }
-            if chosen.is_empty() {
+            if is_nothing_chosen {
                 files.push(shown);
             }
         }
@@ -1742,6 +1799,7 @@ impl App {
             }
             Command::Pack => self.ask_how_to_pack(side),
             Command::Extract => self.extract(side),
+            Command::TestArchive => self.test_archives(side),
             Command::ArchiveOptions => {
                 let at = self.tab().location.clone();
                 if let Some(archive) = self.archives.with_options(&at.fs) {
@@ -1939,12 +1997,16 @@ impl App {
 
             Command::Search => {
                 let here = self.tab().location.clone();
+                let searcher = self.archives.searcher();
                 let page = match self.search.take() {
                     Some(mut page) => {
-                        page.reopen(here);
+                        page.reopen(here, searcher);
                         page
                     }
-                    None => Box::new(SearchPage::new(here, self.settings.show_hidden)),
+                    None => {
+                        let hidden = self.settings.show_hidden;
+                        Box::new(SearchPage::new(here, hidden, searcher))
+                    }
                 };
                 self.pages.push(page);
             }

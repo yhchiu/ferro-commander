@@ -29,6 +29,7 @@ pub const CTRL: Modifiers = Modifiers::COMMAND;
 pub const ALT: Modifiers = Modifiers::ALT;
 pub const SHIFT: Modifiers = Modifiers::SHIFT;
 pub const CTRL_SHIFT: Modifiers = CTRL.plus(SHIFT);
+pub const ALT_SHIFT: Modifiers = ALT.plus(SHIFT);
 
 /// Drives that exist only here.
 #[derive(Default)]

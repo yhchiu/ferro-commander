@@ -5,21 +5,24 @@ use crate::{
     questions::{Asked, Asker},
 };
 use egui::Context;
-use ferro_core::Location;
+use ferro_core::{
+    Location,
+    search::{Found, OpenArchive},
+};
 use ferro_plugin::{
-    Answer, FileMode, FileRequest, FileType, Nobody, Question, User,
+    Answer, Field, FileMode, FileRequest, FileType, Nobody, Question, User,
     host::{LoadedPlugin, OpenedFile},
     keys,
 };
 use ferro_vfs::*;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     io::{self, Read, Write},
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
-        atomic::AtomicBool,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
 };
@@ -28,16 +31,34 @@ type Values = BTreeMap<String, String>;
 
 /// Everything that is open, and the plugins that can open more.
 pub struct Archives {
-    plugins: Vec<Arc<LoadedPlugin>>,
+    maker: Maker,
     /// They close when nobody uses them anymore. There is only one for each file, so that
     /// all tabs see the same file system.
     open: Vec<Weak<Archive>>,
+    questions: Receiver<Asked>,
+}
+
+/// Makes a file system of an archive.
+#[derive(Clone)]
+struct Maker {
+    plugins: Vec<Arc<LoadedPlugin>>,
     /// What was chosen and answered for each archive, such as passwords. This is only kept
     /// in memory.
     known: Arc<Mutex<HashMap<String, Values>>>,
     sender: Sender<Asked>,
-    questions: Receiver<Asked>,
     context: Context,
+    manner: Manner,
+}
+
+/// What happens to the questions of a plugin.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Manner {
+    /// The user answers them.
+    Ask,
+    /// The user answers them, but nobody goes on if the archive is damaged.
+    Strict,
+    /// They remain unanswered. If there is a password, only the names are read.
+    Silent,
 }
 
 /// A type of which there can be new archives.
@@ -58,19 +79,21 @@ impl Archives {
     pub fn new(context: &Context) -> Self {
         let (sender, questions) = channel();
         Self {
-            plugins: Vec::new(),
+            maker: Maker {
+                plugins: Vec::new(),
+                known: Arc::default(),
+                sender,
+                context: context.clone(),
+                manner: Manner::Ask,
+            },
             open: Vec::new(),
-            known: Arc::default(),
-            sender,
             questions,
-            context: context.clone(),
         }
     }
 
-    pub fn set_plugins(&mut self, plugins: Vec<Arc<LoadedPlugin>>) {
-        self.plugins = plugins;
-        self.plugins
-            .retain(|plugin| !plugin.manifest.files.is_empty());
+    pub fn set_plugins(&mut self, mut plugins: Vec<Arc<LoadedPlugin>>) {
+        plugins.retain(|plugin| !plugin.manifest.files.is_empty());
+        self.maker.plugins = plugins;
     }
 
     /// The next question of a plugin about an archive that is being opened.
@@ -80,13 +103,12 @@ impl Archives {
 
     /// Whether files with this name are used like folders.
     pub fn is_archive(&self, name: &str) -> bool {
-        let types = self.plugins.iter().flat_map(|p| &p.manifest.files);
-        types.into_iter().any(|kind| kind.ending_of(name).is_some())
+        self.maker.is_archive(name)
     }
 
     /// The name of a file without the ending that makes it an archive.
     pub fn stem<'a>(&self, name: &'a str) -> &'a str {
-        let types = self.plugins.iter().flat_map(|p| &p.manifest.files);
+        let types = self.maker.types();
         let length = types.filter_map(|kind| kind.ending_of(name)).max();
         // The dot goes away as well.
         length.map_or(name, |length| &name[..name.len() - length - 1])
@@ -99,7 +121,7 @@ impl Archives {
         let mut open = self.open.iter().filter_map(Weak::upgrade);
         let archive = open.find(|archive| archive.file == file);
         let archive = archive.unwrap_or_else(|| {
-            let archive = Arc::new(self.archive(file));
+            let archive = Arc::new(self.maker.archive(file));
             self.open.push(Arc::downgrade(&archive));
             archive
         });
@@ -118,6 +140,79 @@ impl Archives {
             }
         }
         None
+    }
+
+    /// The top folder in a file for somebody who wants to know whether it is intact.
+    pub fn to_check(&self, file: Location) -> Location {
+        let maker = self.maker.apart(Manner::Strict);
+        Location::new(Arc::new(maker.archive(file)), VPath::root())
+    }
+
+    /// What a search needs to look into archives.
+    pub fn searcher(&self) -> Searcher {
+        Searcher(self.maker.clone())
+    }
+
+    /// Where items are that a search in `base` has found.
+    pub fn places(&mut self, base: &Location, found: &[Found]) -> Vec<Location> {
+        let mut places = Vec::new();
+        // Most items are in the same archive as the one before.
+        for same in found.chunk_by(|a, b| a.archives == b.archives) {
+            let files = same[0].archives.iter();
+            let fs = files.fold(base.fs.clone(), |fs, file| {
+                self.contents(Location::new(fs, file.clone())).fs
+            });
+            let paths = same.iter().map(|it| it.dir.child(&it.entry.name));
+            places.extend(paths.map(|path| Location::new(fs.clone(), path)));
+        }
+        places
+    }
+}
+
+/// Opens archives for searches, without any questions.
+pub struct Searcher(Maker);
+
+impl Searcher {
+    pub fn opener(&self) -> OpenArchive {
+        let maker = self.0.apart(Manner::Silent);
+        Box::new(move |file| {
+            let name = file.path.name()?;
+            // The first part leads to everything.
+            let is_wanted = maker.is_archive(name) && names::first_part(name).is_none();
+            is_wanted.then(|| {
+                let archive = Arc::new(maker.archive(file.clone()));
+                Location::new(archive, VPath::root())
+            })
+        })
+    }
+}
+
+impl Maker {
+    /// One whose archives keep what they learn to themselves.
+    fn apart(&self, manner: Manner) -> Self {
+        let mut known = lock(&self.known).clone();
+        if manner == Manner::Strict {
+            // Not that the user wanted to see what is left of a damaged archive.
+            let fields = self.types().flat_map(|kind| &kind.fields);
+            let mut fields: HashSet<_> = fields.map(|field| &*field.key).collect();
+            fields.insert(keys::PASSWORD);
+            for values in known.values_mut() {
+                values.retain(|key, _| fields.contains(&**key));
+            }
+        }
+        Self {
+            known: Arc::new(Mutex::new(known)),
+            manner,
+            ..self.clone()
+        }
+    }
+
+    fn types(&self) -> impl Iterator<Item = &FileType> {
+        self.plugins.iter().flat_map(|p| &p.manifest.files)
+    }
+
+    fn is_archive(&self, name: &str) -> bool {
+        self.types().any(|kind| kind.ending_of(name).is_some())
     }
 
     fn archive(&self, file: Location) -> Archive {
@@ -167,14 +262,18 @@ impl Archives {
             language,
             known: self.known.clone(),
             asker: Asker::new(self.sender.clone(), &self.context),
+            manner: self.manner,
+            has_answered: AtomicBool::default(),
             opened: Mutex::default(),
             opening: Mutex::default(),
         }
     }
+}
 
+impl Archives {
     /// The types of which there can be new archives.
     pub fn creatable(&self) -> Vec<Creatable> {
-        let types = self.plugins.iter().flat_map(|plugin| {
+        let types = self.maker.plugins.iter().flat_map(|plugin| {
             let types = plugin.manifest.files.iter();
             types.map(move |file_type| Creatable {
                 plugin: plugin.clone(),
@@ -220,7 +319,9 @@ impl Archives {
     pub fn created(&mut self, file: Location, values: Values) -> Arc<dyn Vfs> {
         let contents = self.contents(file);
         if let Some(archive) = self.find(&contents.fs) {
-            *lock(&self.known).entry(archive.label.clone()).or_default() = Values::new();
+            *lock(&self.maker.known)
+                .entry(archive.label.clone())
+                .or_default() = Values::new();
             archive.choose(values);
         }
         contents.fs
@@ -277,6 +378,9 @@ pub struct Archive {
     around: Arc<Braked>,
     known: Arc<Mutex<HashMap<String, Values>>>,
     asker: Asker,
+    manner: Manner,
+    /// Whether a password was refused while the archive is being opened.
+    has_answered: AtomicBool,
     /// Only locked for a moment, as the user interface asks for some of it.
     opened: Mutex<Option<Arc<OpenedFile>>>,
     /// Held while somebody opens it.
@@ -348,6 +452,7 @@ impl Archive {
     }
 
     fn open(&self, values: &Values) -> Result<OpenedFile> {
+        self.has_answered.store(false, Ordering::Relaxed);
         let around = &self.file.fs;
         around.prepare(
             Need::Contents,
@@ -377,7 +482,22 @@ impl Archive {
 impl User for Archive {
     fn ask(&self, question: &Question) -> Result<Answer> {
         self.around.brake.check()?;
-        self.asker.ask(question)
+        match self.manner {
+            // The error says what is wrong with the archive.
+            Manner::Strict if question.is_risky => Err(ErrorKind::Cancelled.into()),
+            Manner::Ask | Manner::Strict => self.asker.ask(question),
+            Manner::Silent => {
+                let is_password = |field: &Field| field.key == keys::PASSWORD;
+                let is_first = !self.has_answered.swap(true, Ordering::Relaxed);
+                if !(is_first && question.fields.iter().any(is_password)) {
+                    return Err(ErrorKind::Cancelled.into());
+                }
+                let nothing = (keys::PASSWORD.to_owned(), String::new());
+                Ok(Answer {
+                    values: [nothing].into(),
+                })
+            }
+        }
     }
 }
 

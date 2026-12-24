@@ -4,7 +4,7 @@ use crate::{format, programs::Registered, tab::Tab};
 use egui::Context;
 use ferro_core::{
     Location,
-    jobs::{Action, Job, Queue, Snapshot},
+    jobs::{Action, Job, Problem, Queue, Snapshot},
 };
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -51,6 +51,10 @@ pub struct Finished {
     pub action: Action,
     pub then: Then,
     pub success: bool,
+    /// How many files and folders there were.
+    pub items: u64,
+    /// What is wrong with archives that were checked.
+    pub problems: Vec<Problem>,
 }
 
 pub struct Jobs {
@@ -107,6 +111,8 @@ impl Jobs {
                     action: running.job.action.clone(),
                     then: std::mem::replace(&mut running.then, Then::Nothing),
                     success: success && progress.skipped == 0,
+                    items: progress.items_total,
+                    problems: running.job.problems(),
                 });
             }
         }
@@ -130,7 +136,7 @@ pub fn target(action: &Action) -> Option<String> {
     match action {
         Action::Copy(transfer) | Action::Move(transfer) => Some(format::location(&transfer.to)),
         Action::Extract { to, .. } => Some(format::location(to)),
-        Action::Delete { .. } | Action::Trash { .. } => None,
+        Action::Check(_) | Action::Delete { .. } | Action::Trash { .. } => None,
     }
 }
 

@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     app::Act,
+    archives::Searcher,
     format,
     i18n::{fill, t},
     theme::{self, palette},
@@ -26,8 +27,9 @@ use ferro_core::{
     pattern::{Names, Pattern},
     search::{Found, Needle, Query, Search, Status},
 };
-use ferro_vfs::Vfs;
+use ferro_vfs::{VPath, Vfs};
 use std::{
+    collections::HashSet,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -45,6 +47,7 @@ struct Form {
     match_case: bool,
     hidden: bool,
     subfolders: bool,
+    in_archives: bool,
     min_size: String,
     max_size: String,
     /// Changed within this many days.
@@ -55,6 +58,7 @@ pub struct SearchPage {
     /// Where to look next time.
     place: Location,
     form: Form,
+    searcher: Searcher,
     search: Option<Search>,
     /// Where the results come from.
     searched: Location,
@@ -69,7 +73,7 @@ pub struct SearchPage {
 }
 
 impl SearchPage {
-    pub fn new(place: Location, hidden: bool) -> Self {
+    pub fn new(place: Location, hidden: bool, searcher: Searcher) -> Self {
         Self {
             searched: place.clone(),
             place,
@@ -82,10 +86,12 @@ impl SearchPage {
                 match_case: false,
                 hidden,
                 subfolders: true,
+                in_archives: false,
                 min_size: String::new(),
                 max_size: String::new(),
                 days: None,
             },
+            searcher,
             search: None,
             found: Vec::new(),
             status: Status::default(),
@@ -97,8 +103,9 @@ impl SearchPage {
     }
 
     /// Shows the page again. The results are still there.
-    pub fn reopen(&mut self, place: Location) {
+    pub fn reopen(&mut self, place: Location, searcher: Searcher) {
         self.place = place;
+        self.searcher = searcher;
         self.is_new = self.found.is_empty();
     }
 
@@ -151,7 +158,8 @@ impl SearchPage {
         self.reveal = true;
         let repaint = context.clone();
         let notify = move || repaint.request_repaint();
-        self.search = Some(Search::start(self.place.clone(), query, notify));
+        let open = self.form.in_archives.then(|| self.searcher.opener());
+        self.search = Some(Search::start(self.place.clone(), query, open, notify));
         context.memory_mut(|memory| memory.request_focus(list_id()));
     }
 
@@ -176,8 +184,12 @@ impl SearchPage {
         }
     }
 
-    fn folder(&self, found: &Found) -> Location {
-        Location::new(self.searched.fs.clone(), found.dir.clone())
+    /// Does something with the place of an item, for which archives may be opened.
+    fn with_place(&self, found: &Found, act: impl FnOnce(Location) -> Act + 'static) -> Act {
+        let (base, found) = (self.searched.clone(), found.clone());
+        Act::WithArchives(Box::new(move |archives| {
+            act(archives.places(&base, &[found]).remove(0))
+        }))
     }
 
     fn keys(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
@@ -196,16 +208,16 @@ impl SearchPage {
             acts.push(Act::ClosePage);
         }
         if let Some(found) = self.found.get(self.cursor) {
-            let place = self.folder(found).child(&found.entry.name);
             if press(Modifiers::COMMAND, Key::Enter) {
                 return self.send(acts);
             }
             if !found.entry.kind.is_dir_like() {
                 if press(Modifiers::NONE, Key::F3) {
-                    acts.push(Act::View(self.series()));
+                    acts.push(self.view());
                 }
                 if press(Modifiers::NONE, Key::F4) {
-                    acts.push(Act::OpenEditor(place, found.entry.clone()));
+                    let entry = found.entry.clone();
+                    acts.push(self.with_place(found, |place| Act::OpenEditor(place, entry)));
                 }
             }
         }
@@ -237,31 +249,42 @@ impl SearchPage {
         }
     }
 
-    /// The files that were found, beginning with the one under the cursor.
-    fn series(&self) -> Series {
+    /// Shows the files that were found, beginning with the one under the cursor.
+    fn view(&self) -> Act {
         let is_file = |found: &&Found| !found.entry.kind.is_dir_like();
         let before = self.found[..self.cursor].iter().filter(is_file).count();
-        let files = self.found.iter().filter(is_file);
-        let files = files.map(|found| {
-            let place = self.folder(found).child(&found.entry.name);
-            (place, found.entry.clone())
-        });
-        Series::new(files.collect(), before)
+        let files: Vec<_> = self.found.iter().filter(is_file).cloned().collect();
+        let base = self.searched.clone();
+        Act::WithArchives(Box::new(move |archives| {
+            let places = archives.places(&base, &files);
+            let entries = files.into_iter().map(|found| found.entry);
+            Act::View(Series::new(
+                places.into_iter().zip(entries).collect(),
+                before,
+            ))
+        }))
     }
 
     fn go_to(&self, index: usize, acts: &mut Vec<Act>) {
         if let Some(found) = self.found.get(index) {
-            let name = found.entry.name.clone();
-            acts.push(Act::ShowFile(self.folder(found), name));
+            let (folder, name) = (found.dir.clone(), found.entry.name.clone());
+            acts.push(self.with_place(found, |place| {
+                Act::ShowFile(Location::new(place.fs, folder), name)
+            }));
         }
     }
 
     /// Shows the results in the pane, where everything can be done with them.
     fn send(&mut self, acts: &mut Vec<Act>) {
         self.stop();
-        let places = self.found.iter();
-        let places = places.map(|found| found.dir.child(&found.entry.name));
-        acts.push(Act::ShowPlaces(self.searched.clone(), places.collect()));
+        // A pane only shows files that are in the same file system.
+        let places = self.found.iter().map(|found| match found.archives.first() {
+            Some(archive) => archive.clone(),
+            None => found.dir.child(&found.entry.name),
+        });
+        let mut seen = HashSet::new();
+        let places = places.filter(|place| seen.insert(place.clone())).collect();
+        acts.push(Act::ShowPlaces(self.searched.clone(), places));
     }
 
     fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
@@ -348,6 +371,7 @@ impl SearchPage {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut form.subfolders, t().subfolders);
                     ui.checkbox(&mut form.hidden, t().also_hidden);
+                    ui.checkbox(&mut form.in_archives, t().in_archives);
                     ui.checkbox(&mut form.match_case, t().match_case);
                 });
                 ui.horizontal(|ui| {
@@ -391,8 +415,11 @@ impl SearchPage {
                     WidgetInfo::labeled(WidgetType::Button, true, t().results_to_pane)
                 });
                 let keys = KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
-                let keys = ui.ctx().format_shortcut(&keys);
-                if button.on_hover_text(keys).clicked() {
+                let mut hint = ui.ctx().format_shortcut(&keys);
+                if self.found.iter().any(|found| !found.archives.is_empty()) {
+                    hint = format!("{hint}\n{}", t().archives_to_pane);
+                }
+                if button.on_hover_text(hint).clicked() {
                     self.send(acts);
                 }
                 ui.add_space(8.0);
@@ -411,9 +438,15 @@ impl SearchPage {
                 let text = fill(t().unreadable, &[&status.unreadable]);
                 ui.label(RichText::new(text).size(12.5).color(color));
             }
-            if let (Some(_), Some(folder)) = (&self.search, &status.current) {
-                let folder = Location::new(self.searched.fs.clone(), folder.clone());
-                let text = RichText::new(format::location(&folder)).size(12.5);
+            if let (Some(_), Some((archives, folder))) = (&self.search, &status.current) {
+                let mut paths = archives.iter().chain([folder]);
+                let first = paths.next().unwrap_or(folder);
+                let first = Location::new(self.searched.fs.clone(), first.clone());
+                let mut text = format::location(&first);
+                for path in paths {
+                    text += &ferro_vfs::names::display(path.as_str());
+                }
+                let text = RichText::new(text).size(12.5);
                 let color = palette(ui).faint;
                 ui.add(Label::new(text.color(color)).truncate());
             }
@@ -469,7 +502,11 @@ impl SearchPage {
 
     fn row(&mut self, ui: &mut Ui, area: Rect, index: usize, acts: &mut Vec<Act>) {
         let p = palette(ui);
-        let Found { dir, entry } = &self.found[index];
+        let Found {
+            archives,
+            dir,
+            entry,
+        } = &self.found[index];
         let name = format::name(entry);
         let response = ui.interact(area, Id::new(("found", index)), Sense::click());
         let is_cursor = index == self.cursor;
@@ -500,7 +537,8 @@ impl SearchPage {
         file_icon(ui, symbol, entry);
         write(ui, left + 26.0, middle - 12.0, &name, p.text, Align::Min);
         let depth = self.searched.path.segments().count();
-        let folder: Vec<_> = dir.segments().skip(depth).collect();
+        let paths = archives.iter().chain([dir]);
+        let folder: Vec<_> = paths.flat_map(VPath::segments).skip(depth).collect();
         let folder = ferro_vfs::names::display(&folder.join("/")).into_owned();
         write(ui, middle, right - 210.0, &folder, p.dim, Align::Min);
         if !entry.kind.is_dir_like() {

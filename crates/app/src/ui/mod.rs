@@ -14,6 +14,7 @@ pub mod keys;
 pub mod open_with;
 pub mod pack;
 pub mod pane;
+pub mod problems;
 pub mod question;
 pub mod rename;
 pub mod search;

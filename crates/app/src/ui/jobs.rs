@@ -61,6 +61,7 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Copy(_) => (t().copying, icon::COPY),
         Action::Move(_) => (t().moving, icon::ARROW_FAT_RIGHT),
         Action::Extract { .. } => (t().extracting, icon::BOX_ARROW_UP),
+        Action::Check(_) => (t().testing, icon::SEAL_CHECK),
         Action::Trash { .. } => (t().trashing, icon::TRASH),
         Action::Delete { .. } => (t().deleting, icon::TRASH),
     }
@@ -73,6 +74,10 @@ fn items(action: &Action) -> Vec<VPath> {
         Action::Trash { items, .. } | Action::Delete { items, .. } => items.clone(),
         Action::Extract { packages, .. } => {
             let files = packages.iter().filter_map(|package| package.top.file());
+            files.map(|file| file.path).collect()
+        }
+        Action::Check(archives) => {
+            let files = archives.iter().filter_map(Location::file);
             files.map(|file| file.path).collect()
         }
     }
@@ -428,7 +433,7 @@ fn versions(ui: &mut Ui, job: &Job, source: (&VPath, &Entry), target: (&VPath, &
             let package = job.snapshot().progress.package;
             (&packages[package].top.fs, to)
         }
-        Action::Trash { .. } | Action::Delete { .. } => return,
+        Action::Check(_) | Action::Trash { .. } | Action::Delete { .. } => return,
     };
     let sides = [
         (t().existing, &to.fs, target, source.1),

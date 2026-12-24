@@ -9,6 +9,7 @@ use super::{
     pack::PackForm,
     pane::select,
     primary_button,
+    problems::Problems,
     question::{QuestionForm, Reply},
     settings::{self, SettingsPage, Sources},
 };
@@ -54,6 +55,8 @@ pub enum Dialog {
     Extract(ExtractForm),
     Pack(PackForm),
     ArchiveOptions(ArchiveOptions),
+    /// What is wrong with archives.
+    Problems(Problems),
     /// A plugin wants to know something about an archive.
     Question(QuestionForm),
     Connect(Box<ConnectForm>),
@@ -112,6 +115,7 @@ impl Open {
             Dialog::Extract(form) => form.show(context, id, is_new, acts),
             Dialog::Pack(form) => form.show(context, id, is_new, acts),
             Dialog::ArchiveOptions(form) => form.show(context, id, is_new, acts),
+            Dialog::Problems(list) => list.show(context, id, is_new),
             Dialog::Question(form) => match form.show(context, id) {
                 None => true,
                 Some(reply) => {

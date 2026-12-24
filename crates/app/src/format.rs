@@ -106,8 +106,6 @@ pub fn name(entry: &Entry) -> String {
     ferro_vfs::names::display(&entry.name).into_owned()
 }
 
-/// What went wrong in the language of the user, plus the words of the system if
-/// they say more.
 /// Why a plugin cannot be used.
 pub fn load_error(reason: &LoadError) -> String {
     let t = t();
@@ -130,6 +128,8 @@ pub fn load_error(reason: &LoadError) -> String {
     }
 }
 
+/// What went wrong in the language of the user, plus the words of the system if
+/// they say more.
 pub fn error(error: &VfsError) -> String {
     let t = t();
     let text = match error.kind {
@@ -149,7 +149,9 @@ pub fn error(error: &VfsError) -> String {
         ErrorKind::ConnectionFailed => t.err_connection,
         ErrorKind::Timeout => t.err_timeout,
         ErrorKind::Cancelled => t.err_cancelled,
-        ErrorKind::Damaged => t.err_damaged,
+        // Who compares copies has nothing to add.
+        ErrorKind::Damaged if error.message.is_empty() => t.err_damaged,
+        ErrorKind::Damaged => t.err_broken,
         ErrorKind::Other if error.message.is_empty() => t.err_other,
         ErrorKind::Other => return error.message.clone(),
     };

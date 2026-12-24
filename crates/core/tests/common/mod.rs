@@ -51,6 +51,20 @@ pub struct Packed {
     pub is_slow: bool,
     /// The user does not want to answer.
     pub is_refused: bool,
+    /// How reading files with these names ends.
+    pub failures: Vec<(&'static str, ErrorKind)>,
+}
+
+/// Fails after some data.
+struct Failing(ReadStream, ErrorKind);
+
+impl Read for Failing {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        match self.0.read(data)? {
+            0 => Err(VfsError::from(self.1).into()),
+            count => Ok(count),
+        }
+    }
 }
 
 impl Vfs for Packed {
@@ -85,8 +99,13 @@ impl Vfs for Packed {
     }
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
         let name = path.name().unwrap_or_default().to_owned();
+        let failure = self.failures.iter().find(|(failing, _)| *failing == name);
+        let stream = LocalFs.open_read(path, offset)?;
         self.read.lock().unwrap().push(name);
-        LocalFs.open_read(path, offset)
+        Ok(match failure {
+            Some((_, kind)) => Box::new(Failing(stream, *kind)),
+            None => stream,
+        })
     }
     fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> {
         Err(ErrorKind::Unsupported.into())

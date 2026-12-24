@@ -49,6 +49,16 @@ pub struct Package {
     pub folder: Option<String>,
 }
 
+/// Something in an archive that cannot be read, found by [`Action::Check`].
+#[derive(Debug, Clone)]
+pub struct Problem {
+    /// Which of the archives this is about.
+    pub archive: usize,
+    /// The file, or the top folder if this is about the whole archive.
+    pub path: VPath,
+    pub error: VfsError,
+}
+
 #[derive(Clone)]
 pub enum Action {
     Copy(Transfer),
@@ -59,6 +69,9 @@ pub enum Action {
         to: Location,
         options: CopyOptions,
     },
+    /// Reads everything in archives, given by their top folders, to find out whether they
+    /// are intact. [`Job::problems`] tells what is not.
+    Check(Vec<Location>),
     Delete {
         fs: Arc<dyn Vfs>,
         items: Vec<VPath>,
@@ -96,6 +109,7 @@ impl Action {
                 folders.push(transfer.to.clone());
                 folders
             }
+            Action::Check(_) => Vec::new(),
             Action::Delete { fs, items } | Action::Trash { fs, items } => parents(fs, items),
         };
         // An archive has another size after that.
@@ -299,6 +313,7 @@ struct Status {
     progress: Progress,
     question: Option<Question>,
     answer: Option<Answer>,
+    problems: Vec<Problem>,
 }
 
 struct Shared {
@@ -406,6 +421,7 @@ impl Job {
                 progress: Progress::default(),
                 question: None,
                 answer: None,
+                problems: Vec::new(),
             }),
             changed: Condvar::new(),
             stop: Arc::default(),
@@ -443,6 +459,11 @@ impl Job {
             progress: status.progress.clone(),
             question: status.question.clone(),
         }
+    }
+
+    /// What [`Action::Check`] has found so far.
+    pub fn problems(&self) -> Vec<Problem> {
+        self.shared.lock().problems.clone()
     }
 
     pub fn answer(&self, answer: Answer) {

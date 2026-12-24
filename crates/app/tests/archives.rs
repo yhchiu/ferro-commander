@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window, zip, zip_with};
+use common::{ALT, ALT_SHIFT, CTRL, CTRL_SHIFT, SHIFT, Window, zip, zip_with};
 use egui::Key;
 use std::fs;
 use zip::{AesMode, write::SimpleFileOptions};
@@ -495,6 +495,167 @@ fn the_parts_of_an_archive_are_one() {
     assert_eq!(window.read("right/files/docs/deep/c.txt"), "third");
 }
 
+/// A zip with a file whose contents are not those that its checksum is for.
+fn damaged_zip(files: &[(&str, &[u8])], text: &[u8]) -> Vec<u8> {
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut data = zip_with(files, stored);
+    let place = data.windows(text.len()).position(|part| part == text);
+    data[place.unwrap()] ^= 1;
+    data
+}
+
+#[test]
+fn archives_are_tested() {
+    let options = SimpleFileOptions::default().with_aes_encryption(AesMode::Aes256, "geheim");
+    let files = [
+        ("bad.zip", &*damaged_zip(FILES, b"third")),
+        ("good.zip", &zip(FILES)),
+        ("half.zip", &zip(FILES)[..60]),
+        ("secret.zip", &zip_with(FILES, options)),
+        ("x.txt", b"no archive"),
+    ];
+    let mut window = window(&files);
+    window.select("good.zip");
+    window.press_with(ALT_SHIFT, Key::F9);
+    let result = "No errors in “good.zip”, 3 files were read";
+    assert!(window.has(result), "{}", window.text());
+
+    window.select("bad.zip");
+    window.press_with(ALT_SHIFT, Key::F9);
+    assert!(window.has("Errors in “bad.zip”"), "{}", window.text());
+    assert!(window.text().contains("docs/deep/c.txt: "));
+    assert!(!window.text().contains("b.txt: "), "{}", window.text());
+    window.press(Key::Enter);
+    assert!(!window.has("Errors in “bad.zip”"), "{}", window.text());
+
+    // Inside, the archive as a whole is meant.
+    window.press(Key::Enter);
+    window.select("a.txt");
+    window.press_with(ALT_SHIFT, Key::F9);
+    assert!(window.has("Errors in “bad.zip”"), "{}", window.text());
+    window.press(Key::Escape);
+    window.press(Key::Backspace);
+
+    // One password, and one list for all archives.
+    window.press_with(CTRL, Key::A);
+    window.press_with(ALT_SHIFT, Key::F9);
+    assert!(window.has("Encrypted archive"), "{}", window.text());
+    window.type_text("geheim");
+    window.press(Key::Enter);
+    assert!(window.has("Errors in 5 items"), "{}", window.text());
+    let text = window.text();
+    let damage = "bad.zip/docs/deep/c.txt: The data is damaged. ";
+    assert!(text.contains(damage), "{text}");
+    for name in ["half.zip: ", "x.txt: "] {
+        assert!(text.contains(name), "{text}");
+    }
+    for name in ["good.zip/", "secret.zip/", "secret.zip: "] {
+        assert!(!text.contains(name), "{text}");
+    }
+    window.picture("test-archives");
+    window.click("Copy list");
+    window.press(Key::Escape);
+
+    // There has to be something to test.
+    window.press(Key::Tab);
+    window.press_with(ALT_SHIFT, Key::F9);
+    assert!(
+        window.has("There is no archive to test"),
+        "{}",
+        window.text()
+    );
+}
+
+/// A tar archive, which has no checksums for the contents of files.
+fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = Vec::new();
+    for (name, data) in files {
+        let mut header = [0; 512];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        header[100..108].copy_from_slice(b"0000644\0");
+        header[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+        header[136..148].copy_from_slice(b"00000000000\0");
+        header[148..156].fill(b' ');
+        header[156] = b'0';
+        header[257..265].copy_from_slice(b"ustar\x0000");
+        let sum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
+        header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+        archive.extend(header);
+        archive.extend(*data);
+        archive.resize(archive.len().next_multiple_of(512), 0);
+    }
+    archive
+}
+
+#[test]
+fn a_test_finds_what_was_overlooked_on_purpose() {
+    let large = vec![b'x'; 5000];
+    let mut archive = tar(&[("a.txt", b"first"), ("b.txt", &large)]);
+    archive.truncate(3000);
+    let mut window = window(&[("cut.tar", &archive)]);
+    window.press(Key::Enter);
+    assert!(window.has("Damaged archive"), "{}", window.text());
+    window.answer("Show what is there");
+    assert_eq!(window.names(0)[0], "a.txt", "{}", window.text());
+    window.press(Key::Backspace);
+
+    // There is no question, because the answer would be the result.
+    window.press_with(ALT_SHIFT, Key::F9);
+    assert!(window.has("Errors in “cut.tar”"), "{}", window.text());
+    assert!(window.text().contains("cut.tar: "), "{}", window.text());
+    window.press(Key::Enter);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0)[0], "a.txt", "{}", window.text());
+}
+
+#[test]
+fn a_search_looks_into_archives() {
+    let inner = zip(FILES);
+    let options = SimpleFileOptions::default().with_aes_encryption(AesMode::Aes256, "geheim");
+    let files = [
+        (
+            "outer.zip",
+            &*zip(&[("in/inner.zip", &inner), ("b.txt", b"second one")]),
+        ),
+        ("secret.zip", &zip_with(FILES, options)),
+    ];
+    let mut window = window(&files);
+    window.press_with(ALT, Key::F7);
+    window.type_text("b.txt");
+    window.press(Key::Enter);
+    assert!(window.has("Nothing found"), "{}", window.text());
+    window.click("Archives too");
+    window.answer("Search");
+    // The names in an encrypted archive are no secret, and there is no question.
+    assert!(window.text().contains("3 found in"), "{}", window.text());
+    window.picture("search-archives");
+
+    window.click_field("Text in the file");
+    window.type_text("second");
+    window.press(Key::Enter);
+    assert!(window.text().contains("2 found in"), "{}", window.text());
+    assert!(window.has("1 could not be read"), "{}", window.text());
+
+    // All of them can be viewed, one after the other.
+    window.press(Key::ArrowDown);
+    window.press(Key::Home);
+    window.press(Key::F3);
+    assert!(window.has("second one"), "{}", window.text());
+    window.press(Key::Escape);
+    window.press(Key::ArrowDown);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["deep", "b.txt"], "{}", window.text());
+    assert_eq!(window.cursor(), "b.txt");
+    window.press(Key::Backspace);
+    window.press(Key::Backspace);
+    assert_eq!(window.names(0), ["inner.zip"], "{}", window.text());
+
+    // In a pane, the archive stands for everything in it.
+    window.press_with(ALT, Key::F7);
+    window.answer("Show in pane");
+    assert_eq!(window.names(0), ["outer.zip"], "{}", window.text());
+}
+
 /// What is in the samples of the plugin.
 const SAMPLE: [&str; 6] = ["hollow", "sub", "-dash", "@at", "a.txt", "empty"];
 
@@ -555,6 +716,9 @@ fn rar_archives_are_like_others() {
         window.select(other);
         window.press(Key::Space);
     }
+    window.press_with(ALT_SHIFT, Key::F9);
+    let result = "No errors in “rar5-parts.part1.rar”, 7 files were read";
+    assert!(window.has(result), "{}", window.text());
     window.press_with(ALT, Key::F9);
     window.click("Into a folder “rar5-parts”");
     window.answer("Extract");

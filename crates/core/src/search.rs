@@ -8,14 +8,20 @@ use crate::{
 use encoding_rs::{
     BIG5, CoderResult, Decoder, Encoding, GBK, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE,
 };
-use ferro_vfs::{Entry, Kind, Result, VPath, Vfs};
+use ferro_vfs::{Entry, Kind, Need, Result, VPath, Vfs};
 use regex::bytes::{Regex, RegexBuilder};
 use std::{
     fmt::Write as _,
     io::Read,
     ops::ControlFlow,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+
+/// How many archives may be in each other. Some contain themselves, without an end.
+const MAX_ARCHIVES: usize = 8;
 
 /// What to look for. The default finds everything.
 #[derive(Debug, Clone, Default)]
@@ -36,8 +42,15 @@ pub struct Query {
     pub max_depth: Option<usize>,
 }
 
+/// Returns the top folder of an archive, or `None` if a file is none. It is asked about
+/// every file, so opening the archive has to wait until somebody reads from it.
+pub type OpenArchive = Box<dyn Fn(&Location) -> Option<Location> + Send>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
+    /// The archives around the item, beginning with the outermost one. Each path is one
+    /// in the archive before.
+    pub archives: Arc<[VPath]>,
     /// The folder that contains the item.
     pub dir: VPath,
     pub entry: Entry,
@@ -45,10 +58,11 @@ pub struct Found {
 
 #[derive(Debug, Clone, Default)]
 pub struct Status {
-    /// Folder being looked at.
-    pub current: Option<VPath>,
+    /// Folder being looked at, with the archives around it like in [`Found`].
+    pub current: Option<(Arc<[VPath]>, VPath)>,
+    /// Folders and archives.
     pub folders: u64,
-    /// Folders and files that could not be read.
+    /// Folders, archives and files that could not be read.
     pub unreadable: u64,
     pub over: bool,
 }
@@ -57,23 +71,41 @@ pub struct Status {
 struct Shared {
     found: Vec<Found>,
     status: Status,
-    cancelled: bool,
 }
 
 /// A running search. Dropping it stops the search.
-pub struct Search(Arc<Mutex<Shared>>);
+pub struct Search {
+    shared: Arc<Mutex<Shared>>,
+    stop: Arc<AtomicBool>,
+}
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Search {
-    /// Starts looking in `place`. `notify` is called when it is over.
-    pub fn start(place: Location, query: Query, notify: impl Fn() + Send + 'static) -> Self {
-        let shared = Arc::new(Mutex::new(Shared::default()));
-        let search = Self(shared.clone());
+    /// Starts looking in `place`, and in archives if there is something that opens them.
+    /// `notify` is called when it is over.
+    pub fn start(
+        place: Location,
+        query: Query,
+        open: Option<OpenArchive>,
+        notify: impl Fn() + Send + 'static,
+    ) -> Self {
+        let search = Self {
+            shared: Arc::default(),
+            stop: Arc::default(),
+        };
+        let shared = search.shared.clone();
+        let seeker = Seeker {
+            query,
+            open,
+            shared: shared.clone(),
+            stop: search.stop.clone(),
+        };
         std::thread::spawn(move || {
-            run(&place, &query, &shared);
+            let depth = seeker.query.max_depth.unwrap_or(usize::MAX);
+            let _ = seeker.look_in(&place, &Arc::default(), depth);
             lock(&shared).status.over = true;
             notify();
         });
@@ -82,15 +114,15 @@ impl Search {
 
     /// Takes what was found since the last call.
     pub fn take(&self) -> Vec<Found> {
-        std::mem::take(&mut lock(&self.0).found)
+        std::mem::take(&mut lock(&self.shared).found)
     }
 
     pub fn status(&self) -> Status {
-        lock(&self.0).status.clone()
+        lock(&self.shared).status.clone()
     }
 
     pub fn cancel(&self) {
-        lock(&self.0).cancelled = true;
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -100,45 +132,113 @@ impl Drop for Search {
     }
 }
 
-fn run(place: &Location, query: &Query, shared: &Mutex<Shared>) {
-    let max_depth = query.max_depth.unwrap_or(usize::MAX);
-    let is_skipped = |entry: &Entry| {
-        query.skip_hidden && entry.hidden || entry.kind == Kind::Dir && query.skip.have(&entry.name)
-    };
-    let enter = |entry: &Entry| !is_skipped(entry);
-    walk(&*place.fs, &place.path, max_depth, enter, |dir, listing| {
-        {
-            let mut shared = lock(shared);
-            shared.status.current = Some(dir.clone());
-            shared.status.folders += 1;
-            shared.status.unreadable += u64::from(listing.is_err());
-        }
-        for entry in listing.unwrap_or_default() {
-            if lock(shared).cancelled {
+struct Seeker {
+    query: Query,
+    open: Option<OpenArchive>,
+    shared: Arc<Mutex<Shared>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Seeker {
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Looks for files in a folder and, if they may be this deep, those below it. Breaks
+    /// if the search is stopped.
+    fn look_in(
+        &self,
+        place: &Location,
+        archives: &Arc<[VPath]>,
+        max_depth: usize,
+    ) -> ControlFlow<()> {
+        let query = &self.query;
+        let is_skipped = |entry: &Entry| {
+            query.skip_hidden && entry.hidden
+                || entry.kind == Kind::Dir && query.skip.have(&entry.name)
+        };
+        let enter = |entry: &Entry| !is_skipped(entry);
+        let mut end = ControlFlow::Continue(());
+        walk(&*place.fs, &place.path, max_depth, enter, |dir, listing| {
+            {
+                let status = &mut lock(&self.shared).status;
+                status.current = Some((archives.clone(), dir.clone()));
+                status.folders += 1;
+                status.unreadable += u64::from(listing.is_err());
+            }
+            let entries = listing.unwrap_or_default();
+            end = self.look_at(place, archives, dir, entries, is_skipped);
+            end
+        });
+        end
+    }
+
+    fn look_at(
+        &self,
+        place: &Location,
+        archives: &Arc<[VPath]>,
+        dir: &VPath,
+        entries: Vec<Entry>,
+        is_skipped: impl Fn(&Entry) -> bool,
+    ) -> ControlFlow<()> {
+        let mut inside = Vec::new();
+        for entry in entries {
+            if self.is_stopped() {
                 return ControlFlow::Break(());
             }
-            if is_skipped(&entry) || !matches(query, &entry) {
+            if is_skipped(&entry) {
                 continue;
             }
-            if let Some(needle) = &query.text {
-                if !matches!(entry.kind, Kind::File | Kind::LinkToFile) {
+            let path = dir.child(&entry.name);
+            let is_file = matches!(entry.kind, Kind::File | Kind::LinkToFile);
+            if let Some(open) = self.open.as_ref().filter(|_| is_file) {
+                let file = Location::new(place.fs.clone(), path.clone());
+                inside.extend(open(&file).map(|top| (path.clone(), top)));
+            }
+            if !matches(&self.query, &entry) {
+                continue;
+            }
+            if let Some(needle) = &self.query.text {
+                if !is_file {
                     continue;
                 }
-                let path = dir.child(&entry.name);
-                match needle.is_in_file(&*place.fs, &path, || lock(shared).cancelled) {
+                match needle.is_in_file(&*place.fs, &path, || self.is_stopped()) {
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(_) => {
-                        lock(shared).status.unreadable += 1;
+                        lock(&self.shared).status.unreadable += 1;
                         continue;
                     }
                 }
             }
-            let dir = dir.clone();
-            lock(shared).found.push(Found { dir, entry });
+            lock(&self.shared).found.push(Found {
+                archives: archives.clone(),
+                dir: dir.clone(),
+                entry,
+            });
+        }
+        for (path, top) in inside {
+            if archives.len() == MAX_ARCHIVES {
+                break;
+            }
+            let need = match self.query.text {
+                Some(_) => Need::Contents,
+                None => Need::Names,
+            };
+            let is_ready = top.fs.prepare(need, &self.stop).is_ok();
+            if self.is_stopped() {
+                return ControlFlow::Break(());
+            }
+            if !is_ready {
+                lock(&self.shared).status.unreadable += 1;
+                continue;
+            }
+            // An archive is one file, however many folders are in it.
+            let archives = archives.iter().cloned().chain([path]).collect();
+            self.look_in(&top, &archives, usize::MAX)?;
         }
         ControlFlow::Continue(())
-    });
+    }
 }
 
 fn matches(query: &Query, entry: &Entry) -> bool {

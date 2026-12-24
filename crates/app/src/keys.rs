@@ -40,6 +40,7 @@ commands! {
     OpenWith: cmd_open_with, icon::SQUARES_FOUR;
     Pack: cmd_pack, icon::BOX_ARROW_DOWN;
     Extract: cmd_extract, icon::BOX_ARROW_UP;
+    TestArchive: cmd_test_archive, icon::SEAL_CHECK;
     OpenArchive: cmd_open_archive, icon::FILE_ZIP;
     ArchiveOptions: cmd_archive_options, icon::TRANSLATE;
     View: cmd_view, icon::EYE;
@@ -115,6 +116,7 @@ const SHIFT: Modifiers = Modifiers::SHIFT;
 /// The Command key on a Mac.
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+const ALT_SHIFT: Modifiers = Modifiers::ALT.plus(Modifiers::SHIFT);
 
 /// The keys as long as the user has not changed them. The first one of a command
 /// is what menus show.
@@ -175,6 +177,7 @@ const USUAL: &[(Modifiers, Key, Command)] = &[
     (ALT, Key::F7, Command::Search),
     (ALT, Key::F5, Command::Pack),
     (ALT, Key::F9, Command::Extract),
+    (ALT_SHIFT, Key::F9, Command::TestArchive),
     (CTRL, Key::F, Command::Search),
     (CTRL, Key::N, Command::Connect),
     (NONE, Key::F9, Command::Terminal),

@@ -1,21 +1,27 @@
 mod common;
 
-use common::{Archive, Tree};
+use common::{Archive, Packed, Tree};
 use ferro_core::{
+    Location,
     pattern::{Names, Pattern},
     rename,
     search::*,
 };
 use ferro_vfs::*;
-use std::sync::{atomic::Ordering, mpsc};
+use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
 
-fn search(tree: &Tree, query: Query) -> Vec<String> {
+fn finish(place: Location, query: Query, open: Option<OpenArchive>) -> Search {
     let (over, wait) = mpsc::channel();
-    let search = Search::start(tree.local(), query, move || {
+    let search = Search::start(place, query, open, move || {
         let _ = over.send(());
     });
     wait.recv().unwrap();
     assert!(search.status().over);
+    search
+}
+
+fn search(tree: &Tree, query: Query) -> Vec<String> {
+    let search = finish(tree.local(), query, None);
     let root = tree.path("");
     let found = search.take().into_iter();
     found
@@ -51,6 +57,104 @@ fn files_are_found_by_name_size_and_time() {
         ..Default::default()
     };
     assert_eq!(search(&tree, query), ["z.jpg"]);
+}
+
+/// Uses the folders of a tree as archives: `a.zip` is opened as `in a.zip`, if there is
+/// one, and otherwise cannot be opened.
+fn opener(tree: &Tree) -> OpenArchive {
+    let top = tree.path("");
+    Box::new(move |file| {
+        let name = file.path.name()?;
+        name.ends_with(".zip").then(|| {
+            let content = top.child(&format!("in {name}"));
+            let packed = Packed {
+                file: file.clone(),
+                order: &[],
+                read: Mutex::default(),
+                is_slow: name == "slow.zip",
+                is_refused: LocalFs.stat(&content).is_err(),
+                failures: Vec::new(),
+            };
+            Location::new(Arc::new(packed), content)
+        })
+    })
+}
+
+#[test]
+fn archives_are_searched_if_somebody_opens_them() {
+    let tree = Tree::new(
+        "top/a.txt=x\ntop/a.zip=x\ntop/sub/locked.zip=x\ntop/z.txt=x\n\
+         in a.zip/b.txt=yes\nin a.zip/deep/er/c.txt=no\nin a.zip/b.zip=x\nin b.zip/d.txt=yes\n\
+         in a.zip/other/e.txt=yes",
+    );
+    let top = Location::new(tree.local().fs, tree.path("top"));
+    let find = |query: Query| {
+        let search = finish(top.clone(), query, Some(opener(&tree)));
+        let found = search.take().into_iter().map(|found| {
+            let files = found.archives.iter().chain([&found.dir]);
+            let mut names: Vec<_> = files.filter_map(VPath::name).collect();
+            names.push(&found.entry.name);
+            names.join("/")
+        });
+        (found.collect::<Vec<_>>(), search.status())
+    };
+    let named = || Query {
+        name: Pattern::new("*.txt"),
+        skip: Names::new("other"),
+        ..Query::default()
+    };
+    let (found, status) = find(named());
+    let expected = [
+        "top/a.txt",
+        "top/z.txt",
+        "a.zip/in a.zip/b.txt",
+        "a.zip/b.zip/in b.zip/d.txt",
+        "a.zip/er/c.txt",
+    ];
+    assert_eq!(found, expected);
+    assert_eq!(status.unreadable, 1, "the locked one");
+    assert_eq!(status.folders, 2 + 3 + 1);
+
+    let query = Query {
+        text: Some(Needle::new("yes", true)),
+        max_depth: Some(0),
+        ..named()
+    };
+    let (found, status) = find(query);
+    assert_eq!(
+        found,
+        ["a.zip/in a.zip/b.txt", "a.zip/b.zip/in b.zip/d.txt"]
+    );
+    assert_eq!(status.unreadable, 0, "the locked one is in another folder");
+}
+
+#[test]
+fn archives_in_themselves_come_to_an_end() {
+    let tree = Tree::new("a.zip=x\nin a.zip/a.zip=x\nin a.zip/b.txt=x");
+    let query = Query {
+        name: Pattern::new("b.txt"),
+        max_depth: Some(0),
+        ..Query::default()
+    };
+    let search = finish(tree.local(), query, Some(opener(&tree)));
+    assert_eq!(search.take().len(), 8);
+}
+
+#[test]
+fn a_search_ends_while_an_archive_is_opened() {
+    let tree = Tree::new("slow.zip=x\nin slow.zip/b.txt=x");
+    let (over, wait) = mpsc::channel();
+    let search = Search::start(
+        tree.local(),
+        Query::default(),
+        Some(opener(&tree)),
+        move || {
+            let _ = over.send(());
+        },
+    );
+    search.cancel();
+    wait.recv().unwrap();
+    assert_eq!(search.status().unreadable, 0);
 }
 
 #[test]

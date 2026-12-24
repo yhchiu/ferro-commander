@@ -15,6 +15,7 @@ texts! {
     cmd_open_with: "Open with…", "開啟方式…";
     cmd_pack: "Pack…", "壓縮…";
     cmd_extract: "Extract…", "解壓縮…";
+    cmd_test_archive: "Test archive", "測試壓縮檔";
     cmd_open_archive: "Open as archive", "當成壓縮檔開啟";
     cmd_archive_options: "Archive options…", "壓縮檔選項…";
     cmd_view: "View", "檢視";
@@ -164,6 +165,7 @@ texts! {
     err_timeout: "No answer in time.", "等候回應逾時。";
     err_unsupported: "This is not supported here.", "這裡不支援此操作。";
     err_cancelled: "Cancelled.", "已取消。";
+    err_broken: "The data is damaged.", "資料已損壞。";
     err_damaged: "The copy is not the same as the original, and was deleted. The drive or the connection may be faulty.", "複本與原檔不同，已刪除。磁碟或連線可能有問題。";
     err_certificate: "The certificate of the server is not trusted.", "不信任伺服器的憑證。";
 
@@ -192,6 +194,11 @@ texts! {
     into_folder: "Into a folder “{0}”", "放進資料夾「{0}」";
     into_folders: "Each archive into its own folder", "每個壓縮檔各自放進一個資料夾";
     not_a_file: "There is no archive to extract", "沒有要解壓縮的檔案";
+    nothing_to_test: "There is no archive to test", "沒有要測試的壓縮檔";
+    intact: "No errors in {0}, {1} files were read", "{0}沒有錯誤，已讀取 {1} 個檔案";
+    damaged_title: "Errors in {0}", "{0}有錯誤";
+    cannot_be_read: "{0} could not be read:", "有 {0} 項無法讀取：";
+    copy_list: "Copy list", "複製清單";
     copy_title: "Copy {0}", "複製{0}";
     move_title: "Move {0}", "移動{0}";
     this_item: "“{0}”", "「{0}」";
@@ -239,6 +246,7 @@ texts! {
 
     // Jobs
     packing: "Packing {0} into {1}", "正在壓縮{0}到 {1}";
+    testing: "Testing {0}", "正在測試{0}";
     extracting: "Extracting {0} to {1}", "正在解壓縮{0}到 {1}";
     copying: "Copying {0} to {1}", "正在複製{0}到 {1}";
     moving: "Moving {0} to {1}", "正在移動{0}到 {1}";
@@ -380,6 +388,7 @@ texts! {
     last_month: "in the last month", "最近一個月";
     last_year: "in the last year", "最近一年";
     subfolders: "Subfolders too", "包含子資料夾";
+    in_archives: "Archives too", "包含壓縮檔";
     name_is_regex: "Name is a regular expression", "名稱是正規表示式";
     text_is_regex: "Text is a regular expression", "內容是正規表示式";
     skip_folders: "Folders to leave out", "排除的資料夾";
@@ -393,6 +402,7 @@ texts! {
     results: "Results", "搜尋結果";
     nothing_found: "Nothing found", "沒有找到任何項目";
     results_to_pane: "Show in pane", "送到面板";
+    archives_to_pane: "Files in archives are represented by the archive", "壓縮檔內的檔案會以壓縮檔代表";
 
     // Renaming many files
     rename_name: "Name", "主檔名";

@@ -1,8 +1,8 @@
 //! The work of a job.
 
 use super::{
-    Action, Answer, CopyOptions, Direct, Names, Package, Progress, Question, Shared, State,
-    Transfer,
+    Action, Answer, CopyOptions, Direct, Names, Package, Problem, Progress, Question, Shared,
+    State, Transfer,
 };
 use crate::{Location, location::same_fs, trash::trash};
 use ferro_vfs::*;
@@ -68,6 +68,7 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
             }
             Ok(())
         }
+        Action::Check(archives) => runner.check(archives),
         Action::Delete { fs, items } => runner.delete(fs, items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
     }
@@ -609,6 +610,128 @@ impl Runner<'_> {
             self.shared.lock().progress.package = index;
             self.transfer_nodes(&transfer, nodes, false)?;
         }
+        Ok(())
+    }
+
+    // --- Checking archives ---
+
+    /// Reads everything in archives and notes what cannot be read.
+    fn check(&mut self, archives: &[Location]) -> Step<()> {
+        let mut scanned = Vec::new();
+        for (archive, Location { fs, path }) in archives.iter().enumerate() {
+            self.shared.lock().progress.package = archive;
+            self.enter(State::Scanning);
+            let mut is_refused = false;
+            let is_ready = self.examine(archive, path, |runner| {
+                let result = fs.prepare(Need::Contents, &runner.shared.stop);
+                is_refused = matches!(&result, Err(e) if e.kind == ErrorKind::Cancelled);
+                result
+            })?;
+            if is_refused && archives.len() == 1 {
+                return Err(Stop);
+            }
+            if is_ready.is_some() {
+                let mut files = Vec::new();
+                self.find_files(archive, &**fs, path, &mut files)?;
+                scanned.push((archive, fs, files));
+            }
+        }
+        self.enter(State::Running);
+        for (archive, fs, files) in scanned {
+            self.shared.lock().progress.package = archive;
+            for (path, size) in files {
+                self.begin(&path, size);
+                let before = self.progress();
+                let read = self.examine(archive, &path, |runner| {
+                    runner.rewind(&before);
+                    runner.read_through(&**fs, &path)
+                })?;
+                if read.is_none() {
+                    self.rewind(&before);
+                    let progress = &mut self.shared.lock().progress;
+                    progress.bytes_total = progress.bytes_total.saturating_sub(size);
+                }
+                self.item_done();
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs `work` and notes its error. There is only a question if the connection is
+    /// lost, because it may come back.
+    fn examine<T>(
+        &mut self,
+        archive: usize,
+        path: &VPath,
+        mut work: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Step<Option<T>> {
+        let mut problem = None;
+        let result = self.attempt(path, |runner| {
+            let error = match work(runner) {
+                Ok(value) => return Ok(Some(value)),
+                Err(error) => error,
+            };
+            problem = Some(error.clone());
+            match error.kind {
+                ErrorKind::ConnectionFailed | ErrorKind::Timeout => Err(error),
+                _ => Ok(None),
+            }
+        })?;
+        // Everything fails once the job is cancelled.
+        self.checkpoint()?;
+        let result = result.flatten();
+        if let Some(error) = problem.filter(|_| result.is_none()) {
+            let path = path.clone();
+            self.shared.lock().problems.push(Problem {
+                archive,
+                path,
+                error,
+            });
+        }
+        Ok(result)
+    }
+
+    /// Finds the files of an archive in the order that they are listed in, which is mostly
+    /// the one that they are stored in.
+    fn find_files(
+        &mut self,
+        archive: usize,
+        fs: &dyn Vfs,
+        folder: &VPath,
+        files: &mut Vec<(VPath, u64)>,
+    ) -> Step<()> {
+        self.begin(folder, 0);
+        let entries = self.examine(archive, folder, |_| fs.list(folder))?;
+        for entry in entries.unwrap_or_default() {
+            let path = folder.child(&entry.name);
+            match entry.kind {
+                Kind::Dir => self.find_files(archive, fs, &path, files)?,
+                Kind::File => {
+                    let progress = &mut self.shared.lock().progress;
+                    progress.items_total += 1;
+                    progress.bytes_total += entry.size;
+                    files.push((path, entry.size));
+                }
+                // What links lead to is in the archive as well, or not a part of it.
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads a file to its end, which is where wrong checksums turn up.
+    fn read_through(&mut self, fs: &dyn Vfs, path: &VPath) -> Result<()> {
+        let mut reader = fs.open_read(path, 0)?;
+        let mut buffer = std::mem::take(&mut self.buffer);
+        buffer.resize(BUFFER, 0);
+        loop {
+            self.checkpoint().map_err(|Stop| ErrorKind::Cancelled)?;
+            match read(&mut reader, &mut buffer)? {
+                0 => break,
+                count => self.add_bytes(count as u64),
+            }
+        }
+        self.buffer = buffer;
         Ok(())
     }
 

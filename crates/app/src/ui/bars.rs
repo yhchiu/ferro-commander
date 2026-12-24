@@ -42,6 +42,7 @@ const ITEM: Items = &[
     None,
     Some(Command::Pack),
     Some(Command::Extract),
+    Some(Command::TestArchive),
     None,
     Some(Command::Copy),
     Some(Command::Move),
@@ -169,6 +170,7 @@ const VIEW: Items = &[
 const ARCHIVES: Items = &[
     Some(Command::Pack),
     Some(Command::Extract),
+    Some(Command::TestArchive),
     None,
     Some(Command::OpenArchive),
     Some(Command::ArchiveOptions),
