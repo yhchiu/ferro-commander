@@ -72,6 +72,9 @@ commands! {
     InvertMarks: cmd_invert_marks, icon::SELECTION_INVERSE;
     MarkPattern: cmd_mark_pattern, icon::SELECTION_PLUS;
     UnmarkPattern: cmd_unmark_pattern, icon::SELECTION_SLASH;
+    MarkAlike: cmd_mark_alike, icon::SELECTION_ALL;
+    UnmarkAlike: cmd_unmark_alike, icon::SELECTION;
+    RestoreMarks: cmd_restore_marks, icon::ARROW_COUNTER_CLOCKWISE;
     Compare: cmd_compare, icon::GIT_DIFF;
     CompareFiles: cmd_compare_files, icon::GIT_DIFF;
     Sync: cmd_sync, icon::ARROWS_CLOCKWISE;
@@ -160,6 +163,8 @@ const USUAL: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::A, Command::MarkAll),
     (CTRL, Key::D, Command::UnmarkAll),
     (CTRL, Key::I, Command::InvertMarks),
+    (ALT, Key::Plus, Command::MarkAlike),
+    (ALT, Key::Minus, Command::UnmarkAlike),
     (SHIFT, Key::F2, Command::Compare),
     (SHIFT, Key::F3, Command::CompareFiles),
     (CTRL_SHIFT, Key::S, Command::Sync),
@@ -210,6 +215,7 @@ const USUAL_CHARACTERS: &[(char, Command)] = &[
     ('+', Command::MarkPattern),
     ('-', Command::UnmarkPattern),
     ('*', Command::InvertMarks),
+    ('/', Command::RestoreMarks),
 ];
 
 /// What the user presses for a command.

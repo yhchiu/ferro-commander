@@ -93,6 +93,8 @@ pub struct Tab {
     cursor: usize,
     /// Keys of items, see [`Item::key`].
     marked: HashSet<String>,
+    /// What was marked before, and in which folder.
+    before: Option<(Location, HashSet<String>)>,
     /// Kept because adding up many sizes takes too long for every frame.
     marked_size: OnceCell<u64>,
     /// What folders hold, as far as it was asked for.
@@ -136,6 +138,7 @@ impl Tab {
             unreadable: 0,
             cursor: 0,
             marked: HashSet::new(),
+            before: None,
             marked_size: OnceCell::new(),
             folder_sizes: HashMap::new(),
             sort: (Column::Name, false),
@@ -263,6 +266,7 @@ impl Tab {
             self.entries.clear();
             self.folder_sizes.clear();
             self.unmark_all();
+            self.before = None;
             self.arrange();
             self.clamp();
             self.history.truncate(kept);
@@ -448,6 +452,9 @@ impl Tab {
                         cursor: None,
                     });
                     self.now = self.history.len() - 1;
+                }
+                if self.location != loading.to {
+                    self.unmark_all();
                 }
                 self.location = loading.to.clone();
                 self.source = loading.source.clone();
@@ -810,7 +817,39 @@ impl Tab {
     }
 
     pub fn unmark_all(&mut self) {
+        if !self.marked.is_empty() {
+            let marked = std::mem::take(&mut self.marked);
+            self.before = Some((self.location.clone(), marked));
+        }
         self.set_marks(HashSet::new());
+    }
+
+    /// Marks again what was marked before in this folder, as far as it is still there. Once
+    /// more, and everything is as it was.
+    pub fn restore_marks(&mut self) {
+        let is_here = |before: &mut (Location, _)| before.0 == self.location;
+        let Some((_, keys)) = self.before.take_if(is_here) else {
+            return;
+        };
+        self.unmark_all();
+        let there = self.shown().map(|item| item.key().into_owned());
+        self.set_marks(there.filter(|key| keys.contains(key)).collect());
+    }
+
+    /// Marks all files with the extension of the one under the cursor, or all folders.
+    pub fn mark_alike(&mut self, set: bool) {
+        let kind = |item: &Item| {
+            let extension = item.split_name().1.to_lowercase();
+            (item.kind.is_dir_like(), extension)
+        };
+        let Some(wanted) = self.current().map(kind) else {
+            return;
+        };
+        let alike = self.shown().filter(|item| kind(item) == wanted);
+        let keys: Vec<_> = alike.map(|item| item.key().into_owned()).collect();
+        for key in keys {
+            self.set_marked(key, set);
+        }
     }
 
     pub fn invert_marks(&mut self) {
@@ -1035,6 +1074,70 @@ mod tests {
         tab.unmark_all();
         tab.move_cursor(usize::MAX, false);
         assert_eq!(tab.chosen()[0].name, "c.txt");
+    }
+
+    #[test]
+    fn items_of_a_kind_are_marked() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.TXT", "c.txt.gz", "d", "txt"] {
+            fs::write(folder.path().join(name), name).unwrap();
+        }
+        fs::create_dir(folder.path().join("e.txt")).unwrap();
+        let mut tab = open(folder.path());
+        let chosen = |tab: &Tab| {
+            let names = tab.chosen().into_iter().map(|item| item.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        tab.select("b.TXT");
+        tab.mark_alike(true);
+        assert_eq!(chosen(&tab), ["a.txt", "b.TXT"]);
+        tab.select("d");
+        tab.mark_alike(true);
+        assert_eq!(chosen(&tab), ["a.txt", "b.TXT", "d", "txt"]);
+        tab.select("a.txt");
+        tab.mark_alike(false);
+        assert_eq!(chosen(&tab), ["d", "txt"]);
+        tab.unmark_all();
+        tab.select("e.txt");
+        tab.mark_alike(true);
+        tab.select("d");
+        assert_eq!(chosen(&tab), ["e.txt"]);
+    }
+
+    #[test]
+    fn marks_come_back() {
+        let (folder, mut tab) = sample();
+        let context = Context::default();
+        tab.restore_marks();
+        assert_eq!(tab.marked_count(), 0);
+        tab.mark_pattern(&Pattern::new("*.txt"), true);
+        tab.unmark_all();
+        tab.unmark_all();
+        fs::remove_file(folder.path().join("a.txt")).unwrap();
+        tab.reload(&context);
+        arrive(&mut tab);
+        tab.restore_marks();
+        assert_eq!(tab.marked_count(), 1, "one is not there any more");
+        // Both change places.
+        tab.unmark_all();
+        tab.mark_pattern(&Pattern::new("*.jpg"), true);
+        for name in ["c.txt", "b.jpg", "c.txt"] {
+            tab.restore_marks();
+            assert_eq!(tab.chosen()[0].name, name);
+        }
+        // Also after a look at another folder, but not there.
+        let here = tab.location.clone();
+        fs::write(folder.path().join("sub/c.txt"), "").unwrap();
+        tab.go(here.child("sub"), None, &context);
+        arrive(&mut tab);
+        tab.restore_marks();
+        assert_eq!(tab.marked_count(), 0);
+        tab.go(here, None, &context);
+        arrive(&mut tab);
+        assert_eq!(tab.marked_count(), 0);
+        tab.restore_marks();
+        assert_eq!(tab.chosen()[0].name, "c.txt");
+        assert_eq!(tab.marked_count(), 1);
     }
 
     #[test]

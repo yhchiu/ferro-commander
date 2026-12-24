@@ -115,6 +115,26 @@ fn marks_are_set_by_pattern() {
 }
 
 #[test]
+fn files_with_the_same_extension_are_marked() {
+    let mut window = Window::new(&[("a.txt", ""), ("b.jpg", ""), ("c.TXT", "")]);
+    let marked = |window: &mut Window| window.app().panes[0].tab().marked_count();
+    window.select("a.txt");
+    window.press_with(ALT, Key::Plus);
+    assert_eq!(marked(&mut window), 2);
+    window.choose("Mark", "Unmark same extension");
+    assert_eq!(marked(&mut window), 0);
+
+    // An operation takes the marks away. They come back for the next one.
+    window.press_with(ALT, Key::Plus);
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    window.wait("copies", |window| window.names(1).len() == 2);
+    assert_eq!(marked(&mut window), 0);
+    window.type_text("/");
+    assert_eq!(marked(&mut window), 2);
+}
+
+#[test]
 fn a_path_can_be_typed() {
     let mut window = Window::new(FILES);
     window.press_with(CTRL, Key::L);

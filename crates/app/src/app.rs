@@ -1988,6 +1988,9 @@ impl App {
             Command::MarkAll => self.tab().mark_all(),
             Command::UnmarkAll => self.tab().unmark_all(),
             Command::InvertMarks => self.tab().invert_marks(),
+            Command::MarkAlike => self.tab().mark_alike(true),
+            Command::UnmarkAlike => self.tab().mark_alike(false),
+            Command::RestoreMarks => self.tab().restore_marks(),
             Command::MarkPattern | Command::UnmarkPattern => {
                 self.open_dialog(Dialog::Pattern {
                     text: "*".to_owned(),

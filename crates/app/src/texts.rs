@@ -46,6 +46,9 @@ texts! {
     cmd_invert_marks: "Invert marks", "反向選取";
     cmd_mark_pattern: "Mark by pattern", "依樣式選取";
     cmd_unmark_pattern: "Unmark by pattern", "依樣式取消選取";
+    cmd_mark_alike: "Mark same extension", "選取相同副檔名";
+    cmd_unmark_alike: "Unmark same extension", "取消選取相同副檔名";
+    cmd_restore_marks: "Restore last marks", "還原上次的選取";
     cmd_compare: "Compare folders", "比較資料夾";
     cmd_duplicates: "Find duplicates", "尋找重複檔案";
     cmd_compare_files: "Compare files", "比較檔案";
