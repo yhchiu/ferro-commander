@@ -6,6 +6,7 @@ use ferro_core::{
     Location,
     jobs::{Action, Job, Problem, Queue, Snapshot},
 };
+use ferro_vfs::VPath;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 /// What opens a file.
@@ -55,6 +56,8 @@ pub struct Finished {
     pub items: u64,
     /// What is wrong with archives that were checked.
     pub problems: Vec<Problem>,
+    /// Checksums, if the job was not cancelled.
+    pub sums: Vec<(VPath, String)>,
 }
 
 pub struct Jobs {
@@ -113,6 +116,10 @@ impl Jobs {
                     success: success && progress.skipped == 0,
                     items: progress.items_total,
                     problems: running.job.problems(),
+                    sums: match success {
+                        true => running.job.sums(),
+                        false => Vec::new(),
+                    },
                 });
             }
         }
@@ -136,9 +143,7 @@ pub fn target(action: &Action) -> Option<String> {
     match action {
         Action::Copy(transfer) | Action::Move(transfer) => Some(format::location(&transfer.to)),
         Action::Extract { to, .. } => Some(format::location(to)),
-        Action::Check(_) | Action::Delete { .. } | Action::Trash { .. } | Action::Sync { .. } => {
-            None
-        }
+        _ => None,
     }
 }
 

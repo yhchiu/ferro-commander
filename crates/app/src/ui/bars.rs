@@ -181,6 +181,10 @@ const TOOLS: Items = &[
     Some(Command::MultiRename),
     Some(Command::Compare),
     Some(Command::Sync),
+    None,
+    Some(Command::Checksums),
+    Some(Command::Verify),
+    None,
     Some(Command::Connect),
     Some(Command::Terminal),
 ];

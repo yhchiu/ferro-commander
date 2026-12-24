@@ -225,7 +225,8 @@ impl Vfs for Archive {
     }
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
         assert!(!path.name().unwrap().contains("ferro"), "{path}");
-        assert!(options.meta.modified.is_some(), "{path}");
+        let is_copy = path.name().is_some_and(|name| !name.ends_with("sfv"));
+        assert!(!is_copy || options.meta.modified.is_some(), "{path}");
         let damage = if self.is_damaging { 0 } else { u64::MAX };
         let remote = Remote {
             damage: Some(Arc::new(damage.into())),
@@ -546,6 +547,10 @@ impl Tree {
         Location::new(Arc::new(LocalFs), self.path(""))
     }
 
+    pub fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.native(name)).unwrap()
+    }
+
     pub fn text(&self) -> String {
         let mut lines = Vec::new();
         describe(self.0.path(), "", &mut lines);
@@ -616,6 +621,12 @@ pub fn wait_until(job: &Job, condition: impl Fn(&Snapshot) -> bool) -> Snapshot 
 /// Runs an action, answering its questions, and returns the end and what was
 /// asked.
 pub fn run(action: Action, answers: &[Answer]) -> (Snapshot, Vec<Question>) {
+    let (end, asked, _) = run_job(action, answers);
+    (end, asked)
+}
+
+/// The same, and returns the job as well.
+pub fn run_job(action: Action, answers: &[Answer]) -> (Snapshot, Vec<Question>, Job) {
     let job = Job::start(action, &Queue::new(1), || {});
     let mut asked = Vec::new();
     for answer in answers {
@@ -626,5 +637,5 @@ pub fn run(action: Action, answers: &[Answer]) -> (Snapshot, Vec<Question>) {
     let end = wait_until(&job, |s| s.question.is_some() || s.state.is_over());
     assert!(end.question.is_none(), "unexpected {:?}", end.question);
     assert_eq!(end.state, State::Finished);
-    (end, asked)
+    (end, asked, job)
 }

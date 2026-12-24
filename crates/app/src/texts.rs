@@ -15,6 +15,8 @@ texts! {
     cmd_open_with: "Open with…", "開啟方式…";
     cmd_pack: "Pack…", "壓縮…";
     cmd_extract: "Extract…", "解壓縮…";
+    cmd_checksums: "Checksums…", "校驗碼…";
+    cmd_verify: "Verify checksums", "驗證校驗碼";
     cmd_test_archive: "Test archive", "測試壓縮檔";
     cmd_open_archive: "Open as archive", "當成壓縮檔開啟";
     cmd_archive_options: "Archive options…", "壓縮檔選項…";
@@ -449,6 +451,34 @@ texts! {
     step_copy_right: "Copy to the right", "複製到右側";
     step_delete_left: "Delete on the left", "刪除左側";
     step_delete_right: "Delete on the right", "刪除右側";
+
+    // Checksums
+    sum_title: "Checksums of {0}", "計算{0}的校驗碼";
+    sum_kind: "Algorithm", "演算法";
+    save_sums: "Save to a file", "存成檔案";
+    sums_apart: "One file next to each of them", "每個檔案各存一份，放在旁邊";
+    sums_file: "File for the checksums", "校驗碼檔案";
+    sums_name: "checksums", "校驗碼";
+    calculate: "Calculate", "計算";
+    no_file_chosen: "No file is chosen", "沒有選取檔案";
+    sums_title: "Checksums, {0}", "校驗碼（{0}）";
+    sums_saved: "Saved as {0}", "已存成 {0}";
+    sums_saved_apart: "Saved next to each file", "已存在每個檔案旁邊";
+    sums_not_saved: "Not saved", "未存檔";
+    copy_checksum_of: "Copy the checksum of {0}", "複製 {0} 的校驗碼";
+    proof_title: "Verify “{0}”", "驗證「{0}」";
+    expected_sum: "Checksum that it should have", "應有的校驗碼";
+    expected_sum_note: "Paste the checksum from the website or the message that came with the file.", "請貼上下載網頁或寄件者提供的校驗碼。";
+    no_checksum: "This is no checksum of a known kind.", "這不是已知種類的校驗碼。";
+    file_is_list: "This file has checksums of others", "這個檔案就是校驗碼清單";
+    verify: "Verify", "驗證";
+    nothing_to_verify: "There is nothing to compare", "沒有可驗證的檔案";
+    nothing_to_verify_note: "Choose files with checksums, such as SHA256SUMS, or a single other file.", "請選取校驗碼檔案（例如 SHA256SUMS），或單一個其他檔案。";
+    is_as_expected: "“{0}” is intact", "「{0}」完整無誤";
+    are_as_expected: "All {0} files are intact", "{0} 個檔案全部完整無誤";
+    not_as_expected: "{0} things are not as they should be:", "有 {0} 項不符：";
+    summing: "Calculating checksums of {0}", "正在計算{0}的校驗碼";
+    proving: "Verifying {0}", "正在驗證{0}";
 
     // Renaming many files
     rename_name: "Name", "主檔名";

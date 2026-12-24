@@ -3,6 +3,7 @@
 
 pub mod archive_options;
 pub mod bars;
+pub mod checksum;
 pub mod connect;
 pub mod dialogs;
 pub mod editor;
@@ -14,9 +15,9 @@ pub mod keys;
 pub mod open_with;
 pub mod pack;
 pub mod pane;
-pub mod problems;
 pub mod question;
 pub mod rename;
+pub mod report;
 pub mod search;
 pub mod settings;
 pub mod sidebar;

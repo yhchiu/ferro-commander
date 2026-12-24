@@ -13,12 +13,17 @@ workspace = true
 
 [dependencies]
 ferro-vfs.workspace = true
+blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 chardetng = "1"
+crc32fast = "1"
 encoding_rs = "0.8"
 jiff = "0.2"
 log.workspace = true
+md-5 = "0.11"
 regex = "1"
 same-file = "1"
+sha1 = "0.11"
+sha2 = "0.11"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [target.'cfg(unix)'.dependencies]

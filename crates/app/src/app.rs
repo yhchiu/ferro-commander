@@ -37,9 +37,9 @@ use crate::{
         files::naming::Naming,
         open_with::OpenWith,
         pack::{How, Order, PackForm},
-        problems::Problems,
         question::QuestionForm,
         rename::RenamePage,
+        report::Report,
         search::SearchPage,
         settings::{Category, SettingsPage, Sources},
         sidebar::Place,
@@ -72,6 +72,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+
+mod checksums;
 
 const SETTINGS: &str = "settings.json";
 
@@ -796,8 +798,17 @@ impl App {
             {
                 self.report_check(archives, &finished.problems, finished.items);
             }
-            if matches!(finished.action, Action::Sync { .. }) && finished.success {
-                self.toasts.good(t().synced.to_owned());
+            match &finished.action {
+                Action::Sync { .. } if finished.success => {
+                    self.toasts.good(t().synced.to_owned());
+                }
+                Action::Verify(proofs) if finished.success => {
+                    self.report_proofs(proofs, &finished.problems, finished.items);
+                }
+                Action::Sum { kind, save, .. } => {
+                    self.report_sums(*kind, save, &finished.sums);
+                }
+                _ => {}
             }
             match finished.then {
                 Then::Open {
@@ -1505,8 +1516,8 @@ impl App {
         files: u64,
     ) {
         if !problems.is_empty() {
-            let problems = Problems::new(archives, problems);
-            return self.open_dialog(Dialog::Problems(problems));
+            let report = Report::of_archives(archives, problems);
+            return self.open_dialog(Dialog::Report(report));
         }
         let files_of = archives.iter().filter_map(Location::file);
         let names = files_of.map(|file| {
@@ -1814,6 +1825,8 @@ impl App {
             Command::Pack => self.ask_how_to_pack(side),
             Command::Extract => self.extract(side),
             Command::TestArchive => self.test_archives(side),
+            Command::Checksums => self.ask_sums(side),
+            Command::Verify => self.verify(side),
             Command::ArchiveOptions => {
                 let at = self.tab().location.clone();
                 if let Some(archive) = self.archives.with_options(&at.fs) {

@@ -63,6 +63,8 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Move(_) => (t().moving, icon::ARROW_FAT_RIGHT),
         Action::Extract { .. } => (t().extracting, icon::BOX_ARROW_UP),
         Action::Check(_) => (t().testing, icon::SEAL_CHECK),
+        Action::Sum { .. } => (t().summing, icon::HASH),
+        Action::Verify(_) => (t().proving, icon::SHIELD_CHECK),
         Action::Trash { .. } => (t().trashing, icon::TRASH),
         Action::Delete { .. } => (t().deleting, icon::TRASH),
         Action::Sync { .. } => (t().syncing, icon::ARROWS_CLOCKWISE),
@@ -73,7 +75,9 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
 fn items(action: &Action) -> Vec<VPath> {
     match action {
         Action::Copy(transfer) | Action::Move(transfer) => transfer.items.clone(),
-        Action::Trash { items, .. } | Action::Delete { items, .. } => items.clone(),
+        Action::Trash { items, .. } | Action::Delete { items, .. } | Action::Sum { items, .. } => {
+            items.clone()
+        }
         Action::Extract { packages, .. } => {
             let files = packages.iter().filter_map(|package| package.top.file());
             files.map(|file| file.path).collect()
@@ -83,6 +87,10 @@ fn items(action: &Action) -> Vec<VPath> {
             files.map(|file| file.path).collect()
         }
         Action::Sync { .. } => Vec::new(),
+        Action::Verify(proofs) => {
+            let files = proofs.iter();
+            files.map(|proof| proof.file().path.clone()).collect()
+        }
     }
 }
 
@@ -444,7 +452,8 @@ fn versions(ui: &mut Ui, job: &Job, source: (&VPath, &Entry), target: (&VPath, &
             let side = Side::BOTH[job.snapshot().progress.package];
             (&plan.places[side.other()].fs, &plan.places[side])
         }
-        Action::Check(_) | Action::Trash { .. } | Action::Delete { .. } => return,
+        // Nothing is copied.
+        _ => return,
     };
     let sides = [
         (t().existing, &to.fs, target, source.1),

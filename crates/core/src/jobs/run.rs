@@ -1,5 +1,6 @@
 //! The work of a job.
 
+mod checksum;
 mod sync;
 
 use super::{
@@ -75,6 +76,13 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
             Ok(())
         }
         Action::Check(archives) => runner.check(archives),
+        Action::Sum {
+            fs,
+            items,
+            kind,
+            save,
+        } => runner.sum(fs, items, *kind, save),
+        Action::Verify(proofs) => runner.verify(proofs),
         Action::Delete { fs, items } => runner.delete(fs, items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
         Action::Sync {
@@ -632,19 +640,11 @@ impl Runner<'_> {
     /// Reads everything in archives and notes what cannot be read.
     fn check(&mut self, archives: &[Location]) -> Step<()> {
         let mut scanned = Vec::new();
-        for (archive, Location { fs, path }) in archives.iter().enumerate() {
+        for (archive, place) in archives.iter().enumerate() {
+            let Location { fs, path } = place;
             self.shared.lock().progress.package = archive;
             self.enter(State::Scanning);
-            let mut is_refused = false;
-            let is_ready = self.examine(archive, path, |runner| {
-                let result = fs.prepare(Need::Contents, &runner.shared.stop);
-                is_refused = matches!(&result, Err(e) if e.kind == ErrorKind::Cancelled);
-                result
-            })?;
-            if is_refused && archives.len() == 1 {
-                return Err(Stop);
-            }
-            if is_ready.is_some() {
+            if self.make_ready(archive, place, archives.len() == 1)? {
                 let mut files = Vec::new();
                 self.find_files(archive, &**fs, path, &mut files)?;
                 scanned.push((archive, fs, files));
@@ -658,7 +658,7 @@ impl Runner<'_> {
                 let before = self.progress();
                 let read = self.examine(archive, &path, |runner| {
                     runner.rewind(&before);
-                    runner.read_through(&**fs, &path)
+                    runner.read_through(&**fs, &path, |_| {})
                 })?;
                 if read.is_none() {
                     self.rewind(&before);
@@ -669,6 +669,21 @@ impl Runner<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Opens the archive that something is in, if there is one. `is_only` tells that there
+    /// is nothing else to do.
+    fn make_ready(&mut self, index: usize, place: &Location, is_only: bool) -> Step<bool> {
+        let mut is_refused = false;
+        let is_ready = self.examine(index, &place.path, |runner| {
+            let result = place.fs.prepare(Need::Contents, &runner.shared.stop);
+            is_refused = matches!(&result, Err(e) if e.kind == ErrorKind::Cancelled);
+            result
+        })?;
+        if is_refused && is_only {
+            return Err(Stop);
+        }
+        Ok(is_ready.is_some())
     }
 
     /// Runs `work` and notes its error. There is only a question if the connection is
@@ -695,14 +710,17 @@ impl Runner<'_> {
         self.checkpoint()?;
         let result = result.flatten();
         if let Some(error) = problem.filter(|_| result.is_none()) {
-            let path = path.clone();
-            self.shared.lock().problems.push(Problem {
-                archive,
-                path,
-                error,
-            });
+            self.note(archive, path, error);
         }
         Ok(result)
+    }
+
+    fn note(&self, archive: usize, path: &VPath, error: VfsError) {
+        self.shared.lock().problems.push(Problem {
+            archive,
+            path: path.clone(),
+            error,
+        });
     }
 
     /// Finds the files of an archive in the order that they are listed in, which is mostly
@@ -733,8 +751,13 @@ impl Runner<'_> {
         Ok(())
     }
 
-    /// Reads a file to its end, which is where wrong checksums turn up.
-    fn read_through(&mut self, fs: &dyn Vfs, path: &VPath) -> Result<()> {
+    /// Reads a file to its end, which is where wrong checksums of archives turn up.
+    fn read_through(
+        &mut self,
+        fs: &dyn Vfs,
+        path: &VPath,
+        mut take: impl FnMut(&[u8]),
+    ) -> Result<()> {
         let mut reader = fs.open_read(path, 0)?;
         let mut buffer = std::mem::take(&mut self.buffer);
         buffer.resize(BUFFER, 0);
@@ -742,7 +765,10 @@ impl Runner<'_> {
             self.checkpoint().map_err(|Stop| ErrorKind::Cancelled)?;
             match read(&mut reader, &mut buffer)? {
                 0 => break,
-                count => self.add_bytes(count as u64),
+                count => {
+                    take(&buffer[..count]);
+                    self.add_bytes(count as u64);
+                }
             }
         }
         self.buffer = buffer;

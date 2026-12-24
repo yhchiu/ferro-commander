@@ -2,6 +2,7 @@
 
 use super::{
     archive_options::ArchiveOptions,
+    checksum::{ProofForm, SumForm},
     complaint,
     connect::{self, ConnectForm},
     extract::ExtractForm,
@@ -9,8 +10,8 @@ use super::{
     pack::PackForm,
     pane::select,
     primary_button,
-    problems::Problems,
     question::{QuestionForm, Reply},
+    report::Report,
     settings::{self, SettingsPage, Sources},
 };
 use crate::{
@@ -55,8 +56,12 @@ pub enum Dialog {
     Extract(ExtractForm),
     Pack(PackForm),
     ArchiveOptions(ArchiveOptions),
-    /// What is wrong with archives.
-    Problems(Problems),
+    /// Asks for checksums.
+    Sum(SumForm),
+    /// Asks for the checksum that a file should have.
+    Proof(ProofForm),
+    /// What there is to know about many files.
+    Report(Report),
     /// A plugin wants to know something about an archive.
     Question(QuestionForm),
     Connect(Box<ConnectForm>),
@@ -115,7 +120,9 @@ impl Open {
             Dialog::Extract(form) => form.show(context, id, is_new, acts),
             Dialog::Pack(form) => form.show(context, id, is_new, acts),
             Dialog::ArchiveOptions(form) => form.show(context, id, is_new, acts),
-            Dialog::Problems(list) => list.show(context, id, is_new),
+            Dialog::Sum(form) => form.show(context, id, is_new, acts),
+            Dialog::Proof(form) => form.show(context, id, is_new, acts),
+            Dialog::Report(report) => report.show(context, id, is_new),
             Dialog::Question(form) => match form.show(context, id) {
                 None => true,
                 Some(reply) => {

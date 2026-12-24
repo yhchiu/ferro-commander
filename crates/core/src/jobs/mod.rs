@@ -6,7 +6,7 @@
 mod run;
 
 use crate::{
-    Location,
+    Location, checksum,
     sync::{Plan, Side, Step},
 };
 use ferro_vfs::{Entry, VPath, Vfs, VfsError};
@@ -52,7 +52,8 @@ pub struct Package {
     pub folder: Option<String>,
 }
 
-/// Something in an archive that cannot be read, found by [`Action::Check`].
+/// Something in an archive that cannot be read, found by [`Action::Check`], or a file
+/// that is not like its checksum, found by [`Action::Verify`].
 #[derive(Debug, Clone)]
 pub struct Problem {
     /// Which of the archives this is about.
@@ -75,6 +76,16 @@ pub enum Action {
     /// Reads everything in archives, given by their top folders, to find out whether they
     /// are intact. [`Job::problems`] tells what is not.
     Check(Vec<Location>),
+    /// Calculates checksums of files and of those in folders. [`Job::sums`] tells them.
+    Sum {
+        fs: Arc<dyn Vfs>,
+        items: Vec<VPath>,
+        kind: checksum::Kind,
+        save: Save,
+    },
+    /// Compares files with checksums. [`Job::problems`] tells which ones are different, and
+    /// the index of the proof.
+    Verify(Vec<Proof>),
     Delete {
         fs: Arc<dyn Vfs>,
         items: Vec<VPath>,
@@ -91,6 +102,34 @@ pub enum Action {
         trash: bool,
         options: CopyOptions,
     },
+}
+
+/// Where checksums go.
+#[derive(Clone)]
+pub enum Save {
+    Nowhere,
+    /// All of them into this file.
+    Together(Location),
+    /// Every one into a file next to the file that it is for.
+    Apart,
+}
+
+/// What tells how files have to be.
+#[derive(Clone)]
+pub enum Proof {
+    /// A file with checksums.
+    List(Location),
+    /// The checksum of a file, as the user knows it.
+    Value { file: Location, value: String },
+}
+
+impl Proof {
+    /// The file that has checksums, or that has to have one.
+    pub fn file(&self) -> &Location {
+        match self {
+            Proof::List(file) | Proof::Value { file, .. } => file,
+        }
+    }
 }
 
 impl Action {
@@ -119,7 +158,25 @@ impl Action {
                 folders.push(transfer.to.clone());
                 folders
             }
-            Action::Check(_) => Vec::new(),
+            Action::Check(_) | Action::Verify(_) => Vec::new(),
+            Action::Sum {
+                fs, items, save, ..
+            } => match save {
+                Save::Nowhere => Vec::new(),
+                Save::Together(file) => {
+                    file.above().map(|(folder, _)| folder).into_iter().collect()
+                }
+                Save::Apart => {
+                    // Some of them are folders, with files that get neighbours.
+                    let mut folders = parents(fs, items);
+                    folders.extend(
+                        items
+                            .iter()
+                            .map(|item| Location::new(fs.clone(), item.clone())),
+                    );
+                    folders
+                }
+            },
             Action::Delete { fs, items } | Action::Trash { fs, items } => parents(fs, items),
             Action::Sync { plan, .. } => Side::BOTH.map(|side| changed_by(plan, side)).concat(),
         };
@@ -339,6 +396,7 @@ struct Status {
     question: Option<Question>,
     answer: Option<Answer>,
     problems: Vec<Problem>,
+    sums: Vec<(VPath, String)>,
 }
 
 struct Shared {
@@ -447,6 +505,7 @@ impl Job {
                 question: None,
                 answer: None,
                 problems: Vec::new(),
+                sums: Vec::new(),
             }),
             changed: Condvar::new(),
             stop: Arc::default(),
@@ -486,9 +545,14 @@ impl Job {
         }
     }
 
-    /// What [`Action::Check`] has found so far.
+    /// What [`Action::Check`] or [`Action::Verify`] has found so far.
     pub fn problems(&self) -> Vec<Problem> {
         self.shared.lock().problems.clone()
+    }
+
+    /// What [`Action::Sum`] has calculated so far.
+    pub fn sums(&self) -> Vec<(VPath, String)> {
+        self.shared.lock().sums.clone()
     }
 
     pub fn answer(&self, answer: Answer) {

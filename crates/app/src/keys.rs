@@ -41,6 +41,8 @@ commands! {
     Pack: cmd_pack, icon::BOX_ARROW_DOWN;
     Extract: cmd_extract, icon::BOX_ARROW_UP;
     TestArchive: cmd_test_archive, icon::SEAL_CHECK;
+    Checksums: cmd_checksums, icon::HASH;
+    Verify: cmd_verify, icon::SHIELD_CHECK;
     OpenArchive: cmd_open_archive, icon::FILE_ZIP;
     ArchiveOptions: cmd_archive_options, icon::TRANSLATE;
     View: cmd_view, icon::EYE;

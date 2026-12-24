@@ -512,6 +512,13 @@ impl Window {
         self.settle();
     }
 
+    /// Runs a command from the menu of the program.
+    pub fn choose(&mut self, menu: &str, command: &str) {
+        self.click("Menu");
+        self.click_menu(menu);
+        self.click_menu(command);
+    }
+
     pub fn double_click(&mut self, label: &str) {
         let place = self.harness.get_by_label(label).rect().center();
         self.harness.hover_at(place);
