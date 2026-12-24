@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the tests that need real FTP, Samba, SSH, NFS and WebDAV servers, which it
+# Runs the tests that need real FTP, Samba, SSH, NFS, WebDAV and S3 servers, which it
 # starts in a container, and again in one that only proxy servers lead into. Needs
 # Docker, and tar, zip, 7z, unrar, bsdtar, genisoimage, zstd and lzip for the archives.
 # Arguments are passed on to `cargo test`.
@@ -12,13 +12,13 @@ keys=$(mktemp -d)
 run() {
     docker run --detach --rm --tmpfs /srv/small:size=4m \
         --tmpfs /srv/nfs --tmpfs /srv/nfs/small:size=4m --cap-add DAC_READ_SEARCH \
-        --tmpfs /srv/webdav/small:size=4m "$@"
+        --tmpfs /srv/webdav/small:size=4m --tmpfs /srv/s3/small:size=4m "$@"
 }
 hidden=
 container=$(run --network host --env OWNER="$(id -u)" --volume "$keys:/keys" "$name")
 trap 'docker stop --time 1 "$container" $hidden >/dev/null; rm -rf "$keys"' EXIT
-hidden=$(run --add-host hidden.example:127.0.0.1 --publish 127.0.0.1:3128:3128 \
-    --publish 127.0.0.1:1080:1080 "$name" /servers/hidden.sh)
+hidden=$(run --add-host hidden.example:127.0.0.1 --add-host files.hidden.example:127.0.0.1 \
+    --publish 127.0.0.1:3128:3128 --publish 127.0.0.1:1080:1080 "$name" /servers/hidden.sh)
 
 for one in "$container" "$hidden"; do
     for _ in $(seq 20); do

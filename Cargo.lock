@@ -2157,6 +2157,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferro-plugin-s3"
+version = "1.5.0"
+dependencies = [
+ "bytes 1.12.2",
+ "ferro-net",
+ "ferro-plugin",
+ "ferro-vfs",
+ "futures-util",
+ "httpdate",
+ "log",
+ "reqwest",
+ "ring",
+ "roxmltree",
+ "tokio",
+]
+
+[[package]]
 name = "ferro-plugin-sftp"
 version = "1.5.0"
 dependencies = [

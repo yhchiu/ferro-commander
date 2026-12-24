@@ -1,5 +1,7 @@
 # Servers for the integration tests of the network plugins. Not for any other
 # use: the account and its password are public.
+FROM versity/versitygw:v1.12.0 AS versitygw
+FROM dxflrs/garage:v2.3.0 AS garage
 FROM debian:12-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends vsftpd samba openssl python3-openssl python3-pyftpdlib \
@@ -8,6 +10,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home tester \
     && echo tester:not-a-secret | chpasswd
-COPY start.sh ssh.sh hidden.sh nfs.conf webdav.conf squid.conf vsftpd.conf smb.conf \
-    pyftpd.py /servers/
+COPY --from=versitygw /usr/local/bin/versitygw /usr/local/bin/
+COPY --from=garage /garage /usr/local/bin/
+COPY start.sh ssh.sh s3.sh hidden.sh nfs.conf webdav.conf squid.conf vsftpd.conf smb.conf \
+    garage.toml pyftpd.py /servers/
 CMD ["/servers/start.sh"]

@@ -35,6 +35,7 @@ digest=$(printf tester:files:not-a-secret | md5sum | cut -d' ' -f1)
 echo "tester:files:$digest" >/servers/webdav.digest
 apache2 -DFOREGROUND -f /servers/webdav.conf &
 
+/servers/s3.sh
 /servers/ssh.sh
 echo ready
 wait

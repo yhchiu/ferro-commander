@@ -80,7 +80,12 @@ impl Http {
 
     /// Reads a short answer.
     pub async fn text(&self, response: Response) -> Result<String> {
-        let text = timeout(PATIENCE, response.text()).await;
+        self.text_within(response, PATIENCE).await
+    }
+
+    /// Reads an answer that the server may still think about.
+    pub async fn text_within(&self, response: Response, patience: Duration) -> Result<String> {
+        let text = timeout(patience, response.text()).await;
         let text = text.map_err(|_| ErrorKind::Timeout)?;
         text.map_err(|error| self.explain(error))
     }
