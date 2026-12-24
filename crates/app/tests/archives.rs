@@ -373,9 +373,11 @@ fn copies_for_other_programs_are_never_in_a_folder_that_was_there_before() {
 
 #[test]
 fn other_programs_get_a_copy_that_they_cannot_change() {
-    let mut window = window(&[("files.zip", &program())]);
+    // Other tests may get a folder with the same name as soon as this one is gone.
+    let data = [b"#!".to_vec(), zip(&[("only here.txt", b"first")])].concat();
+    let mut window = window(&[("files.zip", &data)]);
     window.press(Key::Enter);
-    window.select("a.txt");
+    window.select("only here.txt");
     window.press_with(SHIFT, Key::Enter);
     window.press(Key::Enter);
     let started = window.programs.started.lock().unwrap().clone();
