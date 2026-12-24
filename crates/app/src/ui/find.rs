@@ -151,7 +151,7 @@ impl FindBar {
                 let is_hexadecimal = is_bytes && self.is_hexadecimal;
                 ui.add_enabled_ui(!is_hexadecimal, |ui| {
                     option(ui, &mut self.match_case, icon::TEXT_AA, t().match_case);
-                    option(ui, &mut self.is_regex, ".*", t().regex);
+                    option(ui, &mut self.is_regex, ".*", t().regular_expression);
                 });
                 if is_bytes {
                     option(ui, &mut self.is_hexadecimal, "0x", t().hexadecimal);

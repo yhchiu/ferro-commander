@@ -179,7 +179,7 @@ impl Runner<'_> {
     }
 
     /// Takes a file that could not be read out of the calculation.
-    fn leave_out(&mut self, before: &Progress, size: u64) {
+    pub(super) fn leave_out(&mut self, before: &Progress, size: u64) {
         self.rewind(before);
         let progress = &mut self.shared.lock().progress;
         progress.bytes_total = progress.bytes_total.saturating_sub(size);

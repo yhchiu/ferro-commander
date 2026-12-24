@@ -17,6 +17,8 @@ texts! {
     cmd_extract: "Extract…", "解壓縮…";
     cmd_checksums: "Checksums…", "校驗碼…";
     cmd_verify: "Verify checksums", "驗證校驗碼";
+    cmd_split: "Split…", "分割檔案…";
+    cmd_combine: "Combine parts…", "合併分割檔…";
     cmd_test_archive: "Test archive", "測試壓縮檔";
     cmd_open_archive: "Open as archive", "當成壓縮檔開啟";
     cmd_archive_options: "Archive options…", "壓縮檔選項…";
@@ -353,7 +355,6 @@ texts! {
     find: "Find", "尋找";
     next: "Next", "下一個";
     previous: "Previous", "上一個";
-    regex: "Regular expression", "正規表示式";
     hexadecimal: "Hexadecimal numbers", "十六進位數字";
     wrong_hexadecimal: "This is no row of hexadecimal numbers with two digits", "這不是每兩位一組的十六進位數字";
     replace_all: "Replace all", "全部取代";
@@ -529,6 +530,25 @@ texts! {
     not_as_expected: "{0} things are not as they should be:", "有 {0} 項不符：";
     summing: "Calculating checksums of {0}", "正在計算{0}的校驗碼";
     proving: "Verifying {0}", "正在驗證{0}";
+
+    // Parts of files
+    split_title: "Split {0}", "分割{0}";
+    split: "Split", "分割";
+    splitting: "Splitting {0}", "正在分割{0}";
+    size_of_parts: "Size of a part", "每一份的大小";
+    other_size: "Other…", "其他…";
+    typed_size: "Bytes, or with a unit", "位元組數，或加上單位";
+    typed_size_note: "For example 50 MB or 1.5 GB", "例如 50 MB 或 1.5 GB";
+    parts_there_will_be: "{0} parts", "共 {0} 份";
+    too_many_parts: "Not more than {0} parts are possible.", "最多只能分成 {0} 份。";
+    fits_into_a_part: "This is not larger than one part.", "檔案不比一份大，不需要分割。";
+    save_notes: "Save a checksum, which is compared when the parts are combined", "一併存下校驗碼，合併時會比對";
+    combine_title: "Combine the parts of {0}", "合併{0}的分割檔";
+    combine_note: "All parts have to be in the same folder. Their checksum is compared if there is one.", "所有分割檔必須在同一個資料夾。若有校驗碼，會一併比對。";
+    combine: "Combine", "合併";
+    combining: "Combining the parts of {0}", "正在合併{0}的分割檔";
+    no_part_chosen: "No part of a file is chosen", "沒有選取分割檔";
+    no_part_chosen_note: "Parts have names like film.mkv.001.", "分割檔的名稱像 film.mkv.001。";
 
     // Renaming many files
     rename_name: "Name", "主檔名";

@@ -77,6 +77,7 @@ use std::{
 
 mod checksums;
 mod comparing;
+mod parts;
 
 const SETTINGS: &str = "settings.json";
 
@@ -1430,15 +1431,7 @@ impl App {
                 folder.unwrap_or_else(|| t().archive_name.to_owned())
             }
         };
-        // The other side is right, unless there is an archive.
-        let other = self.panes[1 - side].tab().location.clone();
-        let is_writable = other.fs.caps().has(Caps::WRITE);
-        let folder = if other.file().is_none() && is_writable {
-            other
-        } else {
-            let own = from.file().and_then(|_| from.outermost().above());
-            own.map_or_else(|| from.clone(), |(folder, _)| folder)
-        };
+        let folder = self.place_for_new(side);
         let choices = self.settings.packing.clone();
         let form = PackForm::new(from, items, folder, &name, types, choices);
         self.open_dialog(Dialog::Pack(form));
@@ -1847,6 +1840,8 @@ impl App {
             Command::TestArchive => self.test_archives(side),
             Command::Checksums => self.ask_sums(side),
             Command::Verify => self.verify(side),
+            Command::Split => self.ask_split(side),
+            Command::Combine => self.ask_combine(side),
             Command::ArchiveOptions => {
                 let at = self.tab().location.clone();
                 if let Some(archive) = self.archives.with_options(&at.fs) {

@@ -81,6 +81,7 @@ impl Kind {
     }
 }
 
+#[derive(Clone)]
 enum State {
     Crc32(crc32fast::Hasher),
     Md5(md5::Md5),
@@ -91,6 +92,7 @@ enum State {
 }
 
 /// Calculates one checksum or several at once.
+#[derive(Clone)]
 pub struct Hasher(Vec<State>);
 
 impl Hasher {

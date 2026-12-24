@@ -43,6 +43,8 @@ commands! {
     TestArchive: cmd_test_archive, icon::SEAL_CHECK;
     Checksums: cmd_checksums, icon::HASH;
     Verify: cmd_verify, icon::SHIELD_CHECK;
+    Split: cmd_split, icon::ARROWS_SPLIT;
+    Combine: cmd_combine, icon::ARROWS_MERGE;
     OpenArchive: cmd_open_archive, icon::FILE_ZIP;
     ArchiveOptions: cmd_archive_options, icon::TRANSLATE;
     View: cmd_view, icon::EYE;

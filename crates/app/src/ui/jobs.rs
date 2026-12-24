@@ -18,6 +18,7 @@ use egui_phosphor::regular as icon;
 use ferro_core::{
     Location,
     jobs::{Action, Answer, Direct, Job, Question, Snapshot, State},
+    parts::whole_name,
     sync::Side,
 };
 use ferro_vfs::{Entry, VPath};
@@ -65,6 +66,8 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Check(_) => (t().testing, icon::SEAL_CHECK),
         Action::Sum { .. } => (t().summing, icon::HASH),
         Action::Verify(_) => (t().proving, icon::SHIELD_CHECK),
+        Action::Split { .. } => (t().splitting, icon::ARROWS_SPLIT),
+        Action::Combine { .. } => (t().combining, icon::ARROWS_MERGE),
         Action::Trash { .. } => (t().trashing, icon::TRASH),
         Action::Delete { .. } => (t().deleting, icon::TRASH),
         Action::Sync { .. } => (t().syncing, icon::ARROWS_CLOCKWISE),
@@ -75,8 +78,16 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
 fn items(action: &Action) -> Vec<VPath> {
     match action {
         Action::Copy(transfer) | Action::Move(transfer) => transfer.items.clone(),
-        Action::Trash { items, .. } | Action::Delete { items, .. } | Action::Sum { items, .. } => {
-            items.clone()
+        Action::Trash { items, .. }
+        | Action::Delete { items, .. }
+        | Action::Sum { items, .. }
+        | Action::Split { items, .. } => items.clone(),
+        Action::Combine { items, .. } => {
+            let whole = |path: &VPath| Some(path.parent()?.child(whole_name(path.name()?)?));
+            let files = items.iter();
+            files
+                .map(|path| whole(path).unwrap_or_else(|| path.clone()))
+                .collect()
         }
         Action::Extract { packages, .. } => {
             let files = packages.iter().filter_map(|package| package.top.file());
@@ -448,6 +459,7 @@ fn versions(ui: &mut Ui, job: &Job, source: (&VPath, &Entry), target: (&VPath, &
             let package = job.snapshot().progress.package;
             (&packages[package].top.fs, to)
         }
+        Action::Combine { fs, to, .. } => (fs, to),
         Action::Sync { plan, .. } => {
             let side = Side::BOTH[job.snapshot().progress.package];
             (&plan.places[side.other()].fs, &plan.places[side])

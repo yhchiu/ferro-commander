@@ -10,6 +10,7 @@ pub mod duplicates;
 pub mod encoding;
 pub mod jobs;
 mod location;
+pub mod parts;
 pub mod pattern;
 pub mod rename;
 pub mod search;

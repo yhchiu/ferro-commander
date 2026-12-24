@@ -86,6 +86,23 @@ pub enum Action {
     /// Compares files with checksums. [`Job::problems`] tells which ones are different, and
     /// the index of the proof.
     Verify(Vec<Proof>),
+    /// Cuts files into numbered parts.
+    Split {
+        fs: Arc<dyn Vfs>,
+        items: Vec<VPath>,
+        /// The folder for the parts.
+        to: Location,
+        /// Bytes in every part except the last one.
+        part: u64,
+        /// Whether to write a file that tells what the parts were, with a checksum.
+        with_notes: bool,
+    },
+    /// Puts files together again. `items` are parts, of which one is enough for every file.
+    Combine {
+        fs: Arc<dyn Vfs>,
+        items: Vec<VPath>,
+        to: Location,
+    },
     Delete {
         fs: Arc<dyn Vfs>,
         items: Vec<VPath>,
@@ -159,6 +176,7 @@ impl Action {
                 folders
             }
             Action::Check(_) | Action::Verify(_) => Vec::new(),
+            Action::Split { to, .. } | Action::Combine { to, .. } => vec![to.clone()],
             Action::Sum {
                 fs, items, save, ..
             } => match save {

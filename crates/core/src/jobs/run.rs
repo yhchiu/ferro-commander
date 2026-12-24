@@ -1,6 +1,7 @@
 //! The work of a job.
 
 mod checksum;
+mod parts;
 mod sync;
 
 use super::{
@@ -83,6 +84,14 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
             save,
         } => runner.sum(fs, items, *kind, save),
         Action::Verify(proofs) => runner.verify(proofs),
+        Action::Split {
+            fs,
+            items,
+            to,
+            part,
+            with_notes,
+        } => runner.split(fs, items, to, *part, *with_notes),
+        Action::Combine { fs, items, to } => runner.combine(fs, items, to),
         Action::Delete { fs, items } => runner.delete(fs, items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
         Action::Sync {
@@ -411,22 +420,27 @@ impl Runner<'_> {
 
     /// Gets both sides ready. Returns whether there is something to do then.
     fn prepare_both(&mut self, transfer: &Transfer) -> Step<bool> {
-        let to = &transfer.to;
-        let places = [
-            (&transfer.from, transfer.items.as_slice()),
-            (&to.fs, std::slice::from_ref(&to.path)),
-        ];
+        self.prepare_places(&transfer.from, &transfer.items, &transfer.to)
+    }
+
+    fn prepare_places(
+        &mut self,
+        from: &Arc<dyn Vfs>,
+        items: &[VPath],
+        to: &Location,
+    ) -> Step<bool> {
+        let places = [(from, items), (&to.fs, std::slice::from_ref(&to.path))];
         let count = if Arc::ptr_eq(places[0].0, places[1].0) {
             1
         } else {
             2
         };
-        for (fs, items) in &places[..count] {
-            match self.prepare(fs, items)? {
+        for (fs, paths) in &places[..count] {
+            match self.prepare(fs, paths)? {
                 Readiness::Ready => {}
                 Readiness::Refused => return Err(Stop),
                 Readiness::Skipped => {
-                    self.shared.lock().progress.skipped += transfer.items.len() as u64;
+                    self.shared.lock().progress.skipped += items.len() as u64;
                     return Ok(false);
                 }
             }

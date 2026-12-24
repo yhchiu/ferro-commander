@@ -19,6 +19,7 @@ pub mod list;
 pub mod open_with;
 pub mod pack;
 pub mod pane;
+pub mod parts;
 pub mod question;
 pub mod rename;
 pub mod report;
@@ -157,6 +158,8 @@ pub fn dropdown<'a, T: PartialEq + Clone>(
         let shown = ComboBox::from_id_salt(id)
             .selected_text(chosen)
             .width(ui.available_width())
+            // Otherwise there may be more than one can see.
+            .height(340.0)
             .show_ui(ui, |ui| {
                 for (option, name) in options {
                     ui.selectable_value(value, option, name);

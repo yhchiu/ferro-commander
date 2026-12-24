@@ -188,6 +188,9 @@ const TOOLS: Items = &[
     Some(Command::Checksums),
     Some(Command::Verify),
     None,
+    Some(Command::Split),
+    Some(Command::Combine),
+    None,
     Some(Command::Connect),
     Some(Command::Terminal),
 ];

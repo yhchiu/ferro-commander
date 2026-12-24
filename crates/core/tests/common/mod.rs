@@ -225,7 +225,9 @@ impl Vfs for Archive {
     }
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
         assert!(!path.name().unwrap().contains("ferro"), "{path}");
-        let is_copy = path.name().is_some_and(|name| !name.ends_with("sfv"));
+        let is_part = |name: &str| ferro_core::parts::whole_name(name).is_some();
+        let is_made = |name: &str| name.ends_with("sfv") || is_part(name);
+        let is_copy = path.name().is_some_and(|name| !is_made(name));
         assert!(!is_copy || options.meta.modified.is_some(), "{path}");
         let damage = if self.is_damaging { 0 } else { u64::MAX };
         let remote = Remote {
