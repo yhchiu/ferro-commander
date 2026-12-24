@@ -44,6 +44,7 @@ texts! {
     cmd_mark_pattern: "Mark by pattern", "依樣式選取";
     cmd_unmark_pattern: "Unmark by pattern", "依樣式取消選取";
     cmd_compare: "Compare folders", "比較資料夾";
+    cmd_duplicates: "Find duplicates", "尋找重複檔案";
     cmd_sync: "Synchronise folders…", "同步資料夾…";
     cmd_sizes: "Calculate folder sizes", "計算資料夾大小";
     cmd_parent: "Parent folder", "上層資料夾";
@@ -451,6 +452,25 @@ texts! {
     step_copy_right: "Copy to the right", "複製到右側";
     step_delete_left: "Delete on the left", "刪除左側";
     step_delete_right: "Delete on the right", "刪除右側";
+
+    // Duplicates
+    duplicates_title: "Find duplicates", "尋找重複檔案";
+    duplicates_note: "Files with the same size and the same contents are duplicates. Empty files are left out.", "大小與內容都相同的檔案視為重複；空檔案不列入。";
+    duplicates_by_content_hint: "Without this, files of the same size count as the same, whatever is in them.", "若不勾選，只要大小相同就視為重複，不看內容。";
+    same_name: "Only with the same name", "名稱也要相同";
+    mark_copies: "Mark", "選取";
+    all_but_newest: "All but the newest of each group", "每組只留最新的";
+    all_but_oldest: "All but the oldest of each group", "每組只留最舊的";
+    all_but_first: "All but the first of each group", "每組只留第一個";
+    mark_none: "Nothing", "全部不選";
+    marked_copies: "{0} marked ({1})", "已選 {0} 個（{1}）";
+    duplicates_found: "{0} groups, {1} could be freed", "{0} 組，可騰出 {1}";
+    hard_links: "{0} hard links left out", "略過 {0} 個硬連結";
+    hard_links_hint: "They are other names of the same file and take no space.", "它們是同一個檔案的其他名稱，不佔空間。";
+    copies_of_size: "{0} files of {1}", "{0} 個檔案，各 {1}";
+    all_copies_marked: "all of them are marked", "這組全部都選了";
+    no_duplicates: "There are no duplicates", "沒有重複的檔案";
+    duplicates_list: "Duplicates", "重複的檔案";
 
     // Checksums
     sum_title: "Checksums of {0}", "計算{0}的校驗碼";

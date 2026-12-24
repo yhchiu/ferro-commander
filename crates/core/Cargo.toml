@@ -30,6 +30,7 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 trash = "5"
 
 [target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell"] }
 
 [dev-dependencies]

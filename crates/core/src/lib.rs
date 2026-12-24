@@ -5,6 +5,7 @@
 
 pub mod checksum;
 pub mod compare;
+pub mod duplicates;
 pub mod encoding;
 pub mod jobs;
 mod location;

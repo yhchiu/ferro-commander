@@ -178,6 +178,7 @@ const ARCHIVES: Items = &[
 
 const TOOLS: Items = &[
     Some(Command::Search),
+    Some(Command::Duplicates),
     Some(Command::MultiRename),
     Some(Command::Compare),
     Some(Command::Sync),

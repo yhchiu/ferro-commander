@@ -284,7 +284,8 @@ impl SearchPage {
         });
         let mut seen = HashSet::new();
         let places = places.filter(|place| seen.insert(place.clone())).collect();
-        acts.push(Act::ShowPlaces(self.searched.clone(), places));
+        let base = self.searched.clone();
+        acts.push(Act::ShowPlaces(base, places, HashSet::new()));
     }
 
     fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {

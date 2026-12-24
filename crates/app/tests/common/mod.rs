@@ -697,6 +697,13 @@ impl Window {
         self.harness.query_all_by_label(label).next().is_some()
     }
 
+    /// Whether a box has a mark.
+    pub fn is_checked(&self, label: &str) -> bool {
+        use egui_kittest::kittest::NodeT;
+        let node = self.harness.get_by_label(label);
+        node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    }
+
     /// Whether a button can be used.
     pub fn is_enabled(&self, label: &str) -> bool {
         use egui_kittest::kittest::NodeT;

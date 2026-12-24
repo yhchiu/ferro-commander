@@ -32,6 +32,7 @@ use crate::{
         dialogs::{
             Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm, describe,
         },
+        duplicates::DuplicatesPage,
         editor::Editor,
         extract::{Chosen, ExtractForm},
         files::naming::Naming,
@@ -134,7 +135,8 @@ pub enum Act {
     /// Leaves the page and puts the cursor on a file of a folder.
     ShowFile(Location, String),
     /// Leaves the page and lists items from below a folder.
-    ShowPlaces(Location, Vec<VPath>),
+    /// Some of them can be marked.
+    ShowPlaces(Location, Vec<VPath>, HashSet<VPath>),
     /// Something that is only possible after archives were found.
     WithArchives(Box<dyn FnOnce(&mut Archives) -> Act>),
     /// Opens an archive anew with these values for its fields.
@@ -1161,10 +1163,12 @@ impl App {
                 self.close_page();
                 self.panes[self.active].go(folder, Some(name), &context);
             }
-            Act::ShowPlaces(base, places) => {
+            Act::ShowPlaces(base, places, marked) => {
                 self.close_page();
                 let source = Source::Places(Arc::new(places));
-                self.panes[self.active].show(base, source, None, &context);
+                let pane = &mut self.panes[self.active];
+                pane.show(base, source, None, &context);
+                pane.tab_mut().mark_when_loaded(marked);
             }
             Act::WithArchives(find) => {
                 let act = find(&mut self.archives);
@@ -1929,6 +1933,11 @@ impl App {
                 } else {
                     fill(t().differences, &[&counts.0, &counts.1])
                 });
+            }
+            Command::Duplicates => {
+                let here = self.tab().location.clone();
+                let page = DuplicatesPage::new(here, self.settings.show_hidden);
+                self.pages.push(Box::new(page));
             }
             Command::Sync => {
                 let [left, right] =

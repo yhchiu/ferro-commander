@@ -7,7 +7,9 @@ use super::{
     dialogs::{Choice, field_with, footer, window},
     dropdown,
     files::file_icon,
-    line, note, primary_button, text_width,
+    line,
+    list::List,
+    note, primary_button, text_width,
 };
 use crate::{
     app::Act,
@@ -17,9 +19,8 @@ use crate::{
     ui::viewer::Series,
 };
 use egui::{
-    Align, CentralPanel, Color32, Context, CornerRadius, EventFilter, FontId, Frame, Id, Key,
-    Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Ui, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Align, CentralPanel, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Label, Layout,
+    Margin, Modifiers, Panel, Rect, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{
@@ -31,7 +32,6 @@ use ferro_core::{
 use ferro_vfs::{Caps, ErrorKind};
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
-const HEIGHT: f32 = 27.0;
 const SIZE: f32 = 78.0;
 const TIME: f32 = 122.0;
 /// The column that tells what will be done.
@@ -58,12 +58,7 @@ pub struct SyncPage {
     failure: Option<Failure>,
     /// The items that are shown, by their index in the plan.
     rows: Vec<usize>,
-    /// The row that the keys work on, and the other end of what is chosen.
-    cursor: usize,
-    anchor: usize,
-    reveal: bool,
-    /// Rows that fit on the screen.
-    room: usize,
+    list: List,
     /// The last question before something happens, and whether files go to the trash.
     confirming: Option<bool>,
     is_new: bool,
@@ -91,10 +86,7 @@ impl SyncPage {
             plan: None,
             failure: None,
             rows: Vec::new(),
-            cursor: 0,
-            anchor: 0,
-            reveal: false,
-            room: 1,
+            list: List::new("differences"),
             confirming: None,
             is_new: true,
         };
@@ -146,40 +138,31 @@ impl SyncPage {
             .filter(|(_, item)| is_shown(item))
             .map(|(index, _)| index)
             .collect();
-        self.cursor = 0;
-        self.anchor = 0;
-        self.reveal = true;
+        self.list.restart();
     }
 
-    fn chosen(&self) -> RangeInclusive<usize> {
-        let (a, b) = (self.cursor, self.anchor);
-        a.min(b)..=a.max(b)
-    }
-
-    /// Decides about the chosen rows. `find` gets what is possible and what there is.
-    fn decide(&mut self, find: impl Fn(&[Step], Step) -> Option<Step>) {
+    /// Decides about rows. `find` gets what is possible.
+    fn decide(&mut self, rows: RangeInclusive<usize>, find: impl Fn(&[Step]) -> Option<Step>) {
         let Some(plan) = &mut self.plan else { return };
-        let (first, last) = (self.cursor.min(self.anchor), self.cursor.max(self.anchor));
-        let rows = self.rows.get(first..=last).unwrap_or_default();
-        for &index in rows {
-            let choices = plan.choices(index);
-            if let Some(step) = find(&choices, plan.items()[index].step) {
+        for &index in self.rows.get(rows).unwrap_or_default() {
+            if let Some(step) = find(&plan.choices(index)) {
                 plan.set(index, step);
             }
         }
     }
 
-    /// Goes on to the next thing that can be done with the rows.
-    fn take_next(&mut self) {
+    /// Goes on to the next thing that can be done with rows, beginning with what is
+    /// planned for the one under the cursor.
+    fn take_next(&mut self, cursor: usize, rows: RangeInclusive<usize>) {
         let Some(plan) = &self.plan else { return };
-        let Some(&index) = self.rows.get(self.cursor) else {
+        let Some(&index) = self.rows.get(cursor) else {
             return;
         };
         let choices = plan.choices(index);
         let now = plan.items()[index].step;
         let place = choices.iter().position(|&step| step == now).unwrap_or(0);
         let next = choices[(place + 1) % choices.len()];
-        self.decide(|choices, _| choices.contains(&next).then_some(next));
+        self.decide(rows, |choices| choices.contains(&next).then_some(next));
     }
 
     fn keys(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
@@ -201,61 +184,45 @@ impl SyncPage {
         if press(Modifiers::COMMAND, Key::Enter) {
             return self.ask();
         }
-        let focused = context.memory(|memory| memory.focused());
-        if focused.is_some() && focused != Some(list_id()) {
+        if !self.list.has_keyboard(ui) {
             return;
         }
-        let steps = [
-            (Key::ArrowUp, -1),
-            (Key::ArrowDown, 1),
-            (Key::PageUp, -(self.room as isize)),
-            (Key::PageDown, self.room as isize),
-            (Key::Home, isize::MIN),
-            (Key::End, isize::MAX),
-        ];
-        for (key, step) in steps {
-            for modifiers in [Modifiers::SHIFT, Modifiers::NONE] {
-                if press(modifiers, key) {
-                    let last = self.rows.len().saturating_sub(1);
-                    self.cursor = self.cursor.saturating_add_signed(step).min(last);
-                    if modifiers == Modifiers::NONE {
-                        self.anchor = self.cursor;
-                    }
-                    self.reveal = true;
-                }
-            }
-        }
+        self.list.keys(ui, self.rows.len());
+        let press = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
         if press(Modifiers::COMMAND, Key::A) {
-            self.anchor = 0;
-            self.cursor = self.rows.len().saturating_sub(1);
+            self.list.anchor = 0;
+            self.list.cursor = self.rows.len().saturating_sub(1);
         }
+        let chosen = self.list.chosen();
         for (key, side) in [(Key::ArrowRight, Side::Right), (Key::ArrowLeft, Side::Left)] {
             if press(Modifiers::NONE, key) {
                 let copy = Step::Copy(side);
-                self.decide(|choices, _| choices.contains(&copy).then_some(copy));
+                self.decide(chosen.clone(), |choices| {
+                    choices.contains(&copy).then_some(copy)
+                });
             }
         }
         if press(Modifiers::NONE, Key::Delete) {
-            self.decide(|choices, _| {
+            self.decide(chosen.clone(), |choices| {
                 let mut choices = choices.iter().copied();
                 choices.find(|step| matches!(step, Step::Delete(_)))
             });
         }
         if press(Modifiers::NONE, Key::Backspace) {
-            self.decide(|_, _| Some(Step::Nothing));
+            self.decide(chosen.clone(), |_| Some(Step::Nothing));
         }
         if press(Modifiers::NONE, Key::Space) {
-            self.take_next();
+            self.take_next(self.list.cursor, chosen);
         }
         if press(Modifiers::NONE, Key::F3) {
-            acts.extend(self.view());
+            acts.extend(self.view(self.list.cursor));
         }
     }
 
-    /// Shows the file under the cursor, and the other version of it if there is one.
-    fn view(&self) -> Option<Act> {
+    /// Shows the file in a row, and the other version of it if there is one.
+    fn view(&self, row: usize) -> Option<Act> {
         let plan = self.plan.as_ref()?;
-        let item = &plan.items()[*self.rows.get(self.cursor)?];
+        let item = &plan.items()[*self.rows.get(row)?];
         let files = Side::BOTH.into_iter().filter_map(|side| {
             let entry = item.entries[side].clone()?;
             let place = Location::new(plan.places[side].fs.clone(), item.paths[side].clone());
@@ -427,53 +394,21 @@ impl SyncPage {
         }
         let head = ui.allocate_space(vec2(ui.available_width(), 24.0)).1;
         self.heads(ui, head);
-        let area = ui.available_rect_before_wrap();
-        let list = ui.interact(area, list_id(), Sense::click());
-        let nothing = self.rows.is_empty() && self.plan.is_some();
-        let label = if nothing {
-            t().no_differences
-        } else {
-            t().differences_list
-        };
-        list.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, label));
-        ui.memory_mut(|memory| {
-            let filter = EventFilter {
-                vertical_arrows: true,
-                horizontal_arrows: true,
-                ..Default::default()
-            };
-            memory.set_focus_lock_filter(list_id(), filter);
-            if std::mem::take(&mut self.is_new) {
-                memory.request_focus(list_id());
-            }
-        });
-        if self.rows.is_empty() {
-            if nothing {
-                let place = Rect::from_center_size(area.center(), vec2(area.width(), 20.0));
-                let (font, color) = (FontId::proportional(13.5), palette(ui).faint);
-                line(ui, place, label, font, color, Align::Center);
-            }
-            return;
+        if std::mem::take(&mut self.is_new) {
+            self.list.take_keyboard(ui);
         }
-        self.room = ((area.height() / HEIGHT) as usize).max(2) - 1;
-        let scroll = ScrollArea::vertical().auto_shrink(false);
-        scroll.show_viewport(ui, |ui, viewport| {
-            ui.set_height(HEIGHT * self.rows.len() as f32);
-            let start = ui.max_rect().min;
-            let width = ui.max_rect().width();
-            let row_area = |row: usize| {
-                let min = pos2(start.x, start.y + HEIGHT * row as f32);
-                Rect::from_min_size(min, vec2(width, HEIGHT))
-            };
-            let first = (viewport.top() / HEIGHT).max(0.0) as usize;
-            let last = ((viewport.bottom() / HEIGHT).ceil() as usize).min(self.rows.len());
-            for row in first..last {
-                self.row(ui, row_area(row), row, acts);
-            }
-            if std::mem::take(&mut self.reveal) {
-                ui.scroll_to_rect(row_area(self.cursor), None);
-            }
-        });
+        let empty = self.plan.is_some().then(|| t().no_differences);
+        let mut list = std::mem::replace(&mut self.list, List::new("differences"));
+        list.show(
+            ui,
+            t().differences_list,
+            empty,
+            self.rows.len(),
+            |list, ui, area, row| {
+                self.row(list, ui, area, row, acts);
+            },
+        );
+        self.list = list;
     }
 
     fn heads(&self, ui: &Ui, area: Rect) {
@@ -495,7 +430,7 @@ impl SyncPage {
         );
     }
 
-    fn row(&mut self, ui: &mut Ui, area: Rect, row: usize, acts: &mut Vec<Act>) {
+    fn row(&mut self, list: &mut List, ui: &mut Ui, area: Rect, row: usize, acts: &mut Vec<Act>) {
         let Some(plan) = &self.plan else { return };
         let p = palette(ui);
         let index = self.rows[row];
@@ -506,17 +441,12 @@ impl SyncPage {
         let path = ferro_vfs::names::display(path.unwrap_or_default()).into_owned();
         let (step, relation) = (item.step, explain(&item.relation));
         let response = ui.interact(area, Id::new(("difference", index)), Sense::click());
-        let is_chosen = self.chosen().contains(&row);
+        let is_chosen = list.chosen().contains(&row);
         response.widget_info(|| {
             let label = format!("{path}: {relation}");
             WidgetInfo::selected(WidgetType::SelectableLabel, true, is_chosen, label)
         });
-        let shape = area.shrink2(vec2(0.0, 0.5));
-        let radius = CornerRadius::same(theme::RADIUS);
-        if is_chosen || response.hovered() {
-            let fill = p.hover.gamma_multiply(if is_chosen { 1.0 } else { 0.5 });
-            ui.painter().rect_filled(shape, radius, fill);
-        }
+        list.draw_row(ui, area, row, &response);
 
         let columns = Columns::new(area);
         if let Some(entry) = &item.entries[there] {
@@ -546,6 +476,7 @@ impl SyncPage {
         button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, has_choice, &label));
         if has_choice && button.hovered() {
             let area = columns.step.shrink2(vec2(6.0, 2.0));
+            let radius = CornerRadius::same(theme::RADIUS);
             ui.painter().rect_filled(area, radius, p.raised);
         }
         draw_step(ui, columns.step, step, &item.relation);
@@ -556,31 +487,23 @@ impl SyncPage {
         let button = button.on_hover_text(hint);
 
         if response.clicked() || response.secondary_clicked() || button.clicked() {
-            let is_range = ui.input(|input| input.modifiers.shift);
-            let stays = (response.secondary_clicked() || button.clicked()) && is_chosen;
-            if !stays {
-                self.cursor = row;
-                if !is_range {
-                    self.anchor = row;
-                }
-            }
-            ui.memory_mut(|memory| memory.request_focus(list_id()));
+            list.click(ui, row, !response.clicked());
         }
         if button.clicked() {
-            self.take_next();
+            self.take_next(list.cursor, list.chosen());
         }
         if response.double_clicked() {
-            acts.extend(self.view());
+            acts.extend(self.view(row));
         }
-        response.context_menu(|ui| self.menu(ui, acts));
+        response.context_menu(|ui| self.menu(list, ui, acts));
     }
 
     /// Everything that can be done with one of the chosen rows.
-    fn menu(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+    fn menu(&mut self, list: &List, ui: &mut Ui, acts: &mut Vec<Act>) {
         ui.spacing_mut().item_spacing.y = 2.0;
         let Some(plan) = &self.plan else { return };
         let mut choices: Vec<Step> = Vec::new();
-        for &index in self.rows.get(self.chosen()).unwrap_or_default() {
+        for &index in self.rows.get(list.chosen()).unwrap_or_default() {
             for step in plan.choices(index) {
                 if !choices.contains(&step) {
                     choices.push(step);
@@ -605,11 +528,13 @@ impl SyncPage {
             }
         }
         if let Some(step) = wanted {
-            self.decide(|choices, _| choices.contains(&step).then_some(step));
+            self.decide(list.chosen(), |choices| {
+                choices.contains(&step).then_some(step)
+            });
         }
         ui.separator();
         if entry(ui, icon::EYE, t().cmd_view, "F3").clicked() {
-            acts.extend(self.view());
+            acts.extend(self.view(list.cursor));
         }
     }
 
@@ -775,10 +700,6 @@ fn draw_step(ui: &Ui, area: Rect, step: Step, relation: &Relation) {
     let area = area.shrink2(vec2(16.0, 0.0));
     let color: Color32 = color;
     line(ui, area, symbol, FontId::proportional(16.0), color, align);
-}
-
-fn list_id() -> Id {
-    Id::new("differences")
 }
 
 impl Page for SyncPage {

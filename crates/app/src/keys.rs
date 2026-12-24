@@ -71,6 +71,7 @@ commands! {
     UnmarkPattern: cmd_unmark_pattern, icon::SELECTION_SLASH;
     Compare: cmd_compare, icon::GIT_DIFF;
     Sync: cmd_sync, icon::ARROWS_CLOCKWISE;
+    Duplicates: cmd_duplicates, icon::COPY_SIMPLE;
     Sizes: cmd_sizes, icon::RULER;
 
     Parent: cmd_parent, icon::ARROW_UP;

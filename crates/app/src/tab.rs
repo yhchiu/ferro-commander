@@ -41,6 +41,8 @@ struct Loading {
     source: Source,
     /// Key of the item for the cursor.
     select: Option<String>,
+    /// Items to mark.
+    marked: HashSet<VPath>,
     step: Step,
     /// Nobody asked for it, so nobody needs to hear if it does not work right now.
     is_quiet: bool,
@@ -187,6 +189,13 @@ impl Tab {
         self.load(base, source, select, Step::New, context);
     }
 
+    /// Marks items as soon as the list is there that was asked for last.
+    pub fn mark_when_loaded(&mut self, places: HashSet<VPath>) {
+        if let Some(loading) = &mut self.loading {
+            loading.marked = places;
+        }
+    }
+
     pub fn reload(&mut self, context: &Context) {
         self.load_again(None, context);
     }
@@ -331,6 +340,7 @@ impl Tab {
             to,
             source,
             select,
+            marked: HashSet::new(),
             step,
             is_quiet: false,
             started: Instant::now(),
@@ -431,7 +441,10 @@ impl Tab {
                     self.sort = (Column::Name, false);
                 }
                 self.entries = listing.items;
-                self.marked.clear();
+                let marked = std::mem::take(&mut loading.marked);
+                let items = self.entries.iter();
+                let items = items.filter(|item| marked.contains(&self.place(item).path));
+                self.marked = items.map(|item| item.key().into_owned()).collect();
                 self.folder_sizes.clear();
                 self.filter.clear();
                 self.cursor = 0;
