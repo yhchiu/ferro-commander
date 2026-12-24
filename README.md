@@ -14,8 +14,8 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **Copies, moves and deletes in the background**, with progress, pausing and a
   question when a file already exists, between any two places: also from one
   server to another. Interrupted copies can go on where they stopped, and copies
-  can be verified by reading them again. On Windows, files can also be dragged to
-  other programs.
+  can be verified by reading them again. Files can also be dragged to other programs
+  and from them.
 - **Removable drives** appear when they are plugged in, and can be mounted,
   unmounted and ejected at the side.
 - **Servers through plugins**: SFTP, FTP (with and without TLS), Samba or Windows
@@ -122,6 +122,7 @@ for Windows 7 are possible with a current Rust.
 | `scripts/integration-tests.sh` | All protocols with real servers, also through proxy servers, and archives of other programs | Docker, and the programs that the script names |
 | `scripts/volume-tests.sh` | Mounting and unlocking with a real UDisks2 and disk images | root, udisks2, cryptsetup |
 | `scripts/volume-tests-vm.sh [IMAGE]` | The same in a virtual machine with Debian 13, or the given image | Docker, QEMU |
+| `scripts/drag-tests.sh x11` and `wayland` | Dragging files to another program and from it | Xvfb and xdotool, or sway, and Python with GTK 3 |
 | `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
 | `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, loads its plugins and copies files with it, also out of an archive | Docker |
 | `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7, loads its plugins, copies a file with it and opens a RAR archive | Wine, Xvfb, xdotool, ImageMagick |

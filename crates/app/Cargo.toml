@@ -34,6 +34,7 @@ jiff = "1"
 lexopt = "0.3"
 log.workspace = true
 notify = { version = "9", default-features = false }
+raw-window-handle = "0.6"
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true
@@ -48,6 +49,13 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # Version 5 uses the same version of zbus as udisks2.
 secret-service = { version = "5", features = ["rt-async-io-crypto-rust"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+# The library for windows uses the same versions.
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+x11rb = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 # Only for objects that other programs call. The accessibility library uses the

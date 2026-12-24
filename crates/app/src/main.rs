@@ -10,6 +10,7 @@ use ferro_app::{
     settings::{Settings, Storage},
 };
 use lexopt::prelude::*;
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -168,7 +169,8 @@ fn main() -> ExitCode {
         plugins,
         secrets: Arc::new(Keyring),
         programs: Arc::new(Installed),
-        drag_out: dragging::of_the_system(),
+        // Only the window knows it.
+        drag_out: None,
         desktop: true,
     };
     if arguments.renderer == Renderer::Software {
@@ -180,6 +182,13 @@ fn main() -> ExitCode {
         ..Default::default()
     };
     let create = Box::new(|creation: &eframe::CreationContext<'_>| {
+        let display = creation.display_handle().map(|handle| handle.as_raw());
+        let window = creation.window_handle().map(|handle| handle.as_raw());
+        let window = display.ok().zip(window.ok());
+        let options = Options {
+            drag_out: dragging::of_the_system(window, &creation.egui_ctx),
+            ..options
+        };
         Ok(Box::new(Window(App::new(&creation.egui_ctx, options))) as Box<dyn eframe::App>)
     });
     if arguments.renderer == Renderer::Auto {
@@ -229,7 +238,8 @@ fn software(viewport: egui::ViewportBuilder, options: Options) -> ExitCode {
     };
     let mut options = Some(options);
     let create = |context: egui::Context| {
-        let options = options.take().expect("there is one window");
+        let mut options = options.take().expect("there is one window");
+        options.drag_out = dragging::of_the_system(None, &context);
         Window(App::new(&context, options))
     };
     match egui_software_backend::run_app_with_software_backend(configuration, create) {

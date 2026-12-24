@@ -171,9 +171,9 @@ pub struct FakeOthers {
 }
 
 impl DragOut for FakeOthers {
-    fn drag(&self, files: &[PathBuf]) -> End {
-        self.taken.lock().unwrap().push(files.to_vec());
-        *self.end.lock().unwrap()
+    fn drag(&self, files: Vec<PathBuf>, context: &egui::Context) {
+        self.taken.lock().unwrap().push(files.clone());
+        Dragging::ended(context, *self.end.lock().unwrap(), files);
     }
 }
 

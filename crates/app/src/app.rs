@@ -255,6 +255,8 @@ pub struct App {
     drag_out: Option<Box<dyn DragOut>>,
     /// Whether something was dragged over the edge of the window.
     is_leaving: bool,
+    /// Whether other programs can take what the user is dragging.
+    has_left: bool,
     fonts: Option<Task<Vec<(String, egui::FontData)>>>,
     /// Whether the V key was seen going down, see [`App::paste_key`].
     v_is_down: bool,
@@ -332,6 +334,7 @@ impl App {
             programs: options.programs,
             drag_out: options.drag_out,
             is_leaving: false,
+            has_left: false,
             fonts: options
                 .desktop
                 .then(|| Task::start(context, || Ok(system_fonts::find()))),
@@ -410,6 +413,8 @@ impl App {
         self.remember_window();
         self.save_settings();
         self.jobs.cancel_all();
+        // It uses the window, which is closed after this.
+        self.drag_out = None;
         if let Some(scratch) = self.scratch.take() {
             #[cfg(windows)]
             for copy in &self.fixed_copies {
@@ -707,19 +712,20 @@ impl App {
         let was_leaving = std::mem::take(&mut self.is_leaving);
         let Some(system) = &self.drag_out else { return };
         let context = &self.context;
+        let (is_down, pointer) =
+            context.input(|input| (input.pointer.primary_down(), input.pointer.latest_pos()));
+        // Others may already know about the files while the window goes on.
+        self.has_left &= is_down;
         let Some(dragged) = DragAndDrop::payload::<ui::files::Dragged>(context) else {
             return;
         };
-        let pointer = context.input(|input| {
-            let is_down = input.pointer.primary_down();
-            input.pointer.latest_pos().filter(|_| is_down)
-        });
-        if pointer.is_none_or(|pointer| context.content_rect().contains(pointer)) {
+        let is_outside = pointer.is_some_and(|place| !context.content_rect().contains(place));
+        if !is_down || !is_outside || self.has_left {
             return;
         }
         if !was_leaving {
-            // The window stands still from then on, so it has to be drawn without
-            // what follows the pointer before.
+            // On Windows, the window stands still from then on, so it has to be drawn
+            // without what follows the pointer before.
             self.is_leaving = true;
             return context.request_repaint();
         }
@@ -728,8 +734,8 @@ impl App {
         let native = paths.map(|path| tab.location.fs.native_path(&path));
         // Other programs cannot reach files on servers.
         if let Some(files) = native.collect::<Option<Vec<_>>>() {
-            let end = system.drag(&files);
-            Dragging::ended(context, end, files);
+            self.has_left = true;
+            system.drag(files, context);
         }
     }
 
