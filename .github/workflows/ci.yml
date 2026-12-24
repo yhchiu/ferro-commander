@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update
-          sudo apt-get install -y dbus-daemon e2fsprogs gnome-keyring udisks2
+          sudo apt-get install -y cryptsetup-bin dbus-daemon e2fsprogs gnome-keyring udisks2
       - run: scripts/keyring-tests.sh
       - run: sudo --preserve-env=HOME env "PATH=$PATH" scripts/volume-tests.sh
 

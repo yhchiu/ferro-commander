@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the tests that mount and unmount real drives, for which disk images stand
-# in. Needs root, dbus-daemon, udisks2, udev and e2fsprogs. Uses a D-Bus of its
-# own, so it also works in containers and leaves the desktop alone.
+# in. Needs root, dbus-daemon, udisks2, udev, e2fsprogs and cryptsetup. Uses a D-Bus
+# of its own, so it also works in containers and leaves the desktop alone.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -38,4 +38,12 @@ while [ ! -S "$work/bus" ]; do sleep 0.1; done
 pids="$pids $!"
 sleep 1
 
-cargo test --quiet --package ferro-volumes "$@" -- --include-ignored
+skip=
+modprobe -q dm-crypt 2>/dev/null || true
+if ! grep -q device-mapper /proc/misc; then
+    echo "This kernel has no device mapper, so there is no test with a locked drive." \
+        "scripts/volume-tests-vm.sh has one."
+    skip="--skip a_password_opens"
+fi
+# shellcheck disable=SC2086
+cargo test --quiet --package ferro-volumes "$@" -- --include-ignored $skip

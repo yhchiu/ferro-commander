@@ -1,6 +1,6 @@
 //! What the kernel knows about mounted volumes.
 
-use crate::{Kind, Volume};
+use crate::{Kind, Protection, Volume};
 use std::{
     ffi::OsString,
     fs::File,
@@ -98,6 +98,7 @@ impl Mount {
             kind,
             size: 0,
             mount_point: Some(self.path),
+            protection: Protection::None,
             can_mount: false,
             can_unmount: false,
             can_eject: false,

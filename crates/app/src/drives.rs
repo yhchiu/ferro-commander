@@ -17,6 +17,7 @@ use std::{
 pub trait Provider: Send + Sync {
     fn list(&self) -> Vec<Volume>;
     fn mount(&self, id: &str) -> Result<PathBuf>;
+    fn unlock(&self, id: &str, password: &str) -> Result<PathBuf>;
     fn unmount(&self, id: &str) -> Result<()>;
     fn eject(&self, id: &str) -> Result<()>;
 }
@@ -28,6 +29,10 @@ impl Provider for Volumes {
 
     fn mount(&self, id: &str) -> Result<PathBuf> {
         self.mount(id)
+    }
+
+    fn unlock(&self, id: &str, password: &str) -> Result<PathBuf> {
+        self.unlock(id, password)
     }
 
     fn unmount(&self, id: &str) -> Result<()> {
@@ -64,6 +69,9 @@ pub struct Drive {
 pub enum Wish {
     /// Mount, and open it in the active pane.
     Open,
+    /// The same with a password.
+    Unlock,
+    /// This also locks it.
     Unmount,
     Eject,
 }
@@ -111,19 +119,21 @@ impl Drives {
         self.working.iter().any(|(drive, ..)| drive.volume.id == id)
     }
 
-    pub fn start(&mut self, drive: &Drive, wish: Wish, context: &Context) {
+    /// Only [`Wish::Unlock`] needs a password.
+    pub fn start(&mut self, drive: &Drive, wish: Wish, password: String, context: &Context) {
         if self.is_busy(&drive.volume.id) {
             return;
         }
         let provider = self.provider.clone();
         let id = drive.volume.id.clone();
-        let task = Task::start(context, move || match wish {
-            Wish::Open => {
-                let place = provider.mount(&id)?;
-                Ok(Some(LocalFs::from_native(&place)))
-            }
-            Wish::Unmount => provider.unmount(&id).map(|()| None),
-            Wish::Eject => provider.eject(&id).map(|()| None),
+        let task = Task::start(context, move || {
+            let place = match wish {
+                Wish::Open => provider.mount(&id)?,
+                Wish::Unlock => provider.unlock(&id, &password)?,
+                Wish::Unmount => return provider.unmount(&id).map(|()| None),
+                Wish::Eject => return provider.eject(&id).map(|()| None),
+            };
+            Ok(Some(LocalFs::from_native(&place)))
         });
         self.working.push((drive.clone(), wish, task));
     }

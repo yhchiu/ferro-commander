@@ -19,6 +19,10 @@ impl Volumes {
         Err(ErrorKind::Unsupported.into())
     }
 
+    pub fn unlock(&self, _id: &str, _password: &str) -> Result<PathBuf> {
+        Err(ErrorKind::Unsupported.into())
+    }
+
     pub fn unmount(&self, _id: &str) -> Result<()> {
         Err(ErrorKind::Unsupported.into())
     }

@@ -17,6 +17,7 @@ use super::{
     report::Report,
     settings::{self, SettingsPage, Sources},
     trash::PurgeForm,
+    unlock::UnlockForm,
 };
 use crate::{
     app::Act,
@@ -63,6 +64,8 @@ pub enum Dialog {
     Split(SplitForm),
     Link(LinkForm),
     Purge(PurgeForm),
+    /// Asks for the password of a drive.
+    Unlock(UnlockForm),
     Combine(CombineForm),
     /// Asks for checksums.
     Sum(SumForm),
@@ -130,6 +133,7 @@ impl Open {
             Dialog::Split(form) => form.show(context, id, is_new, acts),
             Dialog::Link(form) => form.show(context, id, is_new, acts),
             Dialog::Purge(form) => form.show(context, id, is_new, acts),
+            Dialog::Unlock(form) => form.show(context, id, is_new, acts),
             Dialog::Combine(form) => form.show(context, id, is_new, acts),
             Dialog::Sum(form) => form.show(context, id, is_new, acts),
             Dialog::Proof(form) => form.show(context, id, is_new, acts),

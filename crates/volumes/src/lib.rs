@@ -25,6 +25,17 @@ pub enum Kind {
     Network,
 }
 
+/// Whether a password protects what is on a volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Protection {
+    #[default]
+    None,
+    /// Somebody has given the password since the volume was connected.
+    Unlocked,
+    /// Nothing is known about what is inside. [`Volumes::unlock`] helps.
+    Locked,
+}
+
 /// A partition or disc known to the operating system, mounted or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Volume {
@@ -40,7 +51,9 @@ pub struct Volume {
     pub size: u64,
     /// Where its files are. `None` if it is not mounted.
     pub mount_point: Option<PathBuf>,
+    pub protection: Protection,
     pub can_mount: bool,
+    /// Also `true` for volumes that are only unlocked.
     pub can_unmount: bool,
     /// Whether [`Volumes::eject`] works, after which the drive can be unplugged.
     pub can_eject: bool,
@@ -69,14 +82,22 @@ impl Volumes {
         self.0.mount(id)
     }
 
-    /// Writes everything and detaches the files. Fails with
-    /// [`ferro_vfs::ErrorKind::InUse`] if a program still uses them.
+    /// Makes the files of a volume accessible that a password protects, and tells
+    /// where they are. Fails with [`ferro_vfs::ErrorKind::AuthFailed`] if it is
+    /// another password.
+    pub fn unlock(&self, id: &str, password: &str) -> Result<PathBuf> {
+        self.0.unlock(id, password)
+    }
+
+    /// Writes everything, detaches the files, and locks the volume again if a
+    /// password protects it. Fails with [`ferro_vfs::ErrorKind::InUse`] if a
+    /// program still uses them.
     pub fn unmount(&self, id: &str) -> Result<()> {
         self.0.unmount(id)
     }
 
-    /// Unmounts all volumes of the drive that holds this one, and makes the
-    /// drive safe to unplug or opens its tray.
+    /// Unmounts and locks all volumes of the drive that holds this one, and makes
+    /// the drive safe to unplug or opens its tray.
     pub fn eject(&self, id: &str) -> Result<()> {
         self.0.eject(id)
     }

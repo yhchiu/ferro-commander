@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, SHIFT, Window};
+use common::{ALT, CTRL, FakeDrives, SHIFT, Window};
 use egui::Key;
 
 const FILES: &[(&str, &str)] = &[
@@ -189,6 +189,34 @@ fn drives_are_opened_and_ejected() {
     window.wait("the button", |w| w.has("Unmount CARD"));
     window.click("Unmount CARD");
     window.wait("the card to close", |w| w.names(0) != ["song.mp3"]);
+}
+
+#[test]
+fn a_password_opens_protected_drives() {
+    let mut window = Window::new(FILES);
+    let vault = window.path("left/music");
+    window.drives.add_locked("VAULT", &vault);
+    window.app().drives.refresh();
+    window.wait("the drive", |w| w.has("VAULT"));
+
+    window.click("VAULT");
+    assert!(window.has("Unlock VAULT"));
+    assert!(!window.is_enabled("Unlock"));
+    window.type_text("wrong");
+    window.harness_press(Key::Enter);
+    window.wait("another try", |w| w.has("The password is wrong."));
+    window.picture("unlock");
+    window.type_text(FakeDrives::PASSWORD);
+    window.press(Key::Enter);
+    window.wait("the files", |w| w.names(0) == ["song.mp3"]);
+
+    window.wait("the button", |w| w.has("Lock VAULT"));
+    window.picture("unlocked");
+    window.click("Lock VAULT");
+    window.wait("the drive to close", |w| w.names(0) != ["song.mp3"]);
+    window.wait("the button to go", |w| !w.has("Lock VAULT"));
+    window.click("VAULT");
+    assert!(window.has("Unlock VAULT"));
 }
 
 #[test]

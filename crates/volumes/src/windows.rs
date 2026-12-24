@@ -4,7 +4,7 @@
 //! administrator rights; ejecting works for everyone, like the icon in the task
 //! bar.
 
-use crate::{Kind, Volume};
+use crate::{Kind, Protection, Volume};
 use ferro_vfs::{ErrorKind, Result, VfsError};
 use std::{
     io, mem,
@@ -224,6 +224,10 @@ impl Volumes {
         Ok(root.into())
     }
 
+    pub fn unlock(&self, _id: &str, _password: &str) -> Result<PathBuf> {
+        Err(ErrorKind::Unsupported.into())
+    }
+
     pub fn unmount(&self, id: &str) -> Result<()> {
         let device = Name(id).open(GENERIC_READ | GENERIC_WRITE)?;
         device.dismount()?;
@@ -286,6 +290,8 @@ fn describe(name: Name) -> Option<Volume> {
         kind,
         size,
         mount_point: (is_letter && has_medium).then(|| format!(r"{}\", name.0).into()),
+        // A drive of BitLocker has a letter, and Windows asks for the password.
+        protection: Protection::None,
         can_mount: !is_letter,
         can_unmount: is_letter && is_removable,
         can_eject: is_letter && (is_removable || kind == Kind::Optical),

@@ -47,6 +47,7 @@ use crate::{
         sync::SyncPage,
         toasts::Toasts,
         trash::{PurgeForm, TrashPage},
+        unlock::UnlockForm,
         viewer::{QuickView, Series, Viewer},
     },
     watcher::Watcher,
@@ -66,6 +67,7 @@ use ferro_core::{
 };
 use ferro_plugin::{FileMode, host};
 use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, Vfs, VfsError};
+use ferro_volumes::Protection;
 use std::{
     collections::{BTreeMap, HashSet},
     env::consts::DLL_SUFFIX,
@@ -113,6 +115,9 @@ pub enum Act {
     EndFilter(usize),
     Unfavorite(VPath),
     Drive(Drive, Wish),
+    AskUnlock(Drive),
+    /// With the password.
+    Unlock(Drive, String),
     /// The chosen items of a pane were dragged somewhere.
     Dropped(usize, Location),
     MarkPattern(Pattern, bool),
@@ -1001,12 +1006,21 @@ impl App {
     fn drive_done(&mut self, outcome: Outcome) {
         let name = ui::sidebar::drive_name(&outcome.drive);
         match (outcome.wish, outcome.result) {
-            (Wish::Open, Ok(Some(path))) => self.go(self.active, pane::local(path)),
+            (Wish::Open | Wish::Unlock, Ok(Some(path))) => {
+                self.go(self.active, pane::local(path));
+            }
             (Wish::Eject, Ok(_)) => self.toasts.good(fill(t().ejected, &[&name])),
             (_, Ok(_)) => {}
+            (Wish::Unlock, Err(error)) if error.kind == ErrorKind::AuthFailed => {
+                let form = UnlockForm::new(outcome.drive, true);
+                self.open_dialog(Dialog::Unlock(form));
+            }
             (wish, Err(error)) => {
+                let is_protected = outcome.drive.volume.protection != Protection::None;
                 let title = match wish {
                     Wish::Open => t().mount_failed,
+                    Wish::Unlock => t().unlock_failed,
+                    Wish::Unmount if is_protected => t().lock_failed,
                     Wish::Unmount => t().unmount_failed,
                     Wish::Eject => t().eject_failed,
                 };
@@ -1109,6 +1123,12 @@ impl App {
             }
             Act::Unfavorite(path) => self.settings.favorites.retain(|p| *p != path),
             Act::Drive(drive, wish) => self.start_drive(&drive, wish),
+            Act::AskUnlock(drive) => {
+                self.open_dialog(Dialog::Unlock(UnlockForm::new(drive, false)));
+            }
+            Act::Unlock(drive, password) => {
+                self.drives.start(&drive, Wish::Unlock, password, &context);
+            }
             Act::OpenSite(site) => {
                 let plugin = self.network.plugin(&site.plugin);
                 let manifest = plugin.map(|plugin| plugin.manifest.clone());
@@ -1391,7 +1411,8 @@ impl App {
             }
             self.watcher.watch(HashSet::new());
         }
-        self.drives.start(drive, wish, &self.context);
+        let no_password = String::new();
+        self.drives.start(drive, wish, no_password, &self.context);
     }
 
     /// Asks where to copy or move the chosen items of a pane.

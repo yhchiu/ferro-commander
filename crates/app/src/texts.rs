@@ -151,6 +151,8 @@ texts! {
     mount: "Mount", "掛載";
     unmount: "Unmount", "卸載";
     eject: "Eject", "退出";
+    lock: "Lock", "上鎖";
+    unlock: "Unlock", "解鎖";
     size_volume: "{0} volume", "{0} 磁碟區";
     new_connection: "New connection…", "新增連線…";
     disconnect: "Disconnect", "中斷連線";
@@ -158,6 +160,11 @@ texts! {
     eject_failed: "Cannot eject {0}", "無法退出 {0}";
     unmount_failed: "Cannot unmount {0}", "無法卸載 {0}";
     mount_failed: "Cannot mount {0}", "無法掛載 {0}";
+    lock_failed: "Cannot lock {0}", "無法將 {0} 上鎖";
+    unlock_failed: "Cannot unlock {0}", "無法解鎖 {0}";
+    unlock_title: "Unlock {0}", "解鎖 {0}";
+    wrong_password: "The password is wrong.", "密碼錯誤。";
+    lock_note: "It is locked again when you eject it.", "退出時會再次上鎖。";
 
     // Errors
     err_not_found: "The file or folder does not exist.", "檔案或資料夾不存在。";

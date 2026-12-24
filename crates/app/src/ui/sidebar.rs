@@ -18,7 +18,7 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_vfs::VPath;
-use ferro_volumes::Kind;
+use ferro_volumes::{Kind, Protection};
 use std::sync::Arc;
 
 /// A folder that every user has.
@@ -274,7 +274,9 @@ pub fn drive_name(drive: &Drive) -> String {
 
 fn show_drive(ui: &mut Ui, drive: &Drive, shared: &Shared, acts: &mut Vec<Act>) {
     let volume = &drive.volume;
+    let is_locked = volume.protection == Protection::Locked;
     let symbol = match volume.kind {
+        _ if is_locked => icon::LOCK_SIMPLE,
         Kind::Fixed => icon::HARD_DRIVE,
         Kind::Removable => icon::USB,
         Kind::Optical => icon::DISC,
@@ -322,12 +324,19 @@ fn show_drive(ui: &mut Ui, drive: &Drive, shared: &Shared, acts: &mut Vec<Act>) 
             button(ui, Wish::Eject, icon::EJECT, t().eject);
         }
         if volume.can_unmount {
-            button(ui, Wish::Unmount, icon::MINUS_CIRCLE, t().unmount);
+            let (symbol, title) = match volume.protection {
+                Protection::None => (icon::MINUS_CIRCLE, t().unmount),
+                _ => (icon::LOCK_SIMPLE, t().lock),
+            };
+            button(ui, Wish::Unmount, symbol, title);
         }
     }
 
     match &drive.path {
         Some(path) => open_on_click(&response, path, acts),
+        None if is_locked && response.clicked() => {
+            acts.push(Act::AskUnlock(drive.clone()));
+        }
         None if volume.can_mount && response.clicked() => {
             acts.push(Act::Drive(drive.clone(), Wish::Open));
         }
@@ -336,14 +345,24 @@ fn show_drive(ui: &mut Ui, drive: &Drive, shared: &Shared, acts: &mut Vec<Act>) 
     response.context_menu(|ui| {
         let mut wish = |ui: &mut Ui, wish, text: &str| {
             if ui.button(text).clicked() {
-                acts.push(Act::Drive(drive.clone(), wish));
+                acts.push(match wish {
+                    Wish::Unlock => Act::AskUnlock(drive.clone()),
+                    _ => Act::Drive(drive.clone(), wish),
+                });
             }
         };
+        if is_locked {
+            wish(ui, Wish::Unlock, t().unlock);
+        }
         if volume.can_mount {
             wish(ui, Wish::Open, t().mount);
         }
         if volume.can_unmount {
-            wish(ui, Wish::Unmount, t().unmount);
+            let text = match volume.protection {
+                Protection::None => t().unmount,
+                _ => t().lock,
+            };
+            wish(ui, Wish::Unmount, text);
         }
         if volume.can_eject {
             wish(ui, Wish::Eject, t().eject);

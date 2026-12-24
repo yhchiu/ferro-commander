@@ -1,9 +1,15 @@
 //! Client for the UDisks2 service.
 
 use super::mounts::is_of_interest;
-use crate::{Kind, Volume};
+use crate::{Kind, Protection, Volume};
 use ferro_vfs::{ErrorKind, Result, VfsError};
-use std::{collections::HashMap, ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    os::unix::ffi::OsStringExt,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use zbus::{
     MatchRule,
     blocking::{Connection, MessageIterator, fdo::ObjectManagerProxy},
@@ -17,6 +23,10 @@ const BLOCK: &str = "org.freedesktop.UDisks2.Block";
 const DRIVE: &str = "org.freedesktop.UDisks2.Drive";
 const FILE_SYSTEM: &str = "org.freedesktop.UDisks2.Filesystem";
 const LOOP: &str = "org.freedesktop.UDisks2.Loop";
+const ENCRYPTED: &str = "org.freedesktop.UDisks2.Encrypted";
+
+/// How long it can take until it is known what is in a volume that was unlocked.
+const TIME_TO_LOOK_INSIDE: Duration = Duration::from_secs(5);
 
 pub struct UDisks {
     bus: Connection,
@@ -87,22 +97,59 @@ impl UDisks {
         }
     }
 
+    pub fn unlock(&self, id: &str, password: &str) -> Result<PathBuf> {
+        let object = path(id)?;
+        let options: HashMap<&str, Value> = HashMap::new();
+        let arguments = (password, options);
+        let reply = self.bus.call_method(
+            Some(SERVICE),
+            &object,
+            Some(ENCRYPTED),
+            "Unlock",
+            &arguments,
+        );
+        let inside = match reply {
+            Ok(reply) => reply.body().deserialize().map_err(error)?,
+            // Somebody else may have been faster.
+            Err(failure) => {
+                let inside = self.objects().map_err(error)?.unlocked_from(&object);
+                inside.ok_or_else(|| unlock_error(failure))?
+            }
+        };
+        let start = Instant::now();
+        while !self.objects().map_err(error)?.has(&inside, FILE_SYSTEM) {
+            if start.elapsed() > TIME_TO_LOOK_INSIDE {
+                // Nobody would see that it is open. Logical volumes keep it from being
+                // locked, and appear on their own.
+                let _ = self.call(&object, ENCRYPTED, "Lock");
+                let reason = "there is no file system in it";
+                return Err(VfsError::new(ErrorKind::Unsupported, reason));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.mount(inside.as_str())
+    }
+
     pub fn unmount(&self, id: &str) -> Result<()> {
         let object = path(id)?;
-        self.call(&object, FILE_SYSTEM, "Unmount").map(drop)
+        let objects = self.objects().map_err(error)?;
+        match objects.locked_by(&object) {
+            Some(lock) => self.release(&objects, &lock),
+            None => self.call(&object, FILE_SYSTEM, "Unmount").map(drop),
+        }
     }
 
     pub fn eject(&self, id: &str) -> Result<()> {
-        let id = path(id)?;
         let objects = self.objects().map_err(error)?;
-        if objects.0.get(&id).is_some_and(|o| o.contains_key(LOOP)) {
-            self.unmount_all(&objects, &id)?;
+        let id = objects.outermost(&path(id)?);
+        if objects.has(&id, LOOP) {
+            self.release(&objects, &id)?;
             return self.call(&id, LOOP, "Delete").map(drop);
         }
         let drive = objects.drive_of(&id).ok_or(ErrorKind::Unsupported)?;
         for block in objects.0.keys() {
             if objects.drive_of(block).as_ref() == Some(&drive) {
-                self.unmount_all(&objects, block)?;
+                self.release(&objects, block)?;
             }
         }
         let has = |property| objects.get::<bool>(&drive, DRIVE, property) == Some(true);
@@ -116,7 +163,12 @@ impl UDisks {
         }
     }
 
-    fn unmount_all(&self, objects: &Objects, block: &ObjectPath) -> Result<()> {
+    /// Unmounts what is on a volume or was unlocked from it, and locks it again.
+    fn release(&self, objects: &Objects, block: &ObjectPath) -> Result<()> {
+        if let Some(inside) = objects.unlocked_from(block) {
+            self.release(objects, &inside)?;
+            self.call(block, ENCRYPTED, "Lock")?;
+        }
         for _ in objects.mount_points(block) {
             self.call(block, FILE_SYSTEM, "Unmount")?;
         }
@@ -147,6 +199,16 @@ fn error(failure: impl Into<zbus::Error>) -> VfsError {
     VfsError::new(kind, message.clone().unwrap_or_else(|| name.to_string()))
 }
 
+/// There is no name for the error that tells about another password.
+fn unlock_error(failure: zbus::Error) -> VfsError {
+    let failure = error(failure);
+    let hints = ["Incorrect passphrase", "Operation not permitted"];
+    if hints.iter().any(|hint| failure.message.contains(hint)) {
+        return VfsError::new(ErrorKind::AuthFailed, failure.message);
+    }
+    failure
+}
+
 /// Everything UDisks2 knows.
 struct Objects(ManagedObjects);
 
@@ -159,6 +221,11 @@ impl Objects {
     ) -> Option<T> {
         let value = self.0.get(object)?.get(interface)?.get(property)?;
         T::try_from(value.try_clone().ok()?).ok()
+    }
+
+    fn has(&self, object: &ObjectPath, interface: &str) -> bool {
+        let known = self.0.get(object);
+        known.is_some_and(|known| known.contains_key(interface))
     }
 
     fn text(&self, object: &ObjectPath, interface: &str, property: &str) -> String {
@@ -175,19 +242,54 @@ impl Objects {
             .collect()
     }
 
-    fn drive_of(&self, block: &ObjectPath) -> Option<OwnedObjectPath> {
-        let drive: OwnedObjectPath = self.get(block, BLOCK, "Drive")?;
+    /// Another object that a block device has something to do with.
+    fn related(&self, block: &ObjectPath, property: &str) -> Option<OwnedObjectPath> {
+        let object: OwnedObjectPath = self.get(block, BLOCK, property)?;
         // The root object stands for "none".
-        self.0.contains_key(&drive).then_some(drive)
+        self.0.contains_key(&object).then_some(object)
+    }
+
+    fn drive_of(&self, block: &ObjectPath) -> Option<OwnedObjectPath> {
+        self.related(block, "Drive")
+    }
+
+    /// The protected volume that this one is the inside of.
+    fn locked_by(&self, block: &ObjectPath) -> Option<OwnedObjectPath> {
+        self.related(block, "CryptoBackingDevice")
+    }
+
+    /// What can be seen of a protected volume since it was unlocked.
+    fn unlocked_from(&self, block: &ObjectPath) -> Option<OwnedObjectPath> {
+        let mut blocks = self.0.keys();
+        let inside = blocks.find(|inside| self.locked_by(inside).is_some_and(|by| *by == *block));
+        inside.cloned()
+    }
+
+    /// The volume that is directly on a drive.
+    fn outermost(&self, block: &OwnedObjectPath) -> OwnedObjectPath {
+        let mut block = block.clone();
+        while let Some(outer) = self.locked_by(&block) {
+            block = outer;
+        }
+        block
     }
 
     fn volume(&self, id: &OwnedObjectPath) -> Option<Volume> {
-        self.0.get(id)?.get(FILE_SYSTEM)?;
+        let is_locked = !self.has(id, FILE_SYSTEM);
+        if is_locked && (!self.has(id, ENCRYPTED) || self.unlocked_from(id).is_some()) {
+            return None;
+        }
+        let outer = self.outermost(id);
+        let protection = match is_locked {
+            true => Protection::Locked,
+            false if outer != *id => Protection::Unlocked,
+            false => Protection::None,
+        };
         let flag = |property| self.get::<bool>(id, BLOCK, property) == Some(true);
         if flag("HintIgnore") {
             return None;
         }
-        let drive = self.drive_of(id);
+        let drive = self.drive_of(&outer);
         let drive_flag = |property| {
             drive
                 .as_ref()
@@ -197,7 +299,7 @@ impl Objects {
             .as_ref()
             .map(|drive| self.text(drive, DRIVE, "ConnectionBus"))
             .unwrap_or_default();
-        let is_loop = self.0[id].contains_key(LOOP);
+        let is_loop = self.has(&outer, LOOP);
         let kind = if drive_flag("Optical") {
             Kind::Optical
         } else if is_loop
@@ -228,12 +330,13 @@ impl Objects {
             file_system: self.text(id, BLOCK, "IdType"),
             kind,
             size: self.get(id, BLOCK, "Size").unwrap_or_default(),
-            can_mount: !mounted,
-            can_unmount: mounted && !is_root,
+            protection,
+            can_mount: !mounted && !is_locked,
+            can_unmount: (mounted || protection == Protection::Unlocked) && !is_root,
             can_eject: is_loop
                 || drive_flag("Ejectable")
                 || drive_flag("CanPowerOff")
-                || (kind == Kind::Removable && mounted),
+                || (kind == Kind::Removable && (mounted || protection == Protection::Unlocked)),
             mount_point,
         })
     }

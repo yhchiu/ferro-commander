@@ -15,7 +15,7 @@ use ferro_app::{
     theme::Palette,
 };
 use ferro_vfs::{ErrorKind, Result};
-use ferro_volumes::{Kind, Volume};
+use ferro_volumes::{Kind, Protection, Volume};
 use std::{
     collections::BTreeMap,
     fs,
@@ -37,6 +37,8 @@ pub const ALT_SHIFT: Modifiers = ALT.plus(SHIFT);
 pub struct FakeDrives(pub Mutex<Vec<Volume>>);
 
 impl FakeDrives {
+    pub const PASSWORD: &str = "correct horse";
+
     pub fn add(&self, label: &str, folder: &Path, is_mounted: bool) {
         self.0.lock().unwrap().push(Volume {
             id: label.into(),
@@ -46,10 +48,19 @@ impl FakeDrives {
             kind: Kind::Removable,
             size: 32 << 30,
             mount_point: is_mounted.then(|| folder.to_owned()),
+            protection: Protection::None,
             can_mount: !is_mounted,
             can_unmount: is_mounted,
             can_eject: true,
         });
+    }
+
+    /// Adds a drive that needs [`Self::PASSWORD`].
+    pub fn add_locked(&self, label: &str, folder: &Path) {
+        self.add(label, folder, false);
+        let volume = &mut self.0.lock().unwrap()[0];
+        volume.file_system = folder.to_str().unwrap().into();
+        (volume.protection, volume.can_mount) = (Protection::Locked, false);
     }
 
     fn change<T>(&self, id: &str, change: impl FnOnce(&mut Vec<Volume>, usize) -> T) -> Result<T> {
@@ -73,11 +84,24 @@ impl Provider for FakeDrives {
             folder
         })
     }
+    fn unlock(&self, id: &str, password: &str) -> Result<PathBuf> {
+        if password != Self::PASSWORD {
+            return Err(ErrorKind::AuthFailed.into());
+        }
+        self.change(id, |volumes, index| {
+            volumes[index].protection = Protection::Unlocked;
+        })?;
+        self.mount(id)
+    }
     fn unmount(&self, id: &str) -> Result<()> {
         self.change(id, |volumes, index| {
             let volume = &mut volumes[index];
             volume.mount_point = None;
-            (volume.can_mount, volume.can_unmount) = (true, false);
+            let is_protected = volume.protection != Protection::None;
+            if is_protected {
+                volume.protection = Protection::Locked;
+            }
+            (volume.can_mount, volume.can_unmount) = (!is_protected, false);
         })
     }
     fn eject(&self, id: &str) -> Result<()> {

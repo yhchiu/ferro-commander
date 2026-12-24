@@ -56,6 +56,10 @@ impl Volumes {
         self.udisks()?.mount(id)
     }
 
+    pub fn unlock(&self, id: &str, password: &str) -> Result<PathBuf> {
+        self.udisks()?.unlock(id, password)
+    }
+
     pub fn unmount(&self, id: &str) -> Result<()> {
         self.udisks()?.unmount(id)
     }
