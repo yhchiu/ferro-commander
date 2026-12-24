@@ -133,9 +133,10 @@ impl Text {
     }
 }
 
+/// Drawing a very long line at once takes too long.
+pub const LONGEST: usize = 1000;
+
 fn rows(text: &str) -> Vec<Row> {
-    /// Drawing a very long line at once takes too long.
-    const LONGEST: usize = 1000;
     let mut rows = Vec::new();
     let mut start = 0;
     let mut number = 0;
@@ -169,7 +170,7 @@ pub struct Blocks {
     pub error: Option<VfsError>,
 }
 
-const BLOCK: u64 = 64 << 10;
+pub const BLOCK: u64 = 64 << 10;
 
 impl Blocks {
     pub fn new(place: Location) -> Self {

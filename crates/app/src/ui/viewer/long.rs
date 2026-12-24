@@ -1,0 +1,303 @@
+//! A text that is too long to be in memory as a whole.
+
+use super::rows::{Drawn, Frame, HEIGHT, add, draw};
+use crate::{
+    background::Task,
+    content::Blocks,
+    i18n::{fill, t},
+    long_text::{Counting, LongRow, LongText},
+    theme::palette,
+    ui::scroll::places,
+    words::Words,
+};
+use egui::{Context, Ui, text::LayoutJob};
+use encoding_rs::Encoding;
+use ferro_core::Location;
+use ferro_vfs::{Result, VfsError};
+use std::{ops::Range, time::Duration};
+
+/// Where to go as soon as it is known what is there.
+#[derive(Clone, Copy)]
+enum Goal {
+    At(u64),
+    /// With some rows above it, which help to understand it.
+    Around(u64),
+}
+
+pub struct Long {
+    text: LongText,
+    blocks: Blocks,
+    /// Where the row at the top begins.
+    top: u64,
+    /// Scrolling less than a row.
+    rest: f32,
+    goal: Option<Goal>,
+    /// How many rows to go from there.
+    steps: i64,
+    /// The largest value for the top, for a number of rows and a width of the window.
+    last: Option<((usize, usize), u64)>,
+    /// What is on the screen.
+    rows: Vec<LongRow>,
+    /// `None` if nobody has asked for it in a file that is far away.
+    counting: Option<Counting>,
+    found: Option<Range<u64>>,
+    seeking: Option<Task<Option<Range<u64>>>>,
+    /// Looks for a line.
+    jump: Option<Task<Option<Range<u64>>>>,
+}
+
+impl Long {
+    pub fn new(place: Location, text: LongText) -> Self {
+        Self {
+            blocks: Blocks::new(place),
+            top: text.start,
+            text,
+            rest: 0.0,
+            goal: None,
+            steps: 0,
+            last: None,
+            rows: Vec::new(),
+            counting: None,
+            found: None,
+            seeking: None,
+            jump: None,
+        }
+    }
+
+    pub fn error(&self) -> Option<&VfsError> {
+        self.blocks.error.as_ref()
+    }
+
+    pub fn encoding(&self) -> &'static Encoding {
+        self.text.encoding
+    }
+
+    /// Reads the whole file to count the lines.
+    pub fn count(&mut self, context: &Context) {
+        if self.counting.is_none() {
+            self.counting = Some(Counting::start(&self.text, context));
+        }
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.blocks.is_loading() || self.goal.is_some() || self.jump.is_some()
+    }
+
+    pub fn is_counting(&self) -> bool {
+        self.counting.as_ref().is_some_and(Counting::is_going_on)
+    }
+
+    pub fn poll(&mut self, context: &Context) {
+        self.blocks.poll();
+        if let Some(counting) = &mut self.counting {
+            counting.poll();
+            if counting.is_going_on() {
+                context.request_repaint_after(Duration::from_millis(200));
+            }
+        }
+        if let Some(result) = self.jump.as_ref().and_then(Task::poll) {
+            self.jump = None;
+            match result {
+                Ok(found) => self.reveal(found),
+                Err(error) => self.blocks.error = Some(error),
+            }
+        }
+    }
+
+    pub fn scroll(&mut self, rows: i64) {
+        self.jump = None;
+        match rows {
+            i64::MIN => (self.goal, self.steps) = (Some(Goal::At(self.text.start)), 0),
+            i64::MAX => (self.goal, self.steps) = (Some(Goal::At(self.text.size)), 0),
+            // Nobody presses a key for longer than this while something is loading.
+            rows => self.steps = (self.steps + rows).clamp(-10_000, 10_000),
+        }
+    }
+
+    fn reveal(&mut self, found: Option<Range<u64>>) {
+        if let Some(found) = &found {
+            (self.goal, self.steps) = (Some(Goal::Around(found.start)), 0);
+        }
+        self.found = found;
+    }
+
+    /// Looks for the next place with these words, which can take a while.
+    pub fn seek(&mut self, words: Words, backwards: bool, context: &Context) {
+        let from = match &self.found {
+            Some(found) if backwards => found.start,
+            Some(found) => found.end,
+            None => self.top,
+        };
+        let text = self.text.clone();
+        self.seeking = Some(Task::start_with(context, move |wish| {
+            text.seek(&words, from, backwards, &|| wish.is_gone())
+        }));
+    }
+
+    pub fn is_seeking(&self) -> bool {
+        self.seeking.is_some()
+    }
+
+    pub fn stop_seeking(&mut self) {
+        self.seeking = None;
+    }
+
+    pub fn take_answer(&mut self) -> Option<Result<bool>> {
+        let result = self.seeking.as_ref()?.poll()?;
+        self.seeking = None;
+        Some(result.map(|found| {
+            let is_found = found.is_some();
+            self.reveal(found);
+            is_found
+        }))
+    }
+
+    /// Goes to a line as soon as enough lines are counted.
+    pub fn go_to(&mut self, number: u64, context: &Context) {
+        self.count(context);
+        let Some(counting) = &self.counting else {
+            return;
+        };
+        let (text, counts) = (self.text.clone(), counting.counts.clone());
+        self.jump = Some(Task::start_with(context, move |wish| {
+            text.line(number, &counts, &|| wish.is_gone())
+        }));
+    }
+
+    pub fn set_encoding(&mut self, encoding: &'static Encoding, context: &Context) {
+        self.text.encoding = encoding;
+        self.goal = Some(Goal::At(self.top));
+        (self.last, self.found) = (None, None);
+        (self.seeking, self.jump) = (None, None);
+        // The bytes that end a line can be others now.
+        if self.counting.take().is_some() {
+            self.count(context);
+        }
+    }
+
+    pub fn facts(&self) -> Vec<String> {
+        let mut facts = Vec::new();
+        let size = self.text.size.max(1);
+        if let Some(counting) = &self.counting {
+            match counting.counts.total() {
+                Some(total) => facts.push(fill(t().lines, &[&total])),
+                None if counting.is_going_on() => {
+                    let done = counting.counts.done().min(size) * 100 / size;
+                    facts.push(fill(t().counting_lines, &[&done]));
+                }
+                None => {}
+            }
+        }
+        let place = match &self.last {
+            Some((_, last)) if self.top >= *last => 100,
+            _ => self.top * 100 / size,
+        };
+        facts.push(fill(t().at_percent, &[&place]));
+        facts
+    }
+
+    /// Moves to where the user wants to be, as far as it is known where this is.
+    fn settle(&mut self, frame: &Frame, context: &Context) {
+        let form = (frame.visible, frame.columns);
+        let Self { text, blocks, .. } = self;
+        let read = &mut |from, count| blocks.get(from, count, context);
+        if self.last.is_none_or(|(known, _)| known != form) {
+            let first = text.before(text.size, frame.visible, read);
+            let rows = first.and_then(|first| text.rows(first, frame.visible + 1, read));
+            if let Some(rows) = rows {
+                let texts = rows.iter().rev().map(|row| &*row.text);
+                let last = frame.last_top(texts, rows.len());
+                self.last = Some((form, rows[last].start));
+            }
+        }
+        if let Some(goal) = self.goal {
+            let top = match goal {
+                Goal::At(place) => text.row_at(place, read),
+                Goal::Around(place) => text
+                    .row_at(place, read)
+                    .and_then(|row| text.before(row, 4, read)),
+            };
+            if let Some(top) = top {
+                (self.top, self.goal) = (top, None);
+            }
+        }
+        if self.goal.is_none() && self.steps != 0 {
+            let count = self.steps.unsigned_abs() as usize;
+            let top = match self.steps < 0 {
+                true => text.before(self.top, count, read),
+                false => text
+                    .rows(self.top, count + 1, read)
+                    .and_then(|rows| Some(rows.last()?.start)),
+            };
+            if let Some(top) = top {
+                (self.top, self.steps) = (top, 0);
+            }
+        }
+        if let Some((_, last)) = self.last {
+            self.top = self.top.min(last);
+        }
+        if let Some(rows) = text.rows(self.top, frame.visible + 2, read) {
+            self.rows = rows;
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, wrap: bool) {
+        let digits = match &self.counting {
+            Some(counting) => {
+                let total = counting.counts.total().unwrap_or(0);
+                total.to_string().len().max(7)
+            }
+            None => 0,
+        };
+        let frame = Frame::new(ui, digits, wrap);
+        let last = self.last.map_or(self.text.size, |(_, last)| last);
+        let shown = self
+            .rows
+            .last()
+            .map_or(0, |row| row.start.saturating_sub(self.top));
+        let mut place = self.top;
+        let (area, rows) = places(ui, &mut self.rest, &mut place, shown as f32, last, HEIGHT);
+        if rows != 0 {
+            self.scroll(rows);
+        }
+        if place != self.top {
+            self.jump = None;
+            (self.goal, self.steps) = (Some(Goal::At(place)), 0);
+        }
+        self.settle(&frame, ui.ctx());
+        if self.rows.is_empty() {
+            ui.put(area, egui::Spinner::new());
+            return;
+        }
+        let first = self.counting.as_ref().and_then(|counting| {
+            let read = &mut |from, count| self.blocks.get(from, count, ui.ctx());
+            self.text.number(self.rows[0].start, &counting.counts, read)
+        });
+        let mut number = first;
+        let mut rows = Vec::new();
+        for (index, row) in self.rows.iter().enumerate() {
+            if row.is_line && index > 0 {
+                number = number.map(|number| number + 1);
+            }
+            rows.push((row, number.filter(|_| row.is_line)));
+        }
+        let p = palette(ui);
+        let mark = p.accent.gamma_multiply(0.45);
+        let found = self.found.as_ref();
+        let rows = rows.into_iter().map(|(row, number)| {
+            let found_part = found.map(|found| row.part(found, self.text.encoding));
+            let mut job = LayoutJob::default();
+            let all = 0..row.text.len();
+            add(&mut job, &row.text, all, found_part.as_ref(), p.text, mark);
+            let is_marked = found.is_some_and(|found| row.contains(found.start));
+            Drawn {
+                id: row.start,
+                job,
+                number,
+                is_marked,
+            }
+        });
+        let widest = self.rows.iter().map(|row| row.text.chars().count()).max();
+        draw(ui, area, &frame, widest.unwrap_or(0), rows);
+    }
+}

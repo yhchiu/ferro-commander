@@ -562,6 +562,63 @@ fn the_viewer_finds_expressions_and_goes_to_lines() {
 }
 
 #[test]
+fn long_texts_are_read_in_blocks() {
+    let mut text = String::from("\u{feff}");
+    for line in 1..=650_000 {
+        text += &format!("line {line} of a text that is longer than 32 MB, 中文\n");
+    }
+    text += &"in one line ".repeat(2000);
+    assert!(text.len() > 32 << 20);
+    let mut window = open(&[("a.log", text.as_bytes())], Key::F3);
+    let status = |window: &Window, words: &str| {
+        let text = window.text();
+        assert!(text.contains(words), "{text}");
+    };
+    assert!(window.has("line 1 of a text that is longer than 32 MB, 中文"));
+    status(&window, "650001 lines  ·  at 0 %");
+    window.press(Key::PageDown);
+    assert!(window.has("line 21 of a text that is longer than 32 MB, 中文"));
+    assert!(!window.has("line 20 of a text that is longer than 32 MB, 中文"));
+    window.press(Key::ArrowUp);
+    assert!(window.has("line 20 of a text that is longer than 32 MB, 中文"));
+
+    // The last line is longer than the window.
+    window.press(Key::End);
+    status(&window, "at 100 %");
+    assert!(!window.text().contains("of a text"), "{}", window.text());
+    window.press(Key::W);
+    window.press(Key::End);
+    assert!(window.has("line 650000 of a text that is longer than 32 MB, 中文"));
+    window.press(Key::W);
+
+    window.press_with(CTRL, Key::G);
+    window.type_text("500000");
+    window.press(Key::Enter);
+    assert!(window.has("line 500000 of a text that is longer than 32 MB, 中文"));
+    status(&window, "at 76 %");
+    window.press_with(CTRL, Key::F);
+    window.type_text("line 41 .*中");
+    window.click("Regular expression");
+    window.press(Key::F3);
+    assert!(window.has("line 41 of a text that is longer than 32 MB, 中文"));
+    window.picture("viewer-long");
+    window.press_with(SHIFT, Key::F3);
+    assert!(window.has("line 41 of a text that is longer than 32 MB, 中文"));
+    window.click_field("Find");
+    window.type_text("nowhere");
+    window.press(Key::Enter);
+    assert!(window.has("Not found"));
+    window.press(Key::Escape);
+
+    // Other ways to look at it, and back.
+    window.press(Key::Num2);
+    assert!(window.color_of("ef bb bf 6c 69 6e 65").is_some());
+    window.press(Key::Num1);
+    window.press(Key::Home);
+    assert!(window.has("line 1 of a text that is longer than 32 MB, 中文"));
+}
+
+#[test]
 fn bytes_are_found_in_the_viewer() {
     let mut data = vec![0; 2 << 20];
     data[1 << 20..][..4].copy_from_slice(b"\xca\xfeOK");

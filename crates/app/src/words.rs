@@ -31,33 +31,41 @@ impl Words {
     /// begins before it. Goes on at the other end. Places without any characters do not
     /// count, because nobody can see them.
     pub fn find(&self, text: &str, from: usize, backwards: bool) -> Option<Range<usize>> {
-        let places = self.regex.find_iter(text).map(|found| found.range());
-        let mut places = places.filter(|place| !place.is_empty());
+        let (before, after) = (0..from, from..usize::MAX);
         if backwards {
-            let mut before = None;
-            let mut last = None;
-            for place in places {
-                if place.start < from {
-                    before = Some(place);
-                } else if before.is_some() {
-                    break;
-                } else {
-                    last = Some(place);
-                }
-            }
-            return before.or(last);
+            let last = self.last(text, before);
+            last.or_else(|| self.last(text, after))
+        } else {
+            let first = self.first(text, after);
+            first.or_else(|| self.first(text, before))
         }
-        let mut at = from;
+    }
+
+    /// The first place that begins in a part of a text.
+    pub fn first(&self, text: &str, part: Range<usize>) -> Option<Range<usize>> {
+        let mut at = part.start;
         while let Some(found) = text.get(at..).and_then(|_| self.regex.find_at(text, at)) {
+            if found.start() >= part.end {
+                return None;
+            }
             if !found.is_empty() {
                 return Some(found.range());
             }
-            at = text.ceil_char_boundary(found.end() + 1);
             if found.end() == text.len() {
-                break;
+                return None;
             }
+            at = text.ceil_char_boundary(found.end() + 1);
         }
-        places.next()
+        None
+    }
+
+    /// The last one.
+    pub fn last(&self, text: &str, part: Range<usize>) -> Option<Range<usize>> {
+        let places = self.regex.find_iter(text).map(|found| found.range());
+        places
+            .take_while(|place| place.start < part.end)
+            .filter(|place| place.start >= part.start && !place.is_empty())
+            .last()
     }
 
     /// What to put in the place of these characters, if they are what is looked for.

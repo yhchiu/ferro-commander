@@ -27,12 +27,8 @@ impl Scroll {
     pub fn show(&mut self, ui: &mut Ui, last: u64, height: f32) -> Rect {
         let area = ui.available_rect_before_wrap();
         let visible = (area.height() / height).floor().max(1.0);
-        if ui.rect_contains_pointer(area) {
-            self.rest -= ui.input(|input| input.smooth_scroll_delta().y) / height;
-            let rows = self.rest.trunc();
-            self.rest -= rows;
-            self.top = self.top.saturating_add_signed(rows as i64);
-        }
+        let rows = turned(ui, area, &mut self.rest, height);
+        self.top = self.top.saturating_add_signed(rows);
         let (content, bar) = area.split_left_right_at_x(area.right() - BAR);
         self.top = self.top.min(last);
         drag(ui, bar, true, &mut self.top, visible, last);
@@ -58,6 +54,34 @@ impl Scroll {
             }
         }
     }
+}
+
+/// How many rows the wheel was turned. `rest` is for less than a row.
+fn turned(ui: &Ui, area: Rect, rest: &mut f32, height: f32) -> i64 {
+    if ui.rect_contains_pointer(area) {
+        *rest -= ui.input(|input| input.smooth_scroll_delta().y) / height;
+    }
+    let rows = rest.trunc();
+    *rest -= rows;
+    rows as i64
+}
+
+/// The same as [`Scroll::show`] for rows that nobody has counted. The bar changes `at`,
+/// which is a place in something else than rows, `visible` of which is on the screen. Also
+/// returns how many rows the wheel was turned.
+pub fn places(
+    ui: &mut Ui,
+    rest: &mut f32,
+    at: &mut u64,
+    visible: f32,
+    last: u64,
+    height: f32,
+) -> (Rect, i64) {
+    let area = ui.available_rect_before_wrap();
+    let rows = turned(ui, area, rest, height);
+    let (content, bar) = area.split_left_right_at_x(area.right() - BAR);
+    drag(ui, bar, true, at, visible, last);
+    (content.with_max_x(content.right() - 4.0), rows)
 }
 
 /// Scrolls sideways with the mouse, and draws a bar at the bottom of `area` if there is

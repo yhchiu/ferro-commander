@@ -14,6 +14,7 @@ pub mod grid;
 pub mod i18n;
 pub mod jobs;
 pub mod keys;
+mod long_text;
 pub mod network;
 pub mod pane;
 mod picture;

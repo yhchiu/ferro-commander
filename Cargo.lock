@@ -2001,6 +2001,7 @@ dependencies = [
  "lexopt",
  "libc",
  "log",
+ "memchr",
  "notify",
  "raw-window-handle",
  "regex",

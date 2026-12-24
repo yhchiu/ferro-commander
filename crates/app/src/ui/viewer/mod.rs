@@ -1,6 +1,8 @@
 //! Shows files, one after the other.
 
+mod long;
 mod quick;
+mod rows;
 mod sheet;
 
 pub use quick::QuickView;
@@ -222,7 +224,7 @@ impl Viewer {
                 self.sheet.seek(wanted, backwards, ui.ctx());
             }
         } else if let Some(words) = self.find.words()
-            && let Some(is_found) = self.sheet.find(&words, backwards)
+            && let Some(is_found) = self.sheet.find(words, backwards, ui.ctx())
         {
             self.find.outcome = (!is_found).then_some(Outcome::NotFound);
         }
@@ -351,7 +353,7 @@ impl Page for Viewer {
                         _ => t().go_to_line,
                     };
                     if let Some(place) = self.go.show(ui, label)
-                        && self.sheet.go_to(&place)
+                        && self.sheet.go_to(&place, ui.ctx())
                     {
                         self.go.close();
                     }

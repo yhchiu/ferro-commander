@@ -1,25 +1,29 @@
 //! A file as text, bytes or picture.
 
+use super::{
+    long::Long,
+    rows::{Drawn, Frame, HEIGHT, add, draw},
+};
 use crate::{
     background::{Task, Wish},
-    content::{self, Blocks, ENCODINGS, Row, Text},
+    content::{self, BLOCK, Blocks, ENCODINGS, Row, Text},
     format,
     i18n::{fill, t},
+    long_text::LongText,
     picture::{self, is_picture},
     syntax::Colors,
     theme::palette,
     ui::{
         colored::{parts, syntaxes},
-        complaint, line,
+        complaint,
         scroll::Scroll,
         text_width,
     },
     words::Words,
 };
 use egui::{
-    Align, Color32, ColorImage, ComboBox, Context, FontId, Id, Label, Rect, ScrollArea, Sense,
-    TextFormat, TextureHandle, TextureOptions, Ui, UiBuilder, WidgetInfo, WidgetType,
-    text::LayoutJob, vec2,
+    Color32, ColorImage, ComboBox, Context, FontId, Rect, ScrollArea, Sense, TextureHandle,
+    TextureOptions, Ui, WidgetInfo, WidgetType, text::LayoutJob, vec2,
 };
 use ferro_core::{Location, encoding::is_binary, seek::Wanted};
 use ferro_vfs::{Entry, Need, Result, VfsError};
@@ -28,7 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// More than anybody reads. Bytes can be seen up to the end.
+/// Larger texts are not kept in memory as a whole.
 const TEXT_LIMIT: u64 = 32 << 20;
 /// Bytes in a row.
 const WIDTH: u64 = 16;
@@ -63,6 +67,12 @@ impl<T: Send + 'static> Part<T> {
     }
 }
 
+/// A text on the screen.
+enum Reading {
+    Short(Text),
+    Long(Box<Long>),
+}
+
 struct Picture {
     image: ColorImage,
     /// Before it was made smaller to fit into the memory of the graphics card.
@@ -76,9 +86,9 @@ pub struct Sheet {
     /// `None` until the start of the file is known.
     mode: Option<Mode>,
     /// Finds out what the file is. `None` means that it is no text.
-    look: Option<Task<Option<Text>>>,
-    text: Part<Text>,
-    /// As soon as there is a text.
+    look: Option<Task<Option<Reading>>>,
+    text: Part<Reading>,
+    /// As soon as there is a text. Long ones have none.
     colors: Option<Colors>,
     blocks: Blocks,
     picture: Part<Picture>,
@@ -95,6 +105,11 @@ pub struct Sheet {
     start: Instant,
     /// Whether the user may be asked for something, such as a password.
     asks: bool,
+}
+
+fn read_long(place: &Location, size: u64, start: &[u8]) -> Reading {
+    let text = LongText::new(place.clone(), size, start, None);
+    Reading::Long(Box::new(Long::new(place.clone(), text)))
 }
 
 fn get_ready(place: &Location, asks: bool, wish: &Wish) -> Result<()> {
@@ -154,21 +169,30 @@ impl Sheet {
         self.mode = Some(mode);
     }
 
-    fn load_text(&mut self, ui: &Ui, encoding: Option<&'static encoding_rs::Encoding>) {
-        let (place, asks) = (self.place.clone(), self.asks);
+    fn load_text(&mut self, ui: &Ui) {
+        let (place, asks, size) = (self.place.clone(), self.asks, self.entry.size);
         self.text = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
             get_ready(&place, asks, wish)?;
             let go_on = |_: &[u8]| !wish.is_gone();
+            if size > TEXT_LIMIT {
+                let (data, _) = content::read_start(&place, BLOCK, go_on)?;
+                return Ok(read_long(&place, size, &data));
+            }
             let (data, is_complete) = content::read_start(&place, TEXT_LIMIT, go_on)?;
-            Ok(Text::new(data, is_complete, encoding))
+            Ok(Reading::Short(Text::new(data, is_complete, None)))
         }));
     }
 
     /// Reads the file as text, but only its start if it is none.
-    fn look(&self, ui: &Ui) -> Task<Option<Text>> {
-        let (place, asks) = (self.place.clone(), self.asks);
+    fn look(&self, ui: &Ui) -> Task<Option<Reading>> {
+        let (place, asks, size) = (self.place.clone(), self.asks, self.entry.size);
         Task::start_with(ui.ctx(), move |wish| {
             get_ready(&place, asks, wish)?;
+            if size > TEXT_LIMIT {
+                let go_on = |_: &[u8]| !wish.is_gone();
+                let (data, _) = content::read_start(&place, BLOCK, go_on)?;
+                return Ok((!is_binary(&data)).then(|| read_long(&place, size, &data)));
+            }
             let mut is_text = true;
             let go_on = |data: &[u8]| {
                 is_text = !is_binary(data);
@@ -179,7 +203,7 @@ impl Sheet {
                 return Ok(None);
             }
             let (data, is_complete) = result?;
-            Ok(Some(Text::new(data, is_complete, None)))
+            Ok(Some(Reading::Short(Text::new(data, is_complete, None))))
         })
     }
 
@@ -204,13 +228,30 @@ impl Sheet {
             || matches!(self.text, Part::Loading(_))
             || matches!(self.picture, Part::Loading(_))
             || self.blocks.is_loading()
+            || self.long().is_some_and(Long::is_loading)
             || self.is_seeking()
             || Instant::now() < self.start
     }
 
     /// Whether the picture on the screen is going to change without the user.
     pub fn is_busy(&self) -> bool {
-        self.is_loading() || self.colors.as_ref().is_some_and(Colors::is_busy)
+        self.is_loading()
+            || self.long().is_some_and(Long::is_counting)
+            || self.colors.as_ref().is_some_and(Colors::is_busy)
+    }
+
+    fn long(&self) -> Option<&Long> {
+        match &self.text {
+            Part::Ready(Reading::Long(long)) => Some(long),
+            _ => None,
+        }
+    }
+
+    fn long_mut(&mut self) -> Option<&mut Long> {
+        match &mut self.text {
+            Part::Ready(Reading::Long(long)) => Some(long),
+            _ => None,
+        }
     }
 
     pub fn has_picture(&self) -> bool {
@@ -247,18 +288,31 @@ impl Sheet {
         } else {
             self.look = Some(self.look(ui));
         }
-        if let (Part::Ready(text), None) = (&self.text, &self.colors) {
+        // Reading a large file from far away takes too long to do it unasked.
+        let is_near = self.place.fs.native_path(&self.place.path).is_some();
+        if let Some(long) = self.long_mut() {
+            long.poll(ui.ctx());
+            if is_near {
+                long.count(ui.ctx());
+            }
+        }
+        if let (Part::Ready(Reading::Short(text)), None) = (&self.text, &self.colors) {
             let name = format::name(&self.entry);
             self.colors = Some(Colors::new(ui.ctx(), &name, text.whole()));
         }
         match self.mode {
-            Some(Mode::Text) if matches!(self.text, Part::Unknown) => self.load_text(ui, None),
+            Some(Mode::Text) if matches!(self.text, Part::Unknown) => self.load_text(ui),
             Some(Mode::Picture) if matches!(self.picture, Part::Unknown) => self.load_picture(ui),
             _ => {}
         }
     }
 
     pub fn scroll(&mut self, rows: i64) {
+        if self.mode == Some(Mode::Text)
+            && let Some(long) = self.long_mut()
+        {
+            return long.scroll(rows);
+        }
         let top = match self.mode {
             Some(Mode::Bytes) => &mut self.byte_rows.top,
             _ => &mut self.text_rows.top,
@@ -268,10 +322,15 @@ impl Sheet {
     }
 
     /// Goes to the next place with these words. Returns `None` if there is no text to look
-    /// into.
-    pub fn find(&mut self, words: &Words, backwards: bool) -> Option<bool> {
-        let Part::Ready(text) = &self.text else {
-            return None;
+    /// into, or if it takes a while.
+    pub fn find(&mut self, words: Words, backwards: bool, context: &Context) -> Option<bool> {
+        let text = match &mut self.text {
+            Part::Ready(Reading::Short(text)) => text,
+            Part::Ready(Reading::Long(long)) => {
+                long.seek(words, backwards, context);
+                return None;
+            }
+            _ => return None,
         };
         let from = match &self.found {
             Some(found) if backwards => found.start,
@@ -287,7 +346,7 @@ impl Sheet {
     }
 
     fn reveal(&mut self) {
-        if let (Part::Ready(text), Some(found)) = (&self.text, &self.found) {
+        if let (Part::Ready(Reading::Short(text)), Some(found)) = (&self.text, &self.found) {
             // Some lines above it help to understand it.
             self.text_rows.top = text.row_at(found.start).saturating_sub(4) as u64;
         }
@@ -307,12 +366,15 @@ impl Sheet {
     }
 
     pub fn is_seeking(&self) -> bool {
-        self.seeking.is_some()
+        self.seeking.is_some() || self.long().is_some_and(Long::is_seeking)
     }
 
     /// Whether something was found, once, as soon as this is known.
     pub fn take_answer(&mut self) -> Option<Result<bool>> {
-        let result = self.seeking.as_ref()?.poll()?;
+        let Some(seeking) = &self.seeking else {
+            return self.long_mut()?.take_answer();
+        };
+        let result = seeking.poll()?;
         self.seeking = None;
         Some(result.map(|found| {
             let is_found = found.is_some();
@@ -331,10 +393,13 @@ impl Sheet {
     /// Nobody waits for what is looked for anymore.
     pub fn stop_seeking(&mut self) {
         self.seeking = None;
+        if let Some(long) = self.long_mut() {
+            long.stop_seeking();
+        }
     }
 
     /// Goes to a line of a text or to a position in a file. Returns whether it is one.
-    pub fn go_to(&mut self, place: &str) -> bool {
+    pub fn go_to(&mut self, place: &str, context: &Context) -> bool {
         if self.mode == Some(Mode::Bytes) {
             let digits = place.strip_prefix("0x").unwrap_or(place);
             let Ok(position) = u64::from_str_radix(digits, 16) else {
@@ -345,8 +410,16 @@ impl Sheet {
             self.reveal_bytes();
             return true;
         }
-        let (Part::Ready(text), Ok(number)) = (&self.text, place.parse::<u32>()) else {
+        let Ok(number) = place.parse::<u32>() else {
             return false;
+        };
+        let text = match &mut self.text {
+            Part::Ready(Reading::Short(text)) => text,
+            Part::Ready(Reading::Long(long)) => {
+                long.go_to(number.into(), context);
+                return true;
+            }
+            _ => return false,
         };
         let mut rows = text.rows.iter().enumerate().rev();
         let is_line = |row: &Row| row.number.is_some_and(|other| other <= number);
@@ -360,10 +433,12 @@ impl Sheet {
 
     /// Lets the user choose the encoding of a text.
     pub fn encodings(&mut self, ui: &mut Ui) {
-        let Part::Ready(text) = &mut self.text else {
-            return;
+        let known = match &self.text {
+            Part::Ready(Reading::Short(text)) => text.encoding,
+            Part::Ready(Reading::Long(long)) => long.encoding(),
+            _ => return,
         };
-        let mut encoding = text.encoding;
+        let mut encoding = known;
         ComboBox::from_id_salt("encoding")
             .selected_text(encoding.name())
             .show_ui(ui, |ui| {
@@ -371,13 +446,20 @@ impl Sheet {
                     ui.selectable_value(&mut encoding, *choice, choice.name());
                 }
             });
-        if encoding != text.encoding {
-            let data = std::mem::take(&mut text.data);
-            *text = Text::new(data, text.is_complete, Some(encoding));
-            if let Some(colors) = &self.colors {
-                colors.set_text(text.whole());
+        if encoding == known {
+            return;
+        }
+        match &mut self.text {
+            Part::Ready(Reading::Short(text)) => {
+                let data = std::mem::take(&mut text.data);
+                *text = Text::new(data, text.is_complete, Some(encoding));
+                if let Some(colors) = &self.colors {
+                    colors.set_text(text.whole());
+                }
+                self.found = None;
             }
-            self.found = None;
+            Part::Ready(Reading::Long(long)) => long.set_encoding(encoding, ui.ctx()),
+            _ => {}
         }
     }
 
@@ -404,7 +486,8 @@ impl Sheet {
     pub fn facts(&self) -> Vec<String> {
         let mut facts = vec![format::size(self.entry.size)];
         match (self.mode, &self.text, &self.picture) {
-            (Some(Mode::Text), Part::Ready(text), _) => {
+            (Some(Mode::Text), Part::Ready(Reading::Long(long)), _) => facts.extend(long.facts()),
+            (Some(Mode::Text), Part::Ready(Reading::Short(text)), _) => {
                 let lines = text.rows.iter().filter_map(|row| row.number).next_back();
                 facts.push(fill(t().lines, &[&lines.unwrap_or(0)]));
                 if !text.is_complete {
@@ -422,6 +505,7 @@ impl Sheet {
     pub fn body(&mut self, ui: &mut Ui, wrap: bool) {
         let failure = match (self.mode, &self.text, &self.picture) {
             (Some(Mode::Text), Part::Failed(error), _) => Some(error),
+            (Some(Mode::Text), Part::Ready(Reading::Long(long)), _) => long.error(),
             (Some(Mode::Picture), _, Part::Failed(error)) => Some(error),
             (Some(Mode::Bytes), ..) => self.blocks.error.as_ref(),
             _ => None,
@@ -440,91 +524,47 @@ impl Sheet {
     }
 
     fn show_text(&mut self, ui: &mut Ui, wrap: bool) {
-        let Part::Ready(text) = &self.text else {
-            ui.centered_and_justified(|ui| ui.spinner());
-            return;
-        };
-        const HEIGHT: f32 = 18.0;
-        let count = text.rows.len() as u64;
-        let p = palette(ui);
-        let font = FontId::monospace(13.0);
-        let gutter = 9.0 * (count.to_string().len() as f32) + 14.0;
-        let room = ui.available_size() - vec2(gutter + 16.0, 0.0);
-        let visible = (room.y / HEIGHT).floor().max(1.0) as usize;
-        let last = if wrap {
-            let advance = text_width(ui, "0", font.clone());
-            last_top(text, visible, (room.x / advance) as usize)
-        } else {
-            text.rows.len().saturating_sub(visible)
-        };
-        let area = self.text_rows.show(ui, last as u64, HEIGHT);
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
-        ui.set_clip_rect(area);
-        let mut top = area.top();
-        let found = self.found.clone();
-        let found_row = found.as_ref().map(|found| text.row_at(found.start));
-        let mut look = self.colors.as_ref().map(Colors::look);
-        let mut draw = |ui: &mut Ui, wrap: bool| {
-            for index in self.text_rows.top..count {
-                if top > area.bottom() {
-                    break;
-                }
-                let index = index as usize;
-                let row = text.row(index);
-                let (line_index, offset) = text.place(index);
-                let pieces = look.as_mut().map_or(&[][..], |look| look.line(line_index));
-                let mut job = LayoutJob::default();
-                let start = text.range(index).start;
-                for (range, kind) in parts(row, offset, pieces) {
-                    let color = kind.map_or(p.text, |kind| kind.color(p));
-                    for (range, is_found) in split(range, start, found.as_ref()) {
-                        let mut format = TextFormat::simple(font.clone(), color);
-                        if is_found {
-                            format.background = p.accent.gamma_multiply(0.45);
-                        }
-                        job.append(&row[range].replace('\t', "    "), 0.0, format);
-                    }
-                }
-                let left = area.left() + gutter;
-                let place = Rect::from_min_max(egui::pos2(left, top), area.right_bottom());
-                let mut row_ui = ui.new_child(UiBuilder::new().max_rect(place).id_salt(index));
-                let background = ui.painter().add(egui::Shape::Noop);
-                let label = Label::new(job).selectable(true);
-                let label = if wrap { label.wrap() } else { label.extend() };
-                let response = row_ui.add(label);
-                let height = response.rect.height().max(HEIGHT);
-                let whole = Rect::from_x_y_ranges(area.x_range(), top..=top + height);
-                if found_row == Some(index) {
-                    let shape = egui::Shape::rect_filled(whole, 3.0, p.accent_fill());
-                    ui.painter().set(background, shape);
-                }
-                if let Some(number) = text.rows[index].number {
-                    let place = Rect::from_min_size(whole.min, vec2(gutter - 12.0, HEIGHT));
-                    let font = FontId::monospace(11.5);
-                    line(ui, place, &number.to_string(), font, p.faint, Align::Max);
-                }
-                top += height;
+        let text = match &mut self.text {
+            Part::Ready(Reading::Long(long)) => return long.show(ui, wrap),
+            Part::Ready(Reading::Short(text)) => text,
+            _ => {
+                ui.centered_and_justified(|ui| ui.spinner());
+                return;
             }
         };
-        if wrap {
-            draw(&mut ui, true);
-        } else {
-            ScrollArea::horizontal()
-                .auto_shrink(false)
-                .show(&mut ui, |ui| {
-                    let width = ui
-                        .data(|data| data.get_temp::<f32>(Id::new("viewer-width")))
-                        .unwrap_or(area.width());
-                    ui.set_width(width);
-                    draw(ui, false);
-                    let widest = (self.text_rows.top..count.min(self.text_rows.top + 100))
-                        .map(|index| text.row(index as usize).chars().count())
-                        .max();
-                    let width = widest.unwrap_or(0) as f32 * 8.0 + gutter + 20.0;
-                    let width = width.max(area.width());
-                    ui.data_mut(|data| data.insert_temp(Id::new("viewer-width"), width));
-                });
-        }
+        let count = text.rows.len();
+        let frame = Frame::new(ui, count.to_string().len(), wrap);
+        let texts = (0..count).rev().map(|index| text.row(index));
+        let last = frame.last_top(texts, count);
+        let area = self.text_rows.show(ui, last as u64, HEIGHT);
+        let top = self.text_rows.top as usize;
+        let near = top..count.min(top + 100);
+        let widest = near.map(|index| text.row(index).chars().count()).max();
+        let p = palette(ui);
+        let mark = p.accent.gamma_multiply(0.45);
+        let found = self.found.as_ref();
+        let found_row = found.map(|found| text.row_at(found.start));
+        let mut look = self.colors.as_ref().map(Colors::look);
+        let rows = (top..count).map(|index| {
+            let row = text.row(index);
+            let (line_index, offset) = text.place(index);
+            let pieces = look.as_mut().map_or(&[][..], |look| look.line(line_index));
+            let start = text.range(index).start;
+            let found = found
+                .map(|found| found.start.saturating_sub(start)..found.end.saturating_sub(start));
+            let mut job = LayoutJob::default();
+            for (range, kind) in parts(row, offset, pieces) {
+                let color = kind.map_or(p.text, |kind| kind.color(p));
+                add(&mut job, row, range, found.as_ref(), color, mark);
+            }
+            Drawn {
+                id: index as u64,
+                job,
+                number: text.rows[index].number.map(u64::from),
+                is_marked: found_row == Some(index),
+            }
+        });
+        draw(ui, area, &frame, widest.unwrap_or(0), rows);
     }
 
     fn show_bytes(&mut self, ui: &mut Ui) {
@@ -626,37 +666,4 @@ impl Sheet {
                 });
             });
     }
-}
-
-/// The row at the top when the end of a text is on the screen, if rows are
-/// broken after `width` characters.
-/// Cuts a part of a row, which begins at `start` in the text, where `found` begins and ends.
-fn split(
-    part: Range<usize>,
-    start: usize,
-    found: Option<&Range<usize>>,
-) -> impl Iterator<Item = (Range<usize>, bool)> {
-    let found = found.cloned().unwrap_or_default();
-    let place = |at: usize| at.saturating_sub(start).clamp(part.start, part.end);
-    let (from, to) = (place(found.start), place(found.end));
-    let parts = [
-        (part.start..from, false),
-        (from..to, true),
-        (to..part.end, false),
-    ];
-    parts.into_iter().filter(|(part, _)| part.start < part.end)
-}
-
-fn last_top(text: &Text, visible: usize, width: usize) -> usize {
-    let mut used = 0;
-    for index in (0..text.rows.len()).rev() {
-        // Characters outside ASCII can be twice as wide.
-        let row = text.row(index);
-        let length = row.chars().map(|c| if c.is_ascii() { 1 } else { 2 });
-        used += length.sum::<usize>().div_ceil(width.max(1)).max(1);
-        if used > visible {
-            return (index + 1).min(text.rows.len() - 1);
-        }
-    }
-    0
 }
