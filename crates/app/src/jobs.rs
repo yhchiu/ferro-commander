@@ -142,9 +142,10 @@ impl Jobs {
 pub fn target(action: &Action) -> Option<String> {
     match action {
         Action::Copy(transfer) | Action::Move(transfer) => Some(format::location(&transfer.to)),
-        Action::Extract { to, .. } | Action::Split { to, .. } | Action::Combine { to, .. } => {
-            Some(format::location(to))
-        }
+        Action::Extract { to, .. }
+        | Action::Split { to, .. }
+        | Action::Combine { to, .. }
+        | Action::Link { to, .. } => Some(format::location(to)),
         _ => None,
     }
 }

@@ -12,6 +12,7 @@ use std::{
     path::{Component, Path, PathBuf, Prefix},
     time::SystemTime,
 };
+use windows_sys::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
@@ -21,7 +22,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 /// Creating symbolic links needs a privilege that ordinary accounts lack, so
-/// links are copied as the files they point to.
+/// links are copied as the files they point to. The user can still ask for one.
 pub const CAPS: Caps = Caps::SET_MARKS;
 
 /// Folder of the virtual tree that holds network shares: `\\server\share`
@@ -307,8 +308,29 @@ pub fn set_marks(path: &Path, readonly: Option<bool>, hidden: Option<bool>) -> R
     Ok(check(success)?)
 }
 
-pub fn create_symlink(_path: &Path, _target: &Path) -> Result<()> {
-    Err(ErrorKind::Unsupported.into())
+pub fn create_symlink(path: &Path, target: &Path) -> Result<()> {
+    // There are different links for folders.
+    let place = path.parent().unwrap_or(path).join(target);
+    let result = if place.is_dir() {
+        std::os::windows::fs::symlink_dir(target, path)
+    } else {
+        std::os::windows::fs::symlink_file(target, path)
+    };
+    result.map_err(link_error)?;
+    // Wine says that it has created one, and does nothing.
+    path.symlink_metadata()
+        .map_err(|_| VfsError::from(ErrorKind::Unsupported))?;
+    Ok(())
+}
+
+fn link_error(error: io::Error) -> VfsError {
+    let has_no_right = error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD as i32);
+    let mut result = VfsError::from(error);
+    if has_no_right {
+        result.kind = ErrorKind::PermissionDenied;
+        result.detail = Some(VfsError::NO_RIGHT_TO_LINK.to_owned());
+    }
+    result
 }
 
 pub fn space(path: &Path) -> Result<Space> {
@@ -437,6 +459,19 @@ mod tests {
         ] {
             assert_eq!(parse(typed, &base).as_str(), expected, "{typed}");
         }
+    }
+
+    #[test]
+    fn users_without_the_right_to_create_links_learn_about_it() {
+        let error = |code| link_error(io::Error::from_raw_os_error(code));
+        let refused = error(1314);
+        assert_eq!(refused.kind, ErrorKind::PermissionDenied);
+        assert_eq!(refused.detail.unwrap(), VfsError::NO_RIGHT_TO_LINK);
+        let denied = error(5);
+        assert_eq!(
+            (denied.kind, denied.detail),
+            (ErrorKind::PermissionDenied, None)
+        );
     }
 
     #[test]

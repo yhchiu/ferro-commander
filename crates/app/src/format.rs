@@ -171,6 +171,11 @@ pub fn error(error: &VfsError) -> String {
     let t = t();
     let text = match error.kind {
         ErrorKind::NotFound => t.err_not_found,
+        ErrorKind::PermissionDenied
+            if error.detail.as_deref() == Some(VfsError::NO_RIGHT_TO_LINK) =>
+        {
+            t.err_no_right_to_link
+        }
         ErrorKind::PermissionDenied => t.err_denied,
         ErrorKind::AlreadyExists => t.err_exists,
         ErrorKind::NotEmpty => t.err_not_empty,
@@ -224,6 +229,14 @@ pub fn parse_size(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_right_is_explained() {
+        let mut denied = VfsError::from(ErrorKind::PermissionDenied);
+        assert_eq!(error(&denied), t().err_denied);
+        denied.detail = Some(VfsError::NO_RIGHT_TO_LINK.to_owned());
+        assert_eq!(error(&denied), t().err_no_right_to_link);
+    }
 
     #[test]
     fn sizes_have_three_digits() {

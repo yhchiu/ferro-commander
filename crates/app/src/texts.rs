@@ -30,6 +30,7 @@ texts! {
     cmd_rename: "Rename", "重新命名";
     cmd_new_folder: "New folder", "新增資料夾";
     cmd_new_file: "New file", "新增檔案";
+    cmd_create_link: "New link", "新增連結";
     cmd_trash: "Delete", "刪除";
     cmd_delete: "Delete permanently", "永久刪除";
     cmd_multi_rename: "Rename many", "批次重新命名";
@@ -166,6 +167,7 @@ texts! {
     err_other: "Something went wrong.", "發生錯誤。";
     err_exists: "It exists already.", "已經存在。";
     err_denied: "You do not have permission.", "沒有權限。";
+    err_no_right_to_link: "Windows lets only administrators create symbolic links, unless the developer mode is on, which Windows 10 and later have. For files, a hard link needs no special right.", "Windows 只讓系統管理員建立符號連結，除非開啟開發人員模式（Windows 10 以後才有）。檔案可以改用硬連結，不需要特別的權限。";
     err_not_empty: "The folder is not empty.", "資料夾不是空的。";
     err_no_space: "The disk is full.", "磁碟空間不足。";
     err_read_only: "The file system is read-only.", "檔案系統是唯讀的。";
@@ -184,6 +186,15 @@ texts! {
     follow_links: "Copy what links lead to, not the links", "複製連結指向的內容，而不是連結本身";
     name: "Name", "名稱";
     new_name: "New name", "新名稱";
+
+    link_title: "Create a link to {0}", "建立{0}的連結";
+    symbolic_link: "Symbolic link", "符號連結";
+    symbolic_link_note: "Leads to a path, whatever is there.", "指向一個路徑，不論那裡有什麼。";
+    relative_link: "The path starts at the folder of the link", "路徑從連結所在的資料夾開始";
+    hard_link: "Hard link", "硬連結";
+    hard_link_note: "Another name of the same file, which has to be on the same drive. Folders cannot have one.", "同一個檔案的另一個名稱，必須在同一個磁碟上。資料夾不能有硬連結。";
+    no_link_there: "Links only lead to places in the same file system.", "連結只能指向同一個檔案系統裡的位置。";
+    no_links_here: "There are no links here.", "這裡沒有連結功能。";
     pack_title: "Pack {0}", "壓縮{0}";
     pack: "Pack", "壓縮";
     new_archive: "New archive", "新的壓縮檔";
@@ -558,6 +569,7 @@ texts! {
     split_title: "Split {0}", "分割{0}";
     split: "Split", "分割";
     splitting: "Splitting {0}", "正在分割{0}";
+    linking: "Creating links to {0}", "正在建立{0}的連結";
     size_of_parts: "Size of a part", "每一份的大小";
     other_size: "Other…", "其他…";
     typed_size: "Bytes, or with a unit", "位元組數，或加上單位";

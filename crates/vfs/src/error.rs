@@ -8,6 +8,7 @@ pub type Result<T, E = VfsError> = std::result::Result<T, E>;
 #[serde(rename_all = "snake_case")]
 pub enum ErrorKind {
     NotFound,
+    /// `VfsError::detail` can be [`VfsError::NO_RIGHT_TO_LINK`].
     PermissionDenied,
     AlreadyExists,
     NotEmpty,
@@ -47,6 +48,9 @@ pub struct VfsError {
 }
 
 impl VfsError {
+    /// Windows does not let this user create symbolic links anywhere.
+    pub const NO_RIGHT_TO_LINK: &str = "no_right_to_link";
+
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,

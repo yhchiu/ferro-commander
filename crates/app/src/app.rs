@@ -77,6 +77,7 @@ use together::Together;
 
 mod checksums;
 mod comparing;
+mod links;
 mod parts;
 mod together;
 
@@ -1873,6 +1874,7 @@ impl App {
             Command::Checksums => self.ask_sums(side),
             Command::Verify => self.verify(side),
             Command::Split => self.ask_split(side),
+            Command::CreateLink => self.ask_link(side),
             Command::Combine => self.ask_combine(side),
             Command::ArchiveOptions => {
                 let at = self.tab().location.clone();

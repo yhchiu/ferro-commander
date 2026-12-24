@@ -2,6 +2,7 @@
 
 mod attributes;
 mod checksum;
+mod links;
 mod parts;
 mod sync;
 
@@ -100,6 +101,13 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
             items,
             attributes,
         } => runner.change(fs, items, attributes),
+        Action::Link {
+            fs,
+            items,
+            to,
+            new_name,
+            kind,
+        } => runner.link(fs, items, to, new_name.as_deref(), *kind),
         Action::Delete { fs, items } => runner.delete(fs, items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
         Action::Sync {
@@ -584,7 +592,7 @@ impl Runner<'_> {
         if !is_link && let Some(parent) = self.open_folders.last() {
             return Ok(parent.child(&entry.name));
         }
-        let place = real_path(fs, path, &mut self.real_paths)?;
+        let place = links::real_path(fs, path, &mut self.real_paths)?;
         if self
             .open_folders
             .iter()
@@ -1862,52 +1870,6 @@ fn totals(nodes: &[Node]) -> (u64, u64) {
         };
         (items + 1 + inner_items, bytes + own + inner_bytes)
     })
-}
-
-/// How many links there can be on the way to something, as on Linux.
-const MOST_LINKS: usize = 40;
-
-/// Where something is without any links on the way.
-fn real_path(fs: &dyn Vfs, path: &VPath, known: &mut HashMap<VPath, VPath>) -> Result<VPath> {
-    if let Some(native) = fs.native_path(path) {
-        return Ok(LocalFs::real_path(&native)?);
-    }
-    let mut links = 0;
-    let mut place = VPath::root();
-    let mut names: Vec<_> = path.as_str().rsplit('/').map(str::to_owned).collect();
-    while let Some(name) = names.pop() {
-        match &name[..] {
-            "" | "." => continue,
-            ".." => {
-                place = place.parent().unwrap_or(place);
-                continue;
-            }
-            _ => {}
-        }
-        let next = place.child(&name);
-        if let Some(real) = known.get(&next) {
-            place = real.clone();
-            continue;
-        }
-        let entry = fs.stat(&next)?;
-        if !entry.kind.is_link() {
-            known.insert(next.clone(), next.clone());
-            place = next;
-            continue;
-        }
-        links += 1;
-        let target = entry.link_target.filter(|_| links <= MOST_LINKS);
-        let Some(target) = target else {
-            let reason = "it is unknown where the link leads";
-            return Err(VfsError::new(ErrorKind::Unsupported, reason));
-        };
-        // There may be links on the way to the target, too.
-        if target.starts_with('/') {
-            place = VPath::root();
-        }
-        names.extend(target.rsplit('/').map(str::to_owned));
-    }
-    Ok(place)
 }
 
 /// Creates the same link at the target.

@@ -213,7 +213,11 @@ pub fn set_marks(_path: &Path, _readonly: Option<bool>, _hidden: Option<bool>) -
 }
 
 pub fn create_symlink(path: &Path, target: &Path) -> Result<()> {
-    Ok(std::os::unix::fs::symlink(target, path)?)
+    std::os::unix::fs::symlink(target, path).map_err(|error| match error.raw_os_error() {
+        // Nobody may create them where the file system has none.
+        Some(libc::EPERM) => VfsError::new(ErrorKind::Unsupported, error.to_string()),
+        _ => error.into(),
+    })
 }
 
 pub fn space(path: &Path) -> Result<Space> {

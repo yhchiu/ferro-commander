@@ -6,6 +6,7 @@ use super::{
     complaint,
     connect::{self, ConnectForm},
     extract::ExtractForm,
+    links::LinkForm,
     note,
     pack::PackForm,
     pane::select,
@@ -59,6 +60,7 @@ pub enum Dialog {
     ArchiveOptions(ArchiveOptions),
     /// Asks how to cut files into parts.
     Split(SplitForm),
+    Link(LinkForm),
     Combine(CombineForm),
     /// Asks for checksums.
     Sum(SumForm),
@@ -124,6 +126,7 @@ impl Open {
             Dialog::Pack(form) => form.show(context, id, is_new, acts),
             Dialog::ArchiveOptions(form) => form.show(context, id, is_new, acts),
             Dialog::Split(form) => form.show(context, id, is_new, acts),
+            Dialog::Link(form) => form.show(context, id, is_new, acts),
             Dialog::Combine(form) => form.show(context, id, is_new, acts),
             Dialog::Sum(form) => form.show(context, id, is_new, acts),
             Dialog::Proof(form) => form.show(context, id, is_new, acts),

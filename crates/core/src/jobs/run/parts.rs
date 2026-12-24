@@ -316,7 +316,7 @@ impl Runner<'_> {
 
     /// Does the work for some files with `work`, which gets where to read and where to
     /// write. Asks before if there is too little space.
-    fn work_in(
+    pub(super) fn work_in(
         &mut self,
         fs: &Arc<dyn Vfs>,
         to: &Location,
@@ -357,7 +357,7 @@ impl Runner<'_> {
         Ok(())
     }
 
-    fn read_names(&mut self, fs: &Arc<dyn Vfs>, folder: &VPath) -> Step<Option<Names>> {
+    pub(super) fn read_names(&mut self, fs: &Arc<dyn Vfs>, folder: &VPath) -> Step<Option<Names>> {
         self.attempt(folder, |_| Names::read_or_create(&**fs, folder))
     }
 

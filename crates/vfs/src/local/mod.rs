@@ -49,6 +49,11 @@ impl LocalFs {
         Ok(os::from_native(&fs::canonicalize(path)?))
     }
 
+    /// What a symbolic link has to say in order to lead to this path.
+    pub fn target_text(path: &VPath) -> Option<String> {
+        Some(names::from_os(os::to_native(path)?.as_os_str()))
+    }
+
     /// The path in the notation of the operating system, for display.
     pub fn show(path: &VPath) -> String {
         os::show(path)

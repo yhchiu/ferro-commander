@@ -9,9 +9,10 @@ use crate::{
     Location,
     attributes::Attributes,
     checksum,
+    location::same_fs,
     sync::{Plan, Side, Step},
 };
-use ferro_vfs::{Entry, VPath, Vfs, VfsError};
+use ferro_vfs::{Caps, Entry, VPath, Vfs, VfsError};
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,
@@ -114,6 +115,16 @@ pub enum Action {
         items: Vec<VPath>,
         attributes: Attributes,
     },
+    /// Creates links to items.
+    Link {
+        fs: Arc<dyn Vfs>,
+        items: Vec<VPath>,
+        /// The folder for the links.
+        to: Location,
+        /// Only for a single item.
+        new_name: Option<String>,
+        kind: LinkKind,
+    },
     Delete {
         fs: Arc<dyn Vfs>,
         items: Vec<VPath>,
@@ -130,6 +141,28 @@ pub enum Action {
         trash: bool,
         options: CopyOptions,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkKind {
+    /// Leads to a path, whatever is there.
+    Symbolic {
+        /// Whether the path starts at the folder of the link.
+        is_relative: bool,
+    },
+    /// Another name of a file, which exists as long as it has one.
+    Hard,
+}
+
+impl LinkKind {
+    /// Whether there can be such links in `to` that lead to something in `from`.
+    pub fn is_possible(self, from: &Arc<dyn Vfs>, to: &Arc<dyn Vfs>) -> bool {
+        let caps = to.caps();
+        // Windows has symbolic links, too, but not everybody may create them. That is why
+        // it does not claim to have them.
+        let has_links = self != LinkKind::Hard && caps.has(Caps::SYMLINK);
+        same_fs(from, to) && (has_links || caps.has(Caps::LOCAL))
+    }
 }
 
 /// Where checksums go.
@@ -187,7 +220,9 @@ impl Action {
                 folders
             }
             Action::Check(_) | Action::Verify(_) => Vec::new(),
-            Action::Split { to, .. } | Action::Combine { to, .. } => vec![to.clone()],
+            Action::Split { to, .. } | Action::Combine { to, .. } | Action::Link { to, .. } => {
+                vec![to.clone()]
+            }
             Action::Sum {
                 fs, items, save, ..
             } => match save {

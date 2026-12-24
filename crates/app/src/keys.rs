@@ -56,6 +56,7 @@ commands! {
     MultiRename: cmd_multi_rename, icon::TEXT_AA;
     NewFolder: cmd_new_folder, icon::FOLDER_PLUS;
     NewFile: cmd_new_file, icon::FILE_PLUS;
+    CreateLink: cmd_create_link, icon::LINK_SIMPLE;
     Trash: cmd_trash, icon::TRASH;
     Delete: cmd_delete, icon::X_CIRCLE;
     Properties: cmd_properties, icon::INFO;

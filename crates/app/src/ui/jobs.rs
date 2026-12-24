@@ -68,6 +68,7 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Verify(_) => (t().proving, icon::SHIELD_CHECK),
         Action::Split { .. } => (t().splitting, icon::ARROWS_SPLIT),
         Action::Combine { .. } => (t().combining, icon::ARROWS_MERGE),
+        Action::Link { .. } => (t().linking, icon::LINK_SIMPLE),
         Action::Trash { .. } => (t().trashing, icon::TRASH),
         Action::Delete { .. } => (t().deleting, icon::TRASH),
         Action::Change { .. } => (t().changing, icon::SLIDERS_HORIZONTAL),
@@ -82,6 +83,7 @@ fn items(action: &Action) -> Vec<VPath> {
         Action::Trash { items, .. }
         | Action::Delete { items, .. }
         | Action::Change { items, .. }
+        | Action::Link { items, .. }
         | Action::Sum { items, .. }
         | Action::Split { items, .. } => items.clone(),
         Action::Combine { items, .. } => {
