@@ -137,6 +137,7 @@ const GO: Items = &[
     Some(Command::Root),
     Some(Command::Home),
     Some(Command::GoTo),
+    Some(Command::OpenTrash),
     Some(Command::Favorite),
     None,
     Some(Command::OtherPane),

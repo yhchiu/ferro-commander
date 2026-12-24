@@ -228,6 +228,11 @@ texts! {
     trash_title: "Move {0} to the trash?", "將{0}移到資源回收筒？";
     delete_title: "Delete {0} permanently?", "永久刪除{0}？";
     delete_note: "This cannot be undone.", "此動作無法復原。";
+    trash: "Trash", "資源回收筒";
+    trash_is_empty: "The trash is empty", "資源回收筒是空的";
+    empty_trash: "Empty trash", "清空資源回收筒";
+    empty_trash_title: "Empty the trash?", "清空資源回收筒？";
+    restore: "Restore", "還原";
     no_trash_note: "There is no trash here. This cannot be undone.", "這裡沒有資源回收筒，此動作無法復原。";
     and_more: "… and {0} more", "……以及另外 {0} 個";
     create: "Create", "建立";
@@ -292,6 +297,7 @@ texts! {
     moving: "Moving {0} to {1}", "正在移動{0}到 {1}";
     trashing: "Moving {0} to the trash", "正在將{0}移到資源回收筒";
     deleting: "Deleting {0}", "正在刪除{0}";
+    restoring: "Restoring {0}", "正在還原{0}";
     changing: "Changing the attributes of {0}", "正在變更{0}的屬性";
     queued: "Waiting for other work", "等待其他工作";
     scanning: "Counting files", "計算檔案數量";

@@ -11,8 +11,9 @@ use crate::{
     checksum,
     location::same_fs,
     sync::{Plan, Side, Step},
+    trash::Trashed,
 };
-use ferro_vfs::{Caps, Entry, VPath, Vfs, VfsError};
+use ferro_vfs::{Caps, Entry, LocalFs, VPath, Vfs, VfsError};
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,
@@ -134,6 +135,10 @@ pub enum Action {
         fs: Arc<dyn Vfs>,
         items: Vec<VPath>,
     },
+    /// Puts items from the trash back to where they were.
+    Restore(Vec<Trashed>),
+    /// Deletes items in the trash for good.
+    Purge(Vec<Trashed>),
     /// Makes two folders the same, as far as the user agreed to it.
     Sync {
         plan: Arc<Plan>,
@@ -220,6 +225,12 @@ impl Action {
                 folders
             }
             Action::Check(_) | Action::Verify(_) => Vec::new(),
+            Action::Restore(items) => {
+                let items: Vec<_> = items.iter().map(|item| item.original.clone()).collect();
+                let local: Arc<dyn Vfs> = Arc::new(LocalFs);
+                parents(&local, &items)
+            }
+            Action::Purge(_) => Vec::new(),
             Action::Split { to, .. } | Action::Combine { to, .. } | Action::Link { to, .. } => {
                 vec![to.clone()]
             }

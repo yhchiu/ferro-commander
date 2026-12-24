@@ -5,6 +5,7 @@ mod checksum;
 mod links;
 mod parts;
 mod sync;
+mod trash;
 
 use super::{
     Action, Answer, CopyOptions, Direct, Names, Package, Problem, Progress, Question, Shared,
@@ -110,6 +111,8 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         } => runner.link(fs, items, to, new_name.as_deref(), *kind),
         Action::Delete { fs, items } => runner.delete(fs, items),
         Action::Trash { fs, items } => runner.trash(fs.as_ref(), items),
+        Action::Restore(items) => runner.restore(items),
+        Action::Purge(items) => runner.purge(items),
         Action::Sync {
             plan,
             trash,
@@ -1766,23 +1769,6 @@ impl Runner<'_> {
             None => self.shared.lock().progress.skipped += 1,
         }
         Ok(deleted.is_some())
-    }
-
-    fn trash(&mut self, fs: &dyn Vfs, items: &[VPath]) -> Step<()> {
-        self.shared.lock().progress.items_total = items.len() as u64;
-        self.enter(State::Running);
-        for path in items {
-            self.begin(path, 0);
-            let done = self.attempt(path, |_| {
-                let native = fs.native_path(path).ok_or(ErrorKind::Unsupported)?;
-                trash(&native)
-            })?;
-            match done {
-                Some(()) => self.item_done(),
-                None => self.shared.lock().progress.skipped += 1,
-            }
-        }
-        Ok(())
     }
 }
 

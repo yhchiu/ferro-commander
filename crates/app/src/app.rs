@@ -46,6 +46,7 @@ use crate::{
         sidebar::Place,
         sync::SyncPage,
         toasts::Toasts,
+        trash::{PurgeForm, TrashPage},
         viewer::{QuickView, Series, Viewer},
     },
     watcher::Watcher,
@@ -157,6 +158,7 @@ pub enum Act {
     InstallPlugin(PathBuf),
     /// With the name of the plugin.
     AskRemovePlugin(PathBuf, String),
+    AskPurge(PurgeForm),
     RemovePlugin(PathBuf),
     OpenSettings(Category),
     ChangeKeys(keys::Changes),
@@ -810,6 +812,9 @@ impl App {
             let touched = finished.action.touched();
             self.reload_where(|tab| jobs::is_touched(&touched, tab));
             self.drives.refresh();
+            for page in &mut self.pages {
+                page.job_ended(&finished.action, &context);
+            }
             if let Action::Check(archives) = &finished.action
                 && finished.success
             {
@@ -1222,6 +1227,7 @@ impl App {
             Act::AskRemovePlugin(file, title) => {
                 self.open_dialog(Dialog::RemovePlugin(file, title));
             }
+            Act::AskPurge(form) => self.open_dialog(Dialog::Purge(form)),
             Act::RemovePlugin(file) => self.network.files.remove(file, &context),
             Act::ChangeKeys(changes) => self.settings.keys = changes,
             Act::OpenSettings(category) => self.open_settings(category),
@@ -1873,6 +1879,7 @@ impl App {
             Command::TestArchive => self.test_archives(side),
             Command::Checksums => self.ask_sums(side),
             Command::Verify => self.verify(side),
+            Command::OpenTrash => self.pages.push(Box::new(TrashPage::new(&context))),
             Command::Split => self.ask_split(side),
             Command::CreateLink => self.ask_link(side),
             Command::Combine => self.ask_combine(side),

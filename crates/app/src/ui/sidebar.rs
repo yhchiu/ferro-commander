@@ -64,6 +64,10 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
         for place in shared.places {
             folder(ui, place.icon, (place.name)(), &place.path, shared, acts);
         }
+        let (trash, _) = item(ui, icon::TRASH, t().trash, 28.0, false, false, 0);
+        if trash.clicked() {
+            acts.push(Act::Run(Command::OpenTrash));
+        }
         if !shared.settings.favorites.is_empty() {
             heading(ui, t().favorites);
             for path in &shared.settings.favorites {

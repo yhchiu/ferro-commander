@@ -70,7 +70,8 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Combine { .. } => (t().combining, icon::ARROWS_MERGE),
         Action::Link { .. } => (t().linking, icon::LINK_SIMPLE),
         Action::Trash { .. } => (t().trashing, icon::TRASH),
-        Action::Delete { .. } => (t().deleting, icon::TRASH),
+        Action::Delete { .. } | Action::Purge(_) => (t().deleting, icon::TRASH),
+        Action::Restore(_) => (t().restoring, icon::ARROW_COUNTER_CLOCKWISE),
         Action::Change { .. } => (t().changing, icon::SLIDERS_HORIZONTAL),
         Action::Sync { .. } => (t().syncing, icon::ARROWS_CLOCKWISE),
     }
@@ -100,6 +101,9 @@ fn items(action: &Action) -> Vec<VPath> {
         Action::Check(archives) => {
             let files = archives.iter().filter_map(Location::file);
             files.map(|file| file.path).collect()
+        }
+        Action::Restore(items) | Action::Purge(items) => {
+            items.iter().map(|item| item.original.clone()).collect()
         }
         Action::Sync { .. } => Vec::new(),
         Action::Verify(proofs) => {

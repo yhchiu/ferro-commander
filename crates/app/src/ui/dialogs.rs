@@ -16,6 +16,7 @@ use super::{
     question::{QuestionForm, Reply},
     report::Report,
     settings::{self, SettingsPage, Sources},
+    trash::PurgeForm,
 };
 use crate::{
     app::Act,
@@ -61,6 +62,7 @@ pub enum Dialog {
     /// Asks how to cut files into parts.
     Split(SplitForm),
     Link(LinkForm),
+    Purge(PurgeForm),
     Combine(CombineForm),
     /// Asks for checksums.
     Sum(SumForm),
@@ -127,6 +129,7 @@ impl Open {
             Dialog::ArchiveOptions(form) => form.show(context, id, is_new, acts),
             Dialog::Split(form) => form.show(context, id, is_new, acts),
             Dialog::Link(form) => form.show(context, id, is_new, acts),
+            Dialog::Purge(form) => form.show(context, id, is_new, acts),
             Dialog::Combine(form) => form.show(context, id, is_new, acts),
             Dialog::Sum(form) => form.show(context, id, is_new, acts),
             Dialog::Proof(form) => form.show(context, id, is_new, acts),
@@ -414,6 +417,28 @@ pub fn describe(names: &[String]) -> String {
     }
 }
 
+/// The first names in a box, unless there is only one, which the title tells.
+pub fn name_list(ui: &mut Ui, names: &[String]) {
+    const SHOWN: usize = 8;
+    if names.len() < 2 {
+        return;
+    }
+    let frame = Frame::new()
+        .fill(palette(ui).raised)
+        .corner_radius(theme::RADIUS)
+        .inner_margin(Margin::symmetric(12, 8));
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 3.0;
+        for name in names.iter().take(SHOWN) {
+            ui.add(egui::Label::new(name).truncate());
+        }
+        if names.len() > SHOWN {
+            note(ui, fill(t().and_more, &[&(names.len() - SHOWN)]));
+        }
+    });
+}
+
 fn names_of(paths: &[VPath]) -> Vec<String> {
     let name = |path: &VPath| ferro_vfs::names::display(path.name().unwrap_or("/")).into_owned();
     paths.iter().map(name).collect()
@@ -530,24 +555,7 @@ impl RemoveForm {
             t().trash_title
         };
         let choice = window(context, id, 460.0, &fill(title, &[&what]), |ui| {
-            const SHOWN: usize = 8;
-            if names.len() > 1 {
-                let p = palette(ui);
-                let frame = Frame::new()
-                    .fill(p.raised)
-                    .corner_radius(theme::RADIUS)
-                    .inner_margin(Margin::symmetric(12, 8));
-                frame.show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    for name in names.iter().take(SHOWN) {
-                        ui.add(egui::Label::new(name).truncate());
-                    }
-                    if names.len() > SHOWN {
-                        note(ui, fill(t().and_more, &[&(names.len() - SHOWN)]));
-                    }
-                });
-            }
+            name_list(ui, &names);
             if !has_trash {
                 note(ui, t().no_trash_note);
             } else if permanent {

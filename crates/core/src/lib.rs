@@ -19,7 +19,7 @@ pub mod seek;
 pub mod sort;
 mod streams;
 pub mod sync;
-mod trash;
+pub mod trash;
 mod walk;
 
 pub use location::Location;

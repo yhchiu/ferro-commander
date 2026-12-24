@@ -33,6 +33,7 @@ pub mod sync;
 pub mod toasts;
 pub mod toolbar;
 mod toolbar_editor;
+pub mod trash;
 pub mod viewer;
 
 use crate::{
@@ -45,7 +46,7 @@ use egui::{
     text::{LayoutJob, TextWrapping},
 };
 
-use ferro_core::Location;
+use ferro_core::{Location, jobs::Action};
 
 /// Something that takes the place of the panes until it is closed.
 pub trait Page {
@@ -66,6 +67,8 @@ pub trait Page {
 
     /// A file has other contents now.
     fn changed(&mut self, _place: &Location, _context: &Context) {}
+
+    fn job_ended(&mut self, _action: &Action, _context: &Context) {}
 
     /// The user wants to close the page or the window.
     fn want_to_leave(&mut self, acts: &mut Vec<Act>) {

@@ -84,6 +84,7 @@ commands! {
     Root: cmd_root, icon::TREE_STRUCTURE;
     Home: cmd_home, icon::HOUSE;
     GoTo: cmd_go_to, icon::SIGNPOST;
+    OpenTrash: trash, icon::TRASH;
     Refresh: cmd_refresh, icon::ARROW_CLOCKWISE;
     Filter: cmd_filter, icon::FUNNEL;
     Favorite: cmd_favorite, icon::STAR;
