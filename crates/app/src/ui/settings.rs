@@ -338,6 +338,7 @@ fn programs(ui: &mut Ui, id: Id, settings: &mut Settings) {
         let programs = [
             (t().viewer_program, &mut settings.viewer),
             (t().editor_program, &mut settings.editor),
+            (t().compare_program, &mut settings.comparer),
             (t().terminal_program, &mut settings.terminal),
         ];
         for (label, line) in programs {

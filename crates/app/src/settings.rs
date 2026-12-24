@@ -190,6 +190,7 @@ pub struct Settings {
     /// what this program can do itself.
     pub viewer: String,
     pub editor: String,
+    pub comparer: String,
     /// Command line of the terminal program. Empty for the usual one.
     pub terminal: String,
     pub proxy: Proxy,
@@ -272,6 +273,7 @@ impl Default for Settings {
             server_thumbnails: false,
             viewer: String::new(),
             editor: String::new(),
+            comparer: String::new(),
             terminal: String::new(),
             proxy: Proxy::default(),
             packing: Packing::default(),

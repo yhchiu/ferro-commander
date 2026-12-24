@@ -221,16 +221,16 @@ pub enum Problem {
     NotLocal,
 }
 
-/// The command line of a program that gets one file, at the end if the line does
-/// not say where.
-pub fn with_file(line: &str, places: &Places) -> Result<Vec<OsString>, Problem> {
+/// The command line of a program that gets files, at the end if the line does not say
+/// where.
+pub fn with_files(line: &str, places: &Places) -> Result<Vec<OsString>, Problem> {
     let mut words = words(line).ok_or(Problem::Quote)?;
     if words.is_empty() {
         return Err(Problem::Empty);
     }
     let has_place = |word: &String| word.contains("{file}") || word.contains("{files}");
     if !words.iter().any(has_place) {
-        words.push("{file}".to_owned());
+        words.push("{files}".to_owned());
     }
     fill_words(&words, places)
 }
@@ -362,7 +362,7 @@ mod tests {
             file: Some("/a b/c d.txt".into()),
             files: vec!["/a b/c d.txt".into()],
         };
-        let filled = |line: &str| with_file(line, &places);
+        let filled = |line: &str| with_files(line, &places);
         let words = |words: &[&str]| Ok(words.iter().map(OsString::from).collect::<Vec<_>>());
         assert_eq!(filled("gedit"), words(&["gedit", "/a b/c d.txt"]));
         assert_eq!(

@@ -28,6 +28,7 @@ use crate::{
     ui::{
         Page,
         archive_options::ArchiveOptions,
+        compare::File,
         connect::ConnectForm,
         dialogs::{
             Dialog, NameForm, NameKind, Open, Properties, RemoveForm, TransferForm, describe,
@@ -75,6 +76,7 @@ use std::{
 };
 
 mod checksums;
+mod comparing;
 
 const SETTINGS: &str = "settings.json";
 
@@ -137,6 +139,8 @@ pub enum Act {
     /// Leaves the page and lists items from below a folder.
     /// Some of them can be marked.
     ShowPlaces(Location, Vec<VPath>, HashSet<VPath>),
+    /// Shows how two files differ.
+    CompareFiles(Pair<File>),
     /// Something that is only possible after archives were found.
     WithArchives(Box<dyn FnOnce(&mut Archives) -> Act>),
     /// Opens an archive anew with these values for its fields.
@@ -1170,6 +1174,7 @@ impl App {
                 pane.show(base, source, None, &context);
                 pane.tab_mut().mark_when_loaded(marked);
             }
+            Act::CompareFiles(files) => self.compare_files(Some(files), &context),
             Act::WithArchives(find) => {
                 let act = find(&mut self.archives);
                 self.act(act);
@@ -1182,6 +1187,9 @@ impl App {
             }
             Act::ClosePage => self.close_page(),
             Act::Changed(place) => {
+                for page in &mut self.pages {
+                    page.changed(&place, &context);
+                }
                 if let Some(folder) = place.path.parent() {
                     let folder = Location::new(place.fs, folder);
                     self.reload_where(|tab| tab.is_about(&folder));
@@ -1689,7 +1697,7 @@ impl App {
                     file: Some(path.to_owned()),
                     files: vec![path.to_owned()],
                 };
-                self.start_words(line, toolbar::with_file(line, &places), folder);
+                self.start_words(line, toolbar::with_files(line, &places), folder);
             }
         }
     }
@@ -1941,6 +1949,10 @@ impl App {
                 } else {
                     fill(t().differences, &[&counts.0, &counts.1])
                 });
+            }
+            Command::CompareFiles => {
+                let files = self.files_to_compare();
+                self.compare_files(files, &context);
             }
             Command::Duplicates => {
                 let here = self.tab().location.clone();

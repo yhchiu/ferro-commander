@@ -70,6 +70,7 @@ commands! {
     MarkPattern: cmd_mark_pattern, icon::SELECTION_PLUS;
     UnmarkPattern: cmd_unmark_pattern, icon::SELECTION_SLASH;
     Compare: cmd_compare, icon::GIT_DIFF;
+    CompareFiles: cmd_compare_files, icon::GIT_DIFF;
     Sync: cmd_sync, icon::ARROWS_CLOCKWISE;
     Duplicates: cmd_duplicates, icon::COPY_SIMPLE;
     Sizes: cmd_sizes, icon::RULER;
@@ -155,6 +156,7 @@ const USUAL: &[(Modifiers, Key, Command)] = &[
     (CTRL, Key::D, Command::UnmarkAll),
     (CTRL, Key::I, Command::InvertMarks),
     (SHIFT, Key::F2, Command::Compare),
+    (SHIFT, Key::F3, Command::CompareFiles),
     (CTRL_SHIFT, Key::S, Command::Sync),
     (ALT, Key::S, Command::Sizes),
     (NONE, Key::Backspace, Command::Parent),

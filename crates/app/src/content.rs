@@ -236,6 +236,23 @@ impl Blocks {
     }
 }
 
+/// How many places a character takes in a font of fixed width, more or less.
+pub fn width_of(character: char) -> u64 {
+    match character {
+        '\t' => 4,
+        // Most scripts from here on are written in squares.
+        '\u{1100}'.. | '\r' => 2,
+        _ => 1,
+    }
+}
+
+pub fn width(line: &str) -> u64 {
+    match line.is_ascii() && !line.contains(['\t', '\r']) {
+        true => line.len() as u64,
+        false => line.chars().map(width_of).sum(),
+    }
+}
+
 /// How the lines of a text end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEnd {
@@ -254,11 +271,19 @@ pub struct Document {
 impl Document {
     /// Fails if writing the text back would change more than the user did.
     pub fn read(data: &[u8]) -> Result<Self> {
-        let (encoding, mark) = detect(data);
-        let (text, has_failed) = encoding.decode_without_bom_handling(&data[mark..]);
-        if has_failed || is_binary(data) {
+        let (document, is_exact) = Self::read_as(data, None);
+        if !is_exact || is_binary(data) {
             return Err(ErrorKind::Unsupported.into());
         }
+        Ok(document)
+    }
+
+    /// Reads whatever it is as text. Also returns whether writing it back would give the
+    /// same data.
+    pub fn read_as(data: &[u8], encoding: Option<&'static Encoding>) -> (Self, bool) {
+        let (detected, mark) = detect(data);
+        let encoding = encoding.unwrap_or(detected);
+        let (text, has_failed) = encoding.decode_without_bom_handling(&data[mark..]);
         let windows = text.matches("\r\n").count();
         let all = text.matches('\n').count();
         let line_end = if windows > 0 && windows == all {
@@ -271,12 +296,13 @@ impl Document {
         } else {
             text.into_owned()
         };
-        Ok(Self {
+        let document = Self {
             text,
             encoding,
             line_end,
             has_mark: mark > 0,
-        })
+        };
+        (document, !has_failed)
     }
 
     pub fn write(&self) -> Result<Vec<u8>> {

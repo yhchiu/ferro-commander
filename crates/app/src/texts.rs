@@ -45,6 +45,7 @@ texts! {
     cmd_unmark_pattern: "Unmark by pattern", "依樣式取消選取";
     cmd_compare: "Compare folders", "比較資料夾";
     cmd_duplicates: "Find duplicates", "尋找重複檔案";
+    cmd_compare_files: "Compare files", "比較檔案";
     cmd_sync: "Synchronise folders…", "同步資料夾…";
     cmd_sizes: "Calculate folder sizes", "計算資料夾大小";
     cmd_parent: "Parent folder", "上層資料夾";
@@ -453,6 +454,22 @@ texts! {
     step_delete_left: "Delete on the left", "刪除左側";
     step_delete_right: "Delete on the right", "刪除右側";
 
+    // Comparing files
+    compare_title: "Compare files", "比較檔案";
+    ignore_space: "Ignore spaces", "忽略空白";
+    ignore_case: "Ignore case", "忽略大小寫";
+    next_difference: "Next difference", "下一處差異";
+    previous_difference: "Previous difference", "上一處差異";
+    comparing: "Comparing…", "比較中…";
+    one_difference: "1 difference", "1 處差異";
+    differences_count: "{0} differences", "{0} 處差異";
+    many_differences: "More than {0} differences. The rest was not compared.", "差異超過 {0} 處，其餘部分未比較。";
+    same_files: "The files are the same", "兩個檔案完全相同";
+    same_texts: "The texts are the same, but the files are not", "文字內容相同，但檔案不完全相同";
+    copy_lines: "Copy these lines", "複製這幾行";
+    nothing_to_compare: "Nothing to compare", "沒有可比較的檔案";
+    what_to_compare: "Mark two files, or go to one in each pane.", "請選取兩個檔案，或在兩個面板各移到一個檔案上。";
+
     // Duplicates
     duplicates_title: "Find duplicates", "尋找重複檔案";
     duplicates_note: "Files with the same size and the same contents are duplicates. Empty files are left out.", "大小與內容都相同的檔案視為重複；空檔案不列入。";
@@ -580,8 +597,9 @@ texts! {
     terminal_program: "Terminal program", "終端機程式";
     viewer_program: "Viewer", "檢視器";
     editor_program: "Editor", "編輯器";
-    programs_note: "Empty fields mean the built-in viewer and editor, and the terminal of the system.", "留空時使用內建的檢視器與編輯器，以及系統預設的終端機。";
-    program_file_note: "The viewer and the editor get the file as the last argument, or where {file} stands. Paths with spaces need quotation marks.", "檔案會加在檢視器與編輯器指令的最後，或放在 {file} 的位置。含有空白的路徑請加引號。";
+    compare_program: "Comparing files", "比較檔案";
+    programs_note: "Empty fields mean what is built in, and the terminal of the system.", "留空時使用內建的功能，以及系統預設的終端機。";
+    program_file_note: "The files are the last arguments, or stand where {file} or {files} is. Paths with spaces need quotation marks.", "檔案會加在指令的最後，或放在 {file} 或 {files} 的位置。含有空白的路徑請加引號。";
     proxy: "Proxy server", "代理伺服器";
     no_proxy: "None", "不使用";
     address: "Address", "位址";

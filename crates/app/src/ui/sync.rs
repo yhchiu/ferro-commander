@@ -16,7 +16,7 @@ use crate::{
     format,
     i18n::{fill, t},
     theme::{self, palette},
-    ui::viewer::Series,
+    ui::{compare::File, viewer::Series},
 };
 use egui::{
     Align, CentralPanel, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Label, Layout,
@@ -219,17 +219,22 @@ impl SyncPage {
         }
     }
 
-    /// Shows the file in a row, and the other version of it if there is one.
+    /// Shows the file in a row, or how it differs from the one on the other side.
     fn view(&self, row: usize) -> Option<Act> {
         let plan = self.plan.as_ref()?;
         let item = &plan.items()[*self.rows.get(row)?];
-        let files = Side::BOTH.into_iter().filter_map(|side| {
+        let file = |side| {
             let entry = item.entries[side].clone()?;
             let place = Location::new(plan.places[side].fs.clone(), item.paths[side].clone());
-            (!entry.kind.is_dir_like()).then_some((place, entry))
-        });
-        let files: Vec<_> = files.collect();
-        (!files.is_empty()).then(|| Act::View(Series::new(files, 0)))
+            (!entry.kind.is_dir_like()).then_some(File { place, entry })
+        };
+        Some(match (file(Side::Left), file(Side::Right)) {
+            (Some(left), Some(right)) => Act::CompareFiles(Pair::new(left, right)),
+            (left, right) => {
+                let File { place, entry } = left.or(right)?;
+                Act::View(Series::one(place, entry))
+            }
+        })
     }
 
     /// Opens the last question.

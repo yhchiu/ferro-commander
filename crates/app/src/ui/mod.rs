@@ -4,6 +4,7 @@
 pub mod archive_options;
 pub mod bars;
 pub mod checksum;
+pub mod compare;
 pub mod connect;
 pub mod dialogs;
 pub mod duplicates;
@@ -20,6 +21,7 @@ pub mod pane;
 pub mod question;
 pub mod rename;
 pub mod report;
+mod scroll;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
@@ -34,10 +36,12 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Id, Label, Rect, Response,
-    RichText, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
+    Align, Align2, Button, Color32, ComboBox, Context, CornerRadius, FontId, Id, Label, Rect,
+    Response, RichText, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
     text::{LayoutJob, TextWrapping},
 };
+
+use ferro_core::Location;
 
 /// Something that takes the place of the panes until it is closed.
 pub trait Page {
@@ -55,6 +59,9 @@ pub trait Page {
     fn keep(self: Box<Self>) -> Option<Box<search::SearchPage>> {
         None
     }
+
+    /// A file has other contents now.
+    fn changed(&mut self, _place: &Location, _context: &Context) {}
 
     /// The user wants to close the page or the window.
     fn want_to_leave(&mut self, acts: &mut Vec<Act>) {

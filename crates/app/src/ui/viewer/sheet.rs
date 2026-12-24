@@ -7,11 +7,11 @@ use crate::{
     i18n::{fill, t},
     picture::{self, is_picture},
     theme::palette,
-    ui::{complaint, line, text_width},
+    ui::{complaint, line, scroll::Scroll, text_width},
 };
 use egui::{
     Align, Color32, ColorImage, ComboBox, FontId, Id, Label, Rect, RichText, ScrollArea, Sense,
-    TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
+    TextureHandle, TextureOptions, Ui, UiBuilder, WidgetInfo, WidgetType, vec2,
 };
 use ferro_core::{Location, encoding::is_binary};
 use ferro_vfs::{Entry, Need, Result, VfsError};
@@ -70,11 +70,8 @@ pub struct Sheet {
     texture: Option<(TextureHandle, [u32; 2])>,
     /// Factor from pixels to points. `None` fits the picture into the window.
     zoom: Option<f32>,
-    /// Row at the top, for text and bytes.
-    text_top: u64,
-    bytes_top: u64,
-    /// Scrolling less than a row.
-    rest: f32,
+    text_rows: Scroll,
+    byte_rows: Scroll,
     found: Option<usize>,
     /// Nothing is read before this, as the user may only pass by.
     start: Instant,
@@ -103,9 +100,8 @@ impl Sheet {
             picture: Part::Unknown,
             texture: None,
             zoom: None,
-            text_top: 0,
-            bytes_top: 0,
-            rest: 0.0,
+            text_rows: Scroll::default(),
+            byte_rows: Scroll::default(),
             found: None,
             start: Instant::now() + wait,
             asks: wait.is_zero(),
@@ -233,8 +229,8 @@ impl Sheet {
 
     pub fn scroll(&mut self, rows: i64) {
         let top = match self.mode {
-            Some(Mode::Bytes) => &mut self.bytes_top,
-            _ => &mut self.text_top,
+            Some(Mode::Bytes) => &mut self.byte_rows.top,
+            _ => &mut self.text_rows.top,
         };
         // The end is known where the rows are drawn.
         *top = top.saturating_add_signed(rows);
@@ -249,7 +245,7 @@ impl Sheet {
         self.found = text.find(words, self.found, backwards);
         if let Some(row) = self.found {
             // Some lines above it help to understand it.
-            self.text_top = row.saturating_sub(4) as u64;
+            self.text_rows.top = row.saturating_sub(4) as u64;
         }
         Some(self.found.is_some())
     }
@@ -343,12 +339,12 @@ impl Sheet {
         } else {
             text.rows.len().saturating_sub(visible)
         };
-        let area = scroll_bar(ui, &mut self.text_top, &mut self.rest, last as u64, HEIGHT);
+        let area = self.text_rows.show(ui, last as u64, HEIGHT);
         let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
         ui.set_clip_rect(area);
         let mut top = area.top();
         let mut draw = |ui: &mut Ui, wrap: bool| {
-            for index in self.text_top..count {
+            for index in self.text_rows.top..count {
                 if top > area.bottom() {
                     break;
                 }
@@ -386,7 +382,7 @@ impl Sheet {
                         .unwrap_or(area.width());
                     ui.set_width(width);
                     draw(ui, false);
-                    let widest = (self.text_top..count.min(self.text_top + 100))
+                    let widest = (self.text_rows.top..count.min(self.text_rows.top + 100))
                         .map(|index| text.row(index as usize).chars().count())
                         .max();
                     let width = widest.unwrap_or(0) as f32 * 8.0 + gutter + 20.0;
@@ -402,9 +398,9 @@ impl Sheet {
         let count = self.entry.size.div_ceil(WIDTH);
         let visible = (ui.available_height() / HEIGHT).ceil() as u64;
         let last = (count + 1).saturating_sub(visible);
-        let area = scroll_bar(ui, &mut self.bytes_top, &mut self.rest, last, HEIGHT);
+        let area = self.byte_rows.show(ui, last, HEIGHT);
         let p = palette(ui);
-        let offset = self.bytes_top * WIDTH;
+        let offset = self.byte_rows.top * WIDTH;
         let left = self.entry.size.saturating_sub(offset).min(visible * WIDTH);
         let Some(data) = self.blocks.get(offset, left as usize, ui.ctx()) else {
             ui.put(area, egui::Spinner::new());
@@ -499,42 +495,4 @@ fn last_top(text: &Text, visible: usize, width: usize) -> usize {
         }
     }
     0
-}
-
-/// Takes the space for rows, reacts to the mouse, and draws the bar on the
-/// right. `last` is the largest value for `top`. Works with any number of rows,
-/// for which the numbers of the ordinary scroll area are not exact enough.
-/// Returns the place for the rows.
-fn scroll_bar(ui: &mut Ui, top: &mut u64, rest: &mut f32, last: u64, height: f32) -> Rect {
-    let area = ui.available_rect_before_wrap();
-    let visible = (area.height() / height).floor().max(1.0);
-    if ui.rect_contains_pointer(area) {
-        *rest -= ui.input(|input| input.smooth_scroll_delta().y) / height;
-        let rows = rest.trunc();
-        *rest -= rows;
-        *top = top.saturating_add_signed(rows as i64);
-    }
-    let (content, bar) = area.split_left_right_at_x(area.right() - 12.0);
-    if last > 0 {
-        let p = palette(ui);
-        let response = ui.interact(bar, ui.id().with("bar"), Sense::click_and_drag());
-        let length = (bar.height() * visible / (visible + last as f32)).max(28.0);
-        let room = bar.height() - length;
-        if let Some(pointer) = response.interact_pointer_pos() {
-            let part = f64::from((pointer.y - bar.top() - length / 2.0) / room);
-            *top = (part.clamp(0.0, 1.0) * last as f64).round() as u64;
-        }
-        *top = (*top).min(last);
-        let start = bar.top() + room * (*top as f64 / last as f64) as f32;
-        let handle =
-            Rect::from_min_size(egui::pos2(bar.right() - 7.0, start), Vec2::new(7.0, length));
-        let color = if response.hovered() || response.dragged() {
-            p.dim
-        } else {
-            p.faint.gamma_multiply(0.6)
-        };
-        ui.painter().rect_filled(handle, 3.5, color);
-    }
-    *top = (*top).min(last);
-    content.with_max_x(content.right() - 4.0)
 }

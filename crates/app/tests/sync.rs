@@ -144,6 +144,10 @@ fn every_item_can_be_decided_differently() {
     window.press(Key::ArrowDown);
     window.press(Key::ArrowLeft);
     assert!(window.has("newer.txt: Copy to the left"));
+    // There are two versions of this file, and one of the other.
+    window.press(Key::F3);
+    assert!(window.has("Compare files") && window.has("1 difference"));
+    window.press(Key::Escape);
     // Two files at once.
     window.press(Key::ArrowDown);
     window.press_with(SHIFT, Key::ArrowDown);
