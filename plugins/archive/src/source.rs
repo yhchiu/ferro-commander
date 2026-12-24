@@ -119,6 +119,17 @@ impl File {
         source
     }
 
+    /// Like [`File::slice`], but the file is open already when this returns. If another
+    /// one takes its place later, this still reads the old one.
+    pub fn open_slice(&self, start: u64, end: u64) -> Result<impl Read + Send + use<>> {
+        let mut source = self.read_at(start);
+        source.hold(end)?;
+        Ok(Slice {
+            source: Some(source),
+            left: end.saturating_sub(start),
+        })
+    }
+
     /// Reads from `start` to `end`. It is an error if the file ends before.
     pub fn slice(&self, start: u64, end: u64) -> impl Read + Send + use<> {
         Slice {
@@ -181,6 +192,27 @@ impl Source {
     /// How much there is until the end of the file.
     pub fn left(&self) -> u64 {
         self.len.saturating_sub(self.position)
+    }
+
+    /// Opens the file unless everything until `end` is known. If another one takes its
+    /// place later, this still reads the old one.
+    pub fn hold(&mut self, end: u64) -> Result<()> {
+        let is_known = |number: &u64| self.blocks.iter().any(|(known, _)| known == number);
+        let mut numbers = self.position / BLOCK..end.min(self.len).div_ceil(BLOCK);
+        let Some(number) = numbers.find(|number| !is_known(number)) else {
+            return Ok(());
+        };
+        let start = number * BLOCK;
+        let index = self.parts.partition_point(|part| part.end <= start);
+        let part = &self.parts[index];
+        let is_there = self.stream.as_ref().is_some_and(|(end, position, _)| {
+            *end == part.end && (*position..=position + SKIPPED).contains(&start)
+        });
+        if !is_there {
+            let stream = self.fs.open_read(&part.path, start - part.start)?;
+            self.stream = Some((part.end, start, stream));
+        }
+        Ok(())
     }
 
     fn load(&mut self, mut start: u64, mut block: &mut [u8]) -> Result<()> {

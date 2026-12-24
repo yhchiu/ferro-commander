@@ -18,6 +18,10 @@ const TRUSTED: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How often to look whether waiting still makes sense.
 const LOOKING: Duration = Duration::from_millis(100);
+/// How often to try to read something while others replace the file.
+const TRIES: usize = 20;
+/// How long that takes.
+const REPLACING: Duration = Duration::from_millis(10);
 
 /// Tells versions of the file apart: its size and time.
 type Version = (u64, Option<i64>);
@@ -53,6 +57,10 @@ struct State {
     version: Option<Version>,
     /// When that was found out. `None` means to look again.
     checked: Option<Instant>,
+    /// Whether another file takes its place just now.
+    is_replaced: bool,
+    /// How often this program has replaced it.
+    replacements: u64,
 }
 
 impl State {
@@ -102,6 +110,8 @@ impl OpenedFile {
                 session: Some(session),
                 version,
                 checked: Some(Instant::now()),
+                is_replaced: false,
+                replacements: 0,
             }),
             looking: Mutex::new(()),
             is_changing: Mutex::new(false),
@@ -160,24 +170,53 @@ impl Inner {
         if let Some(session) = trusted() {
             return Ok(session);
         }
-        let now = version(&*self.around, &self.path)?;
-        let (known, request) = {
-            let state = self.state();
-            let known = state.session.clone();
-            (
-                known.filter(|_| state.version == Some(now)),
-                state.request.clone(),
-            )
-        };
-        let session = match known {
-            Some(session) => session,
-            None => self.reopen(&request, self.around.clone())?,
-        };
-        let mut state = self.state();
-        state.set_session(session.clone());
-        state.version = Some(now);
-        state.checked = Some(Instant::now());
-        Ok(session)
+        loop {
+            let (known, request, replacements) = {
+                let state = self.state();
+                let known = state.session.clone().zip(state.version);
+                (known, state.request.clone(), state.replacements)
+            };
+            let now = version(&*self.around, &self.path)?;
+            let session = match known {
+                Some((session, version)) if version == now => session,
+                _ => self.reopen(&request, self.around.clone())?,
+            };
+            let mut state = self.state();
+            if state.replacements != replacements {
+                // This may be what was in the old file.
+                continue;
+            }
+            state.set_session(session.clone());
+            state.version = Some(now);
+            state.checked = Some(Instant::now());
+            return Ok(session);
+        }
+    }
+
+    /// Opens something for reading. A session only knows the places in the file that it is
+    /// for, and others may replace that one before it was opened.
+    fn read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        for _ in 1..TRIES {
+            let session = self.session()?;
+            let result = session.open_read(path, offset);
+            if result.is_err() {
+                // Perhaps this is the reason.
+                self.state().checked = None;
+                self.session()?;
+            }
+            let (is_replaced, is_same) = {
+                let state = self.state();
+                let now = state.session.as_ref();
+                let is_same = now.is_some_and(|now| Arc::ptr_eq(now, &session));
+                (state.is_replaced, is_same)
+            };
+            if is_replaced {
+                std::thread::sleep(REPLACING);
+            } else if is_same {
+                return result;
+            }
+        }
+        self.session()?.open_read(path, offset)
     }
 
     /// Leaves out what is impossible because of the file system with the file.
@@ -233,6 +272,7 @@ impl Inner {
             if let Some(file) = file.upgrade() {
                 let mut state = file.state();
                 if state.version.is_some() {
+                    state.is_replaced = true;
                     let session = state.session.take();
                     drop(state);
                     drop(session);
@@ -257,6 +297,7 @@ struct Turn(Arc<Inner>);
 
 impl Drop for Turn {
     fn drop(&mut self) {
+        self.0.state().is_replaced = false;
         let is_changing = &self.0.is_changing;
         *is_changing.lock().unwrap_or_else(PoisonError::into_inner) = false;
         self.0.changed.notify_one();
@@ -309,7 +350,7 @@ impl Vfs for OpenedFile {
     }
 
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
-        self.0.session()?.open_read(path, offset)
+        self.0.read(path, offset)
     }
 
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
@@ -420,12 +461,17 @@ impl Vfs for Changes {
 
     /// Writes the file. Readers see the new contents from now on.
     fn sync(&self, path: &VPath) -> Result<()> {
-        self.session.sync(path)?;
+        if let Err(error) = self.session.sync(path) {
+            self.turn.0.state().is_replaced = false;
+            return Err(error);
+        }
         // The session stays for reading, whatever becomes of the job.
         self.brake.release();
         let file = &self.turn.0;
         let version = version(&*file.around, &file.path)?;
         let mut state = file.state();
+        state.is_replaced = false;
+        state.replacements += 1;
         state.set_session(self.session.clone());
         if state.request.mode == FileMode::Open {
             state.version = Some(version);

@@ -9,7 +9,7 @@ use std::{
     io::{self, Cursor, Read, Write},
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
@@ -249,6 +249,90 @@ fn an_archive_is_like_a_folder_with_files() {
 
 fn server() -> Arc<dyn Vfs> {
     Arc::new(Around(Flaky::new(false, usize::MAX)))
+}
+
+type Work = Box<dyn FnOnce() + Send>;
+
+/// Does something right before a file is opened for reading, or right after that.
+#[derive(Default)]
+struct Late {
+    before: Mutex<Option<Work>>,
+    after: Mutex<Option<Work>>,
+}
+
+impl Late {
+    fn work(work: &Mutex<Option<Work>>) {
+        let work = work.lock().unwrap().take();
+        if let Some(work) = work {
+            work();
+        }
+    }
+}
+
+#[rustfmt::skip]
+impl Vfs for Late {
+    fn label(&self) -> String { "late".into() }
+    fn caps(&self) -> Caps { Caps::WRITE | Caps::RENAME }
+    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> { LocalFs.list(dir) }
+    fn stat(&self, path: &VPath) -> Result<Entry> { LocalFs.stat(path) }
+    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        Self::work(&self.before);
+        let stream = LocalFs.open_read(path, offset);
+        Self::work(&self.after);
+        stream
+    }
+    fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        LocalFs.open_write(path, options)
+    }
+    fn create_dir(&self, path: &VPath) -> Result<()> { LocalFs.create_dir(path) }
+    fn remove_file(&self, path: &VPath) -> Result<()> { LocalFs.remove_file(path) }
+    fn remove_dir(&self, path: &VPath) -> Result<()> { LocalFs.remove_dir(path) }
+    fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
+        LocalFs.rename(from, to, overwrite)
+    }
+}
+
+/// Every file is somewhere else in the new archive.
+#[test]
+fn files_are_read_while_the_archive_is_replaced() {
+    let large: Vec<u8> = (0..300_000_u32).flat_map(u32::to_le_bytes).collect();
+    let data = sample(&[("a", b"first"), ("b", &large), ("c", b"last")]);
+    let late = Arc::new(Late::default());
+    let place = Place::on(late.clone(), &data);
+    let file = Arc::new(place.open());
+    assert_eq!(read(&*file, "c"), b"last");
+    for (gone, expected) in [("a", large.as_slice()), ("c", large.as_slice())] {
+        let other = file.clone();
+        let work = move || other.remove_file(&path(gone)).unwrap();
+        *late.before.lock().unwrap() = Some(Box::new(work));
+        assert!(read(&*file, "b") == expected);
+        assert!(late.before.lock().unwrap().is_none());
+    }
+    // Other programs may do that as well.
+    let place = Place::on(late.clone(), &data);
+    let file = place.open();
+    let new = sample(&[("b", b"new"), ("c", b"new as well")]);
+    let target = place.folder.path().join("a.zip");
+    let work = move || std::fs::write(target, new).unwrap();
+    *late.before.lock().unwrap() = Some(Box::new(work));
+    assert_eq!(read(&file, "b"), b"new");
+    assert_eq!(read(&file, "c"), b"new as well");
+}
+
+/// The list of an old archive does not take the place of the one of the new archive.
+#[test]
+fn what_was_changed_last_is_known() {
+    let late = Arc::new(Late::default());
+    let place = Place::on(late.clone(), &sample(&[("old", b"text")]));
+    let file = Arc::new(place.open());
+    let data = sample(&[("a", b"first"), ("b", b"second")]);
+    std::fs::write(place.folder.path().join("a.zip"), data).unwrap();
+    let other = file.clone();
+    let work = move || other.remove_file(&path("a")).unwrap();
+    *late.after.lock().unwrap() = Some(Box::new(work));
+    file.prepare(Need::Names, &Arc::default()).unwrap();
+    assert!(late.after.lock().unwrap().is_none());
+    assert_eq!(names(&*file, "/"), ["b"]);
 }
 
 /// A field that nobody knows, and one with another version of the name.

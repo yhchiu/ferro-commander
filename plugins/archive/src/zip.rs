@@ -27,6 +27,8 @@ use zip::{
 
 /// Links are not longer than this.
 const LINK: u64 = 4096;
+/// Bytes in front of the name and the data of a file.
+const HEADER: u64 = 30;
 /// A file up to this size is read completely to find out whether a password is right.
 const TRIED: u64 = 1 << 20;
 
@@ -248,7 +250,13 @@ impl Zip {
     }
 
     fn unzip(&self, index: usize, password: Option<&str>) -> Result<Unzipping> {
-        Unzipping::new(&self.entries, index, self.file.read_at(0), password)
+        let entry = &self.entries[index];
+        let mut source = self.file.read_at(entry.header_start());
+        // The header in front of the data has the name once more.
+        let header = HEADER + entry.name_raw().len() as u64;
+        let data = entry.header_start().saturating_add(header);
+        source.hold(data.saturating_add(entry.compressed_size()))?;
+        Unzipping::new(&self.entries, index, source, password)
     }
 
     fn link(&self, index: usize) -> Result<Vec<u8>> {
@@ -292,7 +300,8 @@ impl Zip {
             if let Some(start) = file.data_start().filter(|_| is_plain) {
                 let end = start + file.size();
                 drop(unzipping);
-                return Ok(Box::new(self.file.slice((start + offset).min(end), end)));
+                let start = (start + offset).min(end);
+                return Ok(Box::new(self.file.open_slice(start, end)?));
             }
             io::copy(&mut unzipping.by_ref().take(offset), &mut io::sink()).map_err(explain)?;
         }
