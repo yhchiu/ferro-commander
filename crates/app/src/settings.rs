@@ -291,6 +291,7 @@ impl Settings {
                 .ask_for_large_files
                 .then(|| self.large_file.saturating_mul(1 << 20)),
             verify: self.verify_copies,
+            follow_links: false,
             overwrite: false,
         }
     }

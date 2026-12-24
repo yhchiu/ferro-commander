@@ -170,15 +170,28 @@ pub fn remove_file(path: &Path) -> io::Result<()> {
         return fs::remove_dir(path);
     }
     if meta.permissions().readonly() {
-        let mut permissions = meta.permissions();
-        #[allow(
-            clippy::permissions_set_readonly_false,
-            reason = "this is the Windows attribute"
-        )]
-        permissions.set_readonly(false);
-        fs::set_permissions(path, permissions)?;
+        clear_readonly(path)?;
     }
     fs::remove_file(path)
+}
+
+fn is_readonly(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.permissions().readonly())
+}
+
+/// Removes the mark from a file or from a link itself.
+fn clear_readonly(path: &Path) -> io::Result<()> {
+    let mut permissions = fs::symlink_metadata(path)?.permissions();
+    #[allow(
+        clippy::permissions_set_readonly_false,
+        reason = "this is the Windows attribute"
+    )]
+    permissions.set_readonly(false);
+    fs::set_permissions(path, permissions)
+}
+
+pub fn copy_extras(_from: &Path, _to: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// Encodes a path for the Windows API, using the `\\?\` form for paths beyond
@@ -213,7 +226,16 @@ fn check(success: i32) -> io::Result<()> {
 
 pub fn rename(from: &Path, to: &Path, overwrite: bool) -> io::Result<()> {
     if overwrite {
-        return fs::rename(from, to);
+        return match fs::rename(from, to) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && is_readonly(to) => {
+                // Whoever wants to replace a file means this one too.
+                clear_readonly(to)?;
+                fs::rename(from, to).inspect_err(|_| {
+                    let _ = set_marks(to, Some(true), None);
+                })
+            }
+            result => result,
+        };
     }
     let (from, to) = (wide(from), wide(to));
     // SAFETY: both strings are NUL-terminated and outlive the call.

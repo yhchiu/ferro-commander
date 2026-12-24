@@ -43,6 +43,8 @@ pub struct CopyOptions {
     pub verify: bool,
     /// Replaces files that exist without asking.
     pub overwrite: bool,
+    /// Copies what links lead to instead of the links.
+    pub follow_links: bool,
 }
 
 /// An archive to unpack.

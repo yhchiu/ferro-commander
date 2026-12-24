@@ -476,6 +476,9 @@ impl TransferForm {
                     complaint(ui, t().invalid_name);
                 }
             }
+            if !self.moves {
+                ui.checkbox(&mut self.options.follow_links, t().follow_links);
+            }
             footer(ui, verb, false, valid, false, submitted)
         });
         if choice == Some(Choice::Go) {

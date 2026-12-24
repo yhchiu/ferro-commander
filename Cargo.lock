@@ -2028,6 +2028,7 @@ dependencies = [
  "ferro-vfs",
  "imara-diff",
  "jiff 0.2.46",
+ "libc",
  "log",
  "md-5",
  "regex",

@@ -1,6 +1,6 @@
 use crate::{Caps, Entry, ErrorKind, ReadStream, Result, Space, VPath, VfsError, names};
 use std::{
-    ffi::CString,
+    ffi::{CStr, CString},
     fs::{self, File, Metadata},
     io,
     os::unix::{
@@ -142,6 +142,68 @@ pub fn set_modified(path: &Path, time: SystemTime) -> io::Result<()> {
 
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+/// The largest value and the longest list of names that the kernel allows.
+#[cfg(target_os = "linux")]
+const MAX_EXTRA: usize = 1 << 16;
+
+/// What belongs to the user and not to the system.
+#[cfg(target_os = "linux")]
+fn is_kept(name: &[u8]) -> bool {
+    // The permissions of the group mean something else in the presence of such a list.
+    let lists = [&b"system.posix_acl_access"[..], b"system.posix_acl_default"];
+    name.starts_with(b"user.") || lists.contains(&name)
+}
+
+#[cfg(target_os = "linux")]
+pub fn copy_extras(from: &Path, to: &Path) -> io::Result<()> {
+    fn check(size: libc::ssize_t) -> io::Result<usize> {
+        usize::try_from(size).map_err(|_| io::Error::last_os_error())
+    }
+    let (from, to) = (c_path(from)?, c_path(to)?);
+    let mut names = vec![0u8; MAX_EXTRA];
+    // SAFETY: the path is NUL-terminated, and no more is written than the buffer holds.
+    let size = unsafe { libc::listxattr(from.as_ptr(), names.as_mut_ptr().cast(), names.len()) };
+    let size = match check(size) {
+        // Not every file system has them.
+        Err(error) if error.raw_os_error() == Some(libc::ENOTSUP) => return Ok(()),
+        size => size?,
+    };
+    let mut value = Vec::new();
+    let mut result = Ok(());
+    for name in names[..size].split_inclusive(|byte| *byte == 0) {
+        let Ok(name) = CStr::from_bytes_with_nul(name) else {
+            continue;
+        };
+        if !is_kept(name.to_bytes()) {
+            continue;
+        }
+        value.resize(MAX_EXTRA, 0u8);
+        // SAFETY: both strings are NUL-terminated, and no more is written than the buffer
+        // holds.
+        let size = unsafe {
+            let buffer = value.as_mut_ptr().cast();
+            libc::getxattr(from.as_ptr(), name.as_ptr(), buffer, value.len())
+        };
+        let copied = check(size).and_then(|size| {
+            // SAFETY: both strings are NUL-terminated, and `size` bytes of the buffer have
+            // just been written.
+            let result = unsafe {
+                let value = value.as_ptr().cast();
+                libc::setxattr(to.as_ptr(), name.as_ptr(), value, size, 0)
+            };
+            check(result as libc::ssize_t).map(drop)
+        });
+        // The others may still work.
+        result = result.and(copied);
+    }
+    result
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn copy_extras(_from: &Path, _to: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// There are no such marks here: the permissions tell who can write, and the name whether

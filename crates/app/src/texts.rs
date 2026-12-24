@@ -181,6 +181,7 @@ texts! {
 
     // Dialogs
     to_folder: "To folder", "目的資料夾";
+    follow_links: "Copy what links lead to, not the links", "複製連結指向的內容，而不是連結本身";
     name: "Name", "名稱";
     new_name: "New name", "新名稱";
     pack_title: "Pack {0}", "壓縮{0}";

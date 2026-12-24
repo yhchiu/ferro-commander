@@ -27,6 +27,27 @@ fn files_are_copied_to_the_other_pane() {
 }
 
 #[test]
+#[cfg(unix)]
+fn what_links_lead_to_can_be_copied() {
+    let mut window = Window::new(FILES);
+    std::os::unix::fs::symlink("folder", window.path("left/link")).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.select("link");
+    window.press(Key::F5);
+    window.click_check_box("Copy what links lead to, not the links");
+    window.picture("copy-links");
+    window.press(Key::Enter);
+    let copy = window.path("right/link");
+    assert!(copy.symlink_metadata().unwrap().is_dir());
+    assert_eq!(window.read("right/link/deep/x.txt"), "x");
+
+    // Moving is another matter: the link goes, and nothing else.
+    window.select("link");
+    window.press(Key::F6);
+    assert!(!window.has("Copy what links lead to, not the links"));
+}
+
+#[test]
 fn one_file_can_get_a_new_name_on_the_way() {
     let mut window = Window::new(FILES);
     window.select("a.txt");

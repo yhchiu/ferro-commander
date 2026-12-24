@@ -38,6 +38,17 @@ impl LocalFs {
         os::parse(text, base)
     }
 
+    /// Gives a copy what the original has besides its contents, permissions and times:
+    /// extended attributes, and who else has access to it. Only Linux has such things here.
+    pub fn copy_extras(from: &Path, to: &Path) -> io::Result<()> {
+        os::copy_extras(from, to)
+    }
+
+    /// Where something is without any links on the way. It has to exist.
+    pub fn real_path(path: &Path) -> io::Result<VPath> {
+        Ok(os::from_native(&fs::canonicalize(path)?))
+    }
+
     /// The path in the notation of the operating system, for display.
     pub fn show(path: &VPath) -> String {
         os::show(path)

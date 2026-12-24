@@ -53,6 +53,8 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         can_replace: true,
         originals: Vec::new(),
         unchecked: Vec::new(),
+        open_folders: Vec::new(),
+        real_paths: HashMap::new(),
     };
     match action {
         Action::Copy(transfer) => {
@@ -260,6 +262,10 @@ struct Runner<'a> {
     /// Files that can only be read again when the archive is complete, with their size and
     /// what they have to be like.
     unchecked: Vec<(VPath, u64, u128)>,
+    /// Where the folders really are that are being read, each in the one before.
+    open_folders: Vec<VPath>,
+    /// Where paths on a server really lead.
+    real_paths: HashMap<VPath, VPath>,
 }
 
 impl Runner<'_> {
@@ -557,6 +563,10 @@ impl Runner<'_> {
             self.shared.lock().progress.skipped += 1;
             return Ok(None);
         };
+        if links == Links::FollowAll {
+            self.open_folders.clear();
+            return self.scan_entry(fs, path, entry, links);
+        }
         // Links to folders are followed only if the user chose them directly:
         // inside a folder they may lead back to where they are.
         let followed = links == Links::Follow && entry.kind == Kind::LinkToDir;
@@ -567,6 +577,25 @@ impl Runner<'_> {
         Ok(node.map(|node| Node { followed, ..node }))
     }
 
+    /// Finds out where a folder really is, and follows a link to it. Fails if that is a
+    /// folder that is being read already, because there would be no end.
+    fn enter_folder(&mut self, fs: &dyn Vfs, path: &VPath, entry: &Entry) -> Result<VPath> {
+        let is_link = entry.kind.is_link();
+        if !is_link && let Some(parent) = self.open_folders.last() {
+            return Ok(parent.child(&entry.name));
+        }
+        let place = real_path(fs, path, &mut self.real_paths)?;
+        if self
+            .open_folders
+            .iter()
+            .any(|open| open.starts_with(&place))
+        {
+            let reason = "the link leads back to a folder that it is in";
+            return Err(VfsError::new(ErrorKind::Unsupported, reason));
+        }
+        Ok(place)
+    }
+
     fn scan_entry(
         &mut self,
         fs: &dyn Vfs,
@@ -574,22 +603,38 @@ impl Runner<'_> {
         mut entry: Entry,
         links: Links,
     ) -> Step<Option<Node>> {
-        if links == Links::Follow && entry.kind == Kind::LinkToFile {
+        if links != Links::Keep && entry.kind == Kind::LinkToFile {
             entry.kind = Kind::File;
+        }
+        let mut followed = false;
+        if links == Links::FollowAll && entry.kind.is_dir_like() {
+            let place = self.attempt(path, |runner| runner.enter_folder(fs, path, &entry))?;
+            let Some(place) = place else {
+                self.shared.lock().progress.skipped += 1;
+                return Ok(None);
+            };
+            self.open_folders.push(place);
+            followed = entry.kind == Kind::LinkToDir;
+            entry.kind = Kind::Dir;
         }
         let mut children = Vec::new();
         if entry.kind == Kind::Dir {
             self.begin(path, 0);
-            let Some(entries) = self.attempt(path, |_| fs.list(path))? else {
-                self.shared.lock().progress.skipped += 1;
-                return Ok(None);
-            };
-            for entry in entries {
+            let entries = self.attempt(path, |_| fs.list(path))?;
+            let is_read = entries.is_some();
+            for entry in entries.unwrap_or_default() {
                 let path = path.child(&entry.name);
                 // An archive cannot be in itself.
                 if self.archive.as_ref() != Some(&path) {
                     children.extend(self.scan_entry(fs, &path, entry, links)?);
                 }
+            }
+            if links == Links::FollowAll {
+                self.open_folders.pop();
+            }
+            if !is_read {
+                self.shared.lock().progress.skipped += 1;
+                return Ok(None);
             }
         }
         let mut status = self.shared.lock();
@@ -601,7 +646,7 @@ impl Runner<'_> {
         Ok(Some(Node {
             entry,
             children,
-            followed: false,
+            followed,
         }))
     }
 
@@ -802,7 +847,9 @@ impl Runner<'_> {
         moving: bool,
     ) -> Step<Vec<(VPath, Node)>> {
         self.archive = archive_among(&transfer.from, &transfer.to.fs);
-        let links = if keeps_links(&transfer.from, &transfer.to.fs) {
+        let links = if self.options.follow_links {
+            Links::FollowAll
+        } else if keeps_links(&transfer.from, &transfer.to.fs) {
             Links::Keep
         } else {
             Links::Follow
@@ -1087,7 +1134,7 @@ impl Runner<'_> {
         // Going into an archive does not change the time of its folder, and some have to
         // be written in this order.
         if created && copier.into_archive {
-            keep_attributes(copier.to, target, &node.entry);
+            keep_attributes(copier, path, target, &node.entry);
         }
         let mut complete = true;
         for child in &node.children {
@@ -1095,7 +1142,7 @@ impl Runner<'_> {
             complete &= self.put(copier, &path.child(name), child, target, &mut listing, name)?;
         }
         if created && !copier.into_archive {
-            keep_attributes(copier.to, target, &node.entry);
+            keep_attributes(copier, path, target, &node.entry);
         }
         if copier.moving && complete {
             complete = self.delete_original(copier, path, true)?;
@@ -1362,7 +1409,7 @@ impl Runner<'_> {
                 }
                 result?;
                 if !copier.into_archive {
-                    keep_attributes(copier.to, &place, entry);
+                    keep_attributes(copier, path, &place, entry);
                 }
                 place
             }
@@ -1429,7 +1476,7 @@ impl Runner<'_> {
             let detail = format!("{size} instead of {} bytes arrived", there + more);
             return Err(VfsError::new(ErrorKind::Other, detail));
         }
-        keep_attributes(copier.to, place, entry);
+        keep_attributes(copier, path, place, entry);
         Ok(true)
     }
 
@@ -1737,6 +1784,8 @@ enum Links {
     Keep,
     /// The target cannot have the same links, so files take their place.
     Follow,
+    /// The user wants what they lead to, also inside of folders.
+    FollowAll,
 }
 
 struct Copier<'a> {
@@ -1815,6 +1864,52 @@ fn totals(nodes: &[Node]) -> (u64, u64) {
     })
 }
 
+/// How many links there can be on the way to something, as on Linux.
+const MOST_LINKS: usize = 40;
+
+/// Where something is without any links on the way.
+fn real_path(fs: &dyn Vfs, path: &VPath, known: &mut HashMap<VPath, VPath>) -> Result<VPath> {
+    if let Some(native) = fs.native_path(path) {
+        return Ok(LocalFs::real_path(&native)?);
+    }
+    let mut links = 0;
+    let mut place = VPath::root();
+    let mut names: Vec<_> = path.as_str().rsplit('/').map(str::to_owned).collect();
+    while let Some(name) = names.pop() {
+        match &name[..] {
+            "" | "." => continue,
+            ".." => {
+                place = place.parent().unwrap_or(place);
+                continue;
+            }
+            _ => {}
+        }
+        let next = place.child(&name);
+        if let Some(real) = known.get(&next) {
+            place = real.clone();
+            continue;
+        }
+        let entry = fs.stat(&next)?;
+        if !entry.kind.is_link() {
+            known.insert(next.clone(), next.clone());
+            place = next;
+            continue;
+        }
+        links += 1;
+        let target = entry.link_target.filter(|_| links <= MOST_LINKS);
+        let Some(target) = target else {
+            let reason = "it is unknown where the link leads";
+            return Err(VfsError::new(ErrorKind::Unsupported, reason));
+        };
+        // There may be links on the way to the target, too.
+        if target.starts_with('/') {
+            place = VPath::root();
+        }
+        names.extend(target.rsplit('/').map(str::to_owned));
+    }
+    Ok(place)
+}
+
 /// Creates the same link at the target.
 fn copy_link(copier: &Copier, entry: &Entry, target: &VPath, way: Way) -> Result<()> {
     let link = entry.link_target.as_deref().filter(|_| copier.keeps_links);
@@ -1823,7 +1918,7 @@ fn copy_link(copier: &Copier, entry: &Entry, target: &VPath, way: Way) -> Result
     if way == Way::New {
         copier.to.create_symlink(target, link)?;
         if copier.into_archive {
-            keep_attributes(copier.to, target, entry);
+            set_attributes(copier.to, target, entry);
         }
         return Ok(());
     }
@@ -1899,9 +1994,23 @@ fn may_be_same_file(copier: &Copier, source: (&VPath, &Entry), target: (&VPath, 
     }
 }
 
-/// Gives a copy the time and permissions of the original, where possible. A
+/// Gives a copy what the original has besides its contents, where possible. A
 /// failure is no reason to give up on a file that arrived.
-fn keep_attributes(fs: &dyn Vfs, path: &VPath, entry: &Entry) {
+fn keep_attributes(copier: &Copier, original: &VPath, copy: &VPath, entry: &Entry) {
+    let native = (
+        copier.from.native_path(original),
+        copier.to.native_path(copy),
+    );
+    // Before the permissions, which may forbid it.
+    if let (Some(from), Some(to)) = native
+        && let Err(error) = LocalFs::copy_extras(&from, &to)
+    {
+        log::info!("cannot copy extended attributes to {copy}: {error}");
+    }
+    set_attributes(copier.to, copy, entry);
+}
+
+fn set_attributes(fs: &dyn Vfs, path: &VPath, entry: &Entry) {
     let change = attributes(fs, entry);
     if change != MetaChange::default()
         && let Err(error) = fs.set_meta(path, &change)
@@ -1913,9 +2022,16 @@ fn keep_attributes(fs: &dyn Vfs, path: &VPath, entry: &Entry) {
 /// What a copy can keep of the original.
 fn attributes(fs: &dyn Vfs, entry: &Entry) -> MetaChange {
     let caps = fs.caps();
+    // A program must not run with the rights of whoever copied it.
+    let is_risky = entry.kind == Kind::File && fs.origin().is_none();
+    let mode = entry.mode.filter(|_| caps.has(Caps::SET_MODE));
+    // Where there are permissions, the marks only repeat them, and what the name says.
+    let has_marks = caps.has(Caps::SET_MARKS) && entry.mode.is_none();
+    let is_hidden = entry.hidden && !entry.name.starts_with('.');
     MetaChange {
         modified: entry.modified.filter(|_| caps.has(Caps::SET_MODIFIED)),
-        mode: entry.mode.filter(|_| caps.has(Caps::SET_MODE)),
-        ..MetaChange::default()
+        mode: mode.map(|mode| if is_risky { mode & !0o6000 } else { mode }),
+        readonly: (has_marks && entry.readonly && entry.kind == Kind::File).then_some(true),
+        hidden: (has_marks && is_hidden).then_some(true),
     }
 }
