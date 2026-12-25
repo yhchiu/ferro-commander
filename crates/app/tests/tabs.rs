@@ -172,7 +172,7 @@ fn tabs_are_the_same_after_a_new_start() {
     assert_eq!(tabs(&mut window, 0), "B *A Work!");
     let mut window = window.restart_as_it_was();
     assert_eq!(tabs(&mut window, 0), "B *A Work!");
-    // Folders on the command line come instead of all that.
+    // Folders on the command line come beside the last one.
     let mut window = window.restart();
-    assert_eq!(tabs(&mut window, 0), "*left");
+    assert_eq!(tabs(&mut window, 0), "B A *left Work!");
 }

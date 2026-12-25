@@ -1,6 +1,8 @@
 //! One half of the window: a row of tabs.
 
-use crate::{columns::Widths, orders::Orders, settings::Tabs, source::Source, tab::Tab};
+use crate::{
+    columns::Widths, orders::Orders, settings::Tabs, source::Source, tab::Tab, visits::Visit,
+};
 use egui::Context;
 use ferro_core::Location;
 use ferro_vfs::{Caps, LocalFs, VPath};
@@ -17,25 +19,39 @@ pub struct Pane {
 }
 
 impl Pane {
-    /// Restores the tabs of the last run.
-    pub fn new(saved: &Tabs, show_hidden: bool, orders: &Orders, context: &Context) -> Self {
-        let mut folders = saved.folders.clone();
-        if folders.is_empty() {
-            folders.push(home());
-        }
-        let tabs: Vec<_> = folders
-            .into_iter()
-            .enumerate()
+    /// Restores the tabs of the last run. Only one of them is read now. If the user wants to
+    /// begin with a folder, this is its tab.
+    pub fn new(
+        saved: &Tabs,
+        start: Option<VPath>,
+        show_hidden: bool,
+        orders: &Orders,
+        context: &Context,
+    ) -> Self {
+        let folders = saved.folders.iter().cloned().enumerate();
+        let mut tabs: Vec<_> = folders
             .map(|(index, path)| {
-                let mut tab = Tab::new(local(path), show_hidden, orders, context);
+                let mut tab = Tab::waiting(local(path), show_hidden, orders);
                 tab.set_view(saved.views.get(index).copied().unwrap_or_default());
                 tab.label = saved.names.get(index).cloned().unwrap_or_default();
                 tab.is_locked = saved.locked.get(index).copied().unwrap_or_default();
                 tab
             })
             .collect();
+        let mut active = saved.active.min(tabs.len().saturating_sub(1));
+        let place = local(start.clone().unwrap_or_else(home));
+        let is_there = |tab: &Tab| Visit::new(&tab.location, false).is_at(&place);
+        if start.is_some()
+            && let Some(index) = tabs.iter().position(is_there)
+        {
+            active = index;
+        } else if start.is_some() || tabs.is_empty() {
+            active = tabs.len().min(active + 1);
+            tabs.insert(active, Tab::new(place, show_hidden, orders, context));
+        }
+        tabs[active].wake(context);
         Self {
-            active: saved.active.min(tabs.len() - 1),
+            active,
             tabs,
             path_edit: None,
             widths: Widths::default(),

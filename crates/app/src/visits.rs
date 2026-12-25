@@ -49,6 +49,23 @@ impl Visit {
         }
     }
 
+    /// Whether this is its path, maybe only written in another way.
+    pub fn has_path(&self, path: &VPath) -> bool {
+        let (own, path) = (self.path.as_str(), path.as_str());
+        match cfg!(windows) && self.server.is_empty() {
+            true => own.eq_ignore_ascii_case(path),
+            false => own == path,
+        }
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.server == other.server && self.has_path(&other.path)
+    }
+
+    pub fn is_at(&self, place: &Location) -> bool {
+        self.is_same(&Self::new(place, false))
+    }
+
     /// The folder to open, and what to look for there.
     pub fn folder(&self) -> (VPath, Option<String>) {
         match self.path.parent().filter(|_| self.is_file) {

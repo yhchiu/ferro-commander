@@ -65,6 +65,14 @@ struct Visited {
     cursor: Option<String>,
 }
 
+/// Why a tab of the last time has no files to show yet.
+#[derive(Debug, Clone)]
+pub enum Waiting {
+    /// Nobody went there since the program started.
+    Unseen,
+    Failed(VfsError),
+}
+
 /// What became of loading a folder.
 pub enum Arrival {
     Loaded,
@@ -124,6 +132,10 @@ pub struct Tab {
     /// Place in the history.
     now: usize,
     loading: Option<Loading>,
+    /// Whether it is on its way from a folder that is not there anymore.
+    is_fleeing: bool,
+    /// Only until it shows something for the first time.
+    waiting: Option<Waiting>,
     /// Whether something was ever loaded.
     pub is_loaded: bool,
     /// The cursor moved and must be visible.
@@ -142,10 +154,19 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(location: Location, show_hidden: bool, orders: &Orders, context: &Context) -> Self {
+        let mut tab = Self::waiting(location.clone(), show_hidden, orders);
+        tab.waiting = None;
+        tab.go(location, None, context);
+        tab
+    }
+
+    /// A tab that comes back from the last time. Its folder is not read until somebody goes
+    /// there, and may be missing for now.
+    pub fn waiting(location: Location, show_hidden: bool, orders: &Orders) -> Self {
         static LAST: AtomicU64 = AtomicU64::new(0);
-        let mut tab = Self {
+        Self {
             id: LAST.fetch_add(1, Ordering::Relaxed),
-            location: location.clone(),
+            location,
             source: Source::Folder,
             entries: Vec::new(),
             visible: Vec::new(),
@@ -167,6 +188,8 @@ impl Tab {
             history: Vec::new(),
             now: 0,
             loading: None,
+            is_fleeing: false,
+            waiting: Some(Waiting::Unseen),
             is_loaded: false,
             reveal: true,
             naming: None,
@@ -174,9 +197,7 @@ impl Tab {
             is_locked: false,
             grid: Grid::default(),
             read: (Instant::now(), Duration::ZERO),
-        };
-        tab.go(location, None, context);
-        tab
+        }
     }
 
     /// A tab for another folder with the same view.
@@ -224,6 +245,41 @@ impl Tab {
         }
     }
 
+    /// Reads a folder of the last time, now that somebody sees the tab.
+    pub fn wake(&mut self, context: &Context) {
+        if self.is_waiting() && matches!(self.waiting, Some(Waiting::Unseen)) {
+            self.reload(context);
+        }
+    }
+
+    /// Whether this is a tab of the last time that never showed anything since then.
+    pub fn is_from_last_time(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// The same, and nothing is about to be shown.
+    pub fn is_waiting(&self) -> bool {
+        self.is_from_last_time() && self.loading.is_none()
+    }
+
+    /// Why a tab of the last time has nothing to show, if that is so.
+    pub fn problem(&self) -> Option<&VfsError> {
+        match &self.waiting {
+            Some(Waiting::Failed(error)) if self.is_waiting() => Some(error),
+            _ => None,
+        }
+    }
+
+    /// Lets a tab of the last time stay in its folder, which cannot be read now. Returns
+    /// whether it is one, and if this is about its folder.
+    pub fn wait(&mut self, failed: &Location, error: &VfsError) -> bool {
+        let is_it = self.is_from_last_time() && *failed == self.location;
+        if is_it {
+            self.waiting = Some(Waiting::Failed(error.clone()));
+        }
+        is_it
+    }
+
     pub fn reload(&mut self, context: &Context) {
         self.load_again(None, context);
     }
@@ -243,7 +299,11 @@ impl Tab {
 
     fn load_again(&mut self, select: Option<String>, context: &Context) {
         let (to, source) = (self.location.clone(), self.source.clone());
-        self.load(to, source, select, Step::Stay, context);
+        if self.is_loaded {
+            self.load(to, source, select, Step::Stay, context);
+        } else if self.loading.is_none() {
+            self.load(to, source, select, Step::New, context);
+        }
     }
 
     pub fn back(&mut self, context: &Context) {
@@ -264,6 +324,11 @@ impl Tab {
         self.label.clear();
         self.is_locked = false;
         self.go(to, None, context);
+        self.is_fleeing = true;
+    }
+
+    pub fn is_fleeing(&self) -> bool {
+        self.is_fleeing
     }
 
     /// Lets go of a file system for good. `home` takes the place of its folders.
@@ -365,6 +430,7 @@ impl Tab {
         {
             return;
         }
+        self.is_fleeing = false;
         self.loading = Some(Loading {
             task,
             progress,
@@ -399,12 +465,16 @@ impl Tab {
     /// Stays here instead of going elsewhere.
     pub fn stop_going(&mut self) {
         if self.destination().is_some() {
-            self.loading = None;
+            self.stop_loading();
         }
     }
 
     pub fn stop_loading(&mut self) {
         self.loading = None;
+        if !self.is_loaded {
+            // It says so, and how to go on.
+            self.waiting = Some(Waiting::Failed(ErrorKind::Cancelled.into()));
+        }
     }
 
     /// Whether an automatic reload would not keep the computer busy.
@@ -432,6 +502,7 @@ impl Tab {
             }
         };
         self.is_loaded = true;
+        self.waiting = None;
         self.space = listing.space;
         self.unreadable = loading.progress.unreadable();
         self.marked_size.take();
@@ -508,7 +579,7 @@ impl Tab {
             // A new tab has to show something.
             _ => !self.is_loaded && failed.file().is_some(),
         };
-        (is_gone && *failed == self.location)
+        (is_gone && (self.is_fleeing || *failed == self.location))
             .then(|| failed.above())
             .flatten()
             .map(|(folder, _)| folder)
@@ -724,7 +795,9 @@ impl Tab {
 
     /// Whether there is a row that leads up.
     pub fn has_parent(&self) -> bool {
-        self.is_mixed() || !self.location.path.is_root() || self.location.file().is_some()
+        // Tabs that wait have no rows at all.
+        let is_below = !self.location.path.is_root() || self.location.file().is_some();
+        !self.is_from_last_time() && (self.is_mixed() || is_below)
     }
 
     fn parent_rows(&self) -> usize {

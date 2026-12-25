@@ -58,12 +58,7 @@ struct Kept {
 
 impl Kept {
     fn is_for(&self, folder: &Visit) -> bool {
-        let (kept, path) = (self.path.as_str(), folder.path.as_str());
-        let is_same_path = match cfg!(windows) && folder.server.is_empty() {
-            true => kept.eq_ignore_ascii_case(path),
-            false => kept == path,
-        };
-        is_same_path && self.server == folder.server
+        self.server == folder.server && folder.has_path(&self.path)
     }
 }
 

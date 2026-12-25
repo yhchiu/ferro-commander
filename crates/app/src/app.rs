@@ -313,19 +313,16 @@ impl App {
         context.set_theme(egui::ThemePreference::from(settings.theme));
         context.set_zoom_factor(settings.zoom.clamp(0.5, 3.0));
 
-        let mut window = settings.last_window();
-        for (tabs, folder) in window.panes.iter_mut().zip(&options.folders) {
-            let path = std::path::absolute(folder).unwrap_or_else(|_| folder.clone());
-            tabs.folders = vec![LocalFs::from_native(&path)];
-            tabs.names.clear();
-            tabs.locked.clear();
-            tabs.active = 0;
-        }
+        let window = settings.last_window();
         let state = options.storage.load(STATE);
         let orders = Orders::new(settings.usual_order, settings.keep_orders, state);
         let pane = |index: usize| {
             let tabs = &window.panes[index];
-            Pane::new(tabs, settings.show_hidden, &orders, context)
+            let start = options.folders.get(index).map(|folder| {
+                let path = std::path::absolute(folder);
+                LocalFs::from_native(path.as_ref().unwrap_or(folder))
+            });
+            Pane::new(tabs, start, settings.show_hidden, &orders, context)
         };
         Self {
             panes: [pane(0), pane(1)],
@@ -828,6 +825,8 @@ impl App {
             context.set_fonts(theme::fonts(fonts));
         }
         for side in 0..2 {
+            // No matter how the user came there.
+            self.panes[side].tab_mut().wake(&context);
             for index in 0..self.panes[side].tabs.len() {
                 self.poll_tab(side, index);
             }
@@ -959,9 +958,16 @@ impl App {
                 {
                     return tab.go(inside, None, &context);
                 }
+                if tab.wait(&location, &error) {
+                    return;
+                }
                 if let Some(refuge) = tab.refuge(&location, &error) {
+                    let is_known = tab.is_fleeing();
                     tab.flee(refuge, &context);
-                } else if !tab.is_loaded {
+                    if is_known {
+                        return;
+                    }
+                } else if !tab.is_loaded && !tab.is_from_last_time() {
                     // The first folder must show something.
                     tab.go(pane::local(pane::home()), None, &context);
                 }
@@ -1003,6 +1009,9 @@ impl App {
         let mut watched = HashSet::new();
         for pane in &mut self.panes {
             let tab = pane.tab_mut();
+            if tab.is_waiting() {
+                continue;
+            }
             // An archive changes together with the folder that it is in.
             let folder = match tab.location.file() {
                 Some(_) => tab.location.outermost().above().map(|(folder, _)| folder),
@@ -1052,7 +1061,7 @@ impl App {
 
     fn reload_where(&mut self, condition: impl Fn(&Tab) -> bool) {
         for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-            if condition(tab) {
+            if !tab.is_waiting() && condition(tab) {
                 tab.reload(&self.context);
             }
         }
@@ -1123,7 +1132,8 @@ impl App {
             .filter(|&(side, index)| {
                 let tab = &self.panes[side].tabs[index];
                 let place = tab.location.outermost();
-                place.fs.caps().has(Caps::LOCAL) && !tab.is_loading() && !exists(&place)
+                let is_idle = !tab.is_loading() && !tab.is_waiting();
+                place.fs.caps().has(Caps::LOCAL) && is_idle && !exists(&place)
             })
             .collect();
         for (side, index) in lost {
@@ -1512,7 +1522,7 @@ impl App {
             }
             let home = pane::local(pane::home());
             for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-                if is_there(&tab.location) {
+                if !tab.is_waiting() && is_there(&tab.location) {
                     tab.flee(home.clone(), &self.context);
                 }
             }
@@ -1765,6 +1775,9 @@ impl App {
     fn open(&mut self) {
         let context = self.context.clone();
         let pane = &mut self.panes[self.active];
+        if pane.tab().is_waiting() {
+            return pane.tab_mut().reload(&context);
+        }
         let tab = pane.tab();
         let entry = match tab.row(tab.cursor()) {
             Some(Row::Parent) => return pane.go_up(&context),

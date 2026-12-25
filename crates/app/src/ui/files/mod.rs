@@ -26,8 +26,9 @@ use crate::{
     thumbnails::Thumbnails,
 };
 use egui::{
-    Align, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, PointerButton, Rect, Response,
-    ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, vec2,
+    Align, CornerRadius, EventFilter, FontId, Id, Key, Label, Modifiers, PointerButton, Rect,
+    Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo,
+    WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::sort::{Column, Listed};
@@ -209,7 +210,9 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     }
     background.context_menu(|ui| folder_menu(ui, acts));
 
-    if tab.shown_count() == 0 {
+    if let Some(error) = tab.problem() {
+        waiting(ui, area, side, tab, &format::error(error), acts);
+    } else if tab.shown_count() == 0 {
         let message = match (tab.is_loaded, tab.filter().is_empty()) {
             (false, _) => t().loading,
             (true, true) if tab.is_mixed() => t().nothing_found,
@@ -280,6 +283,25 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
         list.acts
             .push(Act::Dropped(dragged.side, tab.location.clone()));
     }
+}
+
+/// What a tab shows instead of files that it cannot show now.
+fn waiting(ui: &mut Ui, area: Rect, side: usize, tab: &Tab, reason: &str, acts: &mut Vec<Act>) {
+    let p = palette(ui);
+    let width = (area.width() - 32.0).clamp(80.0, 420.0);
+    let place = Rect::from_center_size(area.center(), Vec2::new(width, 130.0)).intersect(area);
+    let mut ui = ui.new_child(UiBuilder::new().max_rect(place));
+    ui.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let title = RichText::new(format::location(&tab.location)).size(13.5);
+        ui.add(Label::new(title.color(p.text)).truncate());
+        ui.add(Label::new(RichText::new(reason).color(p.dim)).wrap());
+        ui.add_space(4.0);
+        if ui.button(t().retry).clicked() {
+            acts.push(Act::Activate(side));
+            acts.push(Act::Run(Command::Refresh));
+        }
+    });
 }
 
 /// What to say about an item below the mouse, if there is more to know than the view shows.
