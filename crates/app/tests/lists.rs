@@ -231,8 +231,9 @@ fn every_tab_has_its_own_view() {
     assert_eq!(views(&mut window, 0), [View::Brief, View::Details]);
     let mut window = window.restart();
     let saved = window.app().settings.window.panes.clone();
-    assert_eq!(saved[0].views, [View::Brief, View::Details]);
-    assert_eq!(saved[1].views, [View::Brief]);
+    let views = |side: usize| -> Vec<_> { saved[side].list.iter().map(|tab| tab.view).collect() };
+    assert_eq!(views(0), [View::Brief, View::Details]);
+    assert_eq!(views(1), [View::Brief]);
 }
 
 #[test]

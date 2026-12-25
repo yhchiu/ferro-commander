@@ -378,6 +378,8 @@ texts! {
     skip_all: "Skip all further errors", "略過後續所有錯誤";
     failed_title: "“{0}” failed", "「{0}」處理失敗";
     retry: "Try again", "重試";
+    not_connected: "Not connected", "未連線";
+    archive_locked: "This archive asks for a password.", "這個壓縮檔需要密碼。";
     into_itself_title: "“{0}” cannot go into itself", "無法將「{0}」放進它自己裡面";
     no_space_title: "There may not be enough space", "空間可能不足";
     no_space_note: "{0} are needed, {1} are free.", "需要 {0}，可用 {1}。";

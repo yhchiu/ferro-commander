@@ -21,7 +21,7 @@ use crate::{
     keys::Command,
     orders::COLUMNS,
     settings::{Settings, View},
-    tab::{Row, Tab},
+    tab::{Row, Tab, Waiting},
     theme::{self, palette},
     thumbnails::Thumbnails,
 };
@@ -210,8 +210,8 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     }
     background.context_menu(|ui| folder_menu(ui, acts));
 
-    if let Some(error) = tab.problem() {
-        waiting(ui, area, side, tab, &format::error(error), acts);
+    if let Some(problem) = tab.problem() {
+        waiting(ui, area, side, tab, problem, acts);
     } else if tab.shown_count() == 0 {
         let message = match (tab.is_loaded, tab.filter().is_empty()) {
             (false, _) => t().loading,
@@ -286,8 +286,21 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
 }
 
 /// What a tab shows instead of files that it cannot show now.
-fn waiting(ui: &mut Ui, area: Rect, side: usize, tab: &Tab, reason: &str, acts: &mut Vec<Act>) {
+fn waiting(
+    ui: &mut Ui,
+    area: Rect,
+    side: usize,
+    tab: &Tab,
+    problem: &Waiting,
+    acts: &mut Vec<Act>,
+) {
     let p = palette(ui);
+    let (reason, wish) = match problem {
+        Waiting::Offline(_) => (t().not_connected.to_owned(), t().connect),
+        Waiting::Unanswered => (t().archive_locked.to_owned(), t().cmd_open),
+        Waiting::Failed(error) => (format::error(error), t().retry),
+        Waiting::Unseen => return,
+    };
     let width = (area.width() - 32.0).clamp(80.0, 420.0);
     let place = Rect::from_center_size(area.center(), Vec2::new(width, 130.0)).intersect(area);
     let mut ui = ui.new_child(UiBuilder::new().max_rect(place));
@@ -297,7 +310,7 @@ fn waiting(ui: &mut Ui, area: Rect, side: usize, tab: &Tab, reason: &str, acts: 
         ui.add(Label::new(title.color(p.text)).truncate());
         ui.add(Label::new(RichText::new(reason).color(p.dim)).wrap());
         ui.add_space(4.0);
-        if ui.button(t().retry).clicked() {
+        if ui.button(wish).clicked() {
             acts.push(Act::Activate(side));
             acts.push(Act::Run(Command::Refresh));
         }

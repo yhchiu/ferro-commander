@@ -357,6 +357,13 @@ impl Network {
         })
     }
 
+    /// The number of the connected server that addresses call so.
+    pub fn site_of(&self, server: &str) -> Option<u64> {
+        let mut sessions = self.sessions.iter();
+        let session = sessions.find(|session| session.fs.label() == server)?;
+        Some(session.site.id)
+    }
+
     /// The saved server with a number.
     pub fn site(&self, id: Option<u64>) -> Option<Site> {
         let is_it = |site: &&Site| Some(site.id) == id;

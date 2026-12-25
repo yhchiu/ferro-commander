@@ -19,6 +19,7 @@ pub mod keys;
 mod long_text;
 pub mod markdown;
 pub mod network;
+pub mod offline;
 pub mod orders;
 pub mod pane;
 mod picture;

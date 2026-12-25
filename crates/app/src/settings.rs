@@ -5,6 +5,7 @@ use crate::{
     keys,
     orders::{self, Order},
     toolbar::{self, Item},
+    visits::Visit,
 };
 use ferro_core::{jobs::CopyOptions, rename::Rule};
 use ferro_plugin::{Field, FieldKind, FileType, Text};
@@ -371,17 +372,58 @@ impl Default for Window {
     }
 }
 
-/// Folders on this computer. Connections are not restored.
+/// The tabs of a pane.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(from = "KeptTabs")]
+pub struct Tabs {
+    pub list: Vec<SavedTab>,
+    pub active: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Tabs {
-    pub folders: Vec<VPath>,
-    /// One for each folder. Missing ones are the usual view.
-    pub views: Vec<View>,
-    /// Names from the user, in the same way. Empty ones are the usual name.
-    pub names: Vec<String>,
-    pub locked: Vec<bool>,
-    pub active: usize,
+pub struct SavedTab {
+    /// Like in the history.
+    #[serde(flatten)]
+    pub place: Visit,
+    pub view: View,
+    /// From the user. Empty for the usual name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_locked: bool,
+}
+
+/// What is in the file. Before version 1.7, there were lists for folders of this computer.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct KeptTabs {
+    list: Vec<SavedTab>,
+    active: usize,
+    folders: Vec<VPath>,
+    views: Vec<View>,
+    names: Vec<String>,
+    locked: Vec<bool>,
+}
+
+impl From<KeptTabs> for Tabs {
+    fn from(mut kept: KeptTabs) -> Self {
+        for (index, path) in kept.folders.into_iter().enumerate() {
+            kept.list.push(SavedTab {
+                place: Visit {
+                    path,
+                    ..Visit::default()
+                },
+                view: kept.views.get(index).copied().unwrap_or_default(),
+                name: kept.names.get(index).cloned().unwrap_or_default(),
+                is_locked: kept.locked.get(index).copied().unwrap_or_default(),
+            });
+        }
+        Self {
+            list: kept.list,
+            active: kept.active,
+        }
+    }
 }
 
 /// If this file is next to the program, everything is kept there too.
@@ -484,6 +526,22 @@ mod tests {
         assert_eq!(of_program().folder(), Some(&*own));
         assert_eq!(of_program().cache(), Some(&*own.join("cache")));
         assert!(!own.exists());
+    }
+
+    #[test]
+    fn tabs_of_older_versions_are_understood() {
+        let old = r#"{"folders": ["/a", "/b"], "names": ["", "Work"], "active": 1}"#;
+        let tabs: Tabs = serde_json::from_str(old).unwrap();
+        let [a, b] = tabs.list.as_slice() else {
+            panic!("{tabs:?}")
+        };
+        assert_eq!((a.place.path.as_str(), a.name.as_str()), ("/a", ""));
+        assert_eq!((b.place.path.as_str(), b.name.as_str()), ("/b", "Work"));
+        assert_eq!((tabs.active, b.is_locked), (1, false));
+
+        let text = serde_json::to_string(&tabs).unwrap();
+        assert!(!text.contains("folders"), "{text}");
+        assert_eq!(serde_json::from_str::<Tabs>(&text).unwrap(), tabs);
     }
 
     #[test]

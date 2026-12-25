@@ -234,16 +234,6 @@ fn paths_can_lead_into_archives_and_out_of_them() {
 }
 
 #[test]
-fn a_tab_with_an_archive_comes_back_with_its_folder() {
-    let mut window = window(&[("files.zip", &zip(FILES))]);
-    window.press(Key::Enter);
-    window.select("docs");
-    window.press(Key::Enter);
-    let mut window = window.restart_as_it_was();
-    assert_eq!(window.names(0), ["files.zip"], "{}", window.text());
-}
-
-#[test]
 fn the_program_can_be_started_with_an_archive() {
     let window = window(&[("files.zip", &zip(FILES)), ("text.txt", b"text")]);
     let mut window = window.restart_with(["left/files.zip", "right"]);

@@ -3,10 +3,13 @@
 use crate::{
     background::Task,
     grid::Grid,
+    offline::Offline,
     orders::{Order, Orders},
+    pane,
     settings::View,
     source::{Item, Progress, Source, follow},
     ui::{files::naming::Naming, viewer::Series},
+    visits::Visit,
 };
 use egui::Context;
 use ferro_core::{
@@ -71,6 +74,10 @@ pub enum Waiting {
     /// Nobody went there since the program started.
     Unseen,
     Failed(VfsError),
+    /// Nothing connects by itself. This is the number of the server if it was saved.
+    Offline(Option<u64>),
+    /// Its archive asks something, and the user did nothing yet that leads to a question.
+    Unanswered,
 }
 
 /// What became of loading a folder.
@@ -136,6 +143,9 @@ pub struct Tab {
     is_fleeing: bool,
     /// Only until it shows something for the first time.
     waiting: Option<Waiting>,
+    /// Whether the place is in a file that is used like a folder, and nobody looked for this
+    /// file so far.
+    is_in_archive: bool,
     /// Whether something was ever loaded.
     pub is_loaded: bool,
     /// The cursor moved and must be visible.
@@ -154,19 +164,19 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(location: Location, show_hidden: bool, orders: &Orders, context: &Context) -> Self {
-        let mut tab = Self::waiting(location.clone(), show_hidden, orders);
-        tab.waiting = None;
+        let mut tab = Self::waiting(&Visit::default(), show_hidden, orders);
+        (tab.location, tab.waiting) = (location.clone(), None);
         tab.go(location, None, context);
         tab
     }
 
     /// A tab that comes back from the last time. Its folder is not read until somebody goes
     /// there, and may be missing for now.
-    pub fn waiting(location: Location, show_hidden: bool, orders: &Orders) -> Self {
+    pub fn waiting(place: &Visit, show_hidden: bool, orders: &Orders) -> Self {
         static LAST: AtomicU64 = AtomicU64::new(0);
-        Self {
+        let mut tab = Self {
             id: LAST.fetch_add(1, Ordering::Relaxed),
-            location,
+            location: pane::local(VPath::root()),
             source: Source::Folder,
             entries: Vec::new(),
             visible: Vec::new(),
@@ -189,7 +199,8 @@ impl Tab {
             now: 0,
             loading: None,
             is_fleeing: false,
-            waiting: Some(Waiting::Unseen),
+            waiting: None,
+            is_in_archive: false,
             is_loaded: false,
             reveal: true,
             naming: None,
@@ -197,12 +208,32 @@ impl Tab {
             is_locked: false,
             grid: Grid::default(),
             read: (Instant::now(), Duration::ZERO),
-        }
+        };
+        tab.wait_at(place);
+        tab
+    }
+
+    /// Makes this a tab that waits.
+    pub fn wait_at(&mut self, place: &Visit) {
+        self.loading = None;
+        self.is_in_archive = place.is_in_archive;
+        let path = place.path.clone();
+        (self.location, self.waiting) = match place.server.as_str() {
+            "" => (pane::local(path), Some(Waiting::Unseen)),
+            server => {
+                let server = Arc::new(Offline::new(server.to_owned()));
+                let place_there = Location::new(server, path);
+                (place_there, Some(Waiting::Offline(place.site)))
+            }
+        };
     }
 
     /// A tab for another folder with the same view.
     pub fn beside(&self, to: Location, context: &Context) -> Self {
-        let mut tab = Self::new(to, self.show_hidden, &self.orders, context);
+        let mut tab = match self.is_waiting() && to == self.location {
+            true => Self::waiting(&self.visit(), self.show_hidden, &self.orders),
+            false => Self::new(to, self.show_hidden, &self.orders, context),
+        };
         tab.view = self.view;
         tab
     }
@@ -210,6 +241,9 @@ impl Tab {
     /// A tab with the same items and look.
     pub fn duplicate(&self, context: &Context) -> Self {
         let mut tab = self.beside(self.location.clone(), context);
+        if tab.is_from_last_time() {
+            return tab;
+        }
         (tab.order, tab.is_own_order) = (self.order, self.is_own_order);
         tab.show(
             self.location.clone(),
@@ -245,11 +279,68 @@ impl Tab {
         }
     }
 
-    /// Reads a folder of the last time, now that somebody sees the tab.
+    /// Reads a folder of the last time, now that somebody sees the tab. If it is in an
+    /// archive, somebody has to find that first.
     pub fn wake(&mut self, context: &Context) {
-        if self.is_waiting() && matches!(self.waiting, Some(Waiting::Unseen)) {
-            self.reload(context);
+        if self.is_waiting() && self.is_unseen() && !self.is_in_archive {
+            self.try_again(context);
         }
+    }
+
+    pub fn is_unseen(&self) -> bool {
+        matches!(self.waiting, Some(Waiting::Unseen))
+    }
+
+    pub fn is_offline(&self) -> bool {
+        matches!(self.waiting, Some(Waiting::Offline(_)))
+    }
+
+    /// Whether somebody has to look for the archive that this is in.
+    pub fn is_in_archive(&self) -> bool {
+        self.is_in_archive
+    }
+
+    /// Tells where it really is, because there is a file on the way that is used like a
+    /// folder. `None` if there is none.
+    pub fn enter(&mut self, inside: Option<Location>) {
+        self.is_in_archive = false;
+        if let Some(inside) = inside {
+            self.location = inside;
+        }
+    }
+
+    /// Lets it use its server, which is connected now.
+    pub fn go_online(&mut self, server: &Arc<dyn Vfs>, number: u64) {
+        let Some(Waiting::Offline(site)) = &self.waiting else {
+            return;
+        };
+        if *site == Some(number) || self.location.fs.label() == server.label() {
+            self.location.fs = server.clone();
+            self.waiting = Some(Waiting::Unseen);
+        }
+    }
+
+    /// Reads the folder of a tab of the last time, whatever happened to it before.
+    pub fn try_again(&mut self, context: &Context) {
+        if self.is_waiting() {
+            self.load(
+                self.location.clone(),
+                Source::Folder,
+                None,
+                Step::New,
+                context,
+            );
+        }
+    }
+
+    /// Where it is, in the way that is written down.
+    pub fn visit(&self) -> Visit {
+        let mut visit = Visit::new(&self.location, false);
+        visit.is_in_archive |= self.is_in_archive;
+        if let Some(Waiting::Offline(site)) = &self.waiting {
+            visit.site = *site;
+        }
+        visit
     }
 
     /// Whether this is a tab of the last time that never showed anything since then.
@@ -263,11 +354,9 @@ impl Tab {
     }
 
     /// Why a tab of the last time has nothing to show, if that is so.
-    pub fn problem(&self) -> Option<&VfsError> {
-        match &self.waiting {
-            Some(Waiting::Failed(error)) if self.is_waiting() => Some(error),
-            _ => None,
-        }
+    pub fn problem(&self) -> Option<&Waiting> {
+        let problem = self.waiting.as_ref().filter(|_| self.is_waiting());
+        problem.filter(|_| !self.is_unseen())
     }
 
     /// Lets a tab of the last time stay in its folder, which cannot be read now. Returns
@@ -275,7 +364,13 @@ impl Tab {
     pub fn wait(&mut self, failed: &Location, error: &VfsError) -> bool {
         let is_it = self.is_from_last_time() && *failed == self.location;
         if is_it {
-            self.waiting = Some(Waiting::Failed(error.clone()));
+            // Nobody else cancels what the user did not begin.
+            let is_question = error.kind == ErrorKind::Cancelled && failed.file().is_some();
+            let was_quiet = matches!(self.waiting, Some(Waiting::Unseen | Waiting::Unanswered));
+            self.waiting = Some(match is_question && was_quiet {
+                true => Waiting::Unanswered,
+                false => Waiting::Failed(error.clone()),
+            });
         }
         is_it
     }
@@ -301,7 +396,8 @@ impl Tab {
         let (to, source) = (self.location.clone(), self.source.clone());
         if self.is_loaded {
             self.load(to, source, select, Step::Stay, context);
-        } else if self.loading.is_none() {
+        } else if matches!(self.waiting, None | Some(Waiting::Failed(_))) && self.loading.is_none()
+        {
             self.load(to, source, select, Step::New, context);
         }
     }

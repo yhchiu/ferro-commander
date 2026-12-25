@@ -826,7 +826,7 @@ impl App {
         }
         for side in 0..2 {
             // No matter how the user came there.
-            self.panes[side].tab_mut().wake(&context);
+            self.wake(side);
             for index in 0..self.panes[side].tabs.len() {
                 self.poll_tab(side, index);
             }
@@ -933,11 +933,44 @@ impl App {
         self.watch();
     }
 
+    /// Reads the folder of a tab of the last time, now that somebody sees it.
+    fn wake(&mut self, side: usize) {
+        let tab = self.panes[side].tab_mut();
+        if tab.is_unseen() && tab.is_in_archive() {
+            // Only plugins know what an archive is.
+            if self.network.files.is_busy() {
+                return;
+            }
+            tab.enter(self.archives.enclosed(&tab.location));
+            self.archives.be_quiet(&tab.location, true);
+        }
+        tab.wake(&self.context);
+    }
+
+    /// Does whatever a tab of the last time waits for.
+    fn try_again(&mut self, side: usize) {
+        let tab = self.panes[side].tab_mut();
+        if tab.is_unseen() {
+            return self.wake(side);
+        }
+        if tab.is_offline() {
+            let visit = tab.visit();
+            self.activate(side);
+            return self.revisit(visit);
+        }
+        self.archives.be_quiet(&tab.location, false);
+        tab.try_again(&self.context);
+    }
+
     fn poll_tab(&mut self, side: usize, index: usize) {
         let context = self.context.clone();
         let tab = &mut self.panes[side].tabs[index];
         let is_going = tab.destination().is_some();
+        let is_from_last_time = tab.is_from_last_time();
         let arrival = tab.poll();
+        if is_from_last_time && matches!(arrival, Some(Arrival::Loaded)) {
+            self.archives.be_quiet(&tab.location, false);
+        }
         if is_going && matches!(arrival, Some(Arrival::Loaded)) && !tab.is_mixed() {
             let place = tab.location.clone();
             self.orders.used(&place);
@@ -956,9 +989,14 @@ impl App {
                     && (!tab.is_loaded || location != tab.location)
                     && let Some(inside) = self.archives.enclosed(&location)
                 {
+                    if tab.is_from_last_time() && location == tab.location {
+                        self.archives.be_quiet(&inside, tab.is_unseen());
+                        tab.enter(Some(inside.clone()));
+                    }
                     return tab.go(inside, None, &context);
                 }
                 if tab.wait(&location, &error) {
+                    self.archives.be_quiet(&location, false);
                     return;
                 }
                 if let Some(refuge) = tab.refuge(&location, &error) {
@@ -1247,12 +1285,20 @@ impl App {
             }
             Act::Connected(session, to) => {
                 self.disconnect(session.site.id);
+                let is_anywhere = to.is_none();
                 let (to, select) = match to {
                     Some((path, select)) => (Location::new(session.fs.clone(), path), select),
                     None => (session.home(), None),
                 };
+                for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+                    tab.go_online(&session.fs, session.site.id);
+                }
                 self.network.add(session);
-                self.panes[self.active].go(to, select, &context);
+                // A tab that was waiting for this is read now.
+                let tab = self.panes[self.active].tab();
+                if !tab.is_unseen() || !(is_anywhere || tab.location == to) {
+                    self.panes[self.active].go(to, select, &context);
+                }
             }
             Act::Disconnect(site) => self.disconnect(site),
             Act::Dropped(side, to) => self.transfer(side, to, context.input(|i| i.modifiers.shift)),
@@ -1488,6 +1534,15 @@ impl App {
             return;
         };
         let is_there = |place: &Location| Arc::ptr_eq(&place.fs, &session.fs);
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            // They go on to wait, until there is another connection.
+            if tab.is_from_last_time() && is_there(&tab.location.outermost()) {
+                tab.wait_at(&Visit {
+                    site: Some(site),
+                    ..tab.visit()
+                });
+            }
+        }
         for archive in self.archives.below(is_there) {
             self.leave(&archive);
         }
@@ -1776,7 +1831,7 @@ impl App {
         let context = self.context.clone();
         let pane = &mut self.panes[self.active];
         if pane.tab().is_waiting() {
-            return pane.tab_mut().reload(&context);
+            return self.try_again(self.active);
         }
         let tab = pane.tab();
         let entry = match tab.row(tab.cursor()) {
@@ -2178,7 +2233,10 @@ impl App {
             }
             Command::History => self.open_history(),
             Command::Refresh => {
-                self.tab().reload(&context);
+                match self.tab().is_waiting() {
+                    true => self.try_again(side),
+                    false => self.tab().reload(&context),
+                }
                 self.drives.refresh();
                 self.thumbnails.retry();
             }
@@ -2363,7 +2421,8 @@ impl App {
         let window = &mut self.settings.window;
         self.follower.end(&self.context, window);
         window.active_pane = self.active;
-        window.panes = [self.panes[0].saved(), self.panes[1].saved()];
+        let site = |server: &str| self.network.site_of(server);
+        window.panes = [self.panes[0].saved(site), self.panes[1].saved(site)];
         self.settings.window = self.settings.last_window();
     }
 

@@ -1,11 +1,15 @@
 //! One half of the window: a row of tabs.
 
 use crate::{
-    columns::Widths, orders::Orders, settings::Tabs, source::Source, tab::Tab, visits::Visit,
+    columns::Widths,
+    orders::Orders,
+    settings::{SavedTab, Tabs},
+    source::Source,
+    tab::Tab,
 };
 use egui::Context;
 use ferro_core::Location;
-use ferro_vfs::{Caps, LocalFs, VPath};
+use ferro_vfs::{LocalFs, VPath};
 use std::sync::Arc;
 
 pub struct Pane {
@@ -28,21 +32,19 @@ impl Pane {
         orders: &Orders,
         context: &Context,
     ) -> Self {
-        let folders = saved.folders.iter().cloned().enumerate();
-        let mut tabs: Vec<_> = folders
-            .map(|(index, path)| {
-                let mut tab = Tab::waiting(local(path), show_hidden, orders);
-                tab.set_view(saved.views.get(index).copied().unwrap_or_default());
-                tab.label = saved.names.get(index).cloned().unwrap_or_default();
-                tab.is_locked = saved.locked.get(index).copied().unwrap_or_default();
-                tab
-            })
-            .collect();
+        let tabs = saved.list.iter().map(|saved| {
+            let mut tab = Tab::waiting(&saved.place, show_hidden, orders);
+            tab.set_view(saved.view);
+            tab.label = saved.name.clone();
+            tab.is_locked = saved.is_locked;
+            tab
+        });
+        let mut tabs: Vec<_> = tabs.collect();
         let mut active = saved.active.min(tabs.len().saturating_sub(1));
         let place = local(start.clone().unwrap_or_else(home));
-        let is_there = |tab: &Tab| Visit::new(&tab.location, false).is_at(&place);
+        let is_there = |tab: &SavedTab| tab.place.is_at(&place);
         if start.is_some()
-            && let Some(index) = tabs.iter().position(is_there)
+            && let Some(index) = saved.list.iter().position(is_there)
         {
             active = index;
         } else if start.is_some() || tabs.is_empty() {
@@ -143,26 +145,22 @@ impl Pane {
         self.select((self.active + step) % count);
     }
 
-    pub fn saved(&self) -> Tabs {
-        // What an archive is in comes back, but not the archive, which may ask for a
-        // password.
-        let folder = |tab: &Tab| {
-            let file = tab.location.file().map(|_| tab.location.outermost());
-            let folder = match file {
-                Some(file) => file.above()?.0,
-                None => tab.location.clone(),
-            };
-            folder.fs.caps().has(Caps::LOCAL).then_some(folder.path)
-        };
-        let is_local = |tab: &&Tab| folder(tab).is_some();
-        let local = self.tabs.iter().filter(is_local);
-        let before = self.tabs[..self.active].iter().filter(is_local).count();
+    /// What comes back the next time. Lists of many folders come back as the folder that
+    /// they are seen from.
+    pub fn saved(&self, site: impl Fn(&str) -> Option<u64>) -> Tabs {
+        let tabs = self.tabs.iter().map(|tab| {
+            let mut place = tab.visit();
+            place.site = place.site.or_else(|| site(&place.server));
+            SavedTab {
+                place,
+                view: tab.view(),
+                name: tab.label.clone(),
+                is_locked: tab.is_locked,
+            }
+        });
         Tabs {
-            folders: local.clone().filter_map(folder).collect(),
-            views: local.clone().map(Tab::view).collect(),
-            names: local.clone().map(|tab| tab.label.clone()).collect(),
-            locked: local.map(|tab| tab.is_locked).collect(),
-            active: before,
+            list: tabs.collect(),
+            active: self.active,
         }
     }
 }

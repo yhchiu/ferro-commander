@@ -6,11 +6,7 @@ use crate::ui::history::History;
 impl App {
     pub(super) fn visited(&mut self, place: &Location, is_file: bool) {
         let mut visit = Visit::new(place, is_file);
-        if !visit.server.is_empty() {
-            let is_on = |session: &&Session| session.fs.label() == visit.server;
-            let session = self.network.sessions.iter().find(is_on);
-            visit.site = session.map(|session| session.site.id);
-        }
+        visit.site = self.network.site_of(&visit.server);
         self.visits.add(visit);
         self.is_history_new = true;
     }

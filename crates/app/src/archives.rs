@@ -128,6 +128,16 @@ impl Archives {
         Location::new(archive, VPath::root())
     }
 
+    /// Whether questions about archives remain unanswered, because the user did nothing that
+    /// leads to them. If there is a password, only the names are read.
+    pub fn be_quiet(&self, place: &Location, is_quiet: bool) {
+        let mut place = Some(place.clone());
+        while let Some(archive) = place.and_then(|place| self.find(&place.fs)) {
+            archive.is_quiet.store(is_quiet, Ordering::Relaxed);
+            place = Some(archive.file.clone());
+        }
+    }
+
     /// The place that a path leads to if a file on the way is used like a folder.
     pub fn enclosed(&mut self, place: &Location) -> Option<Location> {
         let mut path = VPath::root();
@@ -263,6 +273,7 @@ impl Maker {
             known: self.known.clone(),
             asker: Asker::new(self.sender.clone(), &self.context),
             manner: self.manner,
+            is_quiet: AtomicBool::default(),
             has_answered: AtomicBool::default(),
             opened: Mutex::default(),
             opening: Mutex::default(),
@@ -379,6 +390,8 @@ pub struct Archive {
     known: Arc<Mutex<HashMap<String, Values>>>,
     asker: Asker,
     manner: Manner,
+    /// Whether the user does not know that it is being opened, so that nobody may ask.
+    is_quiet: AtomicBool,
     /// Whether a password was refused while the archive is being opened.
     has_answered: AtomicBool,
     /// Only locked for a moment, as the user interface asks for some of it.
@@ -482,7 +495,11 @@ impl Archive {
 impl User for Archive {
     fn ask(&self, question: &Question) -> Result<Answer> {
         self.around.brake.check()?;
-        match self.manner {
+        let manner = match self.manner {
+            Manner::Ask if self.is_quiet.load(Ordering::Relaxed) => Manner::Silent,
+            manner => manner,
+        };
+        match manner {
             // The error says what is wrong with the archive.
             Manner::Strict if question.is_risky => Err(ErrorKind::Cancelled.into()),
             Manner::Ask | Manner::Strict => self.asker.ask(question),
