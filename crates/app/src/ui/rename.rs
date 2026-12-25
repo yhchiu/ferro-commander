@@ -1,8 +1,8 @@
 //! Renames many files by a rule, showing the result beforehand.
 
 use super::{
-    Page, bars::close_button, complaint, dialogs::field, dropdown, files::file_icon, icon_button,
-    line, note, primary_button,
+    Page, bars::close_button, complaint, dialogs::field, dropdown, fields, files::file_icon,
+    icon_button, line, note, primary_button,
 };
 use crate::{
     app::Act,
@@ -324,10 +324,7 @@ impl RenamePage {
             number(&mut columns[1], t().counter_step, &mut rule.counter_step);
             let ui = &mut columns[2];
             note(ui, t().counter_digits);
-            ui.add_sized(
-                [ui.available_width(), 28.0],
-                DragValue::new(digits).range(1..=12),
-            );
+            wide_number(ui, DragValue::new(digits).range(1..=12));
         });
         if self.rule != before {
             self.preview();
@@ -466,7 +463,12 @@ fn look_around(
 
 fn number(ui: &mut Ui, label: &str, value: &mut i64) {
     note(ui, label);
-    ui.add_sized([ui.available_width(), 28.0], DragValue::new(value));
+    wide_number(ui, DragValue::new(value));
+}
+
+fn wide_number(ui: &mut Ui, value: DragValue) {
+    let size = [ui.available_width(), 28.0];
+    ui.add_sized(size, |ui: &mut Ui| fields::number(ui, value));
 }
 
 fn explain(problem: Problem) -> String {

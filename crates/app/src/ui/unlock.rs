@@ -2,7 +2,7 @@
 
 use super::{
     complaint,
-    dialogs::{Choice, field_with, footer, window},
+    dialogs::{Choice, footer, password_field, window},
     note,
     sidebar::drive_name,
 };
@@ -34,10 +34,7 @@ impl UnlockForm {
         let title = fill(t().unlock_title, &[&drive_name(&self.drive)]);
         let choice = window(context, id, 420.0, &title, |ui| {
             let (field_id, password) = (id.with("password"), &mut self.password);
-            let submitted =
-                field_with(ui, field_id, t().password, password, is_new, None, |edit| {
-                    edit.password(true)
-                });
+            let submitted = password_field(ui, field_id, t().password, password, "", is_new);
             if self.was_wrong && self.password.is_empty() {
                 complaint(ui, t().wrong_password);
             } else {

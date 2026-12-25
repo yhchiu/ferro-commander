@@ -3,7 +3,7 @@
 use super::{
     complaint,
     dialogs::{Choice, close_footer, footer, window},
-    dropdown, note,
+    dropdown, fields, note,
 };
 use crate::{
     app::Act,
@@ -249,7 +249,7 @@ impl Properties {
         };
         let choice = window(context, id, 460.0, &title, |ui| {
             let grid = Grid::new(id.with("facts")).num_columns(2);
-            grid.spacing([24.0, 8.0]).show(ui, |ui| self.facts(ui));
+            grid.spacing([24.0, 8.0]).show(ui, |ui| self.facts(ui, id));
             let submitted = self.form(ui, id);
             let changes = self.changes();
             if let Err(error) = &changes {
@@ -346,12 +346,11 @@ impl Properties {
                     self.time = format::now();
                 }
                 let edit = TextEdit::singleline(&mut self.time)
-                    .id(id.with("time"))
                     .margin(Margin::symmetric(10, 7))
                     .return_key(None)
                     .hint_text(t().unchanged)
                     .desired_width(f32::INFINITY);
-                let response = ui.add(edit);
+                let response = fields::text(ui, id.with("time"), edit).response.response;
                 response.widget_info(|| {
                     WidgetInfo::labeled(WidgetType::TextEdit, true, t().col_modified)
                 });
@@ -410,11 +409,11 @@ impl Properties {
             ui.horizontal(|ui| {
                 let label = note(ui, t().as_a_number);
                 let edit = TextEdit::singleline(&mut self.number)
-                    .id(id.with("number"))
                     .font(egui::TextStyle::Monospace)
                     .return_key(None)
                     .desired_width(60.0);
-                let response = ui.add(edit).labelled_by(label.id);
+                let response = fields::text(ui, id.with("number"), edit).response.response;
+                let response = response.labelled_by(label.id);
                 response.widget_info(|| {
                     WidgetInfo::labeled(WidgetType::TextEdit, true, t().as_a_number)
                 });
@@ -431,10 +430,10 @@ impl Properties {
         submitted
     }
 
-    fn facts(&self, ui: &mut Ui) {
+    fn facts(&self, ui: &mut Ui, id: Id) {
         let mut fact = |label: &str, value: String| {
             note(ui, label);
-            ui.add(egui::Label::new(value).wrap().selectable(true));
+            fields::read_only(ui, id.with(label), &value);
             ui.end_row();
         };
         fact(t().location, format::location(&self.dir));

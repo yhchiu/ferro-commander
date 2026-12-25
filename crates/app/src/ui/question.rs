@@ -1,7 +1,7 @@
 //! Questions of plugins, and the fields that they can have.
 
 use super::{
-    dialogs::{Leave, buttons, field_with, is_confirmed, window},
+    dialogs::{Leave, buttons, is_confirmed, password_field, window},
     dropdown, note, primary_button,
 };
 use crate::{i18n::t, questions::Asked, theme::palette};
@@ -124,9 +124,7 @@ pub fn input(
 ) -> bool {
     let label = field.label.get(t().code);
     match &field.kind {
-        FieldKind::Password => field_with(ui, id, label, value, take_keyboard, None, |edit| {
-            edit.password(true).hint_text(hint)
-        }),
+        FieldKind::Password => password_field(ui, id, label, value, hint, take_keyboard),
         FieldKind::Toggle => {
             let mut is_on = value == "true";
             ui.checkbox(&mut is_on, label);

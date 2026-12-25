@@ -382,7 +382,8 @@ impl App {
         let context = self.context.clone();
         // The keys for this belong to the library for windows.
         self.settings.zoom = context.zoom_factor();
-        self.has_menu = egui::Popup::is_any_open(&context);
+        self.has_menu = egui::Popup::is_any_open(&context) || ui::fields::has_menu(&context);
+        ui::fields::keys(&context);
         // Not in the first frame, since the window may fail to appear.
         if !self.has_told_of_crash && context.cumulative_frame_nr() > 0 {
             self.has_told_of_crash = true;
@@ -622,7 +623,7 @@ impl App {
         let side = self.active;
         let list = ui::files::list_id(side);
         let filter = ui::pane::filter_id(side);
-        if self.is_covered() || egui::Popup::is_any_open(ui.ctx()) {
+        if self.is_covered() || self.has_menu {
             ui.memory_mut(|memory| memory.surrender_focus(list));
             return;
         }

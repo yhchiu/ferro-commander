@@ -270,6 +270,8 @@ pub struct Window {
     pub secrets: Arc<FakeSecrets>,
     pub programs: Arc<FakePrograms>,
     pub others: FakeOthers,
+    /// The text in it.
+    pub clipboard: String,
 }
 
 impl Window {
@@ -382,6 +384,7 @@ impl Window {
             secrets,
             programs,
             others,
+            clipboard: String::new(),
         };
         window.settle();
         window
@@ -431,6 +434,20 @@ impl Window {
 
     pub fn step(&mut self) {
         self.harness.step();
+        // What the library for windows does with the clipboard.
+        let output = self.harness.output();
+        for command in &output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                self.clipboard.clone_from(text);
+            }
+        }
+        let windows = output.viewport_output.values();
+        let wishes = windows.flat_map(|window| &window.commands);
+        let is_paste = |wish: &egui::ViewportCommand| *wish == egui::ViewportCommand::RequestPaste;
+        if wishes.into_iter().any(is_paste) && !self.clipboard.is_empty() {
+            let event = egui::Event::Paste(self.clipboard.clone());
+            self.harness.input_mut().events.push(event);
+        }
     }
 
     /// Draws until the condition is met.
@@ -617,6 +634,47 @@ impl Window {
         self.settle();
     }
 
+    /// Opens the menu of a field for text, where it begins.
+    pub fn right_click_field(&mut self, label: &str) {
+        let field = self.harness.get_by_role_and_label(Role::TextInput, label);
+        let place = field.rect().left_center() + egui::vec2(12.0, 0.0);
+        self.right_click_at(place);
+    }
+
+    /// What is written in a field.
+    pub fn field(&self, label: &str) -> String {
+        use egui_kittest::kittest::NodeT;
+        let field = self.harness.get_by_role_and_label(Role::TextInput, label);
+        field.accesskit_node().value().unwrap_or_default()
+    }
+
+    pub fn place_of_field(&self, label: &str) -> egui::Rect {
+        let field = self.harness.get_by_role_and_label(Role::TextInput, label);
+        field.rect()
+    }
+
+    /// Where the text of the editor is, and what is in it.
+    pub fn long_field(&self) -> (egui::Rect, String) {
+        use egui_kittest::kittest::NodeT;
+        let field = self.harness.get_by_role(Role::MultilineTextInput);
+        let text = field.accesskit_node().value().unwrap_or_default();
+        (field.rect(), text)
+    }
+
+    pub fn place_of_number(&self, label: &str) -> egui::Rect {
+        let field = self.harness.get_by_role_and_label(Role::SpinButton, label);
+        field.rect()
+    }
+
+    /// Whether an entry of the open menu can be chosen.
+    pub fn is_offered(&self, label: &str) -> bool {
+        use egui_kittest::kittest::NodeT;
+        let label = format!(" {label}");
+        let mut nodes = self.harness.query_all_by_label_contains(&label);
+        let node = nodes.next().expect("it is in the menu");
+        !node.accesskit_node().is_disabled()
+    }
+
     /// Opens a list to choose from.
     pub fn click_combo(&mut self, label: &str) {
         self.harness
@@ -701,6 +759,26 @@ impl Window {
         for _ in 0..frames {
             self.step();
         }
+    }
+
+    /// The same with the other button, for a moment.
+    pub fn right_drag_at(&mut self, from: egui::Pos2, to: egui::Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.harness.hover_at(from);
+        self.step();
+        self.harness.event(button(from, true));
+        for part in [0.3, 0.6, 1.0] {
+            self.step();
+            self.harness.hover_at(from + (to - from) * part);
+        }
+        self.step();
+        self.harness.event(button(to, false));
+        self.settle();
     }
 
     /// Lets go of what was dragged.

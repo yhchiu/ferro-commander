@@ -4,7 +4,7 @@ use super::{
     Page,
     bars::{close_button, entry},
     complaint,
-    dialogs::{Choice, field_with, footer, window},
+    dialogs::{Choice, field_with_hint, footer, window},
     dropdown,
     files::file_icon,
     line,
@@ -286,14 +286,12 @@ impl SyncPage {
             ui.vertical(|ui| {
                 ui.set_width(230.0);
                 let name = id.with("names");
-                start |= field_with(
+                start |= field_with_hint(
                     ui,
                     name,
                     t().sync_names,
                     &mut form.names,
-                    false,
-                    None,
-                    |edit| edit.hint_text("*.jpg; *.png | .git; node_modules"),
+                    "*.jpg; *.png | .git; node_modules",
                 );
             });
             ui.add_space(8.0);

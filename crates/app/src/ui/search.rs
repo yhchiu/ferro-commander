@@ -3,7 +3,7 @@
 use super::{
     Page,
     bars::close_button,
-    dialogs::{field, field_with},
+    dialogs::{field, field_with_hint},
     dropdown,
     files::file_icon,
     line, note, online, primary_button,
@@ -336,14 +336,12 @@ impl SearchPage {
                 None,
             );
             let skip = id.with("skip");
-            submitted |= field_with(
+            submitted |= field_with_hint(
                 &mut columns[2],
                 skip,
                 t().skip_folders,
                 &mut form.skip,
-                false,
-                None,
-                |edit| edit.hint_text(".git; node_modules"),
+                ".git; node_modules",
             );
         });
         ui.horizontal(|ui| {

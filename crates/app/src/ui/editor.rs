@@ -5,6 +5,7 @@ use super::{
     colored::{Painter, syntaxes},
     complaint,
     dialogs::{Leave, buttons, window},
+    fields,
     find::{FindBar, GoBar, Outcome, Step},
     icon_button, line, note,
     pane::select,
@@ -452,15 +453,14 @@ impl Editor {
             galley
         };
         ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            let output = TextEdit::multiline(&mut document.text)
-                .id(text_id())
+            let edit = TextEdit::multiline(&mut document.text)
                 .font(TextStyle::Monospace)
                 .layouter(&mut layout)
                 .frame(Frame::NONE)
                 .lock_focus(true)
                 .desired_width(f32::INFINITY)
-                .min_size(ui.available_size())
-                .show(ui);
+                .min_size(ui.available_size());
+            let output = fields::text(ui, text_id(), edit);
             if std::mem::take(&mut self.is_new) {
                 output.response.request_focus();
                 select(ui, text_id(), 0, 0);

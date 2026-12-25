@@ -6,6 +6,7 @@ use super::{
     complaint,
     connect::{self, ConnectForm},
     extract::ExtractForm,
+    fields,
     links::LinkForm,
     note,
     pack::PackForm,
@@ -28,6 +29,7 @@ use crate::{
     theme::{self, palette},
     ui::{history::History, keys::KeyList, open_with::OpenWith, viewer::Series},
 };
+use egui::text_edit::TextEditOutput;
 use egui::{
     Align, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, TextEdit, Ui, WidgetInfo,
     WidgetType,
@@ -384,29 +386,49 @@ pub fn field(
     take_keyboard: bool,
     selected: Option<usize>,
 ) -> bool {
-    field_with(ui, id, label, text, take_keyboard, selected, |edit| edit)
+    let show = fields::text;
+    labelled(ui, id, label, text, "", take_keyboard, selected, show)
 }
 
-/// The same with a special way of typing.
-pub fn field_with(
+/// The same with a hint of what belongs there.
+pub fn field_with_hint(ui: &mut Ui, id: Id, label: &str, text: &mut String, hint: &str) -> bool {
+    labelled(ui, id, label, text, hint, false, None, fields::text)
+}
+
+/// The same for something that nobody should see.
+pub fn password_field(
     ui: &mut Ui,
     id: Id,
     label: &str,
     text: &mut String,
+    hint: &str,
+    take_keyboard: bool,
+) -> bool {
+    let show = fields::password;
+    labelled(ui, id, label, text, hint, take_keyboard, None, show)
+}
+
+#[allow(clippy::too_many_arguments, reason = "the functions above hide them")]
+fn labelled(
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    hint: &str,
     take_keyboard: bool,
     selected: Option<usize>,
-    change: impl for<'a> FnOnce(TextEdit<'a>) -> TextEdit<'a>,
+    show: fn(&mut Ui, Id, TextEdit) -> TextEditOutput,
 ) -> bool {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         note(ui, label);
         let edit = TextEdit::singleline(text)
-            .id(id)
+            .hint_text(hint)
             .margin(Margin::symmetric(10, 7))
             // The keyboard stays here if something is wrong with the text.
             .return_key(None)
             .desired_width(f32::INFINITY);
-        let response = ui.add(change(edit));
+        let response = show(ui, id, edit).response.response;
         response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, label));
         if take_keyboard {
             response.request_focus();

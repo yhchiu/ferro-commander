@@ -1,6 +1,6 @@
 //! The bars for looking for something in a file, and for going somewhere.
 
-use super::{icon_button, icon_button_at, pane::select_all};
+use super::{fields, icon_button, icon_button_at, pane::select_all};
 use crate::{
     i18n::{fill, t},
     theme::palette,
@@ -259,12 +259,11 @@ impl GoBar {
 /// A field for one line. If it is new, it gets the keyboard.
 fn field(ui: &mut Ui, id: Id, text: &mut String, label: &str, is_new: bool) -> Response {
     let edit = TextEdit::singleline(text)
-        .id(id)
         .hint_text(label)
         .return_key(None)
         .margin(Margin::symmetric(8, 5))
         .desired_width(280.0);
-    let response = ui.add(edit);
+    let response = fields::text(ui, id, edit).response.response;
     response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, label));
     if is_new {
         response.request_focus();

@@ -5,6 +5,10 @@ texts! {
     close: "Close", "關閉";
     save: "Save", "儲存";
     delete: "Delete", "刪除";
+    text_cut: "Cut", "剪下";
+    text_copy: "Copy", "複製";
+    text_paste: "Paste", "貼上";
+    text_select_all: "Select all", "全選";
     yes: "Yes", "是";
     no: "No", "否";
     error: "Error", "錯誤";

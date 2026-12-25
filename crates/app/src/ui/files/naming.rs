@@ -7,7 +7,7 @@ use crate::{
     i18n::t,
     tab::{Row, Tab},
     theme::palette,
-    ui::{complaint, pane::select},
+    ui::{complaint, fields, pane::select},
 };
 use egui::{Area, Context, Frame, Id, Key, Margin, Modifiers, Order, Rect, TextEdit, Ui};
 use egui::{WidgetInfo, WidgetType};
@@ -199,7 +199,6 @@ fn field(
     ui.painter().rect_filled(area, 0.0, p.hover);
     let before = naming.text.clone();
     let edit = TextEdit::singleline(&mut naming.text)
-        .id(id)
         .margin(Margin::symmetric(5, 3))
         .vertical_align(egui::Align::Center)
         .return_key(None)
@@ -208,7 +207,8 @@ fn field(
         .desired_width(area.width());
     let is_busy = naming.work.is_some();
     let place = area.with_max_y(area.bottom().min(area.top() + 26.0));
-    let response = ui.add_enabled_ui(!is_busy, |ui| ui.put(place, edit)).inner;
+    let field = |ui: &mut Ui| fields::text(ui, id, edit).response.response;
+    let response = ui.add_enabled_ui(!is_busy, |ui| ui.put(place, field)).inner;
     response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, !is_busy, t().new_name));
     if naming.text != before {
         naming.error = None;

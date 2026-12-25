@@ -2,7 +2,7 @@
 
 use super::{
     complaint,
-    dialogs::{Choice, buttons, field, field_with, window},
+    dialogs::{Choice, buttons, field, field_with_hint, password_field, window},
     dropdown, icon_button, line, note, toolbar_editor,
 };
 use crate::{
@@ -306,7 +306,7 @@ fn list(ui: &mut Ui, id: Id, settings: &mut Settings) {
         let limit = DragValue::new(&mut settings.thumbnail_cache)
             .range(0..=100_000)
             .suffix(" MB");
-        ui.add(limit).labelled_by(label.id);
+        super::fields::number(ui, limit).labelled_by(label.id);
     });
     ui.checkbox(&mut settings.server_thumbnails, t().server_thumbnails);
     note(ui, t().server_thumbnails_note);
@@ -332,7 +332,8 @@ fn operations(ui: &mut Ui, id: Id, settings: &mut Settings) {
         let limit = DragValue::new(&mut settings.large_file)
             .range(0..=100_000_000)
             .suffix(" MB");
-        ui.add_enabled(settings.ask_for_large_files, limit)
+        let number = |ui: &mut Ui| super::fields::number(ui, limit);
+        ui.add_enabled(settings.ask_for_large_files, number)
             .labelled_by(ask.id);
     });
     note(ui, t().safely_note);
@@ -380,9 +381,7 @@ fn connections(
         field(ui, key("host"), t().address, &mut proxy.host, false, None);
         let mut port = proxy.port.map_or(String::new(), |port| port.to_string());
         let usual = proxy.usual_port().to_string();
-        field_with(ui, key("port"), t().port, &mut port, false, None, |edit| {
-            edit.hint_text(usual)
-        });
+        field_with_hint(ui, key("port"), t().port, &mut port, &usual);
         port.retain(|character| character.is_ascii_digit());
         // What is too large does not get in.
         proxy.port = port
@@ -397,9 +396,7 @@ fn connections(
         };
         let mut password = typed.cloned().unwrap_or_default();
         let id = key("password");
-        field_with(ui, id, t().password, &mut password, false, None, |edit| {
-            edit.password(true).hint_text(hint)
-        });
+        password_field(ui, id, t().password, &mut password, hint, false);
         if password != typed.map_or("", String::as_str) {
             proxy.has_password = !password.is_empty();
             acts.push(Act::SetProxyPassword(password));

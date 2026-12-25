@@ -2,7 +2,7 @@
 
 use super::{
     complaint,
-    dialogs::{Choice, describe, field, field_with, footer_with, window},
+    dialogs::{Choice, describe, field, footer_with, password_field, window},
     dropdown,
     question::input,
 };
@@ -212,8 +212,7 @@ impl PackForm {
             if password(field) && !value.is_empty() {
                 let id = id.with("repeated");
                 let (text, label) = (&mut self.repeated, t().repeat_password);
-                submitted |=
-                    field_with(ui, id, label, text, false, None, |edit| edit.password(true));
+                submitted |= password_field(ui, id, label, text, "", false);
             }
         }
         let can_move = self.from.fs.caps().has(ferro_vfs::Caps::WRITE);

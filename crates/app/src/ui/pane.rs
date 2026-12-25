@@ -1,6 +1,6 @@
 //! A pane: tabs, path, files and what there is to say about them.
 
-use super::{files, icon_button, line, text_width};
+use super::{fields, files, icon_button, line, text_width};
 use crate::{
     app::{Act, Shared},
     format,
@@ -455,10 +455,10 @@ fn edit_path(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut V
         return;
     };
     let edit = TextEdit::singleline(text)
-        .id(id)
         .margin(Margin::symmetric(8, 5))
         .desired_width(area.width());
-    let response = ui.put(area, edit);
+    let field = |ui: &mut Ui| fields::text(ui, id, edit).response.response;
+    let response = ui.put(area, field);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, t().path));
     if is_new {
         response.request_focus();
@@ -651,13 +651,12 @@ fn filter_bar(ui: &mut Ui, side: usize, tab: &mut Tab, acts: &mut Vec<Act>) {
             );
             let mut text = tab.filter().to_owned();
             let edit = TextEdit::singleline(&mut text)
-                .id(filter_id(side))
                 .hint_text("*.txt; *.md | draft*")
                 // The main window reacts to these keys.
                 .return_key(None)
                 .margin(Margin::symmetric(8, 5))
                 .desired_width(ui.available_width() - 36.0);
-            let response = ui.add(edit);
+            let response = fields::text(ui, filter_id(side), edit).response.response;
             response.widget_info(|| {
                 WidgetInfo::labeled(WidgetType::TextEdit, true, Command::Filter.title())
             });

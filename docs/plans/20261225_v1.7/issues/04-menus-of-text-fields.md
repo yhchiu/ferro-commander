@@ -7,7 +7,8 @@ A right click opens a menu with "Cut", "Copy", "Paste", "Delete", a line, and "S
 - In the text editor
 - Passwords can be pasted, deleted and selected, but "Cut" and "Copy" are gray
 
-Texts of the dialog for properties that can be selected get "Copy" and "Select all".
+Texts of the dialog for properties that can be selected get "Copy" and "Select all". They
+are fields that can only be read now.
 
 - One function does it for all fields, so that a new field gets the menu too
 - Entries that would do nothing are gray, such as "Copy" when nothing is selected
@@ -16,6 +17,8 @@ Texts of the dialog for properties that can be selected get "Copy" and "Select a
   Outside the selection, it moves the cursor first
 - The menu must not end typing. The path and names in the list close when they lose the
   keyboard
+- While the menu is open, Esc closes only the menu, and keys do nothing in the field
+- Fields that are in a menu themselves work the same way
 
 Lists of files, tabs and the comparison of texts keep the menus that they have.
 

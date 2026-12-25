@@ -4,7 +4,7 @@ use super::{
     Page,
     bars::close_button,
     complaint,
-    dialogs::{field, field_with},
+    dialogs::{field, field_with_hint},
     files::file_icon,
     line,
     list::List,
@@ -311,9 +311,7 @@ impl DuplicatesPage {
             });
             column(ui, 180.0, &mut |ui| {
                 let (skip, text) = (id.with("skip"), &mut form.skip);
-                field_with(ui, skip, t().skip_folders, text, false, None, |edit| {
-                    edit.hint_text(".git; node_modules")
-                })
+                field_with_hint(ui, skip, t().skip_folders, text, ".git; node_modules")
             });
             column(ui, 110.0, &mut |ui| {
                 let size = id.with("size");
