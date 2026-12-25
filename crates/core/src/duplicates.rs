@@ -2,6 +2,7 @@
 
 use crate::{
     Location,
+    online::{Consent, Missing},
     pattern::{Names, Pattern},
     streams::{read, read_full},
     walk::walk,
@@ -62,6 +63,11 @@ pub struct Status {
     /// For comparing contents.
     pub bytes_done: u64,
     pub bytes_total: u64,
+    /// Files that may be the same, but are only online. The search waits until somebody
+    /// says whether to fetch them, see [`Search::fetch`].
+    pub missing: Option<Missing>,
+    /// Files that were not compared, because they are only online.
+    pub left_out: u64,
     pub over: bool,
 }
 
@@ -74,6 +80,7 @@ struct Shared {
 /// A running search for duplicates. Dropping it stops it.
 pub struct Search {
     shared: Arc<Mutex<Shared>>,
+    consent: Arc<Consent>,
     stop: Arc<AtomicBool>,
 }
 
@@ -82,12 +89,14 @@ impl Search {
     pub fn start(place: Location, query: Query, notify: impl Fn() + Send + 'static) -> Self {
         let search = Self {
             shared: Arc::default(),
+            consent: Arc::default(),
             stop: Arc::default(),
         };
         let seeker = Seeker {
             place,
             query,
             shared: search.shared.clone(),
+            consent: search.consent.clone(),
             stop: search.stop.clone(),
         };
         std::thread::spawn(move || {
@@ -104,13 +113,24 @@ impl Search {
     }
 
     pub fn status(&self) -> Status {
-        lock(&self.shared).status.clone()
+        let missing = self.consent.question();
+        Status {
+            missing,
+            ..lock(&self.shared).status.clone()
+        }
+    }
+
+    /// Says whether to fetch the files that are only online. Otherwise they are not
+    /// compared.
+    pub fn fetch(&self, may_fetch: bool) {
+        self.consent.answer(may_fetch);
     }
 }
 
 impl Drop for Search {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.consent.stop();
     }
 }
 
@@ -122,6 +142,7 @@ struct Seeker {
     place: Location,
     query: Query,
     shared: Arc<Mutex<Shared>>,
+    consent: Arc<Consent>,
     stop: Arc<AtomicBool>,
 }
 
@@ -141,20 +162,23 @@ impl Seeker {
     }
 
     fn look(&self) -> Result<(), Stopped> {
-        let mut groups: Vec<_> = self.candidates()?.into_iter().rev().collect();
+        let groups = self.candidates()?.into_iter().rev();
+        let groups = groups.map(|((size, _), copies)| Group { size, copies });
+        let mut groups: Vec<_> = groups.collect();
         // Several names of one file are no waste of space, and reading it once is enough.
-        for (_, copies) in &mut groups {
+        for group in &mut groups {
             self.checkpoint()?;
-            self.remove_links(copies);
+            self.remove_links(&mut group.copies);
         }
-        groups.retain(|(_, copies)| copies.len() > 1);
+        groups.retain(|group| group.copies.len() > 1);
         if !self.query.size_only {
+            self.ask_to_fetch(&mut groups)?;
             let sizes = groups.iter();
-            let sizes = sizes.map(|((size, _), copies)| size * copies.len() as u64);
+            let sizes = sizes.map(|group| group.size * group.copies.len() as u64);
             let total = sizes.sum();
             self.note(|status| status.bytes_total = total);
         }
-        for ((size, _), copies) in groups {
+        for Group { size, copies } in groups {
             let same = match self.query.size_only {
                 true => vec![copies],
                 false => self.compare(size, copies)?,
@@ -164,6 +188,22 @@ impl Seeker {
             let found = found.map(|copies| Group { size, copies });
             lock(&self.shared).found.extend(found);
         }
+        Ok(())
+    }
+
+    /// Takes out the files that are only online, unless they may be fetched.
+    fn ask_to_fetch(&self, groups: &mut Vec<Group>) -> Result<(), Stopped> {
+        let files = groups.iter().flat_map(|group| &group.copies);
+        let missing: Missing = files.map(|copy| &copy.entry).collect();
+        if missing.is_empty() || self.consent.ask(missing, &self.stop) {
+            return self.checkpoint();
+        }
+        self.checkpoint()?;
+        for group in &mut *groups {
+            group.copies.retain(|copy| !copy.entry.online_only);
+        }
+        groups.retain(|group| group.copies.len() > 1);
+        self.note(|status| status.left_out = missing.files);
         Ok(())
     }
 
@@ -217,6 +257,10 @@ impl Seeker {
         let mut seen = HashSet::new();
         let before = copies.len();
         copies.retain(|copy| {
+            if copy.entry.online_only {
+                // Even a look at such a file might fetch it.
+                return true;
+            }
             let identity = fs.native_path(&copy.path);
             let identity = identity.and_then(|path| identity_of(&path));
             // Whoever does not know has to count it.

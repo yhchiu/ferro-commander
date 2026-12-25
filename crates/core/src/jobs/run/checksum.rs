@@ -11,12 +11,17 @@ use std::io::Read;
 /// Lists are read into memory, so that something else must not be taken for one.
 const MAX_LIST: u64 = 64 << 20;
 
+/// A file to read.
+struct Reading {
+    path: VPath,
+    entry: Entry,
+}
+
 /// A file that has to have a certain checksum.
 struct Check {
     /// The index of its proof.
     proof: usize,
-    path: VPath,
-    size: u64,
+    file: Reading,
     kinds: Vec<checksum::Kind>,
     value: String,
 }
@@ -51,16 +56,23 @@ impl Runner<'_> {
             && same_fs(&list.fs, fs)
         {
             // The list of the last time may be in a chosen folder.
-            files.retain(|(path, _)| *path != list.path);
+            files.retain(|file: &Reading| file.path != list.path);
+        }
+        if !self.may_fetch(files.iter().map(|file| &file.entry))? {
+            let before = files.len();
+            files.retain(|file| !file.entry.online_only);
+            let left_out = (before - files.len()) as u64;
+            self.shared.lock().progress.skipped += left_out;
         }
         {
             let progress = &mut self.shared.lock().progress;
             progress.items_total = files.len() as u64;
-            progress.bytes_total = files.iter().map(|(_, size)| size).sum();
+            progress.bytes_total = files.iter().map(|file| file.entry.size).sum();
         }
         self.enter(State::Running);
         let mut sums = Vec::new();
-        for (path, size) in files {
+        for Reading { path, entry } in files {
+            let size = entry.size;
             self.begin(&path, size);
             let before = self.progress();
             let values = self.attempt(&path, |runner| {
@@ -138,6 +150,15 @@ impl Runner<'_> {
         Ok(())
     }
 
+    /// Asks before files are fetched that are only online.
+    fn may_fetch<'e>(&self, files: impl Iterator<Item = &'e Entry>) -> Step<bool> {
+        let missing: Missing = files.collect();
+        if missing.is_empty() {
+            return Ok(true);
+        }
+        Ok(self.ask(Question::OnlineOnly(missing))? == Answer::Retry)
+    }
+
     /// Finds the files in something that the user chose.
     fn find_readable(
         &mut self,
@@ -145,10 +166,13 @@ impl Runner<'_> {
         path: &VPath,
         entry: &Entry,
         is_chosen: bool,
-        files: &mut Vec<(VPath, u64)>,
+        files: &mut Vec<Reading>,
     ) -> Step<()> {
         match entry.kind {
-            Kind::File | Kind::LinkToFile => files.push((path.clone(), entry.size)),
+            Kind::File | Kind::LinkToFile => files.push(Reading {
+                path: path.clone(),
+                entry: entry.clone(),
+            }),
             // Inside of folders, these may lead back to where they are.
             Kind::LinkToDir if !is_chosen => {}
             Kind::Dir | Kind::LinkToDir => {
@@ -242,17 +266,26 @@ impl Runner<'_> {
                 self.find_checks(index, proof, &mut checks)?;
             }
         }
+        if !self.may_fetch(checks.iter().map(|check| &check.file.entry))? {
+            checks.retain(|Check { proof, file, .. }| {
+                if file.entry.online_only {
+                    // Nobody may take it for a file that is fine.
+                    self.note(*proof, &file.path, VfsError::online_only());
+                }
+                !file.entry.online_only
+            });
+        }
         {
             let progress = &mut self.shared.lock().progress;
             progress.items_total = checks.len() as u64;
-            progress.bytes_total = checks.iter().map(|check| check.size).sum();
+            progress.bytes_total = checks.iter().map(|check| check.file.entry.size).sum();
         }
         self.enter(State::Running);
         for check in checks {
-            let (proof, path) = (check.proof, &check.path);
+            let (proof, path, size) = (check.proof, &check.file.path, check.file.entry.size);
             let fs = &proofs[proof].file().fs;
             self.shared.lock().progress.package = proof;
-            self.begin(path, check.size);
+            self.begin(path, size);
             let before = self.progress();
             let values = self.examine(proof, path, |runner| {
                 runner.rewind(&before);
@@ -266,7 +299,7 @@ impl Runner<'_> {
                     let text = format!("the {kind} checksum is {found} instead of {wanted}");
                     self.note(proof, path, VfsError::new(ErrorKind::Damaged, text));
                 }
-                None => self.leave_out(&before, check.size),
+                None => self.leave_out(&before, size),
             }
             self.item_done();
         }
@@ -285,8 +318,10 @@ impl Runner<'_> {
             let value = value.trim().to_ascii_lowercase();
             checks.extend(entry.map(|entry| Check {
                 proof: index,
-                path: list.clone(),
-                size: entry.size,
+                file: Reading {
+                    path: list.clone(),
+                    entry,
+                },
                 kinds: checksum::Kind::of_value(&value),
                 value,
             }));
@@ -335,8 +370,7 @@ impl Runner<'_> {
             })?;
             checks.extend(found.map(|(path, entry)| Check {
                 proof: index,
-                path,
-                size: entry.size,
+                file: Reading { path, entry },
                 kinds: claim.kinds,
                 value: claim.value,
             }));

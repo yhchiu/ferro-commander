@@ -14,6 +14,7 @@ use super::{
 use crate::{
     Location,
     location::{keeps_links, same_fs},
+    online::Missing,
     streams::{is_same, read},
     trash::trash,
 };

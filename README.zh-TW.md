@@ -79,6 +79,10 @@ Google 雲端硬碟、OneDrive、Dropbox 需要 [rclone](https://rclone.org) 1.7
 用戶端 ID 即將停用，建議[建立自己的用戶端 ID](https://rclone.org/drive/#making-your-own-client-id)
 （免費）。
 
+在 Windows 上，OneDrive、Dropbox 等同步程式的資料夾裡，有些檔案只在雲端。本程式會用
+小雲朵標示這些檔案，也不會為了縮圖而下載它們。搜尋檔案內容、計算校驗碼或尋找重複檔案
+之前，會先說明最多會下載多少，並可選擇略過。
+
 程式內部發生錯誤時，會把報告寫到設定資料夾（通常是 `~/.config/ferro-commander` 或
 `%APPDATA%\Ferro Commander`）的 `crash.txt`，下次啟動時會告知。報告不含檔案、
 資料夾或伺服器的名稱，也不會傳送到任何地方。

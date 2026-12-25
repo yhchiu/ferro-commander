@@ -2,7 +2,7 @@
 
 use super::{
     dialogs::{Leave, describe, field, window},
-    icon_button, line, note, primary_button,
+    icon_button, line, note, online, primary_button,
 };
 use crate::{
     format,
@@ -434,6 +434,19 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
                 })
             })
         }
+        Question::OnlineOnly(missing) => window(context, id, 480.0, t().online_only_title, |ui| {
+            note(ui, online::question(*missing));
+            buttons(ui, |ui| {
+                let mut reply = None;
+                if primary_button(ui, t().download_files, false).clicked() {
+                    reply = Some(Answer::Retry);
+                }
+                if ui.button(t().leave_files_out).clicked() {
+                    reply = Some(Answer::Skip);
+                }
+                reply
+            })
+        }),
     };
     if let Some(reply) = reply {
         running.rename = None;

@@ -50,6 +50,15 @@ pub struct VfsError {
 impl VfsError {
     /// Windows does not let this user create symbolic links anywhere.
     pub const NO_RIGHT_TO_LINK: &str = "no_right_to_link";
+    /// The file is only online, and nobody wanted to fetch it.
+    pub const ONLINE_ONLY: &str = "online_only";
+
+    pub fn online_only() -> Self {
+        Self {
+            detail: Some(Self::ONLINE_ONLY.into()),
+            ..Self::new(ErrorKind::Other, "the file is only online")
+        }
+    }
 
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {

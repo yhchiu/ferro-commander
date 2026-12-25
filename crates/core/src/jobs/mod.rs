@@ -10,6 +10,7 @@ use crate::{
     attributes::Attributes,
     checksum,
     location::same_fs,
+    online::Missing,
     sync::{Plan, Side, Step},
     trash::Trashed,
 };
@@ -434,6 +435,9 @@ pub enum Question {
     IntoItself { path: VPath },
     /// The target has less room than needed.
     NoSpace { needed: u64, free: u64 },
+    /// Files that have to be read are only online. Everything goes on with
+    /// [`Answer::Retry`], and without these files with [`Answer::Skip`].
+    OnlineOnly(Missing),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,7 +445,7 @@ pub enum Answer {
     Skip,
     /// Skips this and everything that fails or conflicts for the same reason.
     SkipAll,
-    /// Tries again after an error, or goes on despite too little space. For
+    /// Tries again after an error, goes on despite too little space, or fetches files. For
     /// [`Question::Replace`], looks again how much space there is.
     Retry,
     Overwrite,

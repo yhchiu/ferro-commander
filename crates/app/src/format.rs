@@ -194,6 +194,9 @@ pub fn error(error: &VfsError) -> String {
         // Who compares copies has nothing to add.
         ErrorKind::Damaged if error.message.is_empty() => t.err_damaged,
         ErrorKind::Damaged => t.err_broken,
+        ErrorKind::Other if error.detail.as_deref() == Some(VfsError::ONLINE_ONLY) => {
+            return t.err_online_only.to_owned();
+        }
         ErrorKind::Other if error.message.is_empty() => t.err_other,
         ErrorKind::Other => return error.message.clone(),
     };
@@ -312,5 +315,6 @@ mod tests {
         let text = error(&VfsError::new(ErrorKind::InUse, "word.exe"));
         assert!(text.starts_with(t().err_in_use) && text.ends_with("word.exe"));
         assert_eq!(error(&VfsError::other("odd")), "odd");
+        assert_eq!(error(&VfsError::online_only()), t().err_online_only);
     }
 }

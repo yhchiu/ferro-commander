@@ -20,6 +20,7 @@
 | **Object** | A file in a bucket. Its key is its whole path: there are no folders on the server, only keys with slashes |
 | **Cloud drive** | The files of somebody at Google Drive, OneDrive or Dropbox. The program uses them through rclone. See [ADR 0009](docs/adr/0009-cloud-drives-through-rclone.md) |
 | **Shared drive** | A cloud drive that belongs to a group instead of a person |
+| **Online-only file** | A file in a folder of this computer whose contents are only in the cloud. Reading it downloads it first. Windows tells which ones these are |
 | **Client ID** | What a program is registered with at a service that people log in to |
 | **Marker** | An empty object whose key ends with a slash, so that a folder exists before anything is in it |
 | **Volume** | A partition or disc known to the operating system, mounted or not |

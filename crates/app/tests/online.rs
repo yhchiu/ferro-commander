@@ -151,3 +151,90 @@ fn quick_view_fetches_files_only_if_the_user_wants_it() {
     assert!(window.has("Only in the cloud"), "{}", window.text());
     assert_eq!(cloud.here(), ["a.txt", "b.txt"]);
 }
+
+/// Three files with the same text, of which only the first one is here.
+fn same_files() -> (Window, Arc<Cloud>) {
+    let files = [
+        ("a.txt", "a word"),
+        ("b.txt", "a word"),
+        ("c.txt", "a word"),
+    ];
+    window(&files, "a.txt")
+}
+
+const QUESTION: &str =
+    "Files that have to be read, but are only in the cloud: 2. This downloads up to 12 B.";
+
+#[test]
+fn a_search_says_how_much_it_would_download() {
+    let (mut window, cloud) = same_files();
+    window.press_with(common::ALT, Key::F7);
+    window.click_field("Text in the file");
+    window.type_text("word");
+    window.harness_answer("Search");
+    window.wait("the question", |w| w.has(QUESTION));
+    // What is here is found meanwhile.
+    assert!(window.text().contains("1 found"), "{}", window.text());
+    window.picture("online-search");
+    window.click("Leave them out");
+    window.settle();
+    assert!(!window.has(QUESTION), "{}", window.text());
+    assert!(window.has("Only in the cloud, left out: 2"));
+    assert_eq!(cloud.here(), ["a.txt"]);
+
+    window.harness_answer("Search");
+    window.wait("the question", |w| w.has(QUESTION));
+    window.click("Download them");
+    window.settle();
+    assert!(window.text().contains("3 found"), "{}", window.text());
+    assert_eq!(cloud.here().len(), 3);
+}
+
+#[test]
+fn looking_for_duplicates_says_how_much_it_would_download() {
+    let (mut window, cloud) = same_files();
+    window.choose("Tools", "Find duplicates");
+    window.harness_press(Key::Enter);
+    window.wait("the question", |w| w.has(QUESTION));
+    window.picture("online-duplicates");
+    window.click("Leave them out");
+    window.settle();
+    assert!(
+        window.has("Only in the cloud, left out: 2"),
+        "{}",
+        window.text()
+    );
+    assert_eq!(cloud.here(), ["a.txt"]);
+}
+
+#[test]
+fn checksums_say_how_much_they_would_download() {
+    let (mut window, cloud) = same_files();
+    window.press_with(common::CTRL, Key::A);
+    window.choose("Tools", "Checksums…");
+    window.harness_answer("Calculate");
+    window.wait("the question", |w| w.has(QUESTION));
+    assert!(window.has("Some files are only in the cloud"));
+    window.picture("online-checksums");
+    window.click("Leave them out");
+    window.settle();
+    assert_eq!(window.read("left/left.sha256").lines().count(), 1);
+    assert_eq!(cloud.here(), ["a.txt"]);
+
+    // Files that were not read do not count as intact.
+    std::fs::write(
+        window.path("left/b.md5"),
+        "0cc175b9c0f1b6a831c399e269772661  b.txt\n",
+    )
+    .unwrap();
+    window.press(Key::Escape);
+    window.press_with(common::CTRL, Key::R);
+    window.press_with(common::CTRL, Key::D);
+    window.select("b.md5");
+    window.app().run(Command::Verify);
+    window.wait("the question", |w| w.has("Leave them out"));
+    window.click("Leave them out");
+    window.settle();
+    let reason = "b.txt: This file was not read, because it is only in the cloud";
+    assert!(window.text().contains(reason), "{}", window.text());
+}

@@ -6,7 +6,7 @@ use super::{
     dialogs::{field, field_with},
     dropdown,
     files::file_icon,
-    line, note, primary_button,
+    line, note, online, primary_button,
 };
 use crate::{
     app::Act,
@@ -439,6 +439,9 @@ impl SearchPage {
                 let text = fill(t().unreadable, &[&status.unreadable]);
                 ui.label(RichText::new(text).size(12.5).color(color));
             }
+            if status.left_out > 0 {
+                note(ui, fill(t().left_out, &[&status.left_out]));
+            }
             if let (Some(_), Some((archives, folder))) = (&self.search, &status.current) {
                 let mut paths = archives.iter().chain([folder]);
                 let first = paths.next().unwrap_or(folder);
@@ -581,6 +584,15 @@ impl Page for SearchPage {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 self.form(ui);
             });
+        if let (Some(search), Some(missing)) = (&self.search, self.status.missing) {
+            let panel = Panel::top("search-online").frame(frame(8));
+            let answer = panel
+                .show_inside(ui, |ui| online::banner(ui, missing))
+                .inner;
+            if let Some(may_fetch) = answer {
+                search.fetch(may_fetch);
+            }
+        }
         Panel::bottom("search-status")
             .exact_size(38.0)
             .frame(frame(4))

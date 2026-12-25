@@ -8,7 +8,7 @@ use super::{
     files::file_icon,
     line,
     list::List,
-    note, primary_button,
+    note, online, primary_button,
 };
 use crate::{
     app::Act,
@@ -410,6 +410,9 @@ impl DuplicatesPage {
             let color = palette(ui).danger;
             ui.label(RichText::new(text).size(12.5).color(color));
         }
+        if status.left_out > 0 {
+            note(ui, fill(t().left_out, &[&status.left_out]));
+        }
         if self.search.is_none() {
             if status.links > 0 {
                 note(ui, fill(t().hard_links, &[&status.links])).on_hover_text(t().hard_links_hint);
@@ -512,6 +515,15 @@ impl Page for DuplicatesPage {
         Panel::top("duplicates-form")
             .frame(frame(12))
             .show_inside(ui, |ui| self.form(ui));
+        if let (Some(search), Some(missing)) = (&self.search, self.status.missing) {
+            let panel = Panel::top("duplicates-online").frame(frame(8));
+            let answer = panel
+                .show_inside(ui, |ui| online::banner(ui, missing))
+                .inner;
+            if let Some(may_fetch) = answer {
+                search.fetch(may_fetch);
+            }
+        }
         Panel::bottom("duplicates-status")
             .exact_size(42.0)
             .frame(frame(4))

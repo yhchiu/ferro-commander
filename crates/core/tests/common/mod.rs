@@ -4,6 +4,7 @@
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -31,6 +32,18 @@ pub struct Remote {
     pub keeps_times: bool,
     /// Does not know how much there is in a file, like the documents of Google.
     pub hides_sizes: bool,
+    /// The names of files that are only online. Reading one fetches it.
+    pub online: Option<Arc<Mutex<BTreeSet<String>>>>,
+}
+
+impl Remote {
+    fn mark(&self, entry: Entry) -> Entry {
+        let online = self.online.as_ref();
+        Entry {
+            online_only: online.is_some_and(|names| names.lock().unwrap().contains(&entry.name)),
+            ..entry
+        }
+    }
 }
 
 impl Default for Remote {
@@ -44,6 +57,7 @@ impl Default for Remote {
             lists_modes: false,
             keeps_times: false,
             hides_sizes: false,
+            online: None,
         }
     }
 }
@@ -485,10 +499,11 @@ impl Vfs for Remote {
         caps
     }
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
-        self.check("list", dir)?.list(dir)
+        let entries = self.check("list", dir)?.list(dir)?.into_iter();
+        Ok(entries.map(|entry| self.mark(entry)).collect())
     }
     fn stat(&self, path: &VPath) -> Result<Entry> {
-        let entry = self.check("stat", path)?.stat(path)?;
+        let entry = self.mark(self.check("stat", path)?.stat(path)?);
         Ok(Entry {
             mode: entry.mode.filter(|_| !self.lists_modes),
             size: if self.hides_sizes { 0 } else { entry.size },
@@ -497,6 +512,9 @@ impl Vfs for Remote {
     }
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
         let stream = self.check("read", path)?.open_read(path, offset)?;
+        if let (Some(online), Some(name)) = (&self.online, path.name()) {
+            online.lock().unwrap().remove(name);
+        }
         Ok(match &self.line {
             Some(line) => Box::new(Reader(line.clone(), stream)),
             None => stream,

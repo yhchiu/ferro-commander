@@ -123,6 +123,11 @@ texts! {
     contents: "Contents", "內容";
     online_only: "Only in the cloud", "只在雲端";
     online_only_hint: "Only in the cloud. Opening it downloads {0}.", "只在雲端，開啟時會下載 {0}。";
+    online_only_title: "Some files are only in the cloud", "有些檔案只在雲端";
+    online_only_question: "Files that have to be read, but are only in the cloud: {0}. This downloads up to {1}.", "有 {0} 個需要讀取的檔案只在雲端，最多會下載 {1}。";
+    download_files: "Download them", "下載";
+    leave_files_out: "Leave them out", "略過這些檔案";
+    left_out: "Only in the cloud, left out: {0}", "略過只在雲端的檔案：{0} 個";
     fetch_and_show: "Download {0} and show it", "下載 {0} 並顯示";
     empty_folder: "This folder is empty", "這個資料夾是空的";
     nothing_matches: "Nothing matches the filter", "沒有符合篩選的項目";
@@ -181,6 +186,7 @@ texts! {
     err_other: "Something went wrong.", "發生錯誤。";
     err_exists: "It exists already.", "已經存在。";
     err_denied: "You do not have permission.", "沒有權限。";
+    err_online_only: "This file was not read, because it is only in the cloud", "這個檔案只在雲端，所以沒有讀取";
     err_no_right_to_link: "Windows lets only administrators create symbolic links, unless the developer mode is on, which Windows 10 and later have. For files, a hard link needs no special right.", "Windows 只讓系統管理員建立符號連結，除非開啟開發人員模式（Windows 10 以後才有）。檔案可以改用硬連結，不需要特別的權限。";
     err_not_empty: "The folder is not empty.", "資料夾不是空的。";
     err_no_space: "The disk is full.", "磁碟空間不足。";

@@ -18,6 +18,7 @@ pub mod jobs;
 pub mod keys;
 pub mod links;
 pub mod list;
+pub mod online;
 pub mod open_with;
 pub mod pack;
 pub mod pane;
