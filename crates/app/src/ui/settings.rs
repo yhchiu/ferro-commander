@@ -15,8 +15,9 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, Context, CornerRadius, DragValue, EventFilter, FontId, Id, Key, Layout, Rect,
-    ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Context, CornerRadius, DragValue, EventFilter, FontId, Id, Key, Label, Layout, Rect,
+    RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
+    pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_plugin::Text;
@@ -515,7 +516,12 @@ fn plugin(
                 let mut is_on = !off.contains_key(&file.name);
                 let was_on = is_on;
                 ui.checkbox(&mut is_on, &name);
-                note(ui, about);
+                let button = if file.is_own { 40.0 } else { 0.0 };
+                ui.scope(|ui| {
+                    ui.set_max_width(ui.available_width() - button);
+                    let about = RichText::new(about).size(12.5).color(palette(ui).dim);
+                    ui.add(Label::new(about).truncate());
+                });
                 match state {
                     State::Loaded(plugin) if was_on && !is_on => {
                         off.insert(file.name.clone(), plugin.manifest.name.clone());

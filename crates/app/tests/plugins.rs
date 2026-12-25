@@ -176,7 +176,9 @@ fn unusable_plugins_are_refused_with_a_reason() {
         window.text()
     );
     window.picture("plugin-broken");
-    window.scroll("Memory", 500.0);
+    // Long lists of file types do not make the page wider than its window.
+    let right = |label: &str| window.place_of(label).right();
+    assert!(right("Install") <= right("Close"));
     window.click(&format!("Remove plugin {}", host::file_name("broken")));
     window.answer("Remove");
     assert!(!broken.exists());
