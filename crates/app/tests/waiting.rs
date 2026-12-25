@@ -94,7 +94,8 @@ fn a_tab_waits_for_its_folder() {
     let files = [("a/x", ""), ("b/y", "")];
     let mut window = open(Window::new(&files), &["left/gone/deep", "left/a"], 0);
     assert_eq!(tabs(&mut window), "[deep] a");
-    assert!(window.text().contains("gone/deep"), "{}", window.text());
+    let folder = format!("gone{}deep", std::path::MAIN_SEPARATOR);
+    assert!(window.text().contains(&folder), "{}", window.text());
     assert!(window.has("Try again") && window.names(0).is_empty());
     window.picture("tab-waits");
     // It still is not there.
@@ -108,10 +109,12 @@ fn a_tab_waits_for_its_folder() {
     assert_eq!(tabs(&mut window), "[deep*] a");
     assert_eq!(window.names(0), ["z"]);
 
-    // From now on it is like others, which go to the next folder that is there.
+    // From now on it is like others, which go to the next folder that is there. Windows
+    // cannot delete a folder while the program looks after it.
+    window.press_with(CTRL, Key::Tab);
     fs::remove_dir_all(window.path("left/gone")).unwrap();
-    window.press_with(CTRL, Key::R);
-    assert_eq!(tabs(&mut window), "[left*] a");
+    window.press_with(CTRL, Key::Tab);
+    assert_eq!(tabs(&mut window), "[left*] a*");
 }
 
 #[test]

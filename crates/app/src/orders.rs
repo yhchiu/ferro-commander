@@ -219,7 +219,10 @@ mod tests {
         assert!(orders.take_changes().is_none());
         orders.remember(&place("/a"), BY_SIZE);
         orders.remember(&place("/a"), BY_SIZE);
-        orders.remember(&place("/A"), Order::default());
+        // Windows does not care about it.
+        let is_same = orders.of(&place("/A")).is_some();
+        assert_eq!(is_same, cfg!(windows));
+        orders.remember(&place("/b"), Order::default());
         assert_eq!(orders.of(&place("/a/b")), None);
         assert!(orders.take_changes().is_some());
         assert!(orders.take_changes().is_none(), "it is known now");
@@ -230,7 +233,7 @@ mod tests {
         }
         assert_eq!(orders.count(), LIMIT);
         assert_eq!(orders.of(&place("/a")), Some(BY_SIZE));
-        assert_eq!(orders.of(&place("/A")), None, "it is the oldest one");
+        assert_eq!(orders.of(&place("/b")), None, "it is the oldest one");
         orders.take_changes();
         orders.used(&place("/a"));
         orders.used(&place("/nothing"));

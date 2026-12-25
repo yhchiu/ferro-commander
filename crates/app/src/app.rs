@@ -1210,11 +1210,7 @@ impl App {
             Act::SelectTab(side, index) => {
                 self.panes[side].select(index);
                 self.activate(side);
-                let tab = self.panes[side].tab_mut();
-                // Reading all subfolders again could take very long.
-                if !tab.is_flat() {
-                    tab.reload(&context);
-                }
+                self.came_back(side);
             }
             Act::CloseTab(side, index) => self.close_tab(side, index),
             Act::LockTab(side, index) => {
@@ -1469,13 +1465,26 @@ impl App {
         self.activate(side);
     }
 
+    /// Reads the active tab again. Nobody told it about changes while it was not shown.
+    fn came_back(&mut self, side: usize) {
+        let tab = self.panes[side].tab_mut();
+        // Reading all subfolders again could take very long.
+        if !tab.is_flat() {
+            tab.reload(&self.context);
+        }
+    }
+
     fn close_tab(&mut self, side: usize, index: usize) {
         let pane = &mut self.panes[side];
         if pane.tabs.get(index).is_some_and(|tab| tab.is_locked) {
             let title = t().tab_is_locked.to_owned();
             self.toasts.bad(title, t().tab_is_locked_note.to_owned());
         } else {
+            let shown = pane.tab().id;
             pane.close(index);
+            if pane.tab().id != shown {
+                self.came_back(side);
+            }
         }
     }
 
@@ -2300,8 +2309,10 @@ impl App {
                 let tab = self.tab();
                 tab.is_locked = !tab.is_locked;
             }
-            Command::NextTab => self.panes[side].cycle(true),
-            Command::PreviousTab => self.panes[side].cycle(false),
+            Command::NextTab | Command::PreviousTab => {
+                self.panes[side].cycle(command == Command::NextTab);
+                self.came_back(side);
+            }
 
             Command::Search => {
                 let here = self.tab().location.clone();

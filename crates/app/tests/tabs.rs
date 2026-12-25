@@ -99,6 +99,26 @@ fn a_locked_tab_is_free_when_its_folder_is_gone() {
 }
 
 #[test]
+fn whoever_comes_back_to_a_tab_sees_what_is_there_now() {
+    let mut window = open();
+    let change = |window: &mut Window, name: &str| {
+        std::fs::write(window.path("left/a").join(name), "").unwrap();
+    };
+    assert_eq!(tabs(&mut window, 0), "*A B C");
+    window.press_with(CTRL, Key::Tab);
+    change(&mut window, "1");
+    window.press_with(CTRL_SHIFT, Key::Tab);
+    assert_eq!(window.names(0), ["in a", "1"]);
+
+    window.click("B");
+    change(&mut window, "2");
+    window.press_with(CTRL, Key::W);
+    window.press_with(CTRL, Key::W);
+    assert_eq!(tabs(&mut window, 0), "*A");
+    assert_eq!(window.names(0), ["in a", "1", "2"]);
+}
+
+#[test]
 fn tabs_have_names_of_their_own() {
     let mut window = open();
     window.right_click_last("B");
