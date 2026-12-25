@@ -125,6 +125,11 @@ impl eframe::App for Window {
 impl egui_software_backend::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _backend: &mut egui_software_backend::SoftwareBackend) {
         self.show(ui);
+        // Then the window closes without another word. What is below is only about the user
+        // who closes it.
+        if self.app.is_closing() {
+            self.app.end();
+        }
     }
 
     fn on_exit(&mut self, _context: &egui::Context) {

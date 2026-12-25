@@ -4,7 +4,7 @@ mod common;
 
 use common::{CTRL, SHIFT, Window};
 use egui::{Key, pos2};
-use ferro_app::dragging::End;
+use ferro_app::{dragging::End, keys::Command};
 use std::path::PathBuf;
 
 const FILES: &[(&str, &str)] = &[
@@ -81,6 +81,34 @@ fn conflicts_are_asked_about() {
     assert_eq!(window.read("right/b.txt"), "old");
     assert_eq!(window.read("right/c.txt"), "old");
     assert_eq!(window.read("right/c (2).txt"), "new c");
+}
+
+#[test]
+fn the_program_asks_before_it_ends_in_the_middle_of_work() {
+    let quit = |window: &mut Window| {
+        window.app().run(Command::Quit);
+        window.app().is_closing()
+    };
+    for answer in ["Cancel", "Quit"] {
+        let mut window = Window::new(FILES);
+        std::fs::write(window.path("right/a.txt"), "old").unwrap();
+        window.select("a.txt");
+        window.press(Key::F5);
+        window.harness_press(Key::Enter);
+        window.wait("a conflict", |w| w.has("“a.txt” exists already"));
+        assert!(!quit(&mut window));
+        assert!(!quit(&mut window), "one question is enough");
+        // One after the other.
+        window.harness_answer("Skip");
+        window.wait("a question", |w| {
+            w.has("Quit while files are being processed?")
+        });
+        window.answer(answer);
+        assert_eq!(window.app().is_closing(), answer == "Quit");
+        assert!(!window.has("Quit while files are being processed?"));
+        assert!(quit(&mut window), "there is nothing left to do");
+        assert_eq!(window.read("right/a.txt"), "old");
+    }
 }
 
 #[test]

@@ -292,6 +292,7 @@ pub struct App {
     v_is_down: bool,
     pasted: bool,
     may_quit: bool,
+    is_closing: bool,
     /// Whether the user knows about crashes of the last run.
     has_told_of_crash: bool,
     has_told_of_settings: bool,
@@ -377,6 +378,7 @@ impl App {
             v_is_down: false,
             pasted: false,
             may_quit: false,
+            is_closing: false,
             has_told_of_crash: false,
             has_told_of_settings: false,
             scratch: None,
@@ -1404,7 +1406,7 @@ impl App {
             Act::SetThumbnailSize(size) => self.settings.thumbnail_size = size,
             Act::QuitNow => {
                 self.may_quit = true;
-                context.send_viewport_cmd(ViewportCommand::Close);
+                self.close();
             }
         }
     }
@@ -2390,42 +2392,56 @@ impl App {
             Command::Settings => self.open_settings(Category::default()),
             Command::Keys => self.open_dialog(Dialog::Keys(Box::default())),
             Command::About => self.open_dialog(Dialog::About),
-            Command::Quit => context.send_viewport_cmd(ViewportCommand::Close),
+            Command::Quit => {
+                if self.can_close() {
+                    self.close();
+                }
+            }
         }
     }
 
     // The end
 
-    /// Holds back the end of the program while files are being processed.
+    /// Whether the window closes with this frame.
+    pub fn is_closing(&self) -> bool {
+        self.is_closing
+    }
+
+    fn close(&mut self) {
+        self.is_closing = true;
+        self.context.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    /// Holds back the end of the program if the user closes the window too early.
     fn close_request(&mut self) {
-        let is_closing = self
-            .context
-            .input(|input| input.viewport().close_requested());
-        if !is_closing {
-            return;
+        let is_wanted = |input: &egui::InputState| input.viewport().close_requested();
+        if self.context.input(is_wanted) && !self.can_close() {
+            self.context.send_viewport_cmd(ViewportCommand::CancelClose);
         }
+    }
+
+    /// Whether nothing is lost if the program ends now. If not, this asks the user.
+    fn can_close(&mut self) -> bool {
         if self.may_quit {
-            return;
+            return true;
         }
         if let Some(page) = self.pages.last_mut().filter(|page| page.has_changes()) {
-            self.context.send_viewport_cmd(ViewportCommand::CancelClose);
             page.want_to_leave(&mut Vec::new());
-            return;
+            return false;
         }
         let is_upload = |open: &Open| matches!(open.dialog, Dialog::Upload(..));
         if self.ask_for_uploads() || self.dialogs.iter().any(is_upload) {
             // The copies are deleted at the end.
-            self.context.send_viewport_cmd(ViewportCommand::CancelClose);
-            return;
+            return false;
         }
         if !self.jobs.is_busy() && self.borrowed.is_idle() {
-            return;
+            return true;
         }
-        self.context.send_viewport_cmd(ViewportCommand::CancelClose);
         let is_asked = |open: &Open| matches!(open.dialog, Dialog::Quit);
         if !self.dialogs.iter().any(is_asked) {
             self.open_dialog(Dialog::Quit);
         }
+        false
     }
 
     fn remember_window(&mut self) {
