@@ -5,6 +5,7 @@ mod common;
 use common::{Remote, Tree, run_job};
 use ferro_core::{
     Location, checksum::Kind, duplicates, jobs::*, online::Missing, pattern::Pattern, search,
+    sync::*,
 };
 use ferro_vfs::*;
 use std::{
@@ -284,4 +285,106 @@ fn files_that_were_not_compared_do_not_count_as_fine() {
     assert_eq!(problems[0].error, VfsError::online_only());
     let (_, _, job) = run_job(verify(), &[Answer::Retry]);
     assert!(job.problems().is_empty() && cloud.online().is_empty());
+}
+
+fn compare(left: &Cloud, right: &Cloud, by_content: bool) -> Comparison {
+    let places = Pair::new(left.place(""), right.place(""));
+    let rules = Rules {
+        by_content,
+        ..Rules::default()
+    };
+    Comparison::start(places, rules, || {})
+}
+
+/// What became of each file: how the sides differ, and what will be done.
+fn plan(comparison: &Comparison) -> (Plan, Vec<(String, Relation, Step)>) {
+    let plan = wait_for(|| comparison.take()).unwrap();
+    let items = plan.items().iter().map(|item| {
+        let name = item.paths.left.name().unwrap().to_owned();
+        (name, item.relation.clone(), item.step)
+    });
+    let items = items.collect();
+    (plan, items)
+}
+
+#[test]
+fn comparing_folders_by_contents_asks_before_it_fetches_files() {
+    let files = "here=same\nleft=same\nboth=same\nother=four\nlonger=1";
+    let left = Cloud::new(files, &["left", "both", "longer", "alone"]);
+    left.tree.add("alone=1");
+    let right = Cloud::new(files, &["both", "other"]);
+    right.tree.add("longer=22\nother=five");
+    // Sizes and times are known without the contents.
+    let (_, items) = plan(&compare(&left, &right, false));
+    assert_eq!(items.len(), 6);
+
+    // Files of different sizes are different, and what is on one side only has nothing to
+    // be compared with. A file that is missing on both sides is fetched twice.
+    let comparison = compare(&left, &right, true);
+    let asked = wait_for(|| comparison.status().missing);
+    assert_eq!(asked, missing(4, 16));
+    comparison.fetch(false);
+    let (all, items) = plan(&comparison);
+    assert_eq!(comparison.status().missing, None);
+    assert_eq!(all.left_out, 3);
+    let unknown = || Relation::Unknown(VfsError::online_only());
+    for (name, relation, step) in items {
+        match name.as_str() {
+            "here" => assert_eq!(relation, Relation::Same),
+            "left" | "both" | "other" => {
+                assert_eq!((relation, step), (unknown(), Step::Nothing), "{name}");
+            }
+            _ => assert_ne!(relation, unknown(), "{name}"),
+        }
+    }
+    assert_eq!(comparison.status().bytes_total, 4);
+    assert_eq!(left.online().len(), 4);
+    assert_eq!(right.online().len(), 2);
+
+    let comparison = compare(&left, &right, true);
+    wait_for(|| comparison.status().missing);
+    comparison.fetch(true);
+    let (all, items) = plan(&comparison);
+    assert_eq!(all.left_out, 0);
+    let same = items.iter().filter(|item| item.1 == Relation::Same).count();
+    assert_eq!(same, 3);
+    assert!(items.iter().all(|item| item.1 != unknown()));
+    assert_eq!(left.online(), ["alone", "longer"]);
+    assert!(right.online().is_empty());
+}
+
+#[test]
+fn a_comparison_that_waits_can_be_stopped() {
+    let left = Cloud::new("a=same", &["a"]);
+    let right = Cloud::new("a=same", &[]);
+    let (over, wait) = mpsc::channel();
+    let places = Pair::new(left.place(""), right.place(""));
+    let rules = Rules {
+        by_content: true,
+        ..Rules::default()
+    };
+    let notify = move || over.send(()).unwrap_or_default();
+    let comparison = Comparison::start(places, rules, notify);
+    wait_for(|| comparison.status().missing);
+    drop(comparison);
+    wait.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(left.online(), ["a"]);
+}
+
+#[test]
+fn a_plan_tells_how_much_its_copies_fetch() {
+    let left = Cloud::new("a=12\nb=123\nfolder/c=1234", &["a", "c"]);
+    let right = Cloud::new("d=12345\ne=1", &["d", "e"]);
+    let (mut plan, _) = plan(&compare(&left, &right, false));
+    let totals = plan.totals();
+    assert_eq!(totals.copies.right.bytes, 9);
+    assert_eq!(totals.missing, Pair::new(missing(2, 6), missing(2, 6)));
+    // Deleting a file does not fetch it.
+    plan.suggest(Mode::Mirror(Side::Right));
+    let totals = plan.totals();
+    assert_eq!(totals.deleted.right, 2);
+    let nothing = Missing::default();
+    assert_eq!(totals.missing, Pair::new(nothing, missing(2, 6)));
+    plan.suggest(Mode::Update(Side::Left));
+    assert_eq!(plan.totals().missing, Pair::new(missing(2, 6), nothing));
 }

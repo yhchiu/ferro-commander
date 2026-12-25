@@ -9,7 +9,7 @@ use super::{
     files::file_icon,
     line,
     list::List,
-    note, primary_button, text_width,
+    note, online, primary_button, text_width,
 };
 use crate::{
     app::Act,
@@ -29,7 +29,7 @@ use ferro_core::{
     pattern::Pattern,
     sync::{Comparison, Failure, Item, Mode, Pair, Plan, Relation, Rules, Side, Status, Step},
 };
-use ferro_vfs::{Caps, ErrorKind};
+use ferro_vfs::{Caps, ErrorKind, VfsError};
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
 const SIZE: f32 = 78.0;
@@ -566,6 +566,11 @@ impl SyncPage {
                 if replaced > 0 {
                     note(ui, fill(t().sync_replaces, &[&replaced]));
                 }
+                let missing = totals.missing[side];
+                if !missing.is_empty() {
+                    let size = format::size(missing.bytes);
+                    note(ui, fill(t().sync_downloads, &[&missing.files, &size]));
+                }
                 if deleted > 0 {
                     complaint(ui, &fill(t().sync_deletes, &[&deleted]));
                 }
@@ -663,6 +668,7 @@ fn explain(relation: &Relation) -> &'static str {
         Relation::Newer(Side::Right) => t().rel_newer_right,
         Relation::Different => t().rel_different,
         Relation::Clash => t().rel_clash,
+        Relation::Unknown(error) if *error == VfsError::online_only() => t().online_only,
         Relation::Unknown(_) => t().rel_unknown,
     }
 }
@@ -691,6 +697,9 @@ fn draw_step(ui: &Ui, area: Rect, step: Step, relation: &Relation) {
     let (symbol, color) = match (step, relation) {
         (Step::Nothing, Relation::Same) => (icon::EQUALS, p.faint),
         (Step::Nothing, Relation::Different) => (icon::QUESTION, p.accent_text),
+        (Step::Nothing, Relation::Unknown(error)) if *error == VfsError::online_only() => {
+            (icon::CLOUD, p.dim)
+        }
         (Step::Nothing, Relation::Clash | Relation::Unknown(_)) => (icon::WARNING, p.danger),
         (Step::Nothing, _) => (icon::MINUS, p.faint),
         (Step::Copy(_), _) => (step_icon(step), p.accent_text),
@@ -720,6 +729,15 @@ impl Page for SyncPage {
         Panel::top("sync-form")
             .frame(frame(12))
             .show_inside(ui, |ui| self.form(ui));
+        if let (Some(comparison), Some(missing)) = (&self.comparison, self.status.missing) {
+            let panel = Panel::top("sync-online").frame(frame(8));
+            let answer = panel
+                .show_inside(ui, |ui| online::banner(ui, missing))
+                .inner;
+            if let Some(may_fetch) = answer {
+                comparison.fetch(may_fetch);
+            }
+        }
         Panel::bottom("sync-status")
             .exact_size(46.0)
             .frame(frame(4))

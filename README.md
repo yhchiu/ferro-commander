@@ -95,8 +95,8 @@ registration that all users of rclone share, so it is better to
 On Windows, the programs of OneDrive, Dropbox and others keep a folder in which some
 files are only in the cloud. Ferro Commander marks them with a small cloud and does not
 download them for thumbnails. Before it searches in such files, calculates their checksums
-or compares them to find duplicates, it says how much that would download, and can leave
-them out.
+or compares their contents, to find duplicates or to synchronise folders, it says how much
+that would download, and can leave them out.
 
 If something goes wrong inside the program, it writes a report to `crash.txt` in
 the folder of its settings, usually `~/.config/ferro-commander` or

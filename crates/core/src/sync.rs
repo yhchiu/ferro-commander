@@ -5,7 +5,14 @@
 //! is changed until the user has seen the plan and [`crate::jobs::Action::Sync`] carries
 //! it out.
 
-use crate::{Location, compare::newer, location::keeps_links, pattern::Pattern, streams::is_same};
+use crate::{
+    Location,
+    compare::newer,
+    location::keeps_links,
+    online::{Consent, Missing},
+    pattern::Pattern,
+    streams::is_same,
+};
 use ferro_vfs::*;
 use std::{
     collections::HashMap,
@@ -93,7 +100,7 @@ pub enum Relation {
     Different,
     /// This is a file on one side and a folder on the other.
     Clash,
-    /// This cannot be read.
+    /// This cannot be read, or was not, because it is only online.
     Unknown(VfsError),
 }
 
@@ -145,12 +152,22 @@ impl Item {
 
     /// Bytes that a step has to copy.
     pub fn bytes(&self) -> u64 {
+        self.source().map_or(0, |entry| entry.size)
+    }
+
+    /// The file that a step copies.
+    fn source(&self) -> Option<&Entry> {
         let from = match self.step {
             Step::Copy(to) => self.entries[to.other()].as_ref(),
             _ => None,
         };
         from.filter(|entry| entry.kind == Kind::File)
-            .map_or(0, |entry| entry.size)
+    }
+
+    /// How much has to be fetched to read the file on both sides.
+    fn missing(&self) -> Missing {
+        let entries = Side::BOTH.iter().filter_map(|&s| self.entries[s].as_ref());
+        entries.collect()
     }
 }
 
@@ -264,6 +281,7 @@ impl Plan {
                     if item.entries[side].is_some() {
                         totals.replaced[side] += 1;
                     }
+                    totals.missing[side] += item.source().into_iter().collect();
                 }
                 Step::Delete(side) => totals.deleted[side] += 1,
             }
@@ -278,6 +296,8 @@ pub struct Totals {
     pub copies: Pair<Amount>,
     /// How many of the copies take the place of something.
     pub replaced: Pair<u64>,
+    /// The files that are only online, and have to be fetched to be copied to this side.
+    pub missing: Pair<Missing>,
     pub deleted: Pair<u64>,
 }
 
@@ -322,6 +342,9 @@ pub struct Status {
     /// Bytes that were compared, and that there are.
     pub bytes_done: u64,
     pub bytes_total: u64,
+    /// Files whose contents are to be compared, but that are only online. The comparison
+    /// waits until somebody says whether to fetch them, see [`Comparison::fetch`].
+    pub missing: Option<Missing>,
 }
 
 /// Why there is no plan.
@@ -343,6 +366,7 @@ struct Shared {
 /// Two folders being compared in the background. Dropping it stops that.
 pub struct Comparison {
     shared: Arc<Mutex<Shared>>,
+    consent: Arc<Consent>,
     stop: Arc<AtomicBool>,
 }
 
@@ -351,9 +375,11 @@ impl Comparison {
     pub fn start(places: Pair<Location>, rules: Rules, notify: impl Fn() + Send + 'static) -> Self {
         let comparison = Self {
             shared: Arc::default(),
+            consent: Arc::default(),
             stop: Arc::default(),
         };
         let shared = comparison.shared.clone();
+        let consent = comparison.consent.clone();
         let stop = comparison.stop.clone();
         std::thread::Builder::new()
             .name("compare".into())
@@ -363,7 +389,7 @@ impl Comparison {
                 let plan = if overlap(&places) {
                     Err(Failure::Overlap)
                 } else {
-                    let comparer = Comparer::new(&places, &rules, &shared, &stop);
+                    let comparer = Comparer::new(&places, &rules, &shared, &consent, &stop);
                     comparer.run().map_err(Failure::Unreadable)
                 };
                 let mut shared = lock(&shared);
@@ -377,7 +403,17 @@ impl Comparison {
     }
 
     pub fn status(&self) -> Status {
-        lock(&self.shared).status.clone()
+        let missing = self.consent.question();
+        Status {
+            missing,
+            ..lock(&self.shared).status.clone()
+        }
+    }
+
+    /// Says whether to fetch the files that are only online. Otherwise their contents are
+    /// not compared.
+    pub fn fetch(&self, may_fetch: bool) {
+        self.consent.answer(may_fetch);
     }
 
     /// The result, once it is there.
@@ -389,6 +425,7 @@ impl Comparison {
 impl Drop for Comparison {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.consent.stop();
     }
 }
 
@@ -420,6 +457,7 @@ struct Comparer<'a> {
     places: &'a Pair<Location>,
     rules: &'a Rules,
     shared: &'a Mutex<Shared>,
+    consent: &'a Consent,
     stop: &'a Arc<AtomicBool>,
     /// Whether links from this side stay links on the other one.
     keeps_links: Pair<bool>,
@@ -440,12 +478,14 @@ impl<'a> Comparer<'a> {
         places: &'a Pair<Location>,
         rules: &'a Rules,
         shared: &'a Mutex<Shared>,
+        consent: &'a Consent,
         stop: &'a Arc<AtomicBool>,
     ) -> Self {
         Self {
             places,
             rules,
             shared,
+            consent,
             stop,
             keeps_links: Pair::of(|side| keeps_links(&places[side].fs, &places[side.other()].fs)),
             forgets_times: Pair::of(|side| {
@@ -709,11 +749,12 @@ impl<'a> Comparer<'a> {
             _ => false,
         };
         let mut items = std::mem::take(&mut self.items);
+        let mut open: Vec<_> = items.iter_mut().filter(|item| is_open(item)).collect();
+        self.ask_to_fetch(&mut open)?;
         let size = |item: &Item| item.entries.left.as_ref().map_or(0, |entry| entry.size);
-        let total = items.iter().filter(|item| is_open(item)).map(size).sum();
-        lock(self.shared).status.bytes_total = total;
+        lock(self.shared).status.bytes_total = open.iter().map(|item| size(item)).sum();
         let mut done = 0;
-        for item in items.iter_mut().filter(|item| is_open(item)) {
+        for item in open {
             self.checkpoint()?;
             lock(self.shared).status.current = Some(item.paths.left.clone());
             match self.has_same_contents(item, size(item)) {
@@ -735,6 +776,25 @@ impl<'a> Comparer<'a> {
             lock(self.shared).status.bytes_done = done;
         }
         self.items = items;
+        Ok(())
+    }
+
+    /// Takes out the files that are only online, unless they may be fetched. Nobody knows
+    /// whether these are the same, so nothing will be done with them.
+    fn ask_to_fetch(&mut self, open: &mut Vec<&mut Item>) -> Result<()> {
+        let missing: Missing = open.iter().map(|item| item.missing()).sum();
+        if missing.is_empty() || self.consent.ask(missing, self.stop) {
+            return self.checkpoint();
+        }
+        self.checkpoint()?;
+        open.retain_mut(|item| {
+            let is_here = item.missing().is_empty();
+            if !is_here {
+                item.relation = Relation::Unknown(VfsError::online_only());
+                self.left_out += 1;
+            }
+            is_here
+        });
         Ok(())
     }
 

@@ -1,9 +1,13 @@
 //! Files that are only online. Reading one fetches it first, so somebody has to agree.
 
 use ferro_vfs::Entry;
-use std::sync::{
-    Condvar, Mutex, MutexGuard, PoisonError,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    iter::Sum,
+    ops::AddAssign,
+    sync::{
+        Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// How much would have to be fetched.
@@ -30,6 +34,22 @@ impl<'a> FromIterator<&'a Entry> for Missing {
             }
         }
         missing
+    }
+}
+
+impl AddAssign for Missing {
+    fn add_assign(&mut self, more: Self) {
+        self.files += more.files;
+        self.bytes += more.bytes;
+    }
+}
+
+impl Sum for Missing {
+    fn sum<I: Iterator<Item = Self>>(all: I) -> Self {
+        all.fold(Self::default(), |mut sum, more| {
+            sum += more;
+            sum
+        })
     }
 }
 

@@ -238,3 +238,39 @@ fn checksums_say_how_much_they_would_download() {
     let reason = "b.txt: This file was not read, because it is only in the cloud";
     assert!(window.text().contains(reason), "{}", window.text());
 }
+
+#[test]
+fn synchronising_says_how_much_it_would_download() {
+    let files = [
+        ("a.txt", "a word"),
+        ("b.txt", "a word"),
+        ("c.txt", "a word"),
+        ("d.txt", "alone"),
+    ];
+    let (mut window, cloud) = window(&files, "a.txt");
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(window.path("right").join(name), "a word").unwrap();
+    }
+    window.press_with(common::CTRL_SHIFT, Key::S);
+    window.click("Compare contents");
+    window.harness_answer("Compare again");
+    window.wait("the question", |w| w.has(QUESTION));
+    window.picture("online-sync");
+    window.click("Leave them out");
+    window.settle();
+    assert!(!window.has(QUESTION), "{}", window.text());
+    assert!(window.has("b.txt: Only in the cloud"), "{}", window.text());
+    assert!(window.text().contains("2 left out"), "{}", window.text());
+    window.picture("online-sync-left-out");
+    assert_eq!(cloud.here(), ["a.txt"]);
+
+    // Copying a file fetches it as well.
+    window.click("Synchronise…");
+    let text = "Of these, only in the cloud and downloaded first: 1 (up to 5 B)";
+    assert!(window.has(text), "{}", window.text());
+    window.picture("online-sync-now");
+    window.answer("Synchronise");
+    window.settle();
+    assert_eq!(window.read("right/d.txt"), "alone");
+    assert_eq!(cloud.here(), ["a.txt", "d.txt"]);
+}

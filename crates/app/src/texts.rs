@@ -519,6 +519,7 @@ texts! {
     sync_now: "Synchronise", "開始同步";
     sync_copies: "Copied into it: {0} ({1})", "複製過來：{0} 個（{1}）";
     sync_replaces: "Of these, replacing other files: {0}", "其中取代原有檔案：{0} 個";
+    sync_downloads: "Of these, only in the cloud and downloaded first: {0} (up to {1})", "其中只在雲端、會先下載：{0} 個（最多 {1}）";
     sync_deletes: "Deleted in it: {0}", "刪除：{0} 個";
     sync_trash: "Move files of this computer to the trash", "本機的檔案移到資源回收筒";
     syncing: "Synchronising {0} and {1}", "正在同步 {0} 與 {1}";
