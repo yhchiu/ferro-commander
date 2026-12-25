@@ -641,11 +641,19 @@ impl Window {
 
     /// Clicks somewhere on the screen.
     pub fn click_at(&mut self, at: egui::Pos2) {
+        self.click_with_button(egui::PointerButton::Primary, at);
+    }
+
+    pub fn right_click_at(&mut self, at: egui::Pos2) {
+        self.click_with_button(egui::PointerButton::Secondary, at);
+    }
+
+    fn click_with_button(&mut self, button: egui::PointerButton, at: egui::Pos2) {
         self.harness.hover_at(at);
         self.step();
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
-            button: egui::PointerButton::Primary,
+            button,
             pressed,
             modifiers: Modifiers::NONE,
         };

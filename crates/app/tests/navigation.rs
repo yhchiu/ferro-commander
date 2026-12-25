@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, FakeDrives, SHIFT, Window};
+use common::{ALT, CTRL, CTRL_SHIFT, FakeDrives, SHIFT, Window};
 use egui::Key;
 
 const FILES: &[(&str, &str)] = &[
@@ -112,6 +112,32 @@ fn marks_are_set_by_pattern() {
     window.press(Key::Insert);
     let app = window.app();
     assert_eq!(app.panes[0].tab().marked_count(), 2, "music and photos");
+}
+
+#[test]
+fn files_are_marked_with_keys_and_menus() {
+    let mut window = Window::new(&[("folder/", ""), ("a.txt", "12"), ("b.txt", "345")]);
+    let mut marked = |act: fn(&mut Window)| {
+        act(&mut window);
+        let chosen = window.app().panes[0].tab().chosen();
+        let names: Vec<_> = chosen.into_iter().map(|item| item.name.clone()).collect();
+        names.join(" ")
+    };
+    let keys = |window: &mut Window| window.press_with(CTRL_SHIFT, Key::A);
+    assert_eq!(marked(keys), "a.txt b.txt");
+    let invert = |window: &mut Window| {
+        window.press_with(CTRL, Key::A);
+        window.press_with(CTRL_SHIFT, Key::I);
+    };
+    assert_eq!(marked(invert), "folder");
+    let menu = |window: &mut Window| window.choose("Marks", "Invert marks of files");
+    assert_eq!(marked(menu), "folder a.txt b.txt");
+    let empty_space = |window: &mut Window| {
+        let list = window.place_of("Left pane");
+        window.right_click_at(list.right_bottom() - egui::vec2(20.0, 20.0));
+        window.click_menu("Mark all files");
+    };
+    assert_eq!(marked(empty_space), "a.txt b.txt");
 }
 
 #[test]

@@ -896,6 +896,13 @@ impl Tab {
         self.set_marks(keys.collect());
     }
 
+    /// Marks all files and no folders.
+    pub fn mark_files(&mut self) {
+        let files = self.shown().filter(|item| !item.kind.is_dir_like());
+        let keys = files.map(|item| item.key().into_owned());
+        self.set_marks(keys.collect());
+    }
+
     pub fn unmark_all(&mut self) {
         if !self.marked.is_empty() {
             let marked = std::mem::take(&mut self.marked);
@@ -935,6 +942,15 @@ impl Tab {
     pub fn invert_marks(&mut self) {
         let others = self.shown().filter(|item| !self.is_marked(item));
         self.set_marks(others.map(|item| item.key().into_owned()).collect());
+    }
+
+    /// The same for files. Folders keep what they have.
+    pub fn invert_marks_of_files(&mut self) {
+        let marked = self.shown().filter(|item| {
+            let is_folder = item.kind.is_dir_like();
+            self.is_marked(item) == is_folder
+        });
+        self.set_marks(marked.map(|item| item.key().into_owned()).collect());
     }
 
     pub fn mark_pattern(&mut self, pattern: &Pattern, set: bool) {
@@ -1260,6 +1276,49 @@ mod tests {
         assert_eq!(marks(&tab), "-*d");
         tab.restore_marks();
         assert_eq!(marks(&tab), "b c -*d");
+    }
+
+    #[test]
+    fn files_are_marked_without_folders() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir(folder.path().join("dir")).unwrap();
+        fs::create_dir(folder.path().join("other")).unwrap();
+        for name in ["a", "b", "c"] {
+            fs::write(folder.path().join(name), "").unwrap();
+        }
+        #[cfg(unix)]
+        for (name, to) in [("la", "a"), ("ldir", "dir")] {
+            std::os::unix::fs::symlink(to, folder.path().join(name)).unwrap();
+        }
+        let link = |text: &str| {
+            let text = if cfg!(unix) { text } else { "" };
+            text.to_owned()
+        };
+        let names = |tab: &Tab| {
+            let marked = tab.shown().filter(|item| tab.is_marked(item));
+            let mut names: Vec<_> = marked.map(|item| item.name.clone()).collect();
+            names.sort();
+            names.join(" ")
+        };
+        let mut tab = open(folder.path());
+        let mark = |tab: &mut Tab, name: &str| {
+            let row = tab.find(name).unwrap();
+            tab.toggle_mark(row);
+        };
+
+        mark(&mut tab, "dir");
+        mark(&mut tab, "b");
+        tab.invert_marks_of_files();
+        assert_eq!(names(&tab), format!("a c dir{}", link(" la")));
+        tab.mark_files();
+        assert_eq!(names(&tab), format!("a b c{}", link(" la")));
+        tab.invert_marks_of_files();
+        assert_eq!(names(&tab), "");
+        // Only what can be seen
+        tab.set_filter("[a-b]".into());
+        tab.mark_files();
+        tab.set_filter(String::new());
+        assert!(!names(&tab).contains('c'), "{}", names(&tab));
     }
 
     #[test]

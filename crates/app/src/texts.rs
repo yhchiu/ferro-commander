@@ -42,8 +42,10 @@ texts! {
     cmd_copy_paths: "Copy full paths", "複製完整路徑";
     cmd_mark: "Mark", "選取";
     cmd_mark_all: "Mark all", "全選";
+    cmd_mark_files: "Mark all files", "全選檔案";
     cmd_unmark_all: "Unmark all", "取消全選";
     cmd_invert_marks: "Invert marks", "反向選取";
+    cmd_invert_files: "Invert marks of files", "反向選取檔案";
     cmd_mark_pattern: "Mark by pattern", "依樣式選取";
     cmd_unmark_pattern: "Unmark by pattern", "依樣式取消選取";
     cmd_mark_alike: "Mark same extension", "選取相同副檔名";

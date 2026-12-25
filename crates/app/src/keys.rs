@@ -68,8 +68,10 @@ commands! {
 
     Mark: cmd_mark, icon::CHECK;
     MarkAll: cmd_mark_all, icon::CHECK_SQUARE;
+    MarkFiles: cmd_mark_files, icon::FILES;
     UnmarkAll: cmd_unmark_all, icon::SQUARE;
     InvertMarks: cmd_invert_marks, icon::SELECTION_INVERSE;
+    InvertFiles: cmd_invert_files, icon::FILE_DASHED;
     MarkPattern: cmd_mark_pattern, icon::SELECTION_PLUS;
     UnmarkPattern: cmd_unmark_pattern, icon::SELECTION_SLASH;
     MarkAlike: cmd_mark_alike, icon::SELECTION_ALL;
@@ -162,8 +164,10 @@ const USUAL: &[(Modifiers, Key, Command)] = &[
     (CTRL_SHIFT, Key::P, Command::CopyPaths),
     (NONE, Key::Insert, Command::Mark),
     (CTRL, Key::A, Command::MarkAll),
+    (CTRL_SHIFT, Key::A, Command::MarkFiles),
     (CTRL, Key::D, Command::UnmarkAll),
     (CTRL, Key::I, Command::InvertMarks),
+    (CTRL_SHIFT, Key::I, Command::InvertFiles),
     (ALT, Key::Plus, Command::MarkAlike),
     (ALT, Key::Minus, Command::UnmarkAlike),
     (SHIFT, Key::F2, Command::Compare),

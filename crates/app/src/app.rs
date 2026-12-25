@@ -2046,8 +2046,10 @@ impl App {
                 tab.set_cursor(cursor + 1);
             }
             Command::MarkAll => self.tab().mark_all(),
+            Command::MarkFiles => self.tab().mark_files(),
             Command::UnmarkAll => self.tab().unmark_all(),
             Command::InvertMarks => self.tab().invert_marks(),
+            Command::InvertFiles => self.tab().invert_marks_of_files(),
             Command::MarkAlike => self.tab().mark_alike(true),
             Command::UnmarkAlike => self.tab().mark_alike(false),
             Command::RestoreMarks => self.tab().restore_marks(),
