@@ -112,7 +112,7 @@ fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &m
     let session = shared.network.session(site.id);
     let is_here = session.is_some_and(|session| Arc::ptr_eq(&session.fs, &shared.here.fs));
     let is_connected = session.is_some();
-    let name = site.title();
+    let name = shared.network.title(site);
     let symbol = icon::HARD_DRIVES;
     let buttons = usize::from(is_connected);
     let (response, row) = item(ui, symbol, &name, 28.0, is_here, !is_connected, buttons);

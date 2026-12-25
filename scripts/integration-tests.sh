@@ -32,5 +32,5 @@ sleep 1
 docker cp --quiet "$container:/usr/local/bin/rclone" "$keys/rclone"
 export FERRO_TEST_SERVER=127.0.0.1 FERRO_TEST_KEYS="$keys" FERRO_RCLONE="$keys/rclone"
 cargo test --package 'ferro-plugin-*' "$@" -- --ignored
-cargo test --package ferro-commander --test archives --test servers --test resuming "$@" \
+cargo test --package ferro-commander --test archives --test cloud --test servers --test resuming "$@" \
     -- --ignored

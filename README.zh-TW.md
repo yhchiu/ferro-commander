@@ -116,8 +116,7 @@ scripts/build-windows.sh i686
 第一個在 Debian 10 容器中建置，需要 Docker。後兩個在 Linux 上執行，需要 MinGW-w64、
 curl、zip、unzip 與 `pip install pefile`。
 
-測試方式、程式架構與外掛的寫法請見[英文說明](README.md#checks)。雲端硬碟預計日後
-以外掛加入。
+測試方式、程式架構與外掛的寫法請見[英文說明](README.md#checks)。
 
 `ferrocmd --plugins` 會列出所有外掛與無法使用的原因。外掛能做的事與程式本身一樣多，
 請只安裝您信任的外掛。

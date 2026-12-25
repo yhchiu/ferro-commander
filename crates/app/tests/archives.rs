@@ -414,7 +414,7 @@ fn archives_on_servers_are_opened_as_well() {
     assert_eq!(window.read("left/docs/deep/c.txt"), "third");
 
     // The archive goes together with the connection.
-    window.click("Disconnect Network");
+    window.click("Disconnect Memory");
     let place = window.app().panes[1].tab().location.clone();
     assert!(place.file().is_none(), "{}", window.text());
 }

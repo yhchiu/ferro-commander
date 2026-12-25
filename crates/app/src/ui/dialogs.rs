@@ -177,7 +177,10 @@ impl Open {
                 choice.is_none()
             }
             Dialog::Connect(form) => form.show(context, id, is_new, sources.network, acts),
-            Dialog::Forget(site) => connect::forget(context, id, site, acts),
+            Dialog::Forget(site) => {
+                let title = fill(t().forget_title, &[&sources.network.title(site)]);
+                connect::forget(context, id, site, &title, acts)
+            }
             Dialog::Settings(page) => settings::show(context, id, page, is_new, sources, acts),
             Dialog::RemovePlugin(path, name) => {
                 let title = fill(t().remove_plugin_title, &[name]);

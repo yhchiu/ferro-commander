@@ -40,7 +40,8 @@ remote control.
   hole there (CVE-2026-116194). Debian 13 and Ubuntu 26.04 have 1.60.1, so the message for
   Linux names the script of rclone, and not the package manager
 - **When copying is finished.** When rclone says so. This is after the service has
-  confirmed the file. The plugin finds out the size of small files before it begins
+  confirmed the file and rclone has compared the checksum, if the service knows one. The
+  plugin finds out the size of small files before it begins
 - **Login.** rclone asks step by step, and the plugin passes that on: the page for the
   browser with `browse`, and what follows, such as the choice of a shared drive, as
   questions. rclone keeps its settings in memory only. The plugin fetches the tokens from
@@ -73,5 +74,7 @@ What it costs:
 - What rclone cannot do is not possible: telling apart files of the same name on Google
   Drive, going on with an upload that broke off, and changing the time of a file that is
   already there
-- Documents of Google are exported, such as to `.docx`. Their size is not known before
+- Documents of Google are exported, such as to `.docx`. Their size is not known before. If
+  an export breaks off, the answer of rclone just ends, so the plugin asks it afterwards
+  whether that was all
 - We depend on the remote control staying as it is. The tests run with a real rclone

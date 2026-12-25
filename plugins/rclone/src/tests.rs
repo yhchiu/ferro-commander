@@ -183,7 +183,9 @@ fn renaming_loses_nothing() {
     assert_eq!(std::fs::read(native("two")).unwrap(), b"one");
     // Only the case changes.
     fs.rename(&path("two"), &path("TWO"), false).unwrap();
-    assert!(native("TWO").exists() && !native("two").exists());
+    let names = std::fs::read_dir(folder.path()).unwrap();
+    let names: Vec<_> = names.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(names, ["TWO"]);
 
     // rclone knows folders by the names that they had.
     for name in ["a", "b", "b/in"] {

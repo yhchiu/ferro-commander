@@ -12,7 +12,7 @@ use crate::{
 };
 use egui::Context;
 use ferro_core::Location;
-use ferro_plugin::{ConnectRequest, FieldKind, Manifest, host::LoadedPlugin, keys};
+use ferro_plugin::{Choice, ConnectRequest, Field, FieldKind, Manifest, host::LoadedPlugin, keys};
 use ferro_vfs::{Result, VPath, Vfs, VfsError};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -63,7 +63,8 @@ impl Site {
         }
     }
 
-    pub fn title(&self) -> String {
+    /// What to call it if the plugin has a server or a folder.
+    fn title(&self) -> String {
         let value = |key: &str| self.values.get(key).map_or("", String::as_str);
         let host = value(keys::HOST);
         let host = host.split_once("://").map_or(host, |(_, host)| host);
@@ -362,12 +363,53 @@ impl Network {
         self.sites.iter().find(is_it).cloned()
     }
 
+    /// What to call a connection.
+    pub fn title(&self, site: &Site) -> String {
+        let plugin = self.plugin(&site.plugin);
+        title(site, plugin.map(|plugin| &plugin.manifest))
+    }
+
     /// Fills the form from an address like `ftp://user@files.example/pub`. If several
     /// plugins know such addresses, it is for the `preferred` one, or the one that
     /// thinks of them first.
     pub fn parse(&self, address: &str, preferred: Option<&str>) -> Option<(Site, Secret)> {
         let manifests = self.plugins.iter().map(|plugin| &plugin.manifest);
         parse_with(manifests, address.trim(), preferred)
+    }
+}
+
+/// The field that has this choice, and the choice.
+fn choice<'a>(manifest: &'a Manifest, value: &str) -> Option<(&'a Field, &'a Choice)> {
+    manifest.fields.iter().find_map(|field| {
+        let FieldKind::Choice { options } = &field.kind else {
+            return None;
+        };
+        let mut options = options.iter();
+        Some((field, options.find(|option| option.value == value)?))
+    })
+}
+
+/// What to call a connection.
+fn title(site: &Site, manifest: Option<&Manifest>) -> String {
+    let has_name = !site.name.trim().is_empty();
+    let has_host = |manifest: &&Manifest| {
+        let mut fields = manifest.fields.iter();
+        fields.any(|field| field.key == keys::HOST)
+    };
+    let Some(manifest) = manifest.filter(|it| !has_name && !has_host(it)) else {
+        return site.title();
+    };
+    // Some plugins are for one or more services, which everybody knows by their names.
+    let mut schemes = manifest.schemes.iter();
+    let service = schemes.find_map(|scheme| {
+        let (field, choice) = choice(manifest, scheme)?;
+        (site.values.get(&field.key) == Some(scheme)).then_some(&choice.label)
+    });
+    let service = service.unwrap_or(&manifest.name).get(t().code);
+    let path = site.values.get(keys::PATH).map_or("", String::as_str);
+    match path.trim().trim_matches('/') {
+        "" => service.to_owned(),
+        path => format!("{service}/{path}"),
     }
 }
 
@@ -381,7 +423,9 @@ fn parse_with<'a>(
         .strip_prefix(r"\\")
         .map(|rest| format!("smb://{}", rest.replace('\\', "/")));
     let address = unc.as_deref().unwrap_or(address);
-    let (scheme, rest) = address.split_once("://")?;
+    // One slash is enough where there is no server.
+    let parts = address.split_once("://");
+    let (scheme, rest) = parts.or_else(|| address.split_once(":/"))?;
     let is_known = |known: &String| known.eq_ignore_ascii_case(scheme);
     let known = manifests.filter_map(|manifest| {
         let position = manifest.schemes.iter().position(is_known)?;
@@ -391,6 +435,19 @@ fn parse_with<'a>(
         let is_preferred = preferred == Some(&*manifest.id);
         (!is_preferred, *position)
     })?;
+    let scheme = &manifest.schemes[known];
+    let mut site = Site::new(manifest);
+    if !manifest.fields.iter().any(|field| field.key == keys::HOST) {
+        // The scheme can be one of several services that the plugin has.
+        if let Some((field, _)) = choice(manifest, scheme) {
+            site.values.insert(field.key.clone(), scheme.clone());
+        }
+        if manifest.fields.iter().any(|field| field.key == keys::PATH) {
+            let path = decode(rest.trim_matches('/'));
+            site.values.insert(keys::PATH.to_owned(), path);
+        }
+        return Some((site, Secret::new()));
+    }
     let (server, path) = match rest.find('/') {
         Some(index) => rest.split_at(index),
         None => (rest, ""),
@@ -410,9 +467,8 @@ fn parse_with<'a>(
         0 => host.trim_matches(['[', ']']).to_owned(),
         // The plugin has to know if it is not the usual one, such as `http://`.
         _ if host.is_empty() => String::new(),
-        _ => format!("{}://{host}", manifest.schemes[known]),
+        _ => format!("{scheme}://{host}"),
     };
-    let mut site = Site::new(manifest);
     let mut secret = Secret::new();
     let parts = [
         (keys::HOST, host),
@@ -461,7 +517,7 @@ fn decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferro_plugin::{Field, Text};
+    use ferro_plugin::Text;
 
     fn manifest() -> Manifest {
         let field = |key: &str, kind| Field::new(key, Text::new(key), kind);
@@ -566,6 +622,38 @@ mod tests {
         assert_eq!(title(&[(keys::PATH, "/bucket/x/")], &mut site), "bucket/x");
         site.name = "Mine".into();
         assert_eq!(title(&[host], &mut site), "Mine");
+    }
+
+    #[test]
+    fn services_need_no_server() {
+        let option = |value: &str, label: &str| Choice::new(value, Text::new(label));
+        let options = vec![option("one", "First"), option("two", "Second")];
+        let kind = FieldKind::Choice { options };
+        let manifest = Manifest {
+            schemes: vec!["one".into(), "two".into()],
+            fields: vec![
+                Field::new("service", Text::default(), kind).default_value("one"),
+                Field::new(keys::PATH, Text::default(), FieldKind::Text),
+            ],
+            ..manifest()
+        };
+        let named = |address: &str| {
+            let (site, _) = parse_with([&manifest].into_iter(), address, None).unwrap();
+            super::title(&site, Some(&manifest))
+        };
+        for (address, expected) in [
+            ("one:/", "First"),
+            ("two://", "Second"),
+            ("TWO://a%20b/c@d:7/", "Second/a b/c@d:7"),
+            ("two:/a b", "Second/a b"),
+        ] {
+            assert_eq!(named(address), expected, "{address}");
+        }
+        let mut site = Site::new(&manifest);
+        assert_eq!(super::title(&site, Some(&manifest)), "First");
+        site.name = "Mine".into();
+        assert_eq!(super::title(&site, Some(&manifest)), "Mine");
+        assert_eq!(super::title(&Site::default(), None), t().network);
     }
 
     #[test]

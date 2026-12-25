@@ -122,7 +122,7 @@ fn the_history_leads_to_servers_and_archives() {
     window.press(Key::F7);
     window.type_text("found");
     window.press(Key::Enter);
-    window.click("Disconnect Network");
+    window.click("Disconnect Memory");
     assert!(!window.has("found"));
     // It connects again.
     window.press_with(ALT, Key::ArrowDown);
@@ -139,7 +139,7 @@ fn a_server_is_used_like_a_folder() {
     window.picture("connect");
     window.press(Key::Enter);
     assert_eq!(window.names(0), [""; 0], "{}", window.text());
-    assert!(window.has("Disconnect Network"));
+    assert!(window.has("Disconnect Memory"));
 
     // From this computer to the server.
     window.press(Key::F7);
@@ -182,8 +182,8 @@ fn a_server_is_used_like_a_folder() {
     window.press(Key::Enter);
     assert_eq!(window.names(1), ["new"]);
 
-    window.click("Disconnect Network");
-    assert!(!window.has("Disconnect Network"));
+    window.click("Disconnect Memory");
+    assert!(!window.has("Disconnect Memory"));
     assert_ne!(window.names(1), ["new"], "the pane goes home");
 }
 
@@ -305,13 +305,13 @@ fn plugins_ask_before_they_go_on() {
     window.press(Key::Enter);
     assert!(window.has(WORDS));
     window.answer("Cancel");
-    assert!(!window.has(WORDS) && !window.has("Disconnect Network"));
+    assert!(!window.has(WORDS) && !window.has("Disconnect Memory"));
     assert!(!window.has("Connect to a server"));
 
     // Nothing was created, so the same question comes again, but only once.
     connect(&mut window);
     window.answer("Create it");
-    window.wait("the connection", |w| w.has("Disconnect Network"));
+    window.wait("the connection", |w| w.has("Disconnect Memory"));
     let sites = window.read("config/sites.json");
     assert!(sites.contains(r#""confirmed": "questions""#), "{sites}");
 }
@@ -429,10 +429,10 @@ fn servers_are_edited_and_removed() {
     window.type_text("edited");
     window.click("Keep the password in the keyring of the system");
     window.press(Key::Enter);
-    window.wait("the connection", |w| w.has("Disconnect Network"));
-    window.click("Disconnect Network");
+    window.wait("the connection", |w| w.has("Disconnect Memory"));
+    window.click("Disconnect Memory");
 
-    window.right_click_last("Network");
+    window.right_click_last("Memory");
     window.click("Edit…");
     window.click_field("Name (optional)");
     window.type_text("Renamed");

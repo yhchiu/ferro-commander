@@ -58,8 +58,9 @@ impl Leave for Step {
     }
 }
 
+/// Whether people are expected to type a password.
 fn has_password(manifest: &Manifest) -> bool {
-    let mut fields = manifest.fields.iter();
+    let mut fields = manifest.fields.iter().filter(|field| !field.advanced);
     fields.any(|field| field.kind == FieldKind::Password)
 }
 
@@ -181,7 +182,7 @@ impl ConnectForm {
         } else if let Some(waiting) = &self.waiting {
             waiting.page.title.get(t().code).to_owned()
         } else if self.work.is_some() {
-            fill(t().connecting_to, &[&self.site.title()])
+            fill(t().connecting_to, &[&network.title(&self.site)])
         } else {
             t().connect_title.to_owned()
         };
@@ -289,9 +290,10 @@ impl ConnectForm {
         };
         let asked = self.asked.as_mut()?;
         let can_keep = self.save && asked.question().fields.iter().any(is_kept);
+        let text = plugin.and_then(|plugin| to_keep(&plugin.manifest));
         let reply = asked.contents(ui, id, |ui| {
-            if can_keep {
-                ui.checkbox(&mut self.keep_secret, t().keep_password);
+            if let Some(text) = text.filter(|_| can_keep) {
+                ui.checkbox(&mut self.keep_secret, text);
             }
         });
         reply.map(|reply| match reply {
@@ -372,7 +374,7 @@ impl ConnectForm {
 
     fn fields(&mut self, ui: &mut Ui, id: Id, network: &Network) -> Option<Step> {
         if !self.is_saved && network.plugins.len() > 1 {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for plugin in &network.plugins {
                     let manifest = &plugin.manifest;
                     let is_chosen = manifest.id == self.site.plugin;
@@ -533,9 +535,8 @@ impl ConnectForm {
 }
 
 /// Asks before a saved server is removed.
-pub fn forget(context: &Context, id: Id, site: &Site, acts: &mut Vec<Act>) -> bool {
-    let title = fill(t().forget_title, &[&site.title()]);
-    let step = window(context, id, 420.0, &title, |ui| {
+pub fn forget(context: &Context, id: Id, site: &Site, title: &str, acts: &mut Vec<Act>) -> bool {
+    let step = window(context, id, 420.0, title, |ui| {
         buttons(ui, |ui| {
             if primary_button(ui, t().remove, true).clicked() {
                 Some(Step::Save)
@@ -568,6 +569,9 @@ mod tests {
         let [none, password] = [vec![], vec![password]];
         assert!(only_logs_in(&manifest(&none, true)));
         assert!(!only_logs_in(&manifest(&password, true)));
+        // Few people have one for this.
+        let rare = [password[0].clone().advanced()];
+        assert!(only_logs_in(&manifest(&rare, true)));
         assert_eq!(to_keep(&manifest(&none, false)), None);
         assert_eq!(to_keep(&manifest(&none, true)), Some(t().keep_login));
         assert_eq!(to_keep(&manifest(&password, true)), Some(t().keep_password));

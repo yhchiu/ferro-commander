@@ -84,7 +84,7 @@ fn plugins_come_and_go_while_the_program_runs() {
     window.click("Memory");
     window.type_text("used-again");
     window.press(Key::Enter);
-    assert!(window.has("Disconnect Network"), "{}", window.text());
+    assert!(window.has("Disconnect Memory"), "{}", window.text());
 }
 
 /// A header that only says for which system it is.

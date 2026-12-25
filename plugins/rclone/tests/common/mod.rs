@@ -1,5 +1,7 @@
 //! Stands in for the internet: a proxy server that answers in the name of the services,
-//! as far as rclone wants something from them.
+//! as far as rclone wants something from them. Also used by the tests of the program.
+
+pub mod services;
 
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use rustls::{

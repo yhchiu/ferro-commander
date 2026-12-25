@@ -149,6 +149,7 @@ pub fn reason(text: &str) -> VfsError {
         "object not found",
         "directory not found",
         "no such file or directory",
+        "cannot find the file",
     ]) {
         ErrorKind::NotFound
     } else if has(&["file already exist"]) {

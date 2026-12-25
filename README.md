@@ -159,7 +159,7 @@ for Windows 7 are possible with a current Rust.
 
 [`docs/adr`](docs/adr) explains the larger decisions and
 [the specification](docs/plans/20261222_ferro-commander-v1/spec.md) the scope of
-the first version. Cloud drives are planned as further plugins.
+the first version.
 
 ### Writing a plugin
 
