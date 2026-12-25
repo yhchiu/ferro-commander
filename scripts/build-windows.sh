@@ -42,7 +42,8 @@ export "CARGO_TARGET_$(echo "$name" | tr '[:lower:]' '[:upper:]')_LINKER=$mingw-
 cargo build --release --locked --target "$target" --target-dir "$build" \
     -Zbuild-std=std,panic_unwind \
     -p ferro-commander -p ferro-plugin-archive -p ferro-plugin-ftp -p ferro-plugin-nfs \
-    -p ferro-plugin-s3 -p ferro-plugin-sftp -p ferro-plugin-smb -p ferro-plugin-webdav
+    -p ferro-plugin-rclone -p ferro-plugin-s3 -p ferro-plugin-sftp -p ferro-plugin-smb \
+    -p ferro-plugin-webdav
 
 # What Microsoft says about the first Windows version of each function.
 version=71.0.60-preview
@@ -95,7 +96,7 @@ Commander starts to read some archives. It is licensed under the GNU LGPL, with 
 license restriction for some of its code: see License.txt in that folder. The source code
 is available at https://www.7-zip.org.
 EOF
-for plugin in archive ftp nfs s3 sftp smb webdav; do
+for plugin in archive ftp nfs rclone s3 sftp smb webdav; do
     cp "$release/ferro_plugin_$plugin.dll" "$files/plugins"
 done
 7z x -bso0 -bsp0 "-o$files/7-Zip" "$build/$setup" 7z.exe 7z.dll License.txt readme.txt

@@ -24,8 +24,9 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   locked there too.
 - **Servers through plugins**: SFTP, FTP (with and without TLS), Samba or Windows
   shares (SMB 2 and 3), WebDAV, NFS (versions 3 and 4) and storage that is compatible
-  with Amazon S3 come with it. SFTP, FTP, WebDAV and S3 can go through an HTTP or
-  SOCKS5 proxy server. Passwords are only kept if you ask for it, in the keyring of
+  with Amazon S3 come with it, and Google Drive, OneDrive and Dropbox through the
+  program rclone. All but Samba and NFS can go through an HTTP or SOCKS5 proxy server.
+  Passwords are only kept if you ask for it, in the keyring of
   the system. The settings install, turn off and remove plugins, and say what is wrong
   with those that cannot be used.
 - **Archives like folders**: zip, 7z and tar with every usual compression, RAR, and with
@@ -82,6 +83,14 @@ keeps passwords. Neither is required for the rest.
 
 RAR archives and rare formats are read by unrar or 7-Zip. The package for Windows has
 7-Zip in it. On Linux, the program tells which command installs what is missing.
+
+Google Drive, OneDrive and Dropbox need [rclone](https://rclone.org) 1.75.2 or later,
+which does not come with this program and needs Windows 10 or later. If it is missing
+or too old, the program tells how to install it. The rclone of most Linux distributions
+is too old. You log in with the browser, where the services know rclone, not Ferro
+Commander, and only the login is kept in the keyring. Google is going to turn off the
+registration that all users of rclone share, so it is better to
+[make your own](https://rclone.org/drive/#making-your-own-client-id), which is free.
 
 If something goes wrong inside the program, it writes a report to `crash.txt` in
 the folder of its settings, usually `~/.config/ferro-commander` or

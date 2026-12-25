@@ -7,10 +7,10 @@ Section: utils
 Priority: optional
 Depends: @DEPENDS@, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0
 Recommends: 7zip | p7zip-full, libegl1, libgl1, libgl1-mesa-dri, udisks2, xdg-utils
-Suggests: fonts-noto-cjk, gnome-keyring, unrar
+Suggests: fonts-noto-cjk, gnome-keyring, rclone (>= 1.75.2), unrar
 Description: modern dual-pane file manager
  Ferro Commander shows two folders side by side and copies, moves, compares,
  searches and renames files between them, with the keyboard or the mouse. It
  mounts and ejects removable drives, opens archives like folders, synchronises
  folders, compares files, and connects to SFTP, FTP, WebDAV and NFS servers,
- Samba shares and S3 storage through plugins.
+ Samba shares, S3 storage and cloud drives through plugins.

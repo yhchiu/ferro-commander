@@ -2,6 +2,7 @@
 # use: the account and its password are public.
 FROM versity/versitygw:v1.12.0 AS versitygw
 FROM dxflrs/garage:v2.3.0 AS garage
+FROM rclone/rclone:1.75.2 AS rclone
 FROM debian:12-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends vsftpd samba openssl python3-openssl python3-pyftpdlib \
@@ -12,6 +13,8 @@ RUN apt-get update \
     && echo tester:not-a-secret | chpasswd
 COPY --from=versitygw /usr/local/bin/versitygw /usr/local/bin/
 COPY --from=garage /garage /usr/local/bin/
+# The oldest version that the plugin accepts. The tests take it from here.
+COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/
 COPY start.sh ssh.sh s3.sh hidden.sh nfs.conf webdav.conf squid.conf vsftpd.conf smb.conf \
     garage.toml pyftpd.py /servers/
 CMD ["/servers/start.sh"]

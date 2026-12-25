@@ -30,7 +30,7 @@ unzip -q "$package" -d "$work"
 drive=$WINEPREFIX/drive_c
 wine "$work/$name/ferrocmd.exe" --plugins --config 'C:\config' | tr -d '\r' | tee "$work/plugins"
 version=${name#ferro-commander-}
-for plugin in archive ftp nfs s3 sftp smb webdav; do
+for plugin in archive ftp nfs rclone s3 sftp smb webdav; do
     grep -q "^$plugin: ${version%%-*} " "$work/plugins" || {
         echo "$plugin does not work"
         exit 1

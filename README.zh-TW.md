@@ -18,8 +18,9 @@
 - **抽換式磁碟**：隨身碟、行動硬碟插上就會出現，可在側邊欄掛載、卸載與退出。在 Linux
   上，也可以在這裡解鎖與鎖上加密的磁碟（LUKS）。
 - **以外掛連線伺服器**：內附 SFTP、FTP（可用 TLS）、Samba／Windows 共用資料夾
-  （SMB 2、3）、WebDAV、NFS（第 3、4 版），以及與 Amazon S3 相容的儲存空間。SFTP、
-  FTP、WebDAV、S3 可以經過 HTTP 或 SOCKS5 代理伺服器。只有您要求時才會儲存密碼，而且是
+  （SMB 2、3）、WebDAV、NFS（第 3、4 版），以及與 Amazon S3 相容的儲存空間，
+  並可透過 rclone 使用 Google 雲端硬碟、OneDrive、Dropbox。除了 Samba 與 NFS，都可以經過
+  HTTP 或 SOCKS5 代理伺服器。只有您要求時才會儲存密碼，而且是
   存在系統的密碼管理員。外掛可在設定頁安裝、停用、移除，無法使用的外掛會說明原因。
 - **壓縮檔像資料夾一樣開啟**：zip、7z、各種壓縮方式的 tar、RAR，透過 7-Zip 還可以
   開啟 iso、cab、deb 等多種格式。可以直接在壓縮檔裡瀏覽、檢視、搜尋、複製出來，伺服器
@@ -70,6 +71,13 @@ Windows 7 上試過。
 
 RAR 與少見的壓縮格式由 unrar 或 7-Zip 讀取。Windows 套件已附上 7-Zip；在 Linux 上，
 缺少程式時會顯示安裝指令。
+
+Google 雲端硬碟、OneDrive、Dropbox 需要 [rclone](https://rclone.org) 1.75.2 或更新的版本，
+它不隨附於本程式，在 Windows 上需要 Windows 10 以上。沒有安裝或版本太舊時，程式會說明
+如何安裝；多數 Linux 發行版內附的版本都太舊。登入時使用瀏覽器，網頁上顯示的是 rclone
+而不是 Ferro Commander，密碼管理員裡只會保存登入狀態。所有 rclone 使用者共用的 Google
+用戶端 ID 即將停用，建議[建立自己的用戶端 ID](https://rclone.org/drive/#making-your-own-client-id)
+（免費）。
 
 程式內部發生錯誤時，會把報告寫到設定資料夾（通常是 `~/.config/ferro-commander` 或
 `%APPDATA%\Ferro Commander`）的 `crash.txt`，下次啟動時會告知。報告不含檔案、
