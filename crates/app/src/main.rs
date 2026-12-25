@@ -4,6 +4,7 @@
 use ferro_app::{
     App, Options, dragging,
     drives::Drives,
+    placing::{self, Start},
     plugins,
     programs::Installed,
     secrets::Keyring,
@@ -91,15 +92,19 @@ fn arguments() -> Result<Option<Arguments>, lexopt::Error> {
     Ok(Some(result))
 }
 
-struct Window(App);
+struct Window {
+    app: App,
+    start: Start,
+}
 
 impl Window {
     fn show(&mut self, ui: &mut egui::Ui) {
         // The window exists, but nobody can drop anything on it yet.
         if ui.ctx().cumulative_frame_nr() == 0 {
             dragging::take_files(ui.ctx());
+            self.start.correct(ui.ctx());
         }
-        self.0.show(ui);
+        self.app.show(ui);
     }
 }
 
@@ -113,7 +118,7 @@ impl eframe::App for Window {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.0.end();
+        self.app.end();
     }
 }
 
@@ -123,22 +128,19 @@ impl egui_software_backend::App for Window {
     }
 
     fn on_exit(&mut self, _context: &egui::Context) {
-        self.0.end();
+        self.app.end();
     }
 }
 
-fn viewport(settings: &Settings) -> egui::ViewportBuilder {
-    let [width, height] = settings.window.size;
+fn viewport(start: &Start) -> egui::ViewportBuilder {
     let icon = include_bytes!("../../../packaging/icons/128.png");
     let icon = eframe::icon_data::from_png_bytes(icon).expect("the icon is a picture");
-    egui::ViewportBuilder::default()
+    let builder = egui::ViewportBuilder::default()
         .with_title(TITLE)
         .with_icon(icon)
         // Connects the window with its desktop entry.
-        .with_app_id("ferro-commander")
-        .with_inner_size([width.max(640.0), height.max(400.0)])
-        .with_min_inner_size([640.0, 400.0])
-        .with_maximized(settings.window.maximized)
+        .with_app_id("ferro-commander");
+    start.apply(builder)
 }
 
 fn main() -> ExitCode {
@@ -164,7 +166,10 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    let viewport = viewport(&settings);
+    let desktop = placing::desktop();
+    let screens = desktop.as_ref().map(|desktop| desktop.screens());
+    let start = Start::new(&settings.last_window(), &screens.unwrap_or_default());
+    let viewport = viewport(&start);
     let options = Options {
         storage: arguments.storage,
         folders: arguments.folders,
@@ -174,10 +179,11 @@ fn main() -> ExitCode {
         programs: Arc::new(Installed),
         // Only the window knows it.
         drag_out: None,
+        window: desktop,
         desktop: true,
     };
     if arguments.renderer == Renderer::Software {
-        return software(viewport, options);
+        return software(viewport, start, options);
     }
     let native = eframe::NativeOptions {
         viewport,
@@ -192,7 +198,8 @@ fn main() -> ExitCode {
             drag_out: dragging::of_the_system(window, &creation.egui_ctx),
             ..options
         };
-        Ok(Box::new(Window(App::new(&creation.egui_ctx, options))) as Box<dyn eframe::App>)
+        let app = App::new(&creation.egui_ctx, options);
+        Ok(Box::new(Window { app, start }) as Box<dyn eframe::App>)
     });
     if arguments.renderer == Renderer::Auto {
         restart_if_opening_panics();
@@ -234,7 +241,7 @@ fn plugin_folders(storage: &Storage) -> plugins::Folders {
     }
 }
 
-fn software(viewport: egui::ViewportBuilder, options: Options) -> ExitCode {
+fn software(viewport: egui::ViewportBuilder, start: Start, options: Options) -> ExitCode {
     let configuration = egui_software_backend::SoftwareBackendAppConfiguration {
         viewport_builder: viewport,
         ..egui_software_backend::SoftwareBackendAppConfiguration::new()
@@ -243,7 +250,8 @@ fn software(viewport: egui::ViewportBuilder, options: Options) -> ExitCode {
     let create = |context: egui::Context| {
         let mut options = options.take().expect("there is one window");
         options.drag_out = dragging::of_the_system(None, &context);
-        Window(App::new(&context, options))
+        let app = App::new(&context, options);
+        Window { app, start }
     };
     match egui_software_backend::run_app_with_software_backend(configuration, create) {
         Ok(()) => ExitCode::SUCCESS,

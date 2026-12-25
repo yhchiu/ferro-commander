@@ -53,13 +53,7 @@ pub fn of_the_system(
             let system = unsafe { wayland::System::new(display.display, window.surface, context) };
             Some(Box::new(system?))
         }
-        // This is how the library for windows decides between both.
-        None if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty())) =>
-        {
-            None
-        }
+        None if crate::system::is_wayland() => None,
         _ => Some(Box::new(x11::System)),
     }
     #[cfg(not(any(target_os = "linux", windows)))]

@@ -168,6 +168,8 @@ pub struct Settings {
     /// How lists are sorted until the user changes it.
     #[serde(deserialize_with = "orders::read_if_known")]
     pub usual_order: Order,
+    /// Whether the window and its tabs come back when the program starts again.
+    pub keep_window: bool,
     /// Whether each folder keeps the order that the user chose for it.
     pub keep_orders: bool,
     /// Whether there is a bar above the panes.
@@ -279,6 +281,7 @@ impl Default for Settings {
             show_hidden: false,
             compact: false,
             usual_order: Order::default(),
+            keep_window: true,
             keep_orders: true,
             toolbar: true,
             toolbar_items: None,
@@ -308,6 +311,17 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// How the window looks at the start.
+    pub fn last_window(&self) -> Window {
+        if self.keep_window {
+            return self.window.clone();
+        }
+        Window {
+            split: self.window.split,
+            ..Window::default()
+        }
+    }
+
     pub fn copying(&self) -> CopyOptions {
         CopyOptions {
             ask_above: self
@@ -332,7 +346,11 @@ impl Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Window {
+    /// Inside of the frame, in the units of the system.
     pub size: [f32; 2],
+    /// The corner of the frame, in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corner: Option<[i32; 2]>,
     pub maximized: bool,
     /// Part of the width that the left pane takes.
     pub split: f32,
@@ -344,6 +362,7 @@ impl Default for Window {
     fn default() -> Self {
         Self {
             size: [1280.0, 800.0],
+            corner: None,
             maximized: false,
             split: 0.5,
             active_pane: 0,

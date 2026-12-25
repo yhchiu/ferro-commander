@@ -22,6 +22,7 @@ pub mod network;
 pub mod orders;
 pub mod pane;
 mod picture;
+pub mod placing;
 pub mod plugins;
 pub mod programs;
 pub mod questions;

@@ -289,6 +289,9 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, kept_in: Option<&Pat
             settings.zoom = percent as f32 / 100.0;
         }
     });
+    ui.checkbox(&mut settings.keep_window, t().keep_window);
+    note(ui, t().keep_window_note);
+    ui.separator();
     ui.checkbox(&mut settings.sidebar, t().cmd_sidebar);
     ui.checkbox(&mut settings.function_keys, t().show_function_keys);
     if let Some(folder) = kept_in {

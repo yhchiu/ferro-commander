@@ -35,6 +35,16 @@ fn reap(mut child: Child) {
     std::thread::spawn(move || child.wait());
 }
 
+/// Whether the windows of this program are on Wayland, and not on X11. This is how the library
+/// for windows decides between both.
+#[cfg(target_os = "linux")]
+pub fn is_wayland() -> bool {
+    let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .into_iter()
+        .any(is_set)
+}
+
 /// Protects a file from being changed by mistake.
 pub fn prevent_changes(path: &Path) {
     let result = path.metadata().and_then(|found| {

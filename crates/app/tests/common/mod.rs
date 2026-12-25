@@ -8,6 +8,7 @@ use ferro_app::{
     App, Options,
     dragging::{DragOut, Dragging, End},
     drives::Provider,
+    placing::{Desktop, Look, Screen},
     plugins::Folders,
     programs::{self, Offer, Registered},
     secrets::Secrets,
@@ -262,6 +263,37 @@ fn file_name_of_library(library: &str) -> String {
     format!("{DLL_PREFIX}{library}{DLL_SUFFIX}")
 }
 
+/// A desktop with the window where the test wants it. It can be changed at any time.
+#[derive(Clone, Default)]
+pub struct FakeDesktop(Arc<Mutex<Option<Look>>>);
+
+impl FakeDesktop {
+    pub fn set(&self, corner: [f32; 2], is_maximized: bool) {
+        let frame = egui::Rect::from_min_size(corner.into(), egui::vec2(1216.0, 800.0));
+        *self.0.lock().unwrap() = Some(Look {
+            frame,
+            corner: (!is_maximized).then_some(frame.min),
+            is_maximized,
+            is_minimized: false,
+        });
+    }
+}
+
+impl Desktop for FakeDesktop {
+    fn look(&mut self) -> Option<Look> {
+        *self.0.lock().unwrap()
+    }
+
+    fn screens(&self) -> Vec<Screen> {
+        let whole = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        vec![Screen {
+            whole,
+            usable: whole,
+            scale: 1.0,
+        }]
+    }
+}
+
 pub struct Window {
     harness: Harness<'static, Option<App>>,
     /// Contains `left` and `right`, which the panes show.
@@ -269,6 +301,7 @@ pub struct Window {
     pub drives: Arc<FakeDrives>,
     pub secrets: Arc<FakeSecrets>,
     pub programs: Arc<FakePrograms>,
+    pub desktop: FakeDesktop,
     pub others: FakeOthers,
     /// The text in it.
     pub clipboard: String,
@@ -328,6 +361,7 @@ impl Window {
         let drives = Arc::new(FakeDrives::default());
         let provider = drives.clone();
         let programs = Arc::new(FakePrograms::default());
+        let desktop = FakeDesktop::default();
         let others = FakeOthers {
             end: Arc::new(Mutex::new(End::Elsewhere)),
             taken: Arc::default(),
@@ -359,6 +393,7 @@ impl Window {
             secrets: secrets.clone(),
             programs: programs.clone(),
             drag_out: Some(Box::new(others.clone())),
+            window: Some(Box::new(desktop.clone())),
             desktop: picture.is_some(),
         });
         let harness = Harness::builder()
@@ -383,6 +418,7 @@ impl Window {
             drives,
             secrets,
             programs,
+            desktop,
             others,
             clipboard: String::new(),
         };

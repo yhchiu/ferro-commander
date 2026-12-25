@@ -259,6 +259,8 @@ texts! {
     delete_note: "This cannot be undone.", "此動作無法復原。";
     cmd_history: "History", "瀏覽紀錄";
     history_words: "Folder or file", "資料夾或檔案";
+    keep_window: "Remember window and tabs", "記住視窗與分頁";
+    keep_window_note: "The program starts with the window and with all tabs as they were at the end.", "啟動時恢復上次結束時的視窗與所有分頁。";
     usual_order: "Usual order", "預設排序";
     keep_orders: "Remember the order of each folder", "記住每個資料夾的排序";
     keep_orders_note: "A click on a title above a list is remembered for its folder. All other folders have the usual order.", "點清單上方的標題，就會記在這個資料夾；其他資料夾都用預設排序。";

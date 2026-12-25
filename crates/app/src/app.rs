@@ -15,6 +15,7 @@ use crate::{
     network::{Network, Secret, Session, Site},
     orders::Orders,
     pane::{self, Pane},
+    placing::{Desktop, Follower},
     plugins::{self, Done},
     programs,
     secrets::Secrets,
@@ -231,6 +232,8 @@ pub struct Options {
     pub programs: Arc<dyn programs::Provider>,
     /// `None` if files cannot be dragged to other programs.
     pub drag_out: Option<Box<dyn DragOut>>,
+    /// Knows where the window is.
+    pub window: Option<Box<dyn Desktop>>,
     /// Whether to use the fonts and the clipboard of the desktop.
     pub desktop: bool,
 }
@@ -277,6 +280,7 @@ pub struct App {
     keymap_changes: keys::Changes,
     programs: Arc<dyn programs::Provider>,
     drag_out: Option<Box<dyn DragOut>>,
+    follower: Follower,
     /// See [`Shared::has_menu`].
     has_menu: bool,
     /// Whether something was dragged over the edge of the window.
@@ -309,7 +313,7 @@ impl App {
         context.set_theme(egui::ThemePreference::from(settings.theme));
         context.set_zoom_factor(settings.zoom.clamp(0.5, 3.0));
 
-        let mut window = settings.window.clone();
+        let mut window = settings.last_window();
         for (tabs, folder) in window.panes.iter_mut().zip(&options.folders) {
             let path = std::path::absolute(folder).unwrap_or_else(|_| folder.clone());
             tabs.folders = vec![LocalFs::from_native(&path)];
@@ -367,6 +371,7 @@ impl App {
             keymap_changes: keys::Changes::new(),
             programs: options.programs,
             drag_out: options.drag_out,
+            follower: Follower::new(&settings.window, options.window),
             is_leaving: false,
             has_left: false,
             fonts: options
@@ -445,6 +450,7 @@ impl App {
         for act in acts {
             self.act(act);
         }
+        self.follower.follow(&context);
         self.close_request();
         self.save_settings();
     }
@@ -2342,17 +2348,10 @@ impl App {
 
     fn remember_window(&mut self) {
         let window = &mut self.settings.window;
+        self.follower.end(&self.context, window);
         window.active_pane = self.active;
         window.panes = [self.panes[0].saved(), self.panes[1].saved()];
-        self.context.input(|input| {
-            let viewport = input.viewport();
-            window.maximized = viewport.maximized == Some(true);
-            if !window.maximized
-                && let Some(area) = viewport.inner_rect
-            {
-                window.size = area.size().into();
-            }
-        });
+        self.settings.window = self.settings.last_window();
     }
 
     fn save_settings(&mut self) {
