@@ -206,6 +206,7 @@ mod tests {
             size: 100_000,
             modified: Some(1),
             pixels: 128,
+            online_only: false,
         }
     }
 

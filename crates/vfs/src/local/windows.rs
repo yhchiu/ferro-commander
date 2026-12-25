@@ -16,9 +16,11 @@ use windows_sys::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
-    FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_TEMPORARY, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_NO_BUFFERING, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES, FileBasicInfo,
-    GetDiskFreeSpaceExW, GetLogicalDrives, MoveFileExW, SetFileInformationByHandle,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_TEMPORARY, FILE_BASIC_INFO,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_NO_BUFFERING, FILE_READ_ATTRIBUTES,
+    FILE_WRITE_ATTRIBUTES, FileBasicInfo, GetDiskFreeSpaceExW, GetLogicalDrives, MoveFileExW,
+    SetFileInformationByHandle,
 };
 
 /// Creating symbolic links needs a privilege that ordinary accounts lack, so
@@ -161,6 +163,20 @@ pub fn is_hidden(_name: &str, meta: &Metadata) -> bool {
 
 pub fn mode(_meta: &Metadata) -> Option<u32> {
     None
+}
+
+pub fn is_online_only(meta: &Metadata) -> bool {
+    is_elsewhere(meta.file_attributes())
+}
+
+/// Whether these attributes say that reading the file fetches it from somewhere.
+fn is_elsewhere(attributes: u32) -> bool {
+    /// OneDrive and others that use the interface that came with Windows 10
+    const RECALL: u32 = FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+    // Older programs. Dropbox was seen to leave the first of these on files that are
+    // complete again, but not the second one.
+    const STUB: u32 = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT;
+    attributes & RECALL != 0 || attributes & STUB == STUB
 }
 
 pub fn remove_file(path: &Path) -> io::Result<()> {
@@ -429,6 +445,28 @@ mod tests {
         }
         assert_eq!(to_native(&VPath::root()), None);
         assert_eq!(to_native(&VPath::new("/UNC/nas")), None);
+    }
+
+    #[test]
+    fn attributes_tell_which_files_are_elsewhere() {
+        const PINNED: u32 = 0x0008_0000;
+        const SPARSE: u32 = 0x200;
+        for (attributes, expected) in [
+            (FILE_ATTRIBUTE_NORMAL, false),
+            (FILE_ATTRIBUTE_ARCHIVE | PINNED, false),
+            // Of OneDrive: complete, and only online
+            (FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_REPARSE_POINT, false),
+            (0x0050_1620, true),
+            (FILE_ATTRIBUTE_RECALL_ON_OPEN, true),
+            // Of Dropbox: only online, and complete again
+            (
+                FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT | SPARSE,
+                true,
+            ),
+            (FILE_ATTRIBUTE_OFFLINE, false),
+        ] {
+            assert_eq!(is_elsewhere(attributes), expected, "{attributes:#x}");
+        }
     }
 
     #[test]

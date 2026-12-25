@@ -47,6 +47,11 @@ pub fn mode(meta: &Metadata) -> Option<u32> {
     Some(meta.mode() & 0o7777)
 }
 
+/// Nothing tells on these systems.
+pub fn is_online_only(_meta: &Metadata) -> bool {
+    false
+}
+
 pub fn remove_file(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }

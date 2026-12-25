@@ -4,7 +4,7 @@ use super::{PAUSE, Sheet};
 use crate::{
     app::Act,
     format,
-    i18n::t,
+    i18n::{fill, t},
     keys::Command,
     source::Item,
     tab::{Row, Tab},
@@ -16,12 +16,15 @@ use egui::{
     Vec2, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
+use ferro_core::Location;
 use ferro_vfs::Kind;
 use std::time::Duration;
 
 #[derive(Default)]
 pub struct QuickView {
     sheet: Option<Sheet>,
+    /// A file that is only online, but that the user wants to see.
+    wanted: Option<Location>,
 }
 
 impl QuickView {
@@ -39,6 +42,14 @@ impl QuickView {
             return;
         };
         let place = tab.place(item);
+        if self.wanted.as_ref().is_some_and(|wanted| *wanted != place) {
+            self.wanted = None;
+        }
+        // The cursor only passes by, so it must not fetch anything.
+        if item.online_only && self.wanted.is_none() {
+            self.sheet = None;
+            return;
+        }
         let is_same = |sheet: &Sheet| {
             let entry = sheet.entry();
             *sheet.place() == place && entry.size == item.size && entry.modified == item.modified
@@ -77,7 +88,8 @@ impl QuickView {
         ui.scope_builder(above, |ui| self.header(ui, tab, acts));
         let Some(sheet) = &mut self.sheet else {
             if let Some(item) = tab.current() {
-                about(ui, middle, item);
+                let is_wanted = about(ui, middle, item);
+                self.wanted = is_wanted.then(|| tab.place(item));
             }
             return;
         };
@@ -120,8 +132,9 @@ impl QuickView {
     }
 }
 
-/// What there is to say about something that is not read.
-fn about(ui: &mut Ui, area: Rect, item: &Item) {
+/// What there is to say about something that is not read. Returns whether the user wants to
+/// see it nevertheless.
+fn about(ui: &mut Ui, area: Rect, item: &Item) -> bool {
     let place = Rect::from_center_size(area.center() - vec2(0.0, 24.0), Vec2::splat(56.0));
     large_icon(ui, place, item, 56.0);
     let below = Rect::from_min_max(
@@ -133,5 +146,13 @@ fn about(ui: &mut Ui, area: Rect, item: &Item) {
         let mut facts = vec![format::name(item)];
         facts.extend(item.modified.map(format::time));
         ui.label(RichText::new(facts.join("  ·  ")).color(palette(ui).dim));
-    });
+        if !item.online_only {
+            return false;
+        }
+        ui.label(RichText::new(t().online_only).color(palette(ui).dim));
+        ui.add_space(8.0);
+        let label = fill(t().fetch_and_show, &[&format::size(item.size)]);
+        ui.button(label).clicked()
+    })
+    .inner
 }

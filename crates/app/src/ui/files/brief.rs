@@ -1,6 +1,6 @@
 //! Only the names, in as many columns as fit.
 
-use super::{ICON, PADDING, name, row_height};
+use super::{CLOUD, ICON, PADDING, name, row_height};
 use crate::{
     format,
     grid::{Flow, Grid},
@@ -16,9 +16,10 @@ const BAR: f32 = 8.0;
 
 pub fn grid(ui: &Ui, area: Rect, tab: &Tab, settings: &Settings) -> Grid {
     // Marked names are a bit wider, and nothing should move when they are.
-    let widths = tab
-        .widest()
-        .map(|entry| text_width(ui, &format::name(entry), theme::medium(13.5)));
+    let widths = tab.widest().map(|entry| {
+        let sign = if entry.online_only { CLOUD } else { 0.0 };
+        text_width(ui, &format::name(entry), theme::medium(13.5)) + sign
+    });
     let longest = widths.fold(0.0, f32::max);
     let width = column_width(longest + ICON + 2.0 * PADDING, area.width());
     let room = vec2(area.width(), area.height() - BAR);

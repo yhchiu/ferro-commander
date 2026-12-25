@@ -53,6 +53,9 @@ struct Key {
     size: u64,
     modified: Option<i64>,
     pixels: u32,
+    /// Whether reading the file would fetch it. No small picture is worth that, but one
+    /// that was made before is fine.
+    online_only: bool,
 }
 
 /// What there is to show for a file.
@@ -169,6 +172,7 @@ impl Thumbnails {
             size: entry.size,
             modified: entry.modified,
             pixels: fits.unwrap_or(SIZES[SIZES.len() - 1]),
+            online_only: entry.online_only,
         };
         if let Some(known) = self.known.get_mut(&key) {
             known.used = self.frame;
@@ -337,6 +341,9 @@ fn make(job: &Job, store: &Store, stop: &AtomicBool) -> Result<Option<ColorImage
     if let Some(pixels) = store.read(&job.key) {
         return Ok(Some(picture::to_egui(&pixels)));
     }
+    if job.key.online_only {
+        return Ok(None);
+    }
     let Some(data) = read(&job.file, job.key.size, stop)? else {
         return Ok(None);
     };
@@ -394,12 +401,21 @@ mod tests {
         folder.fs.stat(&folder.path.child(name)).unwrap()
     }
 
-    /// Asks in every frame until all of them are done.
     fn wait(thumbnails: &mut Thumbnails, folder: &Location, names: &[&str]) -> Vec<Thumbnail> {
+        let entries: Vec<_> = names.iter().map(|name| entry(folder, name)).collect();
+        wait_for(thumbnails, folder, &entries)
+    }
+
+    /// Asks in every frame until all of them are done.
+    fn wait_for(
+        thumbnails: &mut Thumbnails,
+        folder: &Location,
+        entries: &[Entry],
+    ) -> Vec<Thumbnail> {
         for _ in 0..2000 {
             let settings = Settings::default();
-            let get = |name: &&str| thumbnails.get(folder, &entry(folder, name), 100.0, &settings);
-            let found: Vec<_> = names.iter().map(get).collect();
+            let get = |entry| thumbnails.get(folder, entry, 100.0, &settings);
+            let found: Vec<_> = entries.iter().map(get).collect();
             thumbnails.end_frame();
             if !found.iter().any(|one| matches!(one, Thumbnail::Waiting)) {
                 return found;
@@ -454,6 +470,28 @@ mod tests {
             .for_each(|known| known.texture = None);
         second.retry();
         assert!(second.known.is_empty());
+    }
+
+    #[test]
+    fn files_in_the_cloud_are_not_fetched() {
+        let (_folder, place) =
+            folder_with(&[("a.png", &png(3000, 1500)), ("b.png", &png(100, 300))]);
+        let store = tempfile::tempdir().unwrap();
+        wait(&mut thumbnails(Some(store.path())), &place, &["a.png"]);
+
+        let mut entries = ["a.png", "b.png"].map(|name| entry(&place, name));
+        entries
+            .iter_mut()
+            .for_each(|entry| entry.online_only = true);
+        let mut thumbnails = thumbnails(Some(store.path()));
+        let found = wait_for(&mut thumbnails, &place, &entries);
+        // It was made while the file was still here.
+        assert_eq!(size(&found[0]), [128, 64]);
+        assert!(matches!(found[1], Thumbnail::None));
+
+        // Somebody has fetched the files.
+        let found = wait(&mut thumbnails, &place, &["a.png", "b.png"]);
+        assert_eq!(size(&found[1]), [43, 128]);
     }
 
     #[test]
@@ -589,6 +627,7 @@ mod tests {
             size: 1,
             modified: None,
             pixels: 512,
+            online_only: false,
         };
         // 1 MB each
         for n in 0..200 {

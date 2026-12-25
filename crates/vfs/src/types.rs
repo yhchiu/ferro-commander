@@ -48,6 +48,10 @@ pub struct Entry {
     /// Where a symbolic link points, as stored in the link.
     #[serde(default)]
     pub link_target: Option<String>,
+    /// Whether the file is on this computer in name only. Its contents are somewhere else,
+    /// such as in the cloud, and reading them fetches them first.
+    #[serde(default)]
+    pub online_only: bool,
 }
 
 impl Entry {
@@ -62,6 +66,7 @@ impl Entry {
             mode: None,
             readonly: false,
             link_target: None,
+            online_only: false,
         }
     }
 

@@ -18,7 +18,6 @@ use crate::{
     grid::Flow,
     i18n::{fill, t},
     settings::{Settings, View},
-    source::Item,
     tab::{Row, Tab},
     theme::{self, palette},
     thumbnails::Thumbnails,
@@ -38,6 +37,8 @@ pub struct Dragged {
 const PADDING: f32 = 10.0;
 /// Room for an icon and the gap behind it.
 const ICON: f32 = 26.0;
+/// Room for the sign behind the name of a file that is only online.
+const CLOUD: f32 = 20.0;
 
 fn row_height(settings: &Settings) -> f32 {
     if settings.compact { 22.0 } else { 27.0 }
@@ -140,12 +141,22 @@ fn name(ui: &Ui, area: Rect, row: Row, is_marked: bool) -> (Rect, bool) {
         Row::Entry(entry) => entry,
     };
     let faded = file_icon(ui, icon_area, entry);
+    let sign = if entry.online_only { CLOUD } else { 0.0 };
+    let area = area.with_max_x(area.right() - sign);
     let (color, font) = if is_marked {
         (p.accent_text, theme::medium(13.5))
     } else {
         (p.text.gamma_multiply(faded), font)
     };
-    line_or_cut(ui, area, &format::name(entry), font, color, Align::Min)
+    let (mut place, is_cut) = line_or_cut(ui, area, &format::name(entry), font, color, Align::Min);
+    if entry.online_only {
+        let sign =
+            Rect::from_x_y_ranges(place.right() + 6.0..=place.right() + CLOUD, area.y_range());
+        let font = FontId::proportional(13.0);
+        line(ui, sign, icon::CLOUD, font, p.dim, Align::Min);
+        place.max.x = sign.right();
+    }
+    (place, is_cut)
 }
 
 /// What the list needs besides its tab.
@@ -256,6 +267,20 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     }
 }
 
+/// What to say about an item below the mouse, if there is more to know than the view shows.
+fn hint(tab: &Tab, row: Row, is_cut: bool) -> Option<String> {
+    let Row::Entry(item) = row else { return None };
+    let mut lines = Vec::new();
+    // Only one view has room to tell where the items of a mixed list are.
+    if is_cut || tab.view() != View::Details && !item.folder().is_empty() {
+        lines.push(ferro_vfs::names::display(&item.key()).into_owned());
+    }
+    if item.online_only {
+        lines.push(fill(t().online_only_hint, &[&format::size(item.size)]));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 /// One item of the list, whatever the view shows of it.
 fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
     let (side, is_active, settings) = (list.side, list.is_active, list.settings);
@@ -297,13 +322,9 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
         View::Brief => brief::draw(ui, area, row, is_marked),
         View::Thumbnails => gallery::draw(ui, area, tab, row, is_marked, list.thumbnails, settings),
     };
-    // Only one view has room to tell where the items of a mixed list are.
-    let is_elsewhere = |item: &Item| tab.view() != View::Details && !item.folder().is_empty();
-    let response = match row {
-        Row::Entry(item) if is_cut || is_elsewhere(item) => {
-            response.on_hover_text(ferro_vfs::names::display(&item.key()))
-        }
-        _ => response,
+    let response = match hint(tab, row, is_cut) {
+        Some(hint) => response.on_hover_text(hint),
+        None => response,
     };
 
     // Folders take what is dropped on them.

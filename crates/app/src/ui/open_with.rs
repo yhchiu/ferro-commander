@@ -48,6 +48,11 @@ impl OpenWith {
         let (from, provider, file) = (place.clone(), programs.clone(), name.clone());
         let find = move |wish: &crate::background::Wish| {
             let is_text = || {
+                // Nobody has chosen to read the file yet.
+                let entry = from.fs.stat(&from.path);
+                if entry.is_ok_and(|entry| entry.online_only) {
+                    return false;
+                }
                 let mut start = Vec::new();
                 // The first part is enough.
                 let result = content::read_start(&from, 4096, |data| {

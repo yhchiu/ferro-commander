@@ -449,6 +449,9 @@ impl Properties {
                     Kind::Other => t().kind_special.to_owned(),
                 },
             );
+            if entry.online_only {
+                fact(t().contents, t().online_only.to_owned());
+            }
             if let Some(time) = entry.modified
                 && !self.caps.has(Caps::SET_MODIFIED)
             {

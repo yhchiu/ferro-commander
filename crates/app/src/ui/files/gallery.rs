@@ -105,6 +105,12 @@ pub fn draw(
             large_icon(ui, place, entry, icon_size(size));
         }
     }
+    if entry.online_only {
+        let corner = Rect::from_center_size(place.right_top() + vec2(-9.0, 9.0), Vec2::splat(20.0));
+        ui.painter().circle_filled(corner.center(), 10.0, p.surface);
+        let font = FontId::proportional(14.0);
+        line(ui, corner, icon::CLOUD, font, p.dim, Align::Center);
+    }
     let color = if is_marked {
         p.accent_text
     } else {

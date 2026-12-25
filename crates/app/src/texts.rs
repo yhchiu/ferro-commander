@@ -120,6 +120,10 @@ texts! {
     col_modified: "Modified", "修改時間";
     folder: "Folder", "資料夾";
     parent_row: "Parent folder", "上層資料夾";
+    contents: "Contents", "內容";
+    online_only: "Only in the cloud", "只在雲端";
+    online_only_hint: "Only in the cloud. Opening it downloads {0}.", "只在雲端，開啟時會下載 {0}。";
+    fetch_and_show: "Download {0} and show it", "下載 {0} 並顯示";
     empty_folder: "This folder is empty", "這個資料夾是空的";
     nothing_matches: "Nothing matches the filter", "沒有符合篩選的項目";
     loading: "Loading…", "載入中…";

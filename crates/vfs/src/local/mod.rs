@@ -124,6 +124,7 @@ fn describe(name: String, path: &Path, meta: &fs::Metadata) -> Entry {
         size: if shown.is_file() { shown.len() } else { 0 },
         modified: shown.modified().ok().map(to_millis),
         mode: os::mode(shown),
+        online_only: shown.is_file() && os::is_online_only(shown),
         link_target: if is_link {
             fs::read_link(path)
                 .ok()
