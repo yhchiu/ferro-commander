@@ -112,7 +112,7 @@ pub struct Tab {
     /// What folders hold, as far as it was asked for.
     folder_sizes: HashMap<String, u64>,
     order: Order,
-    /// Whether the user chose this order here.
+    /// Whether the user chose this order, for this tab or for its folder.
     is_own_order: bool,
     orders: Orders,
     view: View,
@@ -285,6 +285,7 @@ impl Tab {
             self.folder_sizes.clear();
             self.unmark_all();
             self.before = None;
+            (self.order, self.is_own_order) = self.order_for(&home, &Source::Folder);
             self.arrange();
             self.clamp();
             self.history.truncate(kept);
@@ -345,7 +346,8 @@ impl Tab {
     ) {
         let (place, from) = (to.clone(), source.clone());
         let progress = Arc::new(Progress::default());
-        let (told, order) = (progress.clone(), self.order);
+        let (order, _) = self.order_for(&to, &source);
+        let told = progress.clone();
         let task = Task::start(context, move || {
             let mut items = from.list(&place, &told)?;
             // This takes long for many items, and hardly any time once more.
@@ -476,9 +478,8 @@ impl Tab {
                 }
                 self.location = loading.to.clone();
                 self.source = loading.source.clone();
-                if !self.is_mixed() && self.order.column == Column::Folder {
-                    (self.order, self.is_own_order) = (self.orders.usual(), false);
-                }
+                // Another tab may have changed it in the meantime.
+                (self.order, self.is_own_order) = self.order_for(&loading.to, &loading.source);
                 self.entries = listing.items;
                 let marked = std::mem::take(&mut loading.marked);
                 let items = self.entries.iter();
@@ -557,11 +558,46 @@ impl Tab {
         self.order
     }
 
+    /// The order of a list, and whether the user chose it.
+    fn order_for(&self, to: &Location, source: &Source) -> (Order, bool) {
+        let is_mixed = source.is_mixed();
+        let chosen = match !is_mixed && self.orders.keeps() {
+            true => self.orders.of(to),
+            false => {
+                // Folders have nothing to sort by this column.
+                let is_possible = is_mixed || self.order.column != Column::Folder;
+                (self.is_own_order && is_possible).then_some(self.order)
+            }
+        };
+        match chosen {
+            Some(order) => (order, true),
+            None => (self.orders.usual(), false),
+        }
+    }
+
+    /// Whether the order belongs to the folder and not to this tab.
+    fn shares_order(&self) -> bool {
+        !self.is_mixed() && self.orders.keeps()
+    }
+
     /// Sorts by a column, or in the other direction if it already is sorted by it.
     pub fn sort_by(&mut self, column: Column) {
         let descending = self.order.column == column && !self.order.descending;
+        let order = Order { column, descending };
+        if self.shares_order() {
+            self.orders.remember(&self.location, order);
+        }
         self.is_own_order = true;
-        self.set_order(Order { column, descending });
+        self.set_order(order);
+    }
+
+    /// Goes back to the usual order.
+    pub fn unsort(&mut self) {
+        if self.shares_order() {
+            self.orders.forget(&self.location);
+        }
+        self.is_own_order = false;
+        self.follow_orders();
     }
 
     fn set_order(&mut self, order: Order) {
@@ -571,11 +607,11 @@ impl Tab {
         }
     }
 
-    /// Takes over a new usual order, unless the user chose another one here.
+    /// Takes over what became the order of this list elsewhere.
     pub fn follow_orders(&mut self) {
-        if !self.is_own_order {
-            self.set_order(self.orders.usual());
-        }
+        let (order, is_own) = self.order_for(&self.location, &self.source);
+        self.is_own_order = is_own;
+        self.set_order(order);
     }
 
     pub fn view(&self) -> View {

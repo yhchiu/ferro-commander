@@ -12,7 +12,7 @@ use crate::{
     format,
     i18n::{Language, fill, t},
     network::Network,
-    orders::COLUMNS,
+    orders::{COLUMNS, Orders},
     plugins::{Found, State},
     settings::{ProxyKind, Settings, Theme, ThumbnailSize},
     theme::{self, palette},
@@ -33,6 +33,7 @@ use std::{
 #[derive(Clone, Copy)]
 pub struct Sources<'a> {
     pub settings: &'a Settings,
+    pub orders: &'a Orders,
     pub network: &'a Network,
     /// The folder of the active pane, if it is on this computer.
     pub here: Option<&'a str>,
@@ -246,7 +247,7 @@ fn content(
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
             match category {
                 Category::Appearance => appearance(ui, id, settings, sources.kept_in),
-                Category::List => list(ui, id, settings),
+                Category::List => list(ui, id, settings, sources.orders, acts),
                 Category::Toolbar => {}
                 Category::Operations => operations(ui, id, settings),
                 Category::Programs => programs(ui, id, settings),
@@ -295,7 +296,7 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, kept_in: Option<&Pat
     }
 }
 
-fn list(ui: &mut Ui, id: Id, settings: &mut Settings) {
+fn list(ui: &mut Ui, id: Id, settings: &mut Settings, orders: &Orders, acts: &mut Vec<Act>) {
     ui.checkbox(&mut settings.show_hidden, t().cmd_hidden);
     ui.checkbox(&mut settings.compact, t().compact);
     ui.separator();
@@ -305,6 +306,14 @@ fn list(ui: &mut Ui, id: Id, settings: &mut Settings) {
         dropdown(ui, id.with("order"), t().usual_order, column, columns);
     });
     ui.checkbox(&mut settings.usual_order.descending, t().descending);
+    ui.checkbox(&mut settings.keep_orders, t().keep_orders);
+    note(ui, t().keep_orders_note);
+    let count = orders.count();
+    let label = fill(t().forget_orders, &[&count]);
+    let forget = ui.add_enabled_ui(count > 0, |ui| ui.button(label));
+    if forget.inner.clicked() {
+        acts.push(Act::ForgetOrders);
+    }
     ui.separator();
     fields(ui, |ui| {
         let sizes = ThumbnailSize::ALL.map(|size| (size, size_title(size)));

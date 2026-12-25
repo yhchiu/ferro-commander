@@ -116,6 +116,7 @@ commands! {
     Brief: cmd_brief, icon::COLUMNS;
     Thumbnails: cmd_thumbnails, icon::SQUARES_FOUR;
     Flat: cmd_flat, icon::STACK;
+    UsualOrder: usual_order, icon::SORT_ASCENDING;
     Hidden: cmd_hidden, icon::EYE_SLASH;
     Sidebar: cmd_sidebar, icon::SIDEBAR_SIMPLE;
     Toolbar: cmd_toolbar, icon::SQUARE_SPLIT_VERTICAL;

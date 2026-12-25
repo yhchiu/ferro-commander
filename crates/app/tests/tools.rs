@@ -309,6 +309,7 @@ fn settings_take_effect_and_are_kept() {
     window.click("顯示隱藏檔");
     window.click_combo("縮圖大小");
     window.click("大");
+    window.scroll("顯示隱藏檔", 500.0);
     window.click("伺服器上的檔案也顯示縮圖");
     window.click("檔案操作");
     window.click_number("覆寫大檔案前先詢問方式，門檻為");

@@ -18,6 +18,7 @@ use crate::{
     format,
     grid::Flow,
     i18n::{fill, t},
+    keys::Command,
     orders::COLUMNS,
     settings::{Settings, View},
     tab::{Row, Tab},
@@ -25,8 +26,8 @@ use crate::{
     thumbnails::Thumbnails,
 };
 use egui::{
-    Align, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, PointerButton, Rect, ScrollArea,
-    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, vec2,
+    Align, CornerRadius, EventFilter, FontId, Id, Key, Modifiers, PointerButton, Rect, Response,
+    ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::sort::{Column, Listed};
@@ -54,7 +55,8 @@ pub fn list_id(side: usize) -> Id {
 /// The titles above the list, which sort it.
 pub fn header(ui: &mut Ui, side: usize, tab: &Tab, widths: &mut Widths, acts: &mut Vec<Act>) {
     let size = vec2(ui.available_width(), 26.0);
-    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (area, response) = ui.allocate_exact_size(size, Sense::click());
+    title_menu(&response, side, acts);
     if tab.view() == View::Details {
         details::header(ui, area, side, tab, widths, acts);
     } else {
@@ -120,6 +122,15 @@ fn title(
     if response.clicked() {
         acts.push(Act::Sort(side, column));
     }
+    title_menu(&response, side, acts);
+}
+
+/// The menu of the titles, and of the space between them.
+fn title_menu(response: &Response, side: usize, acts: &mut Vec<Act>) {
+    if response.secondary_clicked() {
+        acts.push(Act::Activate(side));
+    }
+    response.context_menu(|ui| super::bars::command_item(ui, Command::UsualOrder, acts));
 }
 
 /// Icon and name of an item. Returns where the name is and whether it is cut.

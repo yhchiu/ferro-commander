@@ -88,6 +88,8 @@ mod parts;
 mod together;
 
 const SETTINGS: &str = "settings.json";
+/// What the program notices by itself.
+const STATE: &str = "state.json";
 const HISTORY: &str = "history.json";
 
 /// What a part of the window wants to happen.
@@ -142,6 +144,8 @@ pub enum Act {
     /// Whether the history stays until the program is started again.
     KeepHistory(bool),
     ForgetVisits,
+    /// Every folder gets the usual order.
+    ForgetOrders,
     Disconnect(u64),
     Start(Action),
     /// Makes an archive.
@@ -313,7 +317,8 @@ impl App {
             tabs.locked.clear();
             tabs.active = 0;
         }
-        let orders = Orders::new(settings.usual_order);
+        let state = options.storage.load(STATE);
+        let orders = Orders::new(settings.usual_order, settings.keep_orders, state);
         let pane = |index: usize| {
             let tabs = &window.panes[index];
             Pane::new(tabs, settings.show_hidden, &orders, context)
@@ -425,6 +430,7 @@ impl App {
                 here: here.as_deref(),
                 kept_in: self.storage.folder(),
                 settings: &self.settings,
+                orders: &self.orders,
                 network: &self.network,
             };
             dialogs.retain_mut(|open| open.show(&context, sources, &mut acts));
@@ -447,6 +453,11 @@ impl App {
     pub fn end(&mut self) {
         self.remember_window();
         self.save_settings();
+        if let Some(state) = self.orders.take_changes()
+            && let Err(error) = self.storage.save(STATE, &state)
+        {
+            log::warn!("cannot save the orders of folders: {error}");
+        }
         self.jobs.cancel_all();
         // It uses the window, which is closed after this.
         self.drag_out = None;
@@ -924,6 +935,7 @@ impl App {
         let arrival = tab.poll();
         if is_going && matches!(arrival, Some(Arrival::Loaded)) && !tab.is_mixed() {
             let place = tab.location.clone();
+            self.orders.used(&place);
             self.visited(&place, false);
         }
         if let Some(Arrival::Failed(location, error)) = &arrival
@@ -1168,6 +1180,7 @@ impl App {
             Act::Sort(side, column) => {
                 self.activate(side);
                 self.panes[side].tab_mut().sort_by(column);
+                self.follow_orders();
             }
             Act::EndFilter(side) => {
                 self.panes[side].tab_mut().set_filter(String::new());
@@ -1204,6 +1217,10 @@ impl App {
             }
             Act::SaveRules(rules) => self.settings.renaming = rules,
             Act::Revisit(visit) => self.revisit(visit),
+            Act::ForgetOrders => {
+                self.orders.forget_all();
+                self.follow_orders();
+            }
             Act::KeepHistory(keep) => {
                 self.settings.keep_history = keep;
                 self.is_history_new = true;
@@ -1362,9 +1379,16 @@ impl App {
         self.network.proxy = new.proxy.clone();
         let off = new.plugins_off.keys().cloned().collect();
         self.network.files.set_off(off, &self.context);
-        self.orders.set_usual(new.usual_order);
+        self.orders.set(new.usual_order, new.keep_orders);
         for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
             tab.set_show_hidden(new.show_hidden);
+        }
+        self.follow_orders();
+    }
+
+    /// The same folder has the same order in all tabs.
+    fn follow_orders(&mut self) {
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
             tab.follow_orders();
         }
     }
@@ -2237,6 +2261,10 @@ impl App {
                     let title = fill(t().cannot_run, &[&program]);
                     self.toasts.bad(title, format::error(&error.into()));
                 }
+            }
+            Command::UsualOrder => {
+                self.tab().unsort();
+                self.follow_orders();
             }
             Command::Details => self.tab().set_view(View::Details),
             Command::Brief => self.tab().set_view(View::Brief),

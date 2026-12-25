@@ -260,6 +260,9 @@ texts! {
     cmd_history: "History", "瀏覽紀錄";
     history_words: "Folder or file", "資料夾或檔案";
     usual_order: "Usual order", "預設排序";
+    keep_orders: "Remember the order of each folder", "記住每個資料夾的排序";
+    keep_orders_note: "A click on a title above a list is remembered for its folder. All other folders have the usual order.", "點清單上方的標題，就會記在這個資料夾；其他資料夾都用預設排序。";
+    forget_orders: "Forget all of them ({0})", "全部清除（{0}）";
     descending: "In descending order", "遞減排序";
     keep_history: "Keep the history when the program ends", "程式結束後保留瀏覽紀錄";
     clear_history: "Clear history", "清除紀錄";

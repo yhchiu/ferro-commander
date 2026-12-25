@@ -168,6 +168,8 @@ pub struct Settings {
     /// How lists are sorted until the user changes it.
     #[serde(deserialize_with = "orders::read_if_known")]
     pub usual_order: Order,
+    /// Whether each folder keeps the order that the user chose for it.
+    pub keep_orders: bool,
     /// Whether there is a bar above the panes.
     pub toolbar: bool,
     /// What is in it. `None` as long as the user has not changed it, so that new
@@ -277,6 +279,7 @@ impl Default for Settings {
             show_hidden: false,
             compact: false,
             usual_order: Order::default(),
+            keep_orders: true,
             toolbar: true,
             toolbar_items: None,
             sidebar: true,
