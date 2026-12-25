@@ -307,10 +307,17 @@ fn items_are_marked_with_the_mouse() {
     assert_eq!(chosen(&mut window), ["file 3.txt"]);
     window.click_with(CTRL, "file 5.txt");
     window.click_with(CTRL, "file 7.txt");
-    assert_eq!(chosen(&mut window), ["file 5.txt", "file 7.txt"]);
-    window.click_with(CTRL, "file 5.txt");
-    assert_eq!(chosen(&mut window), ["file 7.txt"]);
-    window.click_with(SHIFT, "file 9.txt");
+    let several = ["file 3.txt", "file 5.txt", "file 7.txt"];
+    assert_eq!(chosen(&mut window), several);
+    window.click("file 4.txt");
+    assert_eq!(chosen(&mut window), ["file 4.txt"]);
+    assert_eq!(window.app().panes[0].tab().marked_count(), 0);
+    window.type_text("/");
+    assert_eq!(chosen(&mut window), several);
+
+    window.click("file 9.txt");
+    window.click_with(SHIFT, "file 12.txt");
+    window.click_with(SHIFT, "file 5.txt");
     let range = [
         "file 5.txt",
         "file 6.txt",
@@ -326,9 +333,33 @@ fn items_are_marked_with_the_mouse() {
     assert!(window.text().contains(" Properties"), "the menu is open");
     window.press(Key::Escape);
     assert_eq!(chosen(&mut window), range);
+    // A click only closes the menu.
+    window.right_click_last("file 6.txt");
+    window.click("file 2.txt");
+    assert!(!window.text().contains(" Properties"), "the menu is closed");
+    assert_eq!(chosen(&mut window), range);
     window.right_click_last("file 2.txt");
     window.press(Key::Escape);
     assert_eq!(chosen(&mut window), ["file 2.txt"]);
+}
+
+#[test]
+fn a_click_on_nothing_unmarks_everything() {
+    for command in [Command::Details, Command::Brief, Command::Thumbnails] {
+        let mut window = Window::new(&[("a", ""), ("b", ""), ("../right/c", "")]);
+        window.app().run(command);
+        window.settle();
+        window.click("c");
+        window.press_with(CTRL, Key::A);
+        window.click("a");
+        window.click_with(CTRL, "b");
+        assert_eq!(chosen(&mut window), ["a", "b"], "{command:?}");
+        let list = window.place_of("Left pane");
+        window.click_at(list.right_bottom() - egui::vec2(20.0, 20.0));
+        assert_eq!(window.app().panes[0].tab().marked_count(), 0);
+        let other = window.app().panes[1].tab().marked_count();
+        assert_eq!(other, 1, "the other pane is not concerned");
+    }
 }
 
 /// Pictures of several shapes, and files without one.

@@ -69,6 +69,7 @@ pub fn show(
         let list = files::List {
             side,
             is_active,
+            has_menu: shared.has_menu,
             settings: shared.settings,
             thumbnails,
             acts,

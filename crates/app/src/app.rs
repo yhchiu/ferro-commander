@@ -207,6 +207,8 @@ pub struct Shared<'a> {
     /// Whether it shows the files of all subfolders.
     pub is_flat: bool,
     pub has_quick_view: bool,
+    /// Whether the frame began with an open menu. A click elsewhere closes it.
+    pub has_menu: bool,
     /// Whether both panes change folders together.
     pub is_together: bool,
     /// The pane whose filter has been opened.
@@ -269,6 +271,8 @@ pub struct App {
     keymap_changes: keys::Changes,
     programs: Arc<dyn programs::Provider>,
     drag_out: Option<Box<dyn DragOut>>,
+    /// See [`Shared::has_menu`].
+    has_menu: bool,
     /// Whether something was dragged over the edge of the window.
     is_leaving: bool,
     /// Whether other programs can take what the user is dragging.
@@ -344,6 +348,7 @@ impl App {
             filtering: None,
             together: None,
             quick_view: None,
+            has_menu: false,
             measures: Vec::new(),
             borrowed: Borrowed::default(),
             keymap: Arc::default(),
@@ -377,6 +382,7 @@ impl App {
         let context = self.context.clone();
         // The keys for this belong to the library for windows.
         self.settings.zoom = context.zoom_factor();
+        self.has_menu = egui::Popup::is_any_open(&context);
         // Not in the first frame, since the window may fail to appear.
         if !self.has_told_of_crash && context.cumulative_frame_nr() > 0 {
             self.has_told_of_crash = true;
@@ -460,6 +466,7 @@ impl App {
             view: self.panes[self.active].tab().view(),
             is_flat: self.panes[self.active].tab().is_flat(),
             has_quick_view: self.quick_view.is_some(),
+            has_menu: self.has_menu,
             is_together: self.is_together(),
             filtering: self.filtering,
         }
@@ -556,6 +563,7 @@ impl App {
             view,
             is_flat,
             has_quick_view: self.quick_view.is_some(),
+            has_menu: self.has_menu,
             is_together: self.is_together(),
             filtering: self.filtering,
         };
@@ -2035,7 +2043,7 @@ impl App {
                 let tab = self.tab();
                 let cursor = tab.cursor();
                 tab.toggle_mark(cursor);
-                tab.move_cursor(cursor + 1, false);
+                tab.set_cursor(cursor + 1);
             }
             Command::MarkAll => self.tab().mark_all(),
             Command::UnmarkAll => self.tab().unmark_all(),

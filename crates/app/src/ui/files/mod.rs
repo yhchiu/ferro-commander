@@ -163,6 +163,8 @@ fn name(ui: &Ui, area: Rect, row: Row, is_marked: bool) -> (Rect, bool) {
 pub struct List<'a> {
     pub side: usize,
     pub is_active: bool,
+    /// A menu is open, so a click only closes it.
+    pub has_menu: bool,
     pub settings: &'a Settings,
     pub thumbnails: &'a mut Thumbnails,
     pub acts: &'a mut Vec<Act>,
@@ -192,6 +194,9 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     });
     if background.clicked() || background.secondary_clicked() {
         acts.push(Act::Activate(side));
+    }
+    if background.clicked() && !list.has_menu {
+        tab.unmark_all();
     }
     background.context_menu(|ui| folder_menu(ui, acts));
 
@@ -351,14 +356,14 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
     let modifiers = ui.input(|input| input.modifiers);
     if response.drag_started_by(PointerButton::Primary) && row != Row::Parent {
         acts.push(Act::Activate(side));
-        tab.set_cursor(index);
+        tab.press(index);
         response.dnd_set_drag_payload(Dragged { side });
     }
     if response.dragged() && response.dnd_hover_payload::<Dragged>().is_none() {
         drag_hint(ui, tab);
     }
-    if response.clicked() {
-        click(tab, index, modifiers);
+    if response.clicked() && !list.has_menu {
+        tab.click(index, modifiers.command, modifiers.shift);
         acts.push(Act::Activate(side));
     }
     if response.double_clicked() {
@@ -369,27 +374,10 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
         acts.push(Act::NewTab(side, target));
     }
     if response.secondary_clicked() {
-        // Right-clicking something else than the marked items is about that.
-        if !is_marked {
-            tab.unmark_all();
-        }
-        tab.set_cursor(index);
+        tab.press(index);
         acts.push(Act::Activate(side));
     }
     response.context_menu(|ui| item_menu(ui, acts));
-}
-
-fn click(tab: &mut Tab, index: usize, modifiers: Modifiers) {
-    if modifiers.command {
-        tab.toggle_mark(index);
-        tab.set_cursor(index);
-    } else if modifiers.shift {
-        let (from, to) = (tab.cursor().min(index), tab.cursor().max(index));
-        tab.mark_rows(from..to + 1, true);
-        tab.set_cursor(index);
-    } else {
-        tab.set_cursor(index);
-    }
 }
 
 /// Shows next to the pointer what is being dragged.

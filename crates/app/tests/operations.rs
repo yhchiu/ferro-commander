@@ -480,6 +480,18 @@ fn files_are_dragged_into_folders() {
 }
 
 #[test]
+fn what_is_dragged_is_what_the_user_holds() {
+    let mut window = Window::new(FILES);
+    window.click("a.txt");
+    window.click_with(CTRL, "b.txt");
+    window.drag("b.txt", "folder");
+    assert!(window.has("Copy 2 items"), "{}", window.text());
+    window.press(Key::Escape);
+    window.drag("c.txt", "folder");
+    assert!(window.has("Copy “c.txt”"), "{}", window.text());
+}
+
+#[test]
 fn chinese_is_complete() {
     let settings = ferro_app::settings::Settings {
         language: ferro_app::i18n::Language::TraditionalChinese,

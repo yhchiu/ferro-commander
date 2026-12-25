@@ -639,6 +639,21 @@ impl Window {
         self.settle();
     }
 
+    /// Clicks somewhere on the screen.
+    pub fn click_at(&mut self, at: egui::Pos2) {
+        self.harness.hover_at(at);
+        self.step();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let events = [true, false].map(button);
+        self.harness.input_mut().events.extend(events);
+        self.settle();
+    }
+
     /// Turns the wheel over something. Positive distances lead to the end.
     pub fn scroll(&mut self, label: &str, distance: f32) {
         self.scroll_with(Modifiers::NONE, label, distance);

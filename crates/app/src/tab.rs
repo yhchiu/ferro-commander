@@ -77,6 +77,15 @@ pub enum Row<'a> {
     Entry(&'a Item),
 }
 
+/// The item where the mouse begins to mark a range.
+#[derive(Clone)]
+struct Start {
+    /// `None` for the row that leads to the folder above.
+    key: Option<String>,
+    /// Whether the user went there to choose it, and did not mark or unmark it.
+    is_choice: bool,
+}
+
 pub struct Tab {
     /// Different for every tab.
     pub id: u64,
@@ -91,6 +100,8 @@ pub struct Tab {
     pub unreadable: usize,
     /// Index of a row.
     cursor: usize,
+    /// `None` for the cursor.
+    start: Option<Start>,
     /// Keys of items, see [`Item::key`].
     marked: HashSet<String>,
     /// What was marked before, and in which folder.
@@ -137,6 +148,7 @@ impl Tab {
             space: None,
             unreadable: 0,
             cursor: 0,
+            start: None,
             marked: HashSet::new(),
             before: None,
             marked_size: OnceCell::new(),
@@ -468,7 +480,7 @@ impl Tab {
                 self.marked = items.map(|item| item.key().into_owned()).collect();
                 self.folder_sizes.clear();
                 self.filter.clear();
-                self.cursor = 0;
+                (self.cursor, self.start) = (0, None);
                 self.arrange();
                 if let Some(key) = select {
                     self.select(&key);
@@ -717,8 +729,20 @@ impl Tab {
 
     pub fn set_cursor(&mut self, row: usize) {
         self.cursor = row;
+        self.start = None;
         self.clamp();
         self.reveal = true;
+    }
+
+    /// Moves the cursor to an item that the user chooses.
+    fn choose(&mut self, row: usize) {
+        self.set_cursor(row);
+        self.start_here(true);
+    }
+
+    fn start_here(&mut self, is_choice: bool) {
+        let key = self.current_key();
+        self.start = Some(Start { key, is_choice });
     }
 
     pub fn select(&mut self, key: &str) {
@@ -757,10 +781,10 @@ impl Tab {
     /// the first one has.
     pub fn move_cursor(&mut self, to: usize, mark: bool) {
         let from = self.cursor;
-        self.set_cursor(to);
         if !mark {
-            return;
+            return self.choose(to);
         }
+        self.set_cursor(to);
         let to = self.cursor;
         // At the end of the list, the last row is on the way too.
         let rows = match from.cmp(&to) {
@@ -777,6 +801,62 @@ impl Tab {
     }
 
     // Marks
+
+    /// What a click on a row does to the cursor and the marks. `adds` keeps the marks of other
+    /// items, and `is_range` is about all items since the last one.
+    pub fn click(&mut self, row: usize, adds: bool, is_range: bool) {
+        if is_range {
+            return self.mark_range(row, adds);
+        }
+        if !adds {
+            return self.press(row);
+        }
+        // Without marks, the chosen item is what everything is about, so it stays with the
+        // new one.
+        if self.marked.is_empty()
+            && row != self.cursor
+            && self.start.as_ref().is_some_and(|start| start.is_choice)
+        {
+            self.toggle_mark(self.cursor);
+        }
+        self.toggle_mark(row);
+        self.set_cursor(row);
+        self.start_here(false);
+    }
+
+    /// Chooses an item. If it is marked, it is about all marked ones.
+    pub fn press(&mut self, row: usize) {
+        let is_marked = match self.row(row) {
+            Some(Row::Entry(entry)) => self.is_marked(entry),
+            _ => false,
+        };
+        if !is_marked {
+            self.unmark_all();
+        }
+        self.choose(row);
+    }
+
+    fn mark_range(&mut self, to: usize, adds: bool) {
+        let start = self.start.take().unwrap_or_else(|| Start {
+            key: self.current_key(),
+            is_choice: false,
+        });
+        let from = match &start.key {
+            Some(key) => self.find(key).unwrap_or(self.cursor),
+            None if self.has_parent() => 0,
+            None => self.cursor,
+        };
+        if !adds {
+            self.unmark_all();
+        }
+        self.mark_rows(from.min(to)..from.max(to) + 1, true);
+        self.set_cursor(to);
+        // The next range begins at the same item.
+        self.start = Some(Start {
+            is_choice: false,
+            ..start
+        });
+    }
 
     pub fn is_marked(&self, item: &Item) -> bool {
         self.marked.contains(&*item.key())
@@ -1074,6 +1154,112 @@ mod tests {
         tab.unmark_all();
         tab.move_cursor(usize::MAX, false);
         assert_eq!(tab.chosen()[0].name, "c.txt");
+    }
+
+    /// The names of the marked items in their order, with a star for the cursor.
+    fn marks(tab: &Tab) -> String {
+        let row = |index| match tab.row(index) {
+            Some(Row::Entry(item)) => (item.name.as_str(), tab.is_marked(item)),
+            _ => ("..", false),
+        };
+        let rows = (0..tab.row_count()).filter_map(|index| {
+            let (name, is_marked) = row(index);
+            let is_cursor = index == tab.cursor();
+            let star = if is_cursor { "*" } else { "" };
+            let open = if is_marked { "" } else { "-" };
+            (is_cursor || is_marked).then(|| format!("{open}{star}{name}"))
+        });
+        rows.collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn clicks_choose_and_mark() {
+        /// Whether Ctrl and Shift are held.
+        type Held = (bool, bool);
+        const PLAIN: Held = (false, false);
+        const CTRL: Held = (true, false);
+        const SHIFT: Held = (false, true);
+        const BOTH: Held = (true, true);
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c", "d", "e", "f"] {
+            fs::write(folder.path().join(name), "").unwrap();
+        }
+        // A row and what is marked after the click. The row above is the first one.
+        type Click = (usize, Held, &'static str);
+        let cases: &[&[Click]] = &[
+            // Another item loses the marks, a marked one does not.
+            &[
+                (1, PLAIN, "-*a"),
+                (3, CTRL, "a *c"),
+                (1, PLAIN, "*a c"),
+                (3, PLAIN, "a *c"),
+                (4, PLAIN, "-*d"),
+                (0, PLAIN, "-*.."),
+                // The row above is not marked with others.
+                (2, CTRL, "*b"),
+                (0, PLAIN, "-*.."),
+            ],
+            // Nobody went to the item under the cursor.
+            &[(3, CTRL, "*c")],
+            // What was unmarked does not come back.
+            &[
+                (1, PLAIN, "-*a"),
+                (1, CTRL, "*a"),
+                (1, CTRL, "-*a"),
+                (2, CTRL, "*b"),
+            ],
+            // Ranges begin at the same item and take the place of other marks.
+            &[
+                (2, PLAIN, "-*b"),
+                (5, SHIFT, "b c d *e"),
+                (3, SHIFT, "b *c"),
+                (1, SHIFT, "*a b"),
+                (5, CTRL, "a b *e"),
+                (6, BOTH, "a b e *f"),
+                (3, SHIFT, "*c d e"),
+            ],
+            // Without a beginning, they begin at the cursor.
+            &[(2, SHIFT, "a *b"), (3, SHIFT, "a b *c"), (0, SHIFT, "-*..")],
+        ];
+        for clicks in cases {
+            let mut tab = open(folder.path());
+            for (index, &(row, (adds, is_range), expected)) in clicks.iter().enumerate() {
+                tab.click(row, adds, is_range);
+                assert_eq!(marks(&tab), expected, "click {index} of {clicks:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ranges_begin_at_an_item_and_not_at_a_row() {
+        let folder = tempfile::tempdir().unwrap();
+        for (name, size) in [("a", 3), ("b", 1), ("c", 2), ("d", 4)] {
+            fs::write(folder.path().join(name), "x".repeat(size)).unwrap();
+        }
+        let mut tab = open(folder.path());
+        tab.click(2, false, false);
+        tab.sort_by(Column::Size);
+        // Now b c a d.
+        tab.click(3, false, true);
+        assert_eq!(marks(&tab), "b c *a");
+        // The keyboard goes somewhere else.
+        tab.move_cursor(4, false);
+        tab.click(3, false, true);
+        assert_eq!(marks(&tab), "*a d");
+        // Marked by nobody, and then hidden.
+        tab.unmark_all();
+        tab.click(1, false, false);
+        tab.set_filter("[!b]".into());
+        tab.click(2, true, false);
+        assert!(!marks(&tab).contains('b'), "{}", marks(&tab));
+        // `/` brings back what a click unmarked.
+        tab.set_filter(String::new());
+        tab.click(1, false, false);
+        tab.click(2, true, false);
+        tab.click(4, false, false);
+        assert_eq!(marks(&tab), "-*d");
+        tab.restore_marks();
+        assert_eq!(marks(&tab), "b c -*d");
     }
 
     #[test]
