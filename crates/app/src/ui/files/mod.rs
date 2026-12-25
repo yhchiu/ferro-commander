@@ -18,6 +18,7 @@ use crate::{
     format,
     grid::Flow,
     i18n::{fill, t},
+    orders::COLUMNS,
     settings::{Settings, View},
     tab::{Row, Tab},
     theme::{self, palette},
@@ -69,7 +70,8 @@ fn sorting(ui: &mut Ui, area: Rect, side: usize, tab: &Tab, acts: &mut Vec<Act>)
     const ARROW: f32 = 18.0;
     let mut left = area.left() + PADDING + ICON;
     let folder = tab.is_mixed().then_some(Column::Folder);
-    for column in COLUMNS.into_iter().chain(folder) {
+    let columns = COLUMNS.iter().map(|(column, _)| *column);
+    for column in columns.chain(folder) {
         let width = text_width(ui, column_title(column), theme::medium(12.0)) + ARROW;
         let place = Rect::from_x_y_ranges(left..=left + width, area.y_range());
         title(ui, place, side, tab, column, Align::Min, acts);
@@ -77,14 +79,7 @@ fn sorting(ui: &mut Ui, area: Rect, side: usize, tab: &Tab, acts: &mut Vec<Act>)
     }
 }
 
-const COLUMNS: [Column; 4] = [
-    Column::Name,
-    Column::Extension,
-    Column::Size,
-    Column::Modified,
-];
-
-fn column_title(column: Column) -> &'static str {
+pub fn column_title(column: Column) -> &'static str {
     match column {
         Column::Name => t().col_name,
         Column::Extension => t().col_extension,
@@ -108,16 +103,17 @@ fn title(
     let title = column_title(column);
     let response = ui.interact(area, Id::new(("header", side, title)), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
-    let is_sorted = tab.sort.0 == column;
+    let order = tab.order();
+    let is_sorted = order.column == column;
     let color = if is_sorted || response.hovered() {
         p.text
     } else {
         p.faint
     };
-    let arrow = match tab.sort {
-        (sorted, _) if sorted != column => String::new(),
-        (_, true) => format!(" {}", icon::CARET_DOWN),
-        (_, false) => format!(" {}", icon::CARET_UP),
+    let arrow = match order.descending {
+        _ if !is_sorted => String::new(),
+        true => format!(" {}", icon::CARET_DOWN),
+        false => format!(" {}", icon::CARET_UP),
     };
     let text = title.to_owned() + &arrow;
     line(ui, area, &text, theme::medium(12.0), color, align);

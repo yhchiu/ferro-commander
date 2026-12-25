@@ -3,6 +3,7 @@
 use crate::{
     i18n::Language,
     keys,
+    orders::{self, Order},
     toolbar::{self, Item},
 };
 use ferro_core::{jobs::CopyOptions, rename::Rule};
@@ -164,6 +165,9 @@ pub struct Settings {
     pub zoom: f32,
     pub show_hidden: bool,
     pub compact: bool,
+    /// How lists are sorted until the user changes it.
+    #[serde(deserialize_with = "orders::read_if_known")]
+    pub usual_order: Order,
     /// Whether there is a bar above the panes.
     pub toolbar: bool,
     /// What is in it. `None` as long as the user has not changed it, so that new
@@ -272,6 +276,7 @@ impl Default for Settings {
             zoom: 1.0,
             show_hidden: false,
             compact: false,
+            usual_order: Order::default(),
             toolbar: true,
             toolbar_items: None,
             sidebar: true,

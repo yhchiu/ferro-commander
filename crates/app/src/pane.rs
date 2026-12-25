@@ -1,6 +1,6 @@
 //! One half of the window: a row of tabs.
 
-use crate::{columns::Widths, settings::Tabs, source::Source, tab::Tab};
+use crate::{columns::Widths, orders::Orders, settings::Tabs, source::Source, tab::Tab};
 use egui::Context;
 use ferro_core::Location;
 use ferro_vfs::{Caps, LocalFs, VPath};
@@ -18,7 +18,7 @@ pub struct Pane {
 
 impl Pane {
     /// Restores the tabs of the last run.
-    pub fn new(saved: &Tabs, show_hidden: bool, context: &Context) -> Self {
+    pub fn new(saved: &Tabs, show_hidden: bool, orders: &Orders, context: &Context) -> Self {
         let mut folders = saved.folders.clone();
         if folders.is_empty() {
             folders.push(home());
@@ -27,7 +27,7 @@ impl Pane {
             .into_iter()
             .enumerate()
             .map(|(index, path)| {
-                let mut tab = Tab::new(local(path), show_hidden, context);
+                let mut tab = Tab::new(local(path), show_hidden, orders, context);
                 tab.set_view(saved.views.get(index).copied().unwrap_or_default());
                 tab.label = saved.names.get(index).cloned().unwrap_or_default();
                 tab.is_locked = saved.locked.get(index).copied().unwrap_or_default();

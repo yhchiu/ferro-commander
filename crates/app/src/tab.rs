@@ -3,6 +3,7 @@
 use crate::{
     background::Task,
     grid::Grid,
+    orders::{Order, Orders},
     settings::View,
     source::{Item, Progress, Source, follow},
     ui::{files::naming::Naming, viewer::Series},
@@ -110,7 +111,10 @@ pub struct Tab {
     marked_size: OnceCell<u64>,
     /// What folders hold, as far as it was asked for.
     folder_sizes: HashMap<String, u64>,
-    pub sort: (Column, bool),
+    order: Order,
+    /// Whether the user chose this order here.
+    is_own_order: bool,
+    orders: Orders,
     view: View,
     /// The entries whose names probably need the most room.
     widest: OnceCell<Vec<usize>>,
@@ -137,7 +141,7 @@ pub struct Tab {
 }
 
 impl Tab {
-    pub fn new(location: Location, show_hidden: bool, context: &Context) -> Self {
+    pub fn new(location: Location, show_hidden: bool, orders: &Orders, context: &Context) -> Self {
         static LAST: AtomicU64 = AtomicU64::new(0);
         let mut tab = Self {
             id: LAST.fetch_add(1, Ordering::Relaxed),
@@ -153,7 +157,9 @@ impl Tab {
             before: None,
             marked_size: OnceCell::new(),
             folder_sizes: HashMap::new(),
-            sort: (Column::Name, false),
+            order: orders.usual(),
+            is_own_order: false,
+            orders: orders.clone(),
             view: View::default(),
             widest: OnceCell::new(),
             filter: String::new(),
@@ -173,10 +179,9 @@ impl Tab {
         tab
     }
 
-    /// A tab for another folder that looks the same.
+    /// A tab for another folder with the same view.
     pub fn beside(&self, to: Location, context: &Context) -> Self {
-        let mut tab = Self::new(to, self.show_hidden, context);
-        tab.sort = self.sort;
+        let mut tab = Self::new(to, self.show_hidden, &self.orders, context);
         tab.view = self.view;
         tab
     }
@@ -184,6 +189,7 @@ impl Tab {
     /// A tab with the same items and look.
     pub fn duplicate(&self, context: &Context) -> Self {
         let mut tab = self.beside(self.location.clone(), context);
+        (tab.order, tab.is_own_order) = (self.order, self.is_own_order);
         tab.show(
             self.location.clone(),
             self.source.clone(),
@@ -339,11 +345,11 @@ impl Tab {
     ) {
         let (place, from) = (to.clone(), source.clone());
         let progress = Arc::new(Progress::default());
-        let (told, sort) = (progress.clone(), self.sort);
+        let (told, order) = (progress.clone(), self.order);
         let task = Task::start(context, move || {
             let mut items = from.list(&place, &told)?;
             // This takes long for many items, and hardly any time once more.
-            sort::sort(&mut items, sort.0, sort.1);
+            sort::sort(&mut items, order.column, order.descending);
             let space = if place.fs.caps().has(Caps::SPACE) {
                 place.fs.space(&place.path).ok()
             } else {
@@ -470,8 +476,8 @@ impl Tab {
                 }
                 self.location = loading.to.clone();
                 self.source = loading.source.clone();
-                if !self.is_mixed() && self.sort.0 == Column::Folder {
-                    self.sort = (Column::Name, false);
+                if !self.is_mixed() && self.order.column == Column::Folder {
+                    (self.order, self.is_own_order) = (self.orders.usual(), false);
                 }
                 self.entries = listing.items;
                 let marked = std::mem::take(&mut loading.marked);
@@ -511,14 +517,15 @@ impl Tab {
 
     fn arrange(&mut self) {
         self.widest.take();
-        sort::sort(&mut self.entries, self.sort.0, self.sort.1);
-        if self.sort.0 == Column::Size && !self.folder_sizes.is_empty() {
+        let Order { column, descending } = self.order;
+        sort::sort(&mut self.entries, column, descending);
+        if column == Column::Size && !self.folder_sizes.is_empty() {
             let sizes = &self.folder_sizes;
             let folders = self.entries.iter().take_while(|e| e.kind.is_dir_like());
             let count = folders.count();
             self.entries[..count]
                 .sort_by_key(|e| sizes.get(&*e.key()).copied().unwrap_or_default());
-            if self.sort.1 {
+            if descending {
                 self.entries[..count].reverse();
             }
         }
@@ -546,10 +553,29 @@ impl Tab {
         self.reveal = true;
     }
 
+    pub fn order(&self) -> Order {
+        self.order
+    }
+
+    /// Sorts by a column, or in the other direction if it already is sorted by it.
     pub fn sort_by(&mut self, column: Column) {
-        let descending = self.sort.0 == column && !self.sort.1;
-        self.sort = (column, descending);
-        self.rearrange();
+        let descending = self.order.column == column && !self.order.descending;
+        self.is_own_order = true;
+        self.set_order(Order { column, descending });
+    }
+
+    fn set_order(&mut self, order: Order) {
+        if order != self.order {
+            self.order = order;
+            self.rearrange();
+        }
+    }
+
+    /// Takes over a new usual order, unless the user chose another one here.
+    pub fn follow_orders(&mut self) {
+        if !self.is_own_order {
+            self.set_order(self.orders.usual());
+        }
     }
 
     pub fn view(&self) -> View {
@@ -606,7 +632,7 @@ impl Tab {
     pub fn set_folder_size(&mut self, key: String, size: u64) {
         self.folder_sizes.insert(key, size);
         self.marked_size.take();
-        if self.sort.0 == Column::Size {
+        if self.order.column == Column::Size {
             self.rearrange();
         }
     }
@@ -1035,7 +1061,7 @@ mod tests {
 
     fn open(folder: &Path) -> Tab {
         let location = Location::new(Arc::new(LocalFs), LocalFs::from_native(folder));
-        let mut tab = Tab::new(location, false, &Context::default());
+        let mut tab = Tab::new(location, false, &Orders::default(), &Context::default());
         assert!(matches!(arrive(&mut tab), Arrival::Loaded));
         tab
     }
@@ -1065,7 +1091,7 @@ mod tests {
         let context = Context::default();
         let home = crate::pane::local(LocalFs::from_native(folder.path()));
         std::fs::create_dir(folder.path().join("sub")).unwrap();
-        let mut tab = Tab::new(home.child("sub"), false, &context);
+        let mut tab = Tab::new(home.child("sub"), false, &Orders::default(), &context);
         arrive(&mut tab);
         let server: Arc<dyn Vfs> = Arc::new(LocalFs);
         for path in [home.path.clone(), home.path.child("sub")] {
@@ -1508,7 +1534,7 @@ mod tests {
         tab.go_up(&context);
         arrive(&mut tab);
         assert_eq!(names(&tab), ["one", "two", "a.txt", "not found"]);
-        assert_eq!(tab.sort.0, Column::Name, "there is nothing else to sort by");
+        assert_eq!(tab.order(), Order::default(), "folders are all the same");
         tab.back(&context);
         arrive(&mut tab);
         assert_eq!(keys(&tab), all);

@@ -13,6 +13,7 @@ use crate::{
     jobs::{self, Jobs, Program, Then},
     keys::{self, Command, Keymap, Keys},
     network::{Network, Secret, Session, Site},
+    orders::Orders,
     pane::{self, Pane},
     plugins::{self, Done},
     programs,
@@ -240,6 +241,7 @@ pub struct App {
     /// Whether they are not on the disk like this.
     is_history_new: bool,
     pub panes: [Pane; 2],
+    orders: Orders,
     pub active: usize,
     pub drives: Drives,
     pub network: Network,
@@ -311,9 +313,14 @@ impl App {
             tabs.locked.clear();
             tabs.active = 0;
         }
-        let pane = |index: usize| Pane::new(&window.panes[index], settings.show_hidden, context);
+        let orders = Orders::new(settings.usual_order);
+        let pane = |index: usize| {
+            let tabs = &window.panes[index];
+            Pane::new(tabs, settings.show_hidden, &orders, context)
+        };
         Self {
             panes: [pane(0), pane(1)],
+            orders,
             active: window.active_pane.min(1),
             drives: Drives::new(context, options.drives),
             network: Network::new(
@@ -1355,8 +1362,10 @@ impl App {
         self.network.proxy = new.proxy.clone();
         let off = new.plugins_off.keys().cloned().collect();
         self.network.files.set_off(off, &self.context);
+        self.orders.set_usual(new.usual_order);
         for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
             tab.set_show_hidden(new.show_hidden);
+            tab.follow_orders();
         }
     }
 

@@ -3,13 +3,16 @@
 use super::{
     complaint,
     dialogs::{Choice, buttons, field, field_with_hint, password_field, window},
-    dropdown, icon_button, line, note, toolbar_editor,
+    dropdown,
+    files::column_title,
+    icon_button, line, note, toolbar_editor,
 };
 use crate::{
     app::Act,
     format,
     i18n::{Language, fill, t},
     network::Network,
+    orders::COLUMNS,
     plugins::{Found, State},
     settings::{ProxyKind, Settings, Theme, ThumbnailSize},
     theme::{self, palette},
@@ -295,6 +298,13 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, kept_in: Option<&Pat
 fn list(ui: &mut Ui, id: Id, settings: &mut Settings) {
     ui.checkbox(&mut settings.show_hidden, t().cmd_hidden);
     ui.checkbox(&mut settings.compact, t().compact);
+    ui.separator();
+    fields(ui, |ui| {
+        let columns = COLUMNS.map(|(column, _)| (column, column_title(column)));
+        let column = &mut settings.usual_order.column;
+        dropdown(ui, id.with("order"), t().usual_order, column, columns);
+    });
+    ui.checkbox(&mut settings.usual_order.descending, t().descending);
     ui.separator();
     fields(ui, |ui| {
         let sizes = ThumbnailSize::ALL.map(|size| (size, size_title(size)));
