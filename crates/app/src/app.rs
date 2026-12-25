@@ -638,6 +638,9 @@ impl App {
             return;
         }
         let typing = focused == Some(filter);
+        if let Some(quick_view) = self.quick_view.as_mut().filter(|_| !typing) {
+            quick_view.keys(ui);
+        }
         let events = ui.input_mut(|input| std::mem::take(&mut input.events));
         let mut rest = Vec::new();
         for event in events {

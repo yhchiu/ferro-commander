@@ -5,7 +5,7 @@
 
 use crate::{
     background::Task,
-    content::{BLOCK, LONGEST},
+    content::{BLOCK, LONGEST, read_part},
     words::Words,
 };
 use egui::Context;
@@ -37,7 +37,7 @@ pub type Reader<'a> = dyn FnMut(u64, usize) -> Option<Vec<u8>> + 'a;
 pub struct LongRow {
     pub start: u64,
     /// Where the next one begins.
-    next: u64,
+    pub next: u64,
     /// Whether a line begins here.
     pub is_line: bool,
     data: Vec<u8>,
@@ -312,6 +312,43 @@ impl LongText {
             row = next;
         }
         Some(from + row as u64)
+    }
+
+    /// The place of a byte in the text of a row.
+    pub fn place_in(&self, row: &LongRow, at: usize) -> u64 {
+        let piece = Piece {
+            form: self,
+            data: &row.data,
+            text: Cow::Borrowed(&row.text),
+            is_same: row.data == row.text.as_bytes(),
+        };
+        row.start + piece.data_at(at) as u64
+    }
+
+    /// The line with a place, with what ends it. Very long ones are not looked at as a whole.
+    pub fn line_at(&self, place: u64, read: &mut Reader) -> Option<Range<u64>> {
+        let place = self.clamp(place);
+        let (from, before) = self.window(place, read)?;
+        let start = self.line_in(from, &before);
+        let start = start.unwrap_or_else(|| self.boundary(&before, before.len().min(4)));
+        let after = read(place, WINDOW as usize)?;
+        let end = self.ends(&after).next().map(|end| end + self.unit());
+        let is_over = (after.len() as u64) < WINDOW;
+        let end = end.unwrap_or_else(|| match is_over {
+            true => after.len(),
+            false => self.boundary(&after, after.len().saturating_sub(4)),
+        });
+        Some(from + start as u64..place + end as u64)
+    }
+
+    /// The text between two places, which can take a while.
+    pub fn text(&self, part: Range<u64>, stop: &dyn Fn() -> bool) -> Result<String> {
+        let data = read_part(&self.place, part, stop)?;
+        Ok(self.decode(&data).into_owned())
+    }
+
+    pub fn decode<'a>(&self, data: &'a [u8]) -> Cow<'a, str> {
+        decode(self.encoding, data)
     }
 
     fn clamp(&self, place: u64) -> u64 {
@@ -753,6 +790,65 @@ mod tests {
             }
             assert_eq!(long.text.before(long.text.size, usize::MAX, read), Some(0));
         }
+    }
+
+    #[test]
+    fn places_in_rows_lead_to_the_same_text() {
+        for encoding in ENCODINGS {
+            let long = Long::new(&encoded(&sample(), encoding), Some(encoding));
+            let rows = long.rows(0, 40);
+            for row in &rows {
+                for (at, _) in row.text.char_indices().step_by(7) {
+                    let place = long.text.place_in(row, at);
+                    assert_eq!(row.part(&(row.start..place), encoding), 0..at);
+                }
+                assert!(long.text.place_in(row, row.text.len()) <= row.next);
+            }
+            // From the middle of a row to the middle of another one.
+            let (first, last) = (&rows[0], &rows[4]);
+            let end = last.text.char_indices().nth(7).unwrap().0;
+            let part = long.text.place_in(first, "一、".len())..long.text.place_in(last, end);
+            let text = long.text.text(part, &|| false).unwrap();
+            let expected = encoded(&sample(), encoding);
+            let expected = decode(encoding, &expected).into_owned();
+            let at = expected.find("first").unwrap();
+            assert!(expected[at..].starts_with(&text), "{}", encoding.name());
+            assert!(text.ends_with(&last.text[..end]), "{}", encoding.name());
+        }
+    }
+
+    #[test]
+    fn lines_are_found_from_every_place_in_them() {
+        for encoding in ENCODINGS {
+            let long = Long::new(&encoded(&sample(), encoding), Some(encoding));
+            let rows = long.rows(0, usize::MAX);
+            let read = &mut long.read();
+            let starts: Vec<_> = rows.iter().filter(|row| row.is_line).collect();
+            for pair in starts.windows(2) {
+                let (start, end) = (pair[0].start, pair[1].start);
+                let inside = rows.iter().filter(|row| (start..end).contains(&row.start));
+                for place in inside.map(|row| row.start).step_by(9) {
+                    let line = long.text.line_at(place, read).unwrap();
+                    if end - start < WINDOW {
+                        assert_eq!(line, start..end, "{}", encoding.name());
+                    }
+                    // What is too long is not cut inside of a character.
+                    let text = long.text.text(line, &|| false).unwrap();
+                    assert!(!text.contains('\u{fffd}'), "{}", encoding.name());
+                }
+            }
+            let last = starts.last().unwrap().start;
+            let line = long.text.line_at(long.text.size, read);
+            assert_eq!(line, Some(last..long.text.size));
+        }
+    }
+
+    #[test]
+    fn a_text_that_became_shorter_is_not_copied_in_part() {
+        let long = Long::new(b"one two", None);
+        assert_eq!(long.text.text(4..7, &|| false).unwrap(), "two");
+        assert!(long.text.text(4..8, &|| false).is_err());
+        assert!(long.text.text(0..7, &|| true).is_err());
     }
 
     #[test]

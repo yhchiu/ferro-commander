@@ -1,12 +1,14 @@
 //! A file as text, bytes or picture.
 
 use super::{
+    bytes::Bytes,
     long::Long,
-    rows::{Drawn, Frame, HEIGHT, add, draw},
+    rows::{Drawn, Frame, HEIGHT, Row, add, draw},
+    select::{self, Choice, MOST, Selection, Text},
 };
 use crate::{
     background::{Task, Wish},
-    content::{self, BLOCK, Blocks, ENCODINGS, Row, Text},
+    content::{self, BLOCK, ENCODINGS},
     format,
     i18n::{fill, t},
     long_text::LongText,
@@ -20,12 +22,11 @@ use crate::{
         colored::{parts, syntaxes},
         complaint,
         scroll::Scroll,
-        text_width,
     },
     words::Words,
 };
 use egui::{
-    Color32, ColorImage, ComboBox, Context, FontId, Mesh, Rect, ScrollArea, Sense, TextureHandle,
+    Color32, ColorImage, ComboBox, Context, Mesh, Rect, Response, ScrollArea, Sense, TextureHandle,
     TextureOptions, Ui, Vec2, WidgetInfo, WidgetType, text::LayoutJob, vec2,
 };
 use ferro_core::{Location, encoding::is_binary, seek::Wanted};
@@ -39,8 +40,6 @@ use std::{
 
 /// Larger texts are not kept in memory as a whole.
 const TEXT_LIMIT: u64 = 32 << 20;
-/// Bytes in a row.
-const WIDTH: u64 = 16;
 const PICTURE_LIMIT: u64 = 256 << 20;
 const PICTURE_MEMORY: u64 = 1 << 30;
 /// Drawings become blurred if they are shown larger than this.
@@ -76,8 +75,34 @@ impl<T: Send + 'static> Part<T> {
 
 /// A text on the screen.
 enum Reading {
-    Short(Text),
+    Short(content::Text),
     Long(Box<Long>),
+}
+
+/// A row of a text that is in memory. Places are bytes of the text.
+struct Placed<'a> {
+    text: &'a str,
+    start: u64,
+    next: u64,
+}
+
+impl Row for Placed<'_> {
+    fn text(&self) -> &str {
+        self.text
+    }
+
+    fn place(&self, at: usize) -> u64 {
+        self.start + at as u64
+    }
+
+    fn part(&self, places: &Range<u64>) -> Range<usize> {
+        let at = |place: u64| place.saturating_sub(self.start).min(self.text.len() as u64);
+        at(places.start) as usize..at(places.end) as usize
+    }
+
+    fn next(&self) -> u64 {
+        self.next
+    }
 }
 
 struct Picture {
@@ -119,7 +144,7 @@ pub struct Sheet {
     text: Part<Reading>,
     /// As soon as there is a text. Long ones have none.
     colors: Option<Colors>,
-    blocks: Blocks,
+    bytes: Bytes,
     picture: Part<Picture>,
     shown: Option<Shown>,
     /// The longer side of the drawing in pixels, and the task that makes it.
@@ -128,11 +153,14 @@ pub struct Sheet {
     /// Factor from pixels to points. `None` fits the picture into the window.
     zoom: Option<f32>,
     text_rows: Scroll,
-    byte_rows: Scroll,
     /// The part of the text that was looked for.
     found: Option<Range<usize>>,
-    found_bytes: Option<Range<u64>>,
-    seeking: Option<Task<Option<Range<u64>>>>,
+    /// Of a text in memory. Longer ones have their own.
+    selection: Selection,
+    /// Gets what is selected but not in memory.
+    copying: Option<Task<String>>,
+    /// Why something could not be copied.
+    problem: Option<String>,
     /// Nothing is read before this, as the user may only pass by.
     start: Instant,
     /// Whether the user may be asked for something, such as a password.
@@ -184,7 +212,7 @@ impl Sheet {
     /// wants to see this file, and can be asked questions.
     pub fn new(place: Location, entry: Entry, wait: Duration) -> Self {
         Self {
-            blocks: Blocks::new(place.clone()),
+            bytes: Bytes::new(place.clone(), entry.size),
             mode: is_picture(&entry).then_some(Mode::Picture),
             place,
             entry,
@@ -197,10 +225,10 @@ impl Sheet {
             drawing: None,
             zoom: None,
             text_rows: Scroll::default(),
-            byte_rows: Scroll::default(),
             found: None,
-            found_bytes: None,
-            seeking: None,
+            selection: Selection::default(),
+            copying: None,
+            problem: None,
             start: Instant::now() + wait,
             asks: wait.is_zero(),
         }
@@ -241,7 +269,7 @@ impl Sheet {
                 return Ok(read_long(&place, size, &data));
             }
             let (data, is_complete) = content::read_start(&place, TEXT_LIMIT, go_on)?;
-            Ok(Reading::Short(Text::new(data, is_complete, None)))
+            Ok(Reading::Short(content::Text::new(data, is_complete, None)))
         }));
     }
 
@@ -265,7 +293,11 @@ impl Sheet {
                 return Ok(None);
             }
             let (data, is_complete) = result?;
-            Ok(Some(Reading::Short(Text::new(data, is_complete, None))))
+            Ok(Some(Reading::Short(content::Text::new(
+                data,
+                is_complete,
+                None,
+            ))))
         })
     }
 
@@ -296,9 +328,10 @@ impl Sheet {
             || matches!(self.text, Part::Loading(_))
             || matches!(self.picture, Part::Loading(_))
             || self.drawing.is_some()
-            || self.blocks.is_loading()
+            || self.bytes.is_loading()
             || self.long().is_some_and(Long::is_loading)
             || self.is_seeking()
+            || self.copying.is_some()
             || Instant::now() < self.start
     }
 
@@ -334,8 +367,15 @@ impl Sheet {
             return;
         }
         self.text.poll();
-        self.blocks.poll();
+        self.bytes.poll();
         self.picture.poll();
+        if let Some(result) = self.copying.as_ref().and_then(Task::poll) {
+            self.copying = None;
+            match result {
+                Ok(text) => select::put(ui.ctx(), &text),
+                Err(error) => self.problem = Some(format::error(&error)),
+            }
+        }
         if let Some(result) = self.drawing.as_ref().and_then(Task::poll) {
             self.drawing = None;
             match result {
@@ -391,12 +431,11 @@ impl Sheet {
         {
             return long.scroll(rows);
         }
-        let top = match self.mode {
-            Some(Mode::Bytes) => &mut self.byte_rows.top,
-            _ => &mut self.text_rows.top,
-        };
         // The end is known where the rows are drawn.
-        *top = top.saturating_add_signed(rows);
+        match self.mode {
+            Some(Mode::Bytes) => self.bytes.scroll(rows),
+            _ => self.text_rows.top = self.text_rows.top.saturating_add_signed(rows),
+        }
     }
 
     /// Goes to the next place with these words. Returns `None` if there is no text to look
@@ -432,45 +471,24 @@ impl Sheet {
 
     /// Looks for bytes in the whole file, which can take a while.
     pub fn seek(&mut self, wanted: Wanted, backwards: bool, context: &Context) {
-        let from = match &self.found_bytes {
-            Some(found) if backwards => found.start,
-            Some(found) => found.end,
-            None => self.byte_rows.top * WIDTH,
-        };
-        let (place, size) = (self.place.clone(), self.entry.size);
-        self.seeking = Some(Task::start_with(context, move |wish| {
-            wanted.seek(&place, size, from, backwards, &|| wish.is_gone())
-        }));
+        self.bytes.seek(wanted, backwards, context);
     }
 
     pub fn is_seeking(&self) -> bool {
-        self.seeking.is_some() || self.long().is_some_and(Long::is_seeking)
+        self.bytes.is_seeking() || self.long().is_some_and(Long::is_seeking)
     }
 
     /// Whether something was found, once, as soon as this is known.
     pub fn take_answer(&mut self) -> Option<Result<bool>> {
-        let Some(seeking) = &self.seeking else {
-            return self.long_mut()?.take_answer();
-        };
-        let result = seeking.poll()?;
-        self.seeking = None;
-        Some(result.map(|found| {
-            let is_found = found.is_some();
-            self.found_bytes = found;
-            self.reveal_bytes();
-            is_found
-        }))
-    }
-
-    fn reveal_bytes(&mut self) {
-        if let Some(found) = &self.found_bytes {
-            self.byte_rows.top = (found.start / WIDTH).saturating_sub(4);
+        if self.bytes.is_seeking() {
+            return self.bytes.take_answer();
         }
+        self.long_mut()?.take_answer()
     }
 
     /// Nobody waits for what is looked for anymore.
     pub fn stop_seeking(&mut self) {
-        self.seeking = None;
+        self.bytes.stop_seeking();
         if let Some(long) = self.long_mut() {
             long.stop_seeking();
         }
@@ -479,14 +497,7 @@ impl Sheet {
     /// Goes to a line of a text or to a position in a file. Returns whether it is one.
     pub fn go_to(&mut self, place: &str, context: &Context) -> bool {
         if self.mode == Some(Mode::Bytes) {
-            let digits = place.strip_prefix("0x").unwrap_or(place);
-            let Ok(position) = u64::from_str_radix(digits, 16) else {
-                return false;
-            };
-            let position = position.min(self.entry.size.saturating_sub(1));
-            self.found_bytes = Some(position..position + 1);
-            self.reveal_bytes();
-            return true;
+            return self.bytes.go_to(place);
         }
         let Ok(number) = place.parse::<u32>() else {
             return false;
@@ -500,7 +511,7 @@ impl Sheet {
             _ => return false,
         };
         let mut rows = text.rows.iter().enumerate().rev();
-        let is_line = |row: &Row| row.number.is_some_and(|other| other <= number);
+        let is_line = |row: &content::Row| row.number.is_some_and(|other| other <= number);
         let index = rows
             .find(|(_, row)| is_line(row))
             .map_or(0, |(index, _)| index);
@@ -517,24 +528,28 @@ impl Sheet {
             _ => return,
         };
         let mut encoding = known;
-        ComboBox::from_id_salt("encoding")
+        let shown = ComboBox::from_id_salt("encoding")
             .selected_text(encoding.name())
             .show_ui(ui, |ui| {
                 for choice in ENCODINGS {
                     ui.selectable_value(&mut encoding, *choice, choice.name());
                 }
             });
+        let label = || WidgetInfo::labeled(WidgetType::ComboBox, true, t().encoding);
+        shown.response.widget_info(label);
+        shown.response.on_hover_text(t().encoding);
         if encoding == known {
             return;
         }
         match &mut self.text {
             Part::Ready(Reading::Short(text)) => {
                 let data = std::mem::take(&mut text.data);
-                *text = Text::new(data, text.is_complete, Some(encoding));
+                *text = content::Text::new(data, text.is_complete, Some(encoding));
                 if let Some(colors) = &self.colors {
                     colors.set_text(text.whole());
                 }
                 self.found = None;
+                self.selection = Selection::default();
             }
             Part::Ready(Reading::Long(long)) => long.set_encoding(encoding, ui.ctx()),
             _ => {}
@@ -563,6 +578,9 @@ impl Sheet {
     /// What there is to say about the file.
     pub fn facts(&self) -> Vec<String> {
         let mut facts = vec![format::size(self.entry.size)];
+        if self.copying.is_some() {
+            facts.insert(0, t().copying_text.to_owned());
+        }
         match (self.mode, &self.text, &self.picture) {
             (Some(Mode::Text), Part::Ready(Reading::Long(long)), _) => facts.extend(long.facts()),
             (Some(Mode::Text), Part::Ready(Reading::Short(text)), _) => {
@@ -586,31 +604,117 @@ impl Sheet {
             (Some(Mode::Text), Part::Failed(error), _) => Some(error),
             (Some(Mode::Text), Part::Ready(Reading::Long(long)), _) => long.error(),
             (Some(Mode::Picture), _, Part::Failed(error)) => Some(error),
-            (Some(Mode::Bytes), ..) => self.blocks.error.as_ref(),
+            (Some(Mode::Bytes), ..) => self.bytes.error(),
             _ => None,
         };
         if let Some(error) = failure {
             return complaint(ui, &format::error(error));
         }
-        match self.mode {
+        let response = match self.mode {
             Some(Mode::Text) => self.show_text(ui, wrap),
-            Some(Mode::Bytes) => self.show_bytes(ui),
-            Some(Mode::Picture) => self.show_picture(ui),
+            Some(Mode::Bytes) => self.bytes.show(ui),
+            Some(Mode::Picture) => {
+                self.show_picture(ui);
+                None
+            }
             None => {
                 ui.centered_and_justified(|ui| ui.spinner());
+                None
             }
+        };
+        let (Some(response), Some((selected, whole))) = (response, self.amounts()) else {
+            return;
+        };
+        match select::menu(&response, selected, whole) {
+            Some(Choice::Copy) => self.copy(ui.ctx()),
+            Some(Choice::All) => self.select_all(),
+            None => {}
         }
     }
 
-    fn show_text(&mut self, ui: &mut Ui, wrap: bool) {
+    /// How much text is selected, and how much there is, if there is something to select.
+    fn amounts(&self) -> Option<(u64, u64)> {
+        let amount = |places: Range<u64>| places.end - places.start;
+        match (self.mode?, &self.text) {
+            (Mode::Text, Part::Ready(Reading::Short(text))) => {
+                let whole = text.whole().len() as u64;
+                Some((amount(self.selection.range()), whole))
+            }
+            (Mode::Text, Part::Ready(Reading::Long(long))) => {
+                Some((amount(long.selection.range()), amount(long.whole())))
+            }
+            (Mode::Bytes, _) => Some(self.bytes.amounts()),
+            _ => None,
+        }
+    }
+
+    /// Whether something is selected.
+    pub fn has_selection(&self) -> bool {
+        self.amounts().is_some_and(|(selected, _)| selected > 0)
+    }
+
+    pub fn select_all(&mut self) {
+        let Some((_, whole)) = self.amounts() else {
+            return;
+        };
+        if whole > MOST {
+            self.problem = Some(select::too_much());
+            return;
+        }
+        match (self.mode, &mut self.text) {
+            (Some(Mode::Bytes), _) => self.bytes.select_all(),
+            (_, Part::Ready(Reading::Short(text))) => {
+                self.selection.set(0..text.whole().len() as u64);
+            }
+            (_, Part::Ready(Reading::Long(long))) => long.selection.set(long.whole()),
+            _ => {}
+        }
+    }
+
+    /// Puts what is selected into the clipboard, as soon as it is here.
+    pub fn copy(&mut self, context: &Context) {
+        let Some((selected @ 1.., _)) = self.amounts() else {
+            return;
+        };
+        self.copying = None;
+        if selected > MOST {
+            self.problem = Some(select::too_much());
+            return;
+        }
+        let text = match (self.mode, &mut self.text) {
+            (Some(Mode::Bytes), _) => self.bytes.text(context),
+            (_, Part::Ready(Reading::Short(text))) => {
+                let selected = self.selection.range();
+                let part = selected.start as usize..selected.end as usize;
+                Text::Here(text.whole()[part].to_owned())
+            }
+            (_, Part::Ready(Reading::Long(long))) => long.selected_text(context),
+            _ => return,
+        };
+        match text {
+            Text::Here(text) => select::put(context, &text),
+            Text::Loading(task) => self.copying = Some(task),
+        }
+    }
+
+    /// Why something could not be copied, once.
+    pub fn take_problem(&mut self) -> Option<String> {
+        self.problem.take()
+    }
+
+    fn show_text(&mut self, ui: &mut Ui, wrap: bool) -> Option<Response> {
         let text = match &mut self.text {
             Part::Ready(Reading::Long(long)) => return long.show(ui, wrap),
             Part::Ready(Reading::Short(text)) => text,
             _ => {
                 ui.centered_and_justified(|ui| ui.spinner());
-                return;
+                return None;
             }
         };
+        if let Some(place) = self.selection.line() {
+            let line = text.line_at(place as usize);
+            self.selection.set(line.start as u64..line.end as u64);
+        }
         let count = text.rows.len();
         let frame = Frame::new(ui, count.to_string().len(), wrap);
         let texts = (0..count).rev().map(|index| text.row(index));
@@ -637,67 +741,22 @@ impl Sheet {
                 add(&mut job, row, range, found.as_ref(), color, mark);
             }
             Drawn {
-                id: index as u64,
+                row: Placed {
+                    text: row,
+                    start: start as u64,
+                    next: text.next(index) as u64,
+                },
                 job,
                 number: text.rows[index].number.map(u64::from),
                 is_marked: found_row == Some(index),
             }
         });
-        draw(ui, area, &frame, widest.unwrap_or(0), rows);
-    }
-
-    fn show_bytes(&mut self, ui: &mut Ui) {
-        const HEIGHT: f32 = 18.0;
-        let count = self.entry.size.div_ceil(WIDTH);
-        let visible = (ui.available_height() / HEIGHT).ceil() as u64;
-        let last = (count + 1).saturating_sub(visible);
-        let area = self.byte_rows.show(ui, last, HEIGHT);
-        let p = palette(ui);
-        let offset = self.byte_rows.top * WIDTH;
-        let left = self.entry.size.saturating_sub(offset).min(visible * WIDTH);
-        let Some(data) = self.blocks.get(offset, left as usize, ui.ctx()) else {
-            ui.put(area, egui::Spinner::new());
-            return;
-        };
-        let font = FontId::monospace(13.0);
-        let found = self.found_bytes.clone();
-        let painter = ui.painter_at(area);
-        let digits = format!("{:x}", self.entry.size).len().max(8);
-        let advance = text_width(ui, "0", font.clone());
-        for (index, row) in data.chunks(WIDTH as usize).enumerate() {
-            let top = area.top() + HEIGHT * index as f32;
-            let write = |column: usize, text: String, color: Color32| {
-                let place = egui::pos2(area.left() + advance * column as f32, top);
-                painter.text(place, egui::Align2::LEFT_TOP, text, font.clone(), color);
-            };
-            let start = offset + index as u64 * WIDTH;
-            let is_found = |at: &u64| found.as_ref().is_some_and(|found| found.contains(at));
-            for at in (start..start + row.len() as u64).filter(is_found) {
-                let column = (at - start) as usize;
-                let mark = |column: usize, width: f32| {
-                    let left = area.left() + advance * column as f32;
-                    let size = vec2(advance * width, HEIGHT);
-                    let place = Rect::from_min_size(egui::pos2(left, top - 1.0), size);
-                    painter.rect_filled(place, 0.0, p.accent.gamma_multiply(0.45));
-                };
-                mark(digits + 2 + column * 3 + column / 8, 2.0);
-                mark(digits + 2 + 51 + column, 1.0);
-            }
-            write(0, format!("{start:0digits$x}"), p.faint);
-            for (half, bytes) in row.chunks(8).enumerate() {
-                let bytes: Vec<_> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-                write(digits + 2 + half * 25, bytes.join(" "), p.text);
-            }
-            let printable = |&byte: &u8| {
-                if (0x20..0x7f).contains(&byte) {
-                    byte as char
-                } else {
-                    '·'
-                }
-            };
-            let text: String = row.iter().map(printable).collect();
-            write(digits + 2 + 51, text, p.accent_text);
+        let widest = widest.unwrap_or(0);
+        let (response, rows) = draw(ui, area, &frame, widest, rows, &mut self.selection);
+        if rows != 0 {
+            self.text_rows.by(rows);
         }
+        Some(response)
     }
 
     fn show_picture(&mut self, ui: &mut Ui) {

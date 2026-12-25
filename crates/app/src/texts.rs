@@ -9,6 +9,9 @@ texts! {
     text_copy: "Copy", "複製";
     text_paste: "Paste", "貼上";
     text_select_all: "Select all", "全選";
+    cannot_copy: "The text cannot be copied", "無法複製文字";
+    too_much_to_copy: "At most {0} MB can be copied at once", "一次最多只能複製 {0} MB";
+    copying_text: "Copying…", "正在複製…";
     yes: "Yes", "是";
     no: "No", "否";
     error: "Error", "錯誤";
@@ -438,6 +441,7 @@ texts! {
     at_percent: "at {0} %", "位於 {0} %";
     only_start: "only the first {0} MB are shown as text", "以文字顯示時只包含前 {0} MB";
     not_editable: "This is not a text, or it is larger than {0} MB.", "這不是文字檔，或是大於 {0} MB。";
+    encoding: "Encoding", "編碼";
     syntax: "Colours for", "語法上色";
     no_syntax: "Plain text", "純文字";
     unsaved_title: "Save the changes to “{0}”?", "要儲存「{0}」的變更嗎？";

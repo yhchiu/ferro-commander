@@ -1,16 +1,19 @@
 //! A text that is too long to be in memory as a whole.
 
-use super::rows::{Drawn, Frame, HEIGHT, add, draw};
+use super::{
+    rows::{Drawn, Frame, HEIGHT, Row, add, draw},
+    select::{Selection, Text},
+};
 use crate::{
     background::Task,
-    content::Blocks,
+    content::{BLOCK, Blocks},
     i18n::{fill, t},
     long_text::{Counting, LongRow, LongText},
     theme::palette,
     ui::scroll::places,
     words::Words,
 };
-use egui::{Context, Ui, text::LayoutJob};
+use egui::{Context, Response, Ui, text::LayoutJob};
 use encoding_rs::Encoding;
 use ferro_core::Location;
 use ferro_vfs::{Result, VfsError};
@@ -22,6 +25,27 @@ enum Goal {
     At(u64),
     /// With some rows above it, which help to understand it.
     Around(u64),
+}
+
+/// A row that knows how to find the places of its characters.
+struct Placed<'a>(&'a LongRow, &'a LongText);
+
+impl Row for Placed<'_> {
+    fn text(&self) -> &str {
+        &self.0.text
+    }
+
+    fn place(&self, at: usize) -> u64 {
+        self.1.place_in(self.0, at)
+    }
+
+    fn part(&self, places: &Range<u64>) -> Range<usize> {
+        self.0.part(places, self.1.encoding)
+    }
+
+    fn next(&self) -> u64 {
+        self.0.next
+    }
 }
 
 pub struct Long {
@@ -44,6 +68,7 @@ pub struct Long {
     seeking: Option<Task<Option<Range<u64>>>>,
     /// Looks for a line.
     jump: Option<Task<Option<Range<u64>>>>,
+    pub selection: Selection,
 }
 
 impl Long {
@@ -61,7 +86,28 @@ impl Long {
             found: None,
             seeking: None,
             jump: None,
+            selection: Selection::default(),
         }
+    }
+
+    /// Everything that can be selected.
+    pub fn whole(&self) -> Range<u64> {
+        self.text.start..self.text.size
+    }
+
+    pub fn selected_text(&mut self, context: &Context) -> Text {
+        let part = self.selection.range();
+        let length = part.end - part.start;
+        if length <= BLOCK
+            && let Some(data) = self.blocks.get(part.start, length as usize, context)
+            && data.len() as u64 == length
+        {
+            return Text::Here(self.text.decode(&data).into_owned());
+        }
+        let text = self.text.clone();
+        Text::Loading(Task::start_with(context, move |wish| {
+            text.text(part, &|| wish.is_gone())
+        }))
     }
 
     pub fn error(&self) -> Option<&VfsError> {
@@ -169,6 +215,8 @@ impl Long {
         self.goal = Some(Goal::At(self.top));
         (self.last, self.found) = (None, None);
         (self.seeking, self.jump) = (None, None);
+        // The places can be in the middle of characters now.
+        self.selection = Selection::default();
         // The bytes that end a line can be others now.
         if self.counting.take().is_some() {
             self.count(context);
@@ -241,7 +289,8 @@ impl Long {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, wrap: bool) {
+    /// `None` if there is nothing on the screen yet.
+    pub fn show(&mut self, ui: &mut Ui, wrap: bool) -> Option<Response> {
         let digits = match &self.counting {
             Some(counting) => {
                 let total = counting.counts.total().unwrap_or(0);
@@ -267,7 +316,13 @@ impl Long {
         self.settle(&frame, ui.ctx());
         if self.rows.is_empty() {
             ui.put(area, egui::Spinner::new());
-            return;
+            return None;
+        }
+        if let Some(place) = self.selection.line() {
+            let read = &mut |from, count| self.blocks.get(from, count, ui.ctx());
+            if let Some(line) = self.text.line_at(place, read) {
+                self.selection.set(line);
+            }
         }
         let first = self.counting.as_ref().and_then(|counting| {
             let read = &mut |from, count| self.blocks.get(from, count, ui.ctx());
@@ -291,13 +346,18 @@ impl Long {
             add(&mut job, &row.text, all, found_part.as_ref(), p.text, mark);
             let is_marked = found.is_some_and(|found| row.contains(found.start));
             Drawn {
-                id: row.start,
+                row: Placed(row, &self.text),
                 job,
                 number,
                 is_marked,
             }
         });
         let widest = self.rows.iter().map(|row| row.text.chars().count()).max();
-        draw(ui, area, &frame, widest.unwrap_or(0), rows);
+        let widest = widest.unwrap_or(0);
+        let (response, rows) = draw(ui, area, &frame, widest, rows, &mut self.selection);
+        if rows != 0 {
+            self.scroll(rows);
+        }
+        Some(response)
     }
 }

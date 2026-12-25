@@ -9,6 +9,10 @@ places in the text, no matter what is on the screen.
 - The menu has "Copy" and "Select all". The quick view works the same way
 - Texts, long texts that are only read in parts, and bytes. In long texts, places are bytes
   of the file, like everything else there
+- Bytes are selected on one of the two sides, and copied in the way of that side: as digits
+  in the rows of the screen, or as characters
+- The list keeps the keyboard while the quick view is open. After a click into the text,
+  Ctrl+A and Ctrl+C are about the text until the next click elsewhere or another file
 - At most 8 MB of text are copied. "Copy" is gray for more than that and says why, and
   Ctrl+C shows the same as a notice. "Select all" is gray for files that are larger
 - What is not in memory is read in the background, from servers too. The clipboard changes

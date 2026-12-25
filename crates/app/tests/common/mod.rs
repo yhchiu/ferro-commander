@@ -582,6 +582,11 @@ impl Window {
     }
 
     pub fn double_click_at(&mut self, place: egui::Pos2) {
+        self.clicks_at(Modifiers::NONE, place, 2);
+    }
+
+    /// Clicks somewhere on the screen so often.
+    pub fn clicks_at(&mut self, modifiers: Modifiers, place: egui::Pos2, count: usize) {
         self.harness.hover_at(place);
         self.step();
         // All at once, because every step takes a quarter of a second.
@@ -589,11 +594,13 @@ impl Window {
             pos: place,
             button: egui::PointerButton::Primary,
             pressed,
-            modifiers: Modifiers::NONE,
+            modifiers,
         };
-        let events = [true, false, true, false].map(button);
+        self.harness.input_mut().modifiers = modifiers;
+        let events = [true, false].repeat(count).into_iter().map(button);
         self.harness.input_mut().events.extend(events);
         self.settle();
+        self.harness.input_mut().modifiers = Modifiers::NONE;
     }
 
     /// The same for a name that appears more than once.
@@ -749,7 +756,7 @@ impl Window {
         self.hold_at(self.place_of(from).center(), at, frames);
     }
 
-    fn hold_at(&mut self, start: egui::Pos2, at: egui::Pos2, frames: usize) {
+    pub fn hold_at(&mut self, start: egui::Pos2, at: egui::Pos2, frames: usize) {
         self.harness.drag_at(start);
         self.step();
         for part in [0.3, 0.6, 1.0] {
@@ -927,6 +934,18 @@ impl Window {
                 Some(row.visuals.mesh.vertices[vertex].color)
             })
         })
+    }
+
+    /// Where a text is that is only drawn, without a name for others.
+    pub fn place_of_drawn(&self, text: &str) -> egui::Rect {
+        let output = self.harness.output();
+        let place = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(shape) if shape.galley.text() == text => {
+                Some(shape.galley.rect.translate(shape.pos.to_vec2()))
+            }
+            _ => None,
+        });
+        place.expect("it is drawn")
     }
 
     /// The size of the picture of a line of text. It is larger if something is selected.

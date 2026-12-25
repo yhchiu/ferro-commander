@@ -15,7 +15,7 @@ use ferro_vfs::{
 };
 use std::{
     collections::HashMap,
-    io::{Read, Write},
+    io::{self, Read, Write},
     ops::Range,
 };
 
@@ -52,6 +52,22 @@ pub fn read_start(
     let is_complete = data.len() as u64 <= limit;
     data.truncate(limit as usize);
     Ok((data, is_complete))
+}
+
+/// Reads a part of a file. Fails if it is not there as a whole, or if `stop` says so.
+pub fn read_part(place: &Location, part: Range<u64>, stop: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+    let length = part.end - part.start;
+    let mut data = Vec::with_capacity(length as usize);
+    let mut stream = place.fs.open_read(&place.path, part.start)?.take(length);
+    while stream.by_ref().take(PIECE).read_to_end(&mut data)? > 0 {
+        if stop() {
+            return Err(ErrorKind::Cancelled.into());
+        }
+    }
+    if data.len() as u64 != length {
+        return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+    }
+    Ok(data)
 }
 
 /// Turns text into bytes. Fails if a character does not exist in the encoding.
@@ -130,6 +146,19 @@ impl Text {
     /// The bytes of the text in a row.
     pub fn range(&self, index: usize) -> Range<usize> {
         self.rows[index].range.clone()
+    }
+
+    /// Where the row after this one begins.
+    pub fn next(&self, index: usize) -> usize {
+        let next = self.rows.get(index + 1);
+        next.map_or(self.text.len(), |row| row.range.start)
+    }
+
+    /// The line with a certain byte of the text, with what ends it.
+    pub fn line_at(&self, byte: usize) -> Range<usize> {
+        let start = self.text[..byte].rfind('\n').map_or(0, |end| end + 1);
+        let end = self.text[byte..].find('\n');
+        start..end.map_or(self.text.len(), |end| byte + end + 1)
     }
 }
 

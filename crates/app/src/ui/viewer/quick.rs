@@ -12,8 +12,8 @@ use crate::{
     ui::{files::large_icon, icon_button},
 };
 use egui::{
-    Align, CornerRadius, Label, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    Vec2, WidgetInfo, WidgetType, vec2,
+    Align, CornerRadius, Event, Key, Label, Layout, Modifiers, Popup, Rect, RichText, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
@@ -25,11 +25,28 @@ pub struct QuickView {
     sheet: Option<Sheet>,
     /// A file that is only online, but that the user wants to see.
     wanted: Option<Location>,
+    /// The last click was on what the file has. The keys to copy are about it then.
+    is_touched: bool,
 }
 
 impl QuickView {
     pub fn is_busy(&self) -> bool {
         self.sheet.as_ref().is_some_and(Sheet::is_busy)
+    }
+
+    /// Takes the keys to copy text if the user selected some. All others belong to the list.
+    pub fn keys(&mut self, ui: &Ui) {
+        let Some(sheet) = self.sheet.as_mut().filter(|_| self.is_touched) else {
+            return;
+        };
+        if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A)) {
+            sheet.select_all();
+        }
+        let copies = |event: &Event| matches!(event, Event::Copy);
+        if sheet.has_selection() && ui.input(|input| input.events.iter().any(copies)) {
+            ui.input_mut(|input| input.events.retain(|event| !copies(event)));
+            sheet.copy(ui.ctx());
+        }
     }
 
     /// Makes sure that it is about the item under the cursor.
@@ -60,6 +77,7 @@ impl QuickView {
                 None => Duration::ZERO,
             };
             self.sheet = Some(Sheet::new(place, item.clone().into(), wait));
+            self.is_touched = false;
         }
     }
 
@@ -94,8 +112,18 @@ impl QuickView {
             return;
         };
         sheet.poll(ui);
+        let pressed = ui.input(|input| {
+            let is_pressed = input.pointer.any_pressed();
+            input.pointer.interact_pos().filter(|_| is_pressed)
+        });
+        if let Some(pointer) = pressed.filter(|_| !Popup::is_any_open(ui.ctx())) {
+            self.is_touched = middle.contains(pointer);
+        }
         let middle = UiBuilder::new().max_rect(middle.shrink2(vec2(0.0, 4.0)));
         ui.scope_builder(middle, |ui| sheet.body(ui, true));
+        if let Some(problem) = sheet.take_problem() {
+            acts.push(Act::Complain(t().cannot_copy.to_owned(), problem));
+        }
         let below = UiBuilder::new().max_rect(below);
         ui.scope_builder(below.layout(Layout::left_to_right(Align::Center)), |ui| {
             let text = RichText::new(sheet.facts().join("  ·  ")).size(12.0);

@@ -1,8 +1,10 @@
 //! Shows files, one after the other.
 
+mod bytes;
 mod long;
 mod quick;
 mod rows;
+mod select;
 mod sheet;
 
 pub use quick::QuickView;
@@ -161,6 +163,9 @@ impl Viewer {
         let is_typing = self.find.has_keyboard(ui) || self.go.has_keyboard(ui);
         let events = ui.input(|input| input.events.clone());
         for event in events {
+            if matches!(event, Event::Copy) && !is_typing {
+                self.sheet.copy(ui.ctx());
+            }
             let Event::Key {
                 key,
                 pressed: true,
@@ -180,6 +185,7 @@ impl Viewer {
                 Key::G if modifiers.command => self.open_go(),
                 Key::F3 => self.find_next(modifiers.shift, ui),
                 _ if is_typing => {}
+                Key::A if modifiers.command => self.sheet.select_all(),
                 Key::ArrowLeft => self.turn(-1, repeat, ui),
                 Key::ArrowRight => self.turn(1, repeat, ui),
                 Key::Num1 => self.sheet.set_mode(Mode::Text),
@@ -362,6 +368,9 @@ impl Page for Viewer {
         egui::CentralPanel::default()
             .frame(frame(8))
             .show_inside(ui, |ui| self.sheet.body(ui, self.wrap));
+        if let Some(problem) = self.sheet.take_problem() {
+            acts.push(Act::Complain(t().cannot_copy.to_owned(), problem));
+        }
     }
 
     fn is_idle(&self) -> bool {
