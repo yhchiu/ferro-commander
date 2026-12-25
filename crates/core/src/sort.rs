@@ -3,7 +3,7 @@
 use ferro_vfs::Entry;
 use std::{cmp::Ordering, iter::Peekable, str::Chars};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Column {
     Name,
     Extension,

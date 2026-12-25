@@ -533,6 +533,11 @@ impl Window {
         self.drop_at(end);
     }
 
+    pub fn drag_at(&mut self, from: egui::Pos2, to: egui::Pos2) {
+        self.hold_at(from, to, 0);
+        self.drop_at(to);
+    }
+
     pub fn event(&mut self, event: egui::Event) {
         self.harness.event(event);
         self.settle();
@@ -556,7 +561,10 @@ impl Window {
     }
 
     pub fn double_click(&mut self, label: &str) {
-        let place = self.harness.get_by_label(label).rect().center();
+        self.double_click_at(self.place_of(label).center());
+    }
+
+    pub fn double_click_at(&mut self, place: egui::Pos2) {
         self.harness.hover_at(place);
         self.step();
         // All at once, because every step takes a quarter of a second.
@@ -680,7 +688,10 @@ impl Window {
 
     /// Drags something somewhere and keeps it there for some frames.
     pub fn hold(&mut self, from: &str, at: egui::Pos2, frames: usize) {
-        let start = self.place_of(from).center();
+        self.hold_at(self.place_of(from).center(), at, frames);
+    }
+
+    fn hold_at(&mut self, start: egui::Pos2, at: egui::Pos2, frames: usize) {
         self.harness.drag_at(start);
         self.step();
         for part in [0.3, 0.6, 1.0] {
@@ -726,6 +737,14 @@ impl Window {
     /// Where something is on the screen.
     pub fn place_of(&self, label: &str) -> egui::Rect {
         self.harness.get_by_label(label).rect()
+    }
+
+    /// The same for something that is in both panes, from the left to the right.
+    pub fn places_of(&self, label: &str) -> Vec<egui::Rect> {
+        let nodes = self.harness.query_all_by_label(label);
+        let mut places: Vec<_> = nodes.map(|node| node.rect()).collect();
+        places.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        places
     }
 
     pub fn right_click_last(&mut self, label: &str) {

@@ -5,6 +5,7 @@ pub mod archives;
 mod background;
 mod borrowed;
 mod clipboard;
+pub mod columns;
 mod content;
 pub mod crash;
 pub mod dragging;

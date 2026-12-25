@@ -1,13 +1,15 @@
 # 03. Widths of columns
 
-- The lines between the titles of the detailed view can be dragged. A double click on one
-  gives the column its usual width again
+- The lines between the titles of the detailed view can be dragged. Each one is about the
+  column at its right, since the columns are lined up at the right edge. A double click
+  gives that column its usual width again
 - Each pane has widths of its own, for all of its tabs, until the program ends. Nothing is
   saved
 - The name takes what the others leave. It keeps enough room to be read, so that no column
   can push it out
-- Narrow panes leave columns out as before, now depending on the widths: first the
-  extension, then the time. They come back when there is room
+- Narrow panes leave columns out as before: first the extension, then the time. They come
+  back when there is room. What the user added to a width does not push out a column. It is
+  taken away first, and comes back too
 
 For the columns that can be chosen in v2.0, the view stops naming its four columns one by
 one. It gets a list of columns, each with its title, side, usual and smallest width, and

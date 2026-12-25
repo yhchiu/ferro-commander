@@ -14,6 +14,7 @@ pub use icons::{file_icon, large_icon};
 use super::{line, line_or_cut, text_width};
 use crate::{
     app::{Act, PaneMenu},
+    columns::{Columns, Widths},
     format,
     grid::Flow,
     i18n::{fill, t},
@@ -50,11 +51,11 @@ pub fn list_id(side: usize) -> Id {
 }
 
 /// The titles above the list, which sort it.
-pub fn header(ui: &mut Ui, side: usize, tab: &Tab, acts: &mut Vec<Act>) {
+pub fn header(ui: &mut Ui, side: usize, tab: &Tab, widths: &mut Widths, acts: &mut Vec<Act>) {
     let size = vec2(ui.available_width(), 26.0);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     if tab.view() == View::Details {
-        details::header(ui, area, side, tab, acts);
+        details::header(ui, area, side, tab, widths, acts);
     } else {
         sorting(ui, area, side, tab, acts);
     }
@@ -166,6 +167,7 @@ pub struct List<'a> {
     /// A menu is open, so a click only closes it.
     pub has_menu: bool,
     pub settings: &'a Settings,
+    pub widths: &'a Widths,
     pub thumbnails: &'a mut Thumbnails,
     pub acts: &'a mut Vec<Act>,
 }
@@ -233,6 +235,7 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     tab.reveal |= !grid.has_same_lines(&tab.grid);
     tab.grid = grid;
     let count = tab.row_count();
+    let columns = details::columns(area, tab, list.widths);
     // For lists that go to the right. Few mice have a wheel for that.
     ui.style_mut().always_scroll_the_only_direction = true;
     ScrollArea::new([grid.flow == Flow::Right, grid.flow == Flow::Down])
@@ -245,13 +248,13 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
             }
             let place = |index| grid.place(index, area, viewport.min.to_vec2());
             for index in grid.visible(viewport, count) {
-                item(ui, place(index), index, tab, &mut list);
+                item(ui, place(index), index, tab, &columns, &mut list);
             }
             let named = tab.naming.as_ref().map(|naming| tab.find(naming.key()));
             match named {
                 Some(Some(row)) => {
                     let area = match view {
-                        View::Details => details::name_place(place(row), tab),
+                        View::Details => details::name_place(place(row), &columns),
                         View::Brief => brief::name_place(place(row), ui.clip_rect().right()),
                         View::Thumbnails => gallery::name_place(place(row), settings),
                     };
@@ -287,7 +290,7 @@ fn hint(tab: &Tab, row: Row, is_cut: bool) -> Option<String> {
 }
 
 /// One item of the list, whatever the view shows of it.
-fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
+fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns, list: &mut List) {
     let (side, is_active, settings) = (list.side, list.is_active, list.settings);
     let acts = &mut *list.acts;
     let p = palette(ui);
@@ -323,7 +326,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, list: &mut List) {
     }
 
     let is_cut = match tab.view() {
-        View::Details => details::draw(ui, area, tab, row, is_marked),
+        View::Details => details::draw(ui, area, tab, columns, row, is_marked),
         View::Brief => brief::draw(ui, area, row, is_marked),
         View::Thumbnails => gallery::draw(ui, area, tab, row, is_marked, list.thumbnails, settings),
     };

@@ -1,6 +1,6 @@
 //! One half of the window: a row of tabs.
 
-use crate::{settings::Tabs, source::Source, tab::Tab};
+use crate::{columns::Widths, settings::Tabs, source::Source, tab::Tab};
 use egui::Context;
 use ferro_core::Location;
 use ferro_vfs::{Caps, LocalFs, VPath};
@@ -12,6 +12,8 @@ pub struct Pane {
     pub active: usize,
     /// The path as the user edits it.
     pub path_edit: Option<String>,
+    /// Of the columns, until the program ends.
+    pub widths: Widths,
 }
 
 impl Pane {
@@ -36,6 +38,7 @@ impl Pane {
             active: saved.active.min(tabs.len() - 1),
             tabs,
             path_edit: None,
+            widths: Widths::default(),
         }
     }
 

@@ -51,9 +51,10 @@ pub fn show(
     let has_menu = side == 0 && !shared.settings.toolbar;
     tabs(ui, side, pane, is_active, has_menu, acts);
     path_bar(ui, side, pane, shared, acts);
-    files::header(ui, side, pane.tab(), acts);
+    // Both are needed at the same time.
+    let (tab, widths) = (&mut pane.tabs[pane.active], &mut pane.widths);
+    files::header(ui, side, tab, widths, acts);
 
-    let tab = pane.tab_mut();
     let has_filter_bar = shared.filtering == Some(side) || !tab.filter().is_empty();
     let mut rest = ui.available_rect_before_wrap();
     let footer = rest.split_top_bottom_at_y(rest.bottom() - 30.0);
@@ -71,6 +72,7 @@ pub fn show(
             is_active,
             has_menu: shared.has_menu,
             settings: shared.settings,
+            widths,
             thumbnails,
             acts,
         };

@@ -362,6 +362,42 @@ fn a_click_on_nothing_unmarks_everything() {
     }
 }
 
+#[test]
+fn columns_get_other_widths() {
+    let mut window = Window::new(&[("a.txt", "12"), ("b.txt", "1"), ("../right/c", "")]);
+    window.press_with(CTRL, Key::T);
+    window.press_with(CTRL, Key::W);
+    let places =
+        |window: &mut Window| ["Name", "Size", "Modified"].map(|title| window.places_of(title));
+    let old = places(&mut window);
+    let line = |place: egui::Rect| place.left_center() - egui::vec2(7.0, 0.0);
+    let start = line(old[1][0]);
+    window.drag_at(start, start - egui::vec2(30.0, 0.0));
+    let new = places(&mut window);
+    let by = |index: usize, side: usize| new[index][side].width() - old[index][side].width();
+    assert_eq!([by(0, 0), by(1, 0), by(2, 0)], [-30.0, 30.0, 0.0]);
+    assert_eq!([by(0, 1), by(1, 1), by(2, 1)], [0.0; 3], "the other pane");
+    assert_eq!(window.names(0), ["a.txt", "b.txt"], "nothing was sorted");
+
+    // All tabs of the pane have the same widths.
+    window.press_with(CTRL, Key::T);
+    assert_eq!(places(&mut window), new);
+    window = window.restart_as_it_was();
+    assert_eq!(places(&mut window), old, "nothing is kept");
+    // Nothing gets lost however far a line is dragged.
+    let start = line(new[2][0]);
+    window.drag_at(start, start - egui::vec2(2000.0, 0.0));
+    let far = places(&mut window);
+    assert!(far[0][0].width() > 40.0, "{far:?}");
+    assert!(far[1][0].left() > far[0][0].right(), "{far:?}");
+
+    for column in [1, 2] {
+        let place = places(&mut window)[column][0];
+        window.double_click_at(line(place));
+    }
+    assert_eq!(places(&mut window), old);
+}
+
 /// Pictures of several shapes, and files without one.
 fn photos(window: &Window) {
     let save = |name: &str, width, height, color: [u8; 3]| {
