@@ -7,7 +7,7 @@ use crate::{
 };
 use egui::{
     Align, Color32, FontId, Galley, Pos2, Rect, Response, ScrollArea, Sense, TextFormat, Ui,
-    UiBuilder, WidgetInfo, WidgetType, pos2,
+    UiBuilder, Vec2, WidgetInfo, WidgetType, pos2,
     style::ScrollAnimation,
     text::{CCursor, LayoutJob},
     vec2,
@@ -16,7 +16,7 @@ use std::{ops::Range, sync::Arc};
 
 pub const HEIGHT: f32 = 18.0;
 /// What is shown for a tab.
-const TAB: &str = "    ";
+pub const TAB: &str = "    ";
 
 fn font() -> FontId {
     FontId::monospace(13.0)
@@ -127,12 +127,12 @@ fn shown_as(character: char) -> usize {
 }
 
 /// How many characters are shown before a byte of a row.
-fn shown_before(row: &str, at: usize) -> usize {
+pub fn shown_before(row: &str, at: usize) -> usize {
     row[..at].chars().map(shown_as).sum()
 }
 
 /// The byte of a row that is next to a place between two characters on the screen.
-fn byte_at(row: &str, shown: usize) -> usize {
+pub fn byte_at(row: &str, shown: usize) -> usize {
     let mut before = 0;
     for (at, character) in row.char_indices() {
         let width = shown_as(character);
@@ -165,7 +165,7 @@ fn class_of(character: char) -> Class {
 
 /// The word of a row at a place between two characters. It is the one after it, or the last
 /// one of the row.
-fn word_at(row: &str, at: usize) -> Range<usize> {
+pub fn word_at(row: &str, at: usize) -> Range<usize> {
     let next = row[at..].chars().next();
     let Some(class) = next.or_else(|| row.chars().next_back()).map(class_of) else {
         return 0..0;
@@ -212,6 +212,36 @@ impl<R: Row> Places for OnScreen<R> {
     }
 }
 
+/// Paints what is behind a part of a text, which is given in characters on the screen. This
+/// goes on to the right for `edge.x`, and leaves out `edge.y` above and below.
+pub fn paint_part(
+    ui: &Ui,
+    galley: &Galley,
+    start: Pos2,
+    part: Range<usize>,
+    edge: Vec2,
+    color: Color32,
+) {
+    let cursor = |shown: usize| galley.layout_from_cursor(CCursor::new(shown));
+    let (from, to) = (cursor(part.start), cursor(part.end));
+    for index in from.row..=to.row {
+        let row = &galley.rows[index];
+        let left = match index == from.row {
+            true => row.x_offset(from.column),
+            false => 0.0,
+        };
+        let right = match index == to.row {
+            true => row.x_offset(to.column) + edge.x,
+            false => row.size.x,
+        };
+        // Rows without characters have no height.
+        let height = if row.size.y > 0.0 { row.size.y } else { 15.0 };
+        let place = Rect::from_x_y_ranges(left..=right, edge.y..=height - edge.y);
+        let place = place.translate(start.to_vec2() + row.pos.to_vec2());
+        ui.painter().rect_filled(place, 0.0, color);
+    }
+}
+
 impl<R: Row> Placed<R> {
     /// Shows which part of it is selected.
     fn paint_selected(&self, ui: &Ui, selected: &Range<u64>) {
@@ -221,30 +251,12 @@ impl<R: Row> Placed<R> {
             return;
         }
         let part = self.row.part(selected);
-        let cursor = |at: usize| {
-            let cursor = CCursor::new(shown_before(text, at));
-            self.galley.layout_from_cursor(cursor)
-        };
-        let (from, to) = (cursor(part.start), cursor(part.end));
+        let part = shown_before(text, part.start)..shown_before(text, part.end);
         // The end of the line can be selected, too.
         let has_end = selected.end >= next && self.row.place(text.len()) < next;
+        let edge = vec2(if has_end { 6.0 } else { 0.0 }, 0.0);
         let color = ui.visuals().selection.bg_fill;
-        for index in from.row..=to.row {
-            let row = &self.galley.rows[index];
-            let left = match index == from.row {
-                true => row.x_offset(from.column),
-                false => 0.0,
-            };
-            let right = match index == to.row {
-                true => row.x_offset(to.column) + if has_end { 6.0 } else { 0.0 },
-                false => row.size.x,
-            };
-            // Rows without characters have no height.
-            let height = if row.size.y > 0.0 { row.size.y } else { 15.0 };
-            let place = Rect::from_x_y_ranges(left..=right, 0.0..=height);
-            let place = place.translate(self.start.to_vec2() + row.pos.to_vec2());
-            ui.painter().rect_filled(place, 0.0, color);
-        }
+        paint_part(ui, &self.galley, self.start, part, edge, color);
     }
 }
 

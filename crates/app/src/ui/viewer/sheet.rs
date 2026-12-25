@@ -1,17 +1,20 @@
-//! A file as text, bytes or picture.
+//! A file as text, document, bytes or picture.
 
 use super::{
+    article::Paper,
     bytes::Bytes,
     long::Long,
     rows::{Drawn, Frame, HEIGHT, Row, add, draw},
     select::{self, Choice, MOST, Selection, Text},
 };
 use crate::{
+    app::Act,
     background::{Task, Wish},
     content::{self, BLOCK, ENCODINGS},
     format,
     i18n::{fill, t},
     long_text::LongText,
+    markdown::{self, Article, is_markdown},
     picture::{
         self, is_picture,
         svg::{Drawing, is_vector},
@@ -48,6 +51,8 @@ const DRAWING: u32 = 4096;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Text,
+    /// Text with headings, lists and so on.
+    Document,
     Bytes,
     Picture,
 }
@@ -144,6 +149,7 @@ pub struct Sheet {
     text: Part<Reading>,
     /// As soon as there is a text. Long ones have none.
     colors: Option<Colors>,
+    document: Part<Paper>,
     bytes: Bytes,
     picture: Part<Picture>,
     shown: Option<Shown>,
@@ -219,6 +225,7 @@ impl Sheet {
             look: None,
             text: Part::Unknown,
             colors: None,
+            document: Part::Unknown,
             picture: Part::Unknown,
             shown: None,
             drawn: 0,
@@ -248,15 +255,25 @@ impl Sheet {
         if is_picture(&self.entry) {
             modes.insert(0, (Mode::Picture, t().mode_picture));
         }
+        if self.is_document() {
+            modes.insert(0, (Mode::Document, t().mode_document));
+        }
         modes
+    }
+
+    fn is_document(&self) -> bool {
+        is_markdown(&format::name(&self.entry)) && self.entry.size <= markdown::MOST
     }
 
     pub fn mode(&self) -> Option<Mode> {
         self.mode
     }
 
+    /// Looks at the file in another way, if it makes sense for this file.
     pub fn set_mode(&mut self, mode: Mode) {
-        self.mode = Some(mode);
+        if self.modes().iter().any(|(possible, _)| *possible == mode) {
+            self.mode = Some(mode);
+        }
     }
 
     fn load_text(&mut self, ui: &Ui) {
@@ -326,6 +343,7 @@ impl Sheet {
     pub fn is_loading(&self) -> bool {
         self.look.is_some()
             || matches!(self.text, Part::Loading(_))
+            || matches!(self.document, Part::Loading(_))
             || matches!(self.picture, Part::Loading(_))
             || self.drawing.is_some()
             || self.bytes.is_loading()
@@ -340,6 +358,22 @@ impl Sheet {
         self.is_loading()
             || self.long().is_some_and(Long::is_counting)
             || self.colors.as_ref().is_some_and(Colors::is_busy)
+            || self.paper().is_some_and(Paper::is_busy)
+    }
+
+    /// The document if it is what the user looks at.
+    fn paper(&self) -> Option<&Paper> {
+        match (self.mode?, &self.document) {
+            (Mode::Document, Part::Ready(paper)) => Some(paper),
+            _ => None,
+        }
+    }
+
+    fn paper_mut(&mut self) -> Option<&mut Paper> {
+        match (self.mode?, &mut self.document) {
+            (Mode::Document, Part::Ready(paper)) => Some(paper),
+            _ => None,
+        }
     }
 
     fn long(&self) -> Option<&Long> {
@@ -367,6 +401,7 @@ impl Sheet {
             return;
         }
         self.text.poll();
+        self.document.poll();
         self.bytes.poll();
         self.picture.poll();
         if let Some(result) = self.copying.as_ref().and_then(Task::poll) {
@@ -395,7 +430,10 @@ impl Sheet {
                     Ok(None) => Mode::Bytes,
                     Ok(Some(text)) => {
                         self.text = Part::Ready(text);
-                        Mode::Text
+                        match self.is_document() {
+                            true => Mode::Document,
+                            false => Mode::Text,
+                        }
                     }
                     Err(error) => {
                         self.text = Part::Failed(error);
@@ -414,12 +452,24 @@ impl Sheet {
                 long.count(ui.ctx());
             }
         }
-        if let (Part::Ready(Reading::Short(text)), None) = (&self.text, &self.colors) {
-            let name = format::name(&self.entry);
-            self.colors = Some(Colors::new(ui.ctx(), &name, text.whole()));
+        if let Part::Ready(Reading::Short(text)) = &self.text {
+            if self.mode == Some(Mode::Text) && self.colors.is_none() {
+                let name = format::name(&self.entry);
+                self.colors = Some(Colors::new(ui.ctx(), &name, text.whole()));
+            }
+            if self.mode == Some(Mode::Document) && matches!(self.document, Part::Unknown) {
+                let source = text.whole().to_owned();
+                let task = Task::start(ui.ctx(), move || Ok(Paper::new(Article::read(&source))));
+                self.document = Part::Loading(task);
+            }
+        }
+        if let Some(paper) = self.paper_mut() {
+            paper.poll(ui.ctx());
         }
         match self.mode {
-            Some(Mode::Text) if matches!(self.text, Part::Unknown) => self.load_text(ui),
+            Some(Mode::Text | Mode::Document) if matches!(self.text, Part::Unknown) => {
+                self.load_text(ui);
+            }
             Some(Mode::Picture) if matches!(self.picture, Part::Unknown) => self.load_picture(ui),
             _ => {}
         }
@@ -431,9 +481,13 @@ impl Sheet {
         {
             return long.scroll(rows);
         }
+        if let Some(paper) = self.paper_mut() {
+            return paper.scroll(rows);
+        }
         // The end is known where the rows are drawn.
         match self.mode {
             Some(Mode::Bytes) => self.bytes.scroll(rows),
+            Some(Mode::Document) => {}
             _ => self.text_rows.top = self.text_rows.top.saturating_add_signed(rows),
         }
     }
@@ -441,6 +495,9 @@ impl Sheet {
     /// Goes to the next place with these words. Returns `None` if there is no text to look
     /// into, or if it takes a while.
     pub fn find(&mut self, words: Words, backwards: bool, context: &Context) -> Option<bool> {
+        if self.mode == Some(Mode::Document) {
+            return Some(self.paper_mut()?.find(&words, backwards));
+        }
         let text = match &mut self.text {
             Part::Ready(Reading::Short(text)) => text,
             Part::Ready(Reading::Long(long)) => {
@@ -502,6 +559,10 @@ impl Sheet {
         let Ok(number) = place.parse::<u32>() else {
             return false;
         };
+        // A document has no lines.
+        if self.mode == Some(Mode::Document) {
+            self.mode = Some(Mode::Text);
+        }
         let text = match &mut self.text {
             Part::Ready(Reading::Short(text)) => text,
             Part::Ready(Reading::Long(long)) => {
@@ -547,6 +608,7 @@ impl Sheet {
                 if let Some(colors) = &self.colors {
                     colors.set_text(text.whole());
                 }
+                self.document = Part::Unknown;
                 self.found = None;
                 self.selection = Selection::default();
             }
@@ -598,9 +660,16 @@ impl Sheet {
         facts
     }
 
-    pub fn body(&mut self, ui: &mut Ui, wrap: bool) {
+    pub fn body(&mut self, ui: &mut Ui, wrap: bool, acts: &mut Vec<Act>) {
+        self.contents(ui, wrap, acts);
+        if let Some(problem) = self.problem.take() {
+            acts.push(Act::Complain(t().cannot_copy.to_owned(), problem));
+        }
+    }
+
+    fn contents(&mut self, ui: &mut Ui, wrap: bool, acts: &mut Vec<Act>) {
         let failure = match (self.mode, &self.text, &self.picture) {
-            (Some(Mode::Text), Part::Failed(error), _) => Some(error),
+            (Some(Mode::Text | Mode::Document), Part::Failed(error), _) => Some(error),
             (Some(Mode::Text), Part::Ready(Reading::Long(long)), _) => long.error(),
             (Some(Mode::Picture), _, Part::Failed(error)) => Some(error),
             (Some(Mode::Bytes), ..) => self.bytes.error(),
@@ -611,6 +680,7 @@ impl Sheet {
         }
         let response = match self.mode {
             Some(Mode::Text) => self.show_text(ui, wrap),
+            Some(Mode::Document) => self.show_document(ui, acts),
             Some(Mode::Bytes) => self.bytes.show(ui),
             Some(Mode::Picture) => {
                 self.show_picture(ui);
@@ -643,6 +713,10 @@ impl Sheet {
                 Some((amount(long.selection.range()), amount(long.whole())))
             }
             (Mode::Bytes, _) => Some(self.bytes.amounts()),
+            (Mode::Document, _) => {
+                let paper = self.paper()?;
+                Some((amount(paper.selection.range()), paper.text().len() as u64))
+            }
             _ => None,
         }
     }
@@ -659,6 +733,9 @@ impl Sheet {
         if whole > MOST {
             self.problem = Some(select::too_much());
             return;
+        }
+        if let Some(paper) = self.paper_mut() {
+            return paper.selection.set(0..whole);
         }
         match (self.mode, &mut self.text) {
             (Some(Mode::Bytes), _) => self.bytes.select_all(),
@@ -680,6 +757,9 @@ impl Sheet {
             self.problem = Some(select::too_much());
             return;
         }
+        if let Some(paper) = self.paper() {
+            return select::put(context, paper.selected());
+        }
         let text = match (self.mode, &mut self.text) {
             (Some(Mode::Bytes), _) => self.bytes.text(context),
             (_, Part::Ready(Reading::Short(text))) => {
@@ -694,11 +774,6 @@ impl Sheet {
             Text::Here(text) => select::put(context, &text),
             Text::Loading(task) => self.copying = Some(task),
         }
-    }
-
-    /// Why something could not be copied, once.
-    pub fn take_problem(&mut self) -> Option<String> {
-        self.problem.take()
     }
 
     fn show_text(&mut self, ui: &mut Ui, wrap: bool) -> Option<Response> {
@@ -755,6 +830,16 @@ impl Sheet {
         if rows != 0 {
             self.text_rows.by(rows);
         }
+        Some(response)
+    }
+
+    fn show_document(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) -> Option<Response> {
+        let Some(paper) = self.paper_mut() else {
+            ui.centered_and_justified(|ui| ui.spinner());
+            return None;
+        };
+        let (response, address) = paper.show(ui);
+        acts.extend(address.map(Act::Browse));
         Some(response)
     }
 

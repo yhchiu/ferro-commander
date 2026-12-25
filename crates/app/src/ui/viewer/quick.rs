@@ -120,10 +120,7 @@ impl QuickView {
             self.is_touched = middle.contains(pointer);
         }
         let middle = UiBuilder::new().max_rect(middle.shrink2(vec2(0.0, 4.0)));
-        ui.scope_builder(middle, |ui| sheet.body(ui, true));
-        if let Some(problem) = sheet.take_problem() {
-            acts.push(Act::Complain(t().cannot_copy.to_owned(), problem));
-        }
+        ui.scope_builder(middle, |ui| sheet.body(ui, true, acts));
         let below = UiBuilder::new().max_rect(below);
         ui.scope_builder(below.layout(Layout::left_to_right(Align::Center)), |ui| {
             let text = RichText::new(sheet.facts().join("  ·  ")).size(12.0);

@@ -421,6 +421,7 @@ texts! {
     previous_file: "Previous file", "上一個檔案";
     next_file: "Next file", "下一個檔案";
     mode_text: "Text", "文字";
+    mode_document: "Document", "文件";
     mode_bytes: "Hex", "十六進位";
     mode_picture: "Picture", "圖片";
     wrap: "Wrap lines", "自動換行";

@@ -235,6 +235,26 @@ fn is_plain(syntax: &SyntaxReference) -> bool {
     syntax.name == SYNTAXES.find_syntax_plain_text().name
 }
 
+/// The lines of a text with their parts that have a colour. There are none if nobody knows
+/// the language. The name can be the end of a file name, too.
+pub fn read<'a>(language: &str, text: &'a str) -> impl Iterator<Item = (&'a str, Vec<Piece>)> {
+    let name = language.to_ascii_lowercase();
+    let name = match &*name {
+        "shell" | "console" | "zsh" => "sh",
+        "csharp" => "cs",
+        "golang" => "go",
+        name => name,
+    };
+    let syntax = SYNTAXES.find_syntax_by_token(name);
+    let mut reader = syntax.filter(|syntax| !is_plain(syntax)).map(Reader::new);
+    let mut lines = text.split('\n');
+    std::iter::from_fn(move || {
+        let reader = reader.as_mut()?;
+        let line = lines.next()?;
+        Some((line, reader.read(line)))
+    })
+}
+
 /// The names of all syntaxes that there are, without the one of plain text.
 pub fn names() -> Vec<&'static str> {
     let syntaxes = SYNTAXES.syntaxes().iter();

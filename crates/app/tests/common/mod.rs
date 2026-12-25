@@ -917,7 +917,6 @@ impl Window {
         self.settle();
     }
 
-    /// Saves a picture if a folder for them is given.
     pub fn palette(&self) -> &'static Palette {
         Palette::of(self.harness.ctx.theme())
     }
@@ -962,6 +961,7 @@ impl Window {
         row.map_or(0, |row| row.visuals.mesh.vertices.len())
     }
 
+    /// Saves a picture if a folder for them is given.
     pub fn picture(&mut self, name: &str) {
         if let Some(folder) = std::env::var_os("FERRO_PICTURES") {
             self.save_picture(&Path::new(&folder).join(format!("{name}.png")));

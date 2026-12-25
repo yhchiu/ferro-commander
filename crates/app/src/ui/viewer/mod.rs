@@ -1,5 +1,6 @@
 //! Shows files, one after the other.
 
+mod article;
 mod bytes;
 mod long;
 mod quick;
@@ -190,9 +191,8 @@ impl Viewer {
                 Key::ArrowRight => self.turn(1, repeat, ui),
                 Key::Num1 => self.sheet.set_mode(Mode::Text),
                 Key::Num2 => self.sheet.set_mode(Mode::Bytes),
-                Key::Num3 if is_picture(self.sheet.entry()) => {
-                    self.sheet.set_mode(Mode::Picture);
-                }
+                Key::Num3 => self.sheet.set_mode(Mode::Picture),
+                Key::Num4 => self.sheet.set_mode(Mode::Document),
                 Key::W => self.wrap ^= true,
                 Key::ArrowUp => self.sheet.scroll(-1),
                 Key::ArrowDown => self.sheet.scroll(1),
@@ -293,6 +293,9 @@ impl Viewer {
                     self.sheet.encodings(ui);
                     self.sheet.syntaxes(ui);
                 }
+                if self.sheet.mode() == Some(Mode::Document) {
+                    self.sheet.encodings(ui);
+                }
                 if self.sheet.mode() == Some(Mode::Picture) {
                     self.sheet.sizes(ui);
                 }
@@ -367,10 +370,7 @@ impl Page for Viewer {
         }
         egui::CentralPanel::default()
             .frame(frame(8))
-            .show_inside(ui, |ui| self.sheet.body(ui, self.wrap));
-        if let Some(problem) = self.sheet.take_problem() {
-            acts.push(Act::Complain(t().cannot_copy.to_owned(), problem));
-        }
+            .show_inside(ui, |ui| self.sheet.body(ui, self.wrap, acts));
     }
 
     fn is_idle(&self) -> bool {

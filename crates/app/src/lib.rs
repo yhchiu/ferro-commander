@@ -17,6 +17,7 @@ pub mod jobs;
 pub mod keeping;
 pub mod keys;
 mod long_text;
+pub mod markdown;
 pub mod network;
 pub mod pane;
 mod picture;
