@@ -29,6 +29,8 @@ pub struct Remote {
     pub lists_modes: bool,
     /// Wants to know the time of a file beforehand, and cannot change it later.
     pub keeps_times: bool,
+    /// Does not know how much there is in a file, like the documents of Google.
+    pub hides_sizes: bool,
 }
 
 impl Default for Remote {
@@ -41,6 +43,7 @@ impl Default for Remote {
             needs_whole_files: false,
             lists_modes: false,
             keeps_times: false,
+            hides_sizes: false,
         }
     }
 }
@@ -353,6 +356,7 @@ struct Writer {
     remote: Remote,
     /// For the file, once it is there.
     meta: MetaChange,
+    size: Option<u64>,
     stream: Box<dyn WriteStream>,
 }
 
@@ -392,6 +396,9 @@ impl Write for Writer {
 
 impl WriteStream for Writer {
     fn finish(self: Box<Self>) -> Result<()> {
+        if self.size.is_some_and(|size| size != self.position) {
+            return Err(VfsError::other("that is not the size that was promised"));
+        }
         self.stream.finish()?;
         match self.remote.keeps_times {
             true => LocalFs.set_meta(&self.path, &self.meta),
@@ -484,6 +491,7 @@ impl Vfs for Remote {
         let entry = self.check("stat", path)?.stat(path)?;
         Ok(Entry {
             mode: entry.mode.filter(|_| !self.lists_modes),
+            size: if self.hides_sizes { 0 } else { entry.size },
             ..entry
         })
     }
@@ -507,7 +515,8 @@ impl Vfs for Remote {
             position,
             path: path.clone(),
             remote: self.clone(),
-            meta: options.meta.clone(),
+            meta: options.meta,
+            size: options.size,
             stream,
         }))
     }

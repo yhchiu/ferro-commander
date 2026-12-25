@@ -1507,7 +1507,10 @@ impl Runner<'_> {
         // Opening an old file for writing empties it. Find out before whether
         // there is something to put into it.
         let mut count = read(reader, &mut buffer)?;
-        let size = (mode != WriteMode::Append).then_some(entry.size);
+        // Documents of Google look empty, because they are only made when somebody wants
+        // to have them.
+        let is_known = count as u64 <= entry.size;
+        let size = (is_known && mode != WriteMode::Append).then_some(entry.size);
         let mut meta = attributes(to, entry);
         if to.caps().has(Caps::KEEPS_MODIFIED) {
             meta.modified = entry.modified;

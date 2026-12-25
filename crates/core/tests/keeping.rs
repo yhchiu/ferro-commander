@@ -234,6 +234,24 @@ fn a_server_can_get_the_time_before_the_contents() {
 }
 
 #[test]
+fn a_server_may_not_know_the_size_of_a_file() {
+    let tree = Tree::new("a=something\nempty=");
+    let to = Tree::new("");
+    let from = Arc::new(common::Remote {
+        hides_sizes: true,
+        ..common::Remote::default()
+    });
+    let mut action = copy(from, &tree, &["a", "empty"], &to, false);
+    let Action::Copy(transfer) = &mut action else {
+        unreachable!()
+    };
+    transfer.to.fs = common::Remote::working();
+    let (_, asked) = run(action, &[]);
+    assert!(asked.is_empty(), "{asked:?}");
+    to.expect("a=something\nempty=");
+}
+
+#[test]
 #[cfg(windows)]
 fn windows_marks_are_copied() {
     let tree = Tree::new("a=1\nfolder/b=2\nplain=3");
