@@ -28,9 +28,11 @@
 | **Locked volume** | An encrypted volume whose password the system does not have yet. Unlocking it makes the volume inside of it known |
 | **Pane** | One of the two halves of the main window |
 | **Tab** | One location with its history, cursor and marks, inside a pane |
+| **Waiting tab** | A tab of the last time that shows nothing yet: nobody went there since then, its folder is missing, its server is not connected, or its archive asks for a password |
 | **Source** | Where the items of a tab come from: its folder, or places anywhere below it |
 | **Mixed list** | A tab whose items can be in different folders |
 | **View** | How a tab shows its folder: with details, brief or with thumbnails. All views share the cursor, the marks and what the mouse does |
+| **Order** | The column that sorts a folder, and the direction. The last one is remembered for each folder. Folders without one have the usual order from the settings |
 | **Cursor** | The highlighted entry, moved by the arrow keys |
 | **Marked** | Chosen for the next operation, independent of the cursor. Without marks, operations apply to the cursor |
 | **Visit** | A folder that the user went to, or a file that they looked at, changed or opened. The history lists them |

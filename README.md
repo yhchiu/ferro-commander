@@ -37,10 +37,11 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **Tools**: search by name, content, size and date, also with regular
   expressions, with results that can be worked with like a folder; renaming many
   files with a preview, by rules that can be saved; a viewer for texts of any length,
-  pictures (SVG as well) and bytes, also in the place of the other pane; a text editor
-  that finds and replaces. Both show programs in colours. Other programs can take their
-  places, and what they change in files of servers is uploaded again. Files open with
-  the usual program or with another one that the system knows.
+  documents in Markdown, pictures (SVG as well) and bytes, also in the place of the
+  other pane; a text editor that finds and replaces. Both show programs in colours.
+  Other programs can take their places, and what they change in files of servers is
+  uploaded again. Files open with the usual program or with another one that the system
+  knows.
 - **Comparing**: folders can be synchronised in both directions or in one, also with
   servers and archives, and nothing happens before you have seen the plan. Two files
   are shown side by side, and differences between texts can be merged. Files that are
@@ -50,6 +51,9 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **Views**: with details, names only in several columns, or with thumbnails.
   Every tab remembers its own. The files of all subfolders can be shown in one
   list. Tabs can be locked, named and moved.
+- **Everything as you left it**: the window comes back where it was, with all tabs. Those
+  on servers wait until you want to connect. Every folder keeps the order that you chose
+  for it. If you do not like that, turn it off.
 - **A toolbar of your own** with commands, folders and other programs, which get
   the chosen files. The keys of all commands can be changed.
 - **Looks**: light and dark, sharp on every screen, in English and Traditional
