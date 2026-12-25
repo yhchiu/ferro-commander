@@ -879,8 +879,10 @@ impl Window {
         fn collect(node: &egui_kittest::Node<'_>, depth: usize, result: &mut String) {
             use egui_kittest::kittest::NodeT;
             let access = node.accesskit_node();
-            if let Some(label) = access.label().or_else(|| access.value()) {
-                result.push_str(&format!("{:depth$}{:?} {label}\n", "", access.role()));
+            let words: Vec<_> = access.label().into_iter().chain(access.value()).collect();
+            if !words.is_empty() {
+                let (role, words) = (access.role(), words.join(": "));
+                result.push_str(&format!("{:depth$}{role:?} {words}\n", ""));
             }
             for child in node.children() {
                 collect(&child, depth + 1, result);

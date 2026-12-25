@@ -1,11 +1,12 @@
 //! Draws texts with the colours of their syntax.
 
+use super::name_list;
 use crate::{
     i18n::t,
     syntax::{self, Colors, Kind, Piece},
     theme::Palette,
 };
-use egui::{ComboBox, Galley, Rangef, Ui, WidgetInfo, WidgetType, epaint::text::PlacedRow};
+use egui::{ComboBox, Galley, Rangef, Ui, epaint::text::PlacedRow};
 use std::{ops::Range, sync::Arc};
 
 /// Cuts a part of a line, which begins at `offset`, where its colour changes.
@@ -144,8 +145,7 @@ pub fn syntaxes(ui: &mut Ui, id: &str, colors: &Colors) {
                 ui.selectable_value(&mut chosen, Some(name), name);
             }
         });
-    let label = || WidgetInfo::labeled(WidgetType::ComboBox, true, t().syntax);
-    shown.response.widget_info(label);
+    name_list(&shown.response, t().syntax, old.unwrap_or(t().no_syntax));
     shown.response.on_hover_text(t().syntax);
     if chosen != old {
         colors.set_syntax(chosen);

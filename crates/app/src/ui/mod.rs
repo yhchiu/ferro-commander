@@ -52,6 +52,15 @@ use egui::{
 
 use ferro_core::{Location, jobs::Action};
 
+/// Tells screen readers what a list to choose from is for, and what is chosen.
+fn name_list(response: &Response, label: &str, chosen: &str) {
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, label);
+        info.current_text_value = Some(chosen.to_owned());
+        info
+    });
+}
+
 /// Something that takes the place of the panes until it is closed.
 pub trait Page {
     fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>);
@@ -174,11 +183,7 @@ pub fn dropdown<'a, T: PartialEq + Clone>(
                     ui.selectable_value(value, option, name);
                 }
             });
-        shown.response.widget_info(|| {
-            let mut info = WidgetInfo::labeled(WidgetType::ComboBox, true, label);
-            info.current_text_value = Some(chosen.to_owned());
-            info
-        });
+        name_list(&shown.response, label, chosen);
     });
 }
 

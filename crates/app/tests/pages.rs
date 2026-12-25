@@ -57,7 +57,7 @@ fn other_encodings_are_recognised() {
     window.press(Key::Num2);
     window.picture("viewer-bytes");
     window.press(Key::Num1);
-    assert!(window.has("Big5") || window.text().contains("Big5"));
+    assert!(window.text().contains("Encoding: Big5"));
 }
 
 #[test]

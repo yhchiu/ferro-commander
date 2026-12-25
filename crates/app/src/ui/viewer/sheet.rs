@@ -20,7 +20,7 @@ use crate::{
     theme::palette,
     ui::{
         colored::{parts, syntaxes},
-        complaint,
+        complaint, name_list,
         scroll::Scroll,
     },
     words::Words,
@@ -535,8 +535,7 @@ impl Sheet {
                     ui.selectable_value(&mut encoding, *choice, choice.name());
                 }
             });
-        let label = || WidgetInfo::labeled(WidgetType::ComboBox, true, t().encoding);
-        shown.response.widget_info(label);
+        name_list(&shown.response, t().encoding, known.name());
         shown.response.on_hover_text(t().encoding);
         if encoding == known {
             return;
