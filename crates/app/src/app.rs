@@ -822,7 +822,7 @@ impl App {
         let context = self.context.clone();
         if let Some(Ok(fonts)) = self.fonts.as_ref().and_then(Task::poll) {
             self.fonts = None;
-            context.set_fonts(theme::fonts(fonts));
+            context.set_fonts(theme::fonts(theme::Chosen::default(), fonts));
         }
         for side in 0..2 {
             // No matter how the user came there.

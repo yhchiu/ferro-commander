@@ -117,20 +117,20 @@ pub const RADIUS: u8 = 6;
 pub const PANE_RADIUS: u8 = 10;
 
 pub fn medium(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("medium".into()))
+    FontId::new(size, named("medium"))
 }
 
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("semibold".into()))
+    FontId::new(size, named("semibold"))
 }
 
 /// Filled icons.
 pub fn filled(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("filled".into()))
+    FontId::new(size, named("filled"))
 }
 
 pub fn install(context: &Context) {
-    context.set_fonts(fonts(Vec::new()));
+    context.set_fonts(fonts(Chosen::default(), Vec::new()));
     for theme in [Theme::Dark, Theme::Light] {
         context.style_mut_of(theme, |style| apply(style, theme));
     }
@@ -211,46 +211,156 @@ fn apply(style: &mut Style, theme: Theme) {
     style.visuals = visuals;
 }
 
-/// Builds the font table. `system` are fonts of the computer for the characters
-/// ours do not have, in order of preference.
-pub fn fonts(system: Vec<(String, FontData)>) -> FontDefinitions {
-    let mut fonts = FontDefinitions::default();
-    let mut add = |name: &str, data| fonts.font_data.insert(name.to_owned(), Arc::new(data));
-    let inter: [(&str, &'static [u8]); 3] = [
-        ("inter", include_bytes!("../assets/fonts/Inter-Regular.ttf")),
-        (
-            "inter-medium",
-            include_bytes!("../assets/fonts/Inter-Medium.ttf"),
-        ),
-        (
-            "inter-semibold",
-            include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
-        ),
-    ];
-    for (name, data) in inter {
-        add(name, FontData::from_static(data));
-    }
-    add("icons", egui_phosphor::Variant::Regular.font_data());
-    add("icons-fill", egui_phosphor::Variant::Fill.font_data());
-    let mut fallback = vec!["icons".to_owned()];
-    for (name, data) in system {
-        add(&name, data);
-        fallback.push(name);
-    }
-    fallback.extend(["NotoEmoji-Regular".into(), "emoji-icon-font".into()]);
+/// Fonts that the user chose. What is not chosen is ours.
+#[derive(Clone, Default)]
+pub struct Chosen {
+    /// For the interface, in the three weights it uses.
+    pub interface: Option<[FontData; 3]>,
+    /// For texts with a fixed width.
+    pub fixed: Option<FontData>,
+}
 
-    let family = |first: &str| {
-        let mut names = vec![first.to_owned()];
-        names.extend(fallback.iter().cloned());
-        names
+/// Builds the font table. `system` are fonts of the computer for the characters
+/// that the others do not have, in order of preference.
+///
+/// The icons come first, because many fonts have characters of their own at the
+/// same code points. The first font also gives the height of the lines, so that
+/// it stays the same for every font that the user chooses.
+pub fn fonts(chosen: Chosen, system: Vec<(String, FontData)>) -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let mut add = |name: &str, data| {
+        fonts.font_data.insert(name.to_owned(), Arc::new(data));
+        name.to_owned()
     };
-    let named = |name: &str| FontFamily::Name(name.into());
-    fonts.families = BTreeMap::from([
-        (FontFamily::Proportional, family("inter")),
-        (named("medium"), family("inter-medium")),
-        (named("semibold"), family("inter-semibold")),
-        (named("filled"), family("icons-fill")),
-        (FontFamily::Monospace, family("Hack")),
-    ]);
+    let ours = |data: &'static [u8]| FontData::from_static(data);
+    let icons = add(
+        "icons",
+        ours(include_bytes!("../assets/fonts/Icons-Regular.ttf")),
+    );
+    let solid = add("icons-fill", egui_phosphor::Variant::Fill.font_data());
+    let inter: [&'static [u8]; 3] = [
+        include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+        include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+        include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    ];
+    let mut last: Vec<_> = system.into_iter().map(|(name, d)| add(&name, d)).collect();
+    last.extend(["NotoEmoji-Regular".into(), "emoji-icon-font".into()]);
+
+    let weights = [
+        ("inter", FontFamily::Proportional),
+        ("inter-medium", named("medium")),
+        ("inter-semibold", named("semibold")),
+    ];
+    let interface = chosen
+        .interface
+        .map_or([const { None }; 3], |f| f.map(Some));
+    for (((name, family), data), chosen) in weights.into_iter().zip(inter).zip(interface) {
+        let mut names = vec![icons.clone()];
+        names.extend(chosen.map(|data| add(&format!("chosen-{name}"), data)));
+        names.push(add(name, ours(data)));
+        names.extend(last.iter().cloned());
+        fonts.families.insert(family, names);
+    }
+    // No icons: what is in a file is not ours.
+    let mut fixed = Vec::new();
+    fixed.extend(chosen.fixed.map(|data| add("chosen-fixed", data)));
+    fixed.extend(["Hack".to_owned(), "inter".to_owned()]);
+    fixed.extend(last);
+    fonts.families.insert(FontFamily::Monospace, fixed);
+    fonts.families.insert(named("filled"), vec![solid]);
     fonts
+}
+
+fn named(name: &str) -> FontFamily {
+    FontFamily::Name(name.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::epaint::text::{FontsImpl, TextOptions};
+
+    const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
+
+    fn interface() -> [FontFamily; 3] {
+        [FontFamily::Proportional, named("medium"), named("semibold")]
+    }
+
+    /// A font with a to z and with characters where the icons are.
+    fn clashing() -> FontData {
+        egui_phosphor::Variant::Fill.font_data()
+    }
+
+    fn chosen() -> Chosen {
+        Chosen {
+            interface: Some([(); 3].map(|()| clashing())),
+            fixed: Some(clashing()),
+        }
+    }
+
+    fn table(chosen: Chosen) -> FontsImpl {
+        FontsImpl::new(TextOptions::default(), fonts(chosen, Vec::new()))
+    }
+
+    /// The font that draws a character.
+    fn source(table: &mut FontsImpl, family: &FontFamily, c: char) -> String {
+        let mut font = table.font(family);
+        font.characters()
+            .get(&c)
+            .map_or("none", |all| &all[0])
+            .to_owned()
+    }
+
+    #[test]
+    fn icons_have_no_letters_and_are_complete() {
+        let data = egui_phosphor::Variant::Regular.font_data();
+        let all = ttf_parser::Face::parse(&data.font, 0).unwrap();
+        let data = &fonts(Chosen::default(), Vec::new()).font_data["icons"];
+        let icons = ttf_parser::Face::parse(&data.font, 0).unwrap();
+        for c in '\0'..=char::MAX {
+            let expected = PRIVATE.contains(&c) && all.glyph_index(c).is_some();
+            // The last one is no character, and only ends the table of the font.
+            let found = c != '\u{FFFF}' && icons.glyph_index(c).is_some();
+            assert_eq!(found, expected, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_chosen_font_replaces_letters_but_no_icons() {
+        let mut table = table(chosen());
+        let icon = egui_phosphor::regular::HOUSE.chars().next().unwrap();
+        for (family, ours) in interface()
+            .iter()
+            .zip(["inter", "inter-medium", "inter-semibold"])
+        {
+            assert_eq!(source(&mut table, family, icon), "icons");
+            assert_eq!(source(&mut table, family, 'a'), format!("chosen-{ours}"));
+            assert_eq!(source(&mut table, family, 'A'), ours);
+        }
+        let folder = egui_phosphor::fill::FOLDER_SIMPLE.chars().next().unwrap();
+        assert_eq!(source(&mut table, &named("filled"), folder), "icons-fill");
+        // What is in a file is not one of our icons.
+        let fixed = FontFamily::Monospace;
+        assert_eq!(source(&mut table, &fixed, icon), "chosen-fixed");
+        assert_eq!(source(&mut table, &fixed, 'a'), "chosen-fixed");
+        assert_eq!(source(&mut table, &fixed, 'A'), "Hack");
+    }
+
+    #[test]
+    fn lines_are_as_high_with_every_font() {
+        for size in [9.0, 13.5, 27.0] {
+            for family in interface() {
+                let height = |chosen| {
+                    let coords = Default::default();
+                    let mut table = table(chosen);
+                    let font = table.font(&family);
+                    font.styled_metrics(1.0, size, &coords).row_height
+                };
+                let ours = height(Chosen::default());
+                assert_eq!(ours, height(chosen()));
+                // The height of Inter.
+                assert!((ours - size * 1.21).abs() < 0.05, "{ours}");
+            }
+        }
+    }
 }
