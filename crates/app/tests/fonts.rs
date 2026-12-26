@@ -125,8 +125,9 @@ fn a_missing_font_is_replaced_until_it_is_there() {
     window.click("Ferro Mono");
     let choice = window.app().settings.text_font.clone();
     assert!(choice.is_some() && !window.has(MISSING));
-    let [fonts, away] = ["fonts", "away"].map(|name| window.path(name));
-    fs::rename(&fonts, &away).unwrap();
+    // Windows does not rename folders with files that are in use.
+    let [font, away] = ["fonts/mono.ttf", "mono.ttf"].map(|name| window.path(name));
+    fs::rename(&font, &away).unwrap();
     let mut window = window.restart();
     assert_eq!(used(&window), OURS);
     window.press_with(CTRL, Key::Comma);
@@ -136,7 +137,7 @@ fn a_missing_font_is_replaced_until_it_is_there() {
     window.picture("fonts-missing");
     window.press(Key::Escape);
 
-    fs::rename(&away, &fonts).unwrap();
+    fs::rename(&away, &font).unwrap();
     window.press_with(CTRL, Key::Comma);
     assert!(!window.has(MISSING));
     assert_eq!(used(&window), ["inter", "chosen-fixed"]);
