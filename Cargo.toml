@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "plugins/*"]
+exclude = ["third-party"]
 
 [workspace.package]
 version = "1.7.0"
@@ -21,6 +22,10 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+
+# See third-party/README.md.
+[patch.crates-io]
+egui_software_backend = { path = "third-party/egui_software_backend" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

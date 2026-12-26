@@ -20,6 +20,8 @@ def main():
     metadata = json.loads(output)
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    # What is in the folder third-party is not a member.
+    members = set(metadata["workspace_members"])
 
     waiting = [key for key, package in packages.items() if package["name"] in OURS]
     found = set()
@@ -37,7 +39,8 @@ def main():
     texts = {}
     for package in sorted((packages[key] for key in found), key=lambda p: p["name"]):
         folder = pathlib.Path(package["manifest_path"]).parent
-        if package["source"]:
+        is_ours = package["id"] in members
+        if not is_ours:
             print("{name} {version}: {license}, {repository}".format(**package))
             files = [
                 path
@@ -49,7 +52,7 @@ def main():
         for path in sorted([*files, *folder.glob("**/fonts/*.txt")]):
             text = path.read_text(encoding="utf-8", errors="replace").strip()
             names = texts.setdefault(text, [])
-            name = package["name"] if package["source"] else path.stem
+            name = path.stem if is_ours else package["name"]
             if name not in names:
                 names.append(name)
     for text, names in texts.items():
