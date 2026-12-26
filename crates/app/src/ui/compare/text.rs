@@ -1,6 +1,6 @@
 //! Two texts line by line.
 
-use super::{HEIGHT, Mark, write};
+use super::{Mark, write};
 use crate::{
     background::Task,
     content::{self, Document, LineEnd},
@@ -10,11 +10,11 @@ use crate::{
     ui::{
         icon_button_at, line,
         scroll::{Scroll, sideways},
-        text_width,
+        zoom::Look,
     },
 };
 use egui::{
-    Align, Color32, Context, FontId, Rect, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Color32, Context, Rect, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{
@@ -251,22 +251,24 @@ impl TextView {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
-        let font = FontId::monospace(13.0);
-        let advance = text_width(ui, "0", font);
+        let look = Look::of(ui);
+        let (advance, row_height) = (look.advance, look.row);
         let count = self.texts.row_count() as u64;
         let lines = Side::BOTH.map(|side| self.texts.lines(side).len());
         let digits = lines[0].max(lines[1]).to_string().len();
-        let gutter = 9.0 * digits as f32 + 18.0;
+        let gutter = (9.0 * digits as f32 + 18.0) * look.zoom;
         let all = ui.available_size();
         let half = (all.x - 16.0 - MIDDLE) / 2.0;
         let columns = ((half - gutter) / advance).max(1.0);
         let is_wide = self.width > columns as u64;
         let height = all.y - if is_wide { 12.0 } else { 0.0 };
-        self.room = (height / HEIGHT).floor().max(1.0) as u64;
+        self.room = (height / row_height).floor().max(1.0) as u64;
         if std::mem::take(&mut self.is_new) {
             self.reveal();
         }
-        let area = self.rows.show(ui, count.saturating_sub(self.room), HEIGHT);
+        let area = self
+            .rows
+            .show(ui, count.saturating_sub(self.room), row_height);
         let hunks = 0..self.texts.hunks().len();
         let places = hunks.map(|hunk| {
             let rows = self.texts.rows_of(hunk);
@@ -286,21 +288,21 @@ impl TextView {
         ui.set_clip_rect(area);
         let mut clicked = None;
         for index in self.rows.top..count {
-            let top = area.top() + HEIGHT * (index - self.rows.top) as f32;
+            let top = area.top() + row_height * (index - self.rows.top) as f32;
             if top >= area.bottom() {
                 break;
             }
             for side in Side::BOTH {
                 let area = sides[side];
-                let cell = Rect::from_min_size(pos2(area.left(), top), vec2(half, HEIGHT));
-                self.cell(&mut ui, cell, index as usize, side, gutter, advance);
+                let cell = Rect::from_min_size(pos2(area.left(), top), vec2(half, row_height));
+                self.cell(&mut ui, &look, cell, index as usize, side, gutter);
             }
             let hunk = self.texts.row(index as usize).hunk;
             let is_first = |hunk| self.texts.rows_of(hunk).start as u64 == index;
             // The buttons stay in sight while a part of the difference does.
             if let Some(hunk) = hunk.filter(|&hunk| is_first(hunk) || index == self.rows.top) {
                 let left = area.left() + half;
-                let place = Rect::from_min_size(pos2(left, top), vec2(MIDDLE, HEIGHT));
+                let place = Rect::from_min_size(pos2(left, top), vec2(MIDDLE, row_height));
                 clicked = clicked.or(self.arrows(&mut ui, place, hunk));
             }
         }
@@ -337,11 +339,11 @@ impl TextView {
     fn cell(
         &mut self,
         ui: &mut Ui,
+        look: &Look,
         area: Rect,
         index: usize,
         side: Side,
         gutter: f32,
-        advance: f32,
     ) {
         let p = palette(ui);
         let row = self.texts.row(index);
@@ -384,15 +386,14 @@ impl TextView {
             let bar = area.with_max_x(area.left() + 3.0);
             ui.painter().rect_filled(bar, 0.0, p.accent);
         }
-        let place = area.with_max_x(area.left() + gutter - 10.0);
-        let font = FontId::monospace(11.5);
+        let place = area.with_max_x(area.left() + gutter - 10.0 * look.zoom);
         let shown = (number + 1).to_string();
-        line(ui, place, &shown, font, p.faint, Align::Max);
+        line(ui, place, &shown, look.small(), p.faint, Align::Max);
         let place = area.with_min_x(area.left() + gutter);
-        let mut look = self.colors[side].look();
-        let pieces = look.line(number);
-        write(ui, place, text, &marks, pieces, self.column, advance);
-        drop(look);
+        let mut colors = self.colors[side].look();
+        let pieces = colors.line(number);
+        write(ui, look, place, text, &marks, pieces, self.column);
+        drop(colors);
         if response.clicked() && row.hunk.is_some() {
             self.current = row.hunk;
         }

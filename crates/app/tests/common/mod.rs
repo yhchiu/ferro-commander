@@ -1027,14 +1027,35 @@ impl Window {
 
     /// Where a text is that is only drawn, without a name for others.
     pub fn place_of_drawn(&self, text: &str) -> egui::Rect {
+        self.find_drawn(text).expect("it is drawn")
+    }
+
+    pub fn is_drawn(&self, text: &str) -> bool {
+        self.find_drawn(text).is_some()
+    }
+
+    fn find_drawn(&self, text: &str) -> Option<egui::Rect> {
         let output = self.harness.output();
-        let place = output.shapes.iter().find_map(|shape| match &shape.shape {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Text(shape) if shape.galley.text() == text => {
                 Some(shape.galley.rect.translate(shape.pos.to_vec2()))
             }
             _ => None,
-        });
-        place.expect("it is drawn")
+        })
+    }
+
+    /// Where a row of a long text is, unless it is out of sight.
+    pub fn place_of_row(&self, row: &str) -> Option<egui::Rect> {
+        let output = self.harness.output();
+        output.shapes.iter().find_map(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else {
+                return None;
+            };
+            let mut rows = text.galley.rows.iter();
+            let row = rows.find(|part| part.text() == row)?;
+            let place = row.rect().translate(text.pos.to_vec2());
+            shape.clip_rect.contains(place.center()).then_some(place)
+        })
     }
 
     /// The size of the picture of a line of text. It is larger if something is selected.

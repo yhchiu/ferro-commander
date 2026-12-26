@@ -12,6 +12,7 @@ use super::{
     editor::{Farewell, farewell},
     icon_button, primary_button,
     scroll::Scroll,
+    zoom::{self, Look},
 };
 use crate::{
     app::Act,
@@ -39,8 +40,6 @@ use std::ops::Range;
 
 /// Larger files are compared byte by byte only.
 const TEXT_LIMIT: u64 = 32 << 20;
-/// Height of a row.
-const HEIGHT: f32 = 18.0;
 
 #[derive(Debug, Clone)]
 pub struct File {
@@ -285,6 +284,7 @@ impl ComparePage {
         if egui::Popup::is_any_open(ui.ctx()) {
             return;
         }
+        acts.extend(zoom::keys(ui).map(Act::ZoomTexts));
         let press = |modifiers: Modifiers, key: Key| {
             ui.input_mut(|input| input.consume_key(modifiers, key))
         };
@@ -390,6 +390,10 @@ impl ComparePage {
                 self.arrows(ui);
                 if self.mode == Some(Mode::Text) {
                     self.merging(ui);
+                }
+                if self.mode.is_some() {
+                    ui.add_space(8.0);
+                    acts.extend(zoom::choose(ui).map(Act::ZoomTexts));
                 }
             });
         });
@@ -547,7 +551,7 @@ impl ComparePage {
         });
     }
 
-    fn body(&mut self, ui: &mut Ui) {
+    fn body(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         if let Some((side, error)) = &self.failure {
             let name = format::name(&self.files[*side].entry);
             let text = format!(
@@ -557,6 +561,8 @@ impl ComparePage {
             );
             return complaint(ui, &text);
         }
+        let wheel = zoom::wheel(ui, ui.available_rect_before_wrap());
+        acts.extend(wheel.map(Act::ZoomTexts));
         match (self.mode, &mut self.text, &mut self.bytes) {
             (Some(Mode::Text), Some(text), _) => text.show(ui),
             (Some(Mode::Bytes), _, Some(bytes)) => bytes.show(ui),
@@ -625,7 +631,7 @@ impl Page for ComparePage {
             .show_inside(ui, |ui| self.status(ui));
         CentralPanel::default()
             .frame(frame(6))
-            .show_inside(ui, |ui| self.body(ui));
+            .show_inside(ui, |ui| self.body(ui, acts));
         self.ask(&context, acts);
     }
 
@@ -667,16 +673,15 @@ struct Mark {
     color: Color32,
 }
 
-/// Writes a part of one line. `column` is the first character that can be seen, and
-/// `advance` the width of a character.
+/// Writes a part of one line. `column` is the first character that can be seen.
 fn write(
     ui: &Ui,
+    look: &Look,
     area: Rect,
     text: &str,
     marks: &[Mark],
     pieces: &[Piece],
     column: u64,
-    advance: f32,
 ) {
     /// Longer lines are cut to what can be seen before they are drawn.
     const LONG: usize = 2000;
@@ -691,19 +696,19 @@ fn write(
             }
             before += width;
         }
-        let visible = (area.width() / advance) as usize + 2;
+        let visible = (area.width() / look.advance) as usize + 2;
         if let Some((end, _)) = places.nth(visible) {
             range.end = end;
         }
     }
-    let p = palette(ui);
+    let (p, advance) = (palette(ui), look.advance);
     let mut job = LayoutJob::default();
     let mut add = |range: Range<usize>, background: Color32| {
         let text = &text[range.clone()];
         for (part, kind) in parts(text, range.start, pieces) {
             let text = text[part].replace('\t', "    ").replace('\r', "\\r");
             let color = kind.map_or(p.text, |kind| kind.color(p));
-            let mut format = TextFormat::simple(FontId::monospace(13.0), color);
+            let mut format = TextFormat::simple(look.font.clone(), color);
             format.background = background;
             job.append(&text, 0.0, format);
         }

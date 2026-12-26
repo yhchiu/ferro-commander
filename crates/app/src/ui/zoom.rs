@@ -1,7 +1,7 @@
 //! How large texts are. This goes in steps, so that every size can be tested, and so that
 //! characters are only drawn for a few sizes.
 
-use super::{name_list, text_width};
+use super::{name_list, scroll::Scroll, text_width};
 use crate::i18n::t;
 use egui::{
     ComboBox, Context, Event, FontId, Id, InputState, MouseWheelUnit, Rect, Ui,
@@ -175,6 +175,23 @@ impl Look {
             text,
             advance: text_width(ui, "0", font.clone()),
             font,
+        }
+    }
+
+    /// Finds out how many bytes fit into a row, if so many of them need `columns`
+    /// characters, and keeps the first one at the top.
+    pub fn fit_bytes(
+        &self,
+        room: f32,
+        columns: impl Fn(u64) -> usize,
+        width: &mut u64,
+        rows: &mut Scroll,
+    ) {
+        let fits = |width: &u64| columns(*width) as f32 * self.advance <= room;
+        let new = [16, 8, 4].into_iter().find(fits).unwrap_or(2);
+        if new != *width {
+            rows.top = rows.top * *width / new;
+            *width = new;
         }
     }
 

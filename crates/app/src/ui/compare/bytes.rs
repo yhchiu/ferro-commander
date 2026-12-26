@@ -1,16 +1,14 @@
 //! Two files of any kind, byte by byte.
 
-use super::{File, HEIGHT, Mark, write};
+use super::{File, Mark, write};
 use crate::{
     content::Blocks,
     format,
     i18n::{fill, t},
     theme::{Palette, palette},
-    ui::{complaint, scroll::Scroll, text_width},
+    ui::{complaint, scroll::Scroll, zoom::Look},
 };
-use egui::{
-    Color32, Context, FontId, Rect, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
-};
+use egui::{Color32, Context, Rect, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2};
 use ferro_core::{
     diff::{Runs, Search},
     sync::{Pair, Side},
@@ -115,23 +113,18 @@ impl ByteView {
         if let Some(error) = error {
             return complaint(ui, &format::error(error));
         }
-        let font = FontId::monospace(13.0);
-        let advance = text_width(ui, "0", font);
+        let look = Look::of(ui);
+        let (advance, height) = (look.advance, look.row);
         let total = self.runs.total;
         let digits = format!("{total:x}").len().max(8);
         // Two characters and a space for each byte, and then one for each.
-        let needed = |width: u64| (digits + 2 + 2 * (4 * width as usize + 1) + 3) as f32 * advance;
-        let width = match needed(16) + 16.0 <= ui.available_width() {
-            true => 16,
-            false => 8,
-        };
-        if width != self.width {
-            self.rows.top = self.rows.top * self.width / width;
-            self.width = width;
-        }
+        let needed = |width: u64| digits + 2 + 2 * (4 * width as usize + 1) + 3;
+        let room = ui.available_width() - 16.0;
+        look.fit_bytes(room, needed, &mut self.width, &mut self.rows);
+        let width = self.width;
         let count = total.div_ceil(width);
-        self.room = (ui.available_height() / HEIGHT).floor().max(1.0) as u64;
-        let area = self.rows.show(ui, count.saturating_sub(self.room), HEIGHT);
+        self.room = (ui.available_height() / height).floor().max(1.0) as u64;
+        let area = self.rows.show(ui, count.saturating_sub(self.room), height);
         let runs = self.runs.runs.iter();
         let places = runs.map(|run| run.start / width..run.end.div_ceil(width));
         if count > self.room {
@@ -148,20 +141,20 @@ impl ByteView {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
         ui.set_clip_rect(area);
         for row in 0..wanted.div_ceil(width) {
-            let top = area.top() + HEIGHT * row as f32;
+            let top = area.top() + height * row as f32;
             let start = offset + row * width;
             let place = |column: usize, characters: usize| {
                 let left = area.left() + column as f32 * advance;
-                let size = vec2(characters as f32 * advance + 1.0, HEIGHT);
+                let size = vec2(characters as f32 * advance + 1.0, height);
                 Rect::from_min_size(pos2(left, top), size)
             };
             let faint = palette(&ui).faint;
-            let font = FontId::monospace(13.0);
             let position = format!("{start:0digits$x}");
             let place_of_position = place(0, digits);
             let at = place_of_position.left_center();
             let anchor = egui::Align2::LEFT_CENTER;
-            ui.painter_at(area).text(at, anchor, position, font, faint);
+            ui.painter_at(area)
+                .text(at, anchor, position, look.font.clone(), faint);
             let bytes = Pair::of(|side| {
                 let from = (row * width) as usize;
                 let to = data[side].len().min(from + width as usize);
@@ -171,7 +164,7 @@ impl ByteView {
             let columns = Pair::new(digits + 2, digits + 2 + half + 3);
             for side in Side::BOTH {
                 let area = place(columns[side], half);
-                self.half(&mut ui, area, start, side, bytes, advance);
+                self.half(&mut ui, &look, area, start, side, bytes);
             }
         }
     }
@@ -180,11 +173,11 @@ impl ByteView {
     fn half(
         &mut self,
         ui: &mut Ui,
+        look: &Look,
         area: Rect,
         start: u64,
         side: Side,
         bytes: Pair<&[u8]>,
-        advance: f32,
     ) {
         let p = palette(ui);
         let color = match side {
@@ -224,7 +217,7 @@ impl ByteView {
             let bar = bar.with_max_x(bar.left() + 3.0);
             ui.painter().rect_filled(bar, 0.0, p.accent);
         }
-        write(ui, area, &text, &marks, &[], 0, advance);
+        write(ui, look, area, &text, &marks, &[], 0);
         if response.clicked() {
             let next = runs.partition_point(|run| run.end <= row.start);
             if next < runs.len() && is_here(next) {

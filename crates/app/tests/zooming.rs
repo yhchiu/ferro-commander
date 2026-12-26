@@ -3,7 +3,7 @@
 mod common;
 
 use common::{CTRL, CTRL_SHIFT, SHIFT, Window};
-use egui::{Event, Key, MouseWheelUnit, Rect, TouchPhase, vec2};
+use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, Rect, TouchPhase, vec2};
 use std::fs;
 
 const STEPS: [u32; 10] = [75, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -22,9 +22,27 @@ fn show(window: &mut Window, name: &str) {
     window.press(Key::F3);
 }
 
+fn edit(count: usize) -> Window {
+    let mut window = Window::new(&[("a.txt", &numbered(count))]);
+    window.select("a.txt");
+    window.press(Key::F4);
+    window
+}
+
+/// The numbers of the lines that the editor shows.
+fn edited(window: &Window) -> Vec<usize> {
+    let is_shown = |n: &usize| window.place_of_row(&format!("line {n}.")).is_some();
+    (1..=300).filter(is_shown).collect()
+}
+
 fn numbered(count: usize) -> String {
     let lines: Vec<_> = (1..=count).map(|n| format!("line {n}.")).collect();
     lines.join("\n")
+}
+
+/// Where a character of a row begins. All characters are as wide as the first ones.
+fn at(row: Rect, character: usize, count: usize) -> Pos2 {
+    row.left_center() + vec2(row.width() * character as f32 / count as f32, 0.0)
 }
 
 /// How large texts are, in percent. The interface has to stay as it is.
@@ -146,7 +164,7 @@ fn rows_have_enough_space_with_every_step() {
     // Bytes have no labels, but the same rows.
     window.press(Key::Num2);
     let top = |window: &Window, place: &str| window.place_of_drawn(place).top();
-    let height = top(&window, "00000010") - top(&window, "00000000");
+    let height = top(&window, "00000008") - top(&window, "00000000");
     assert!((height - 54.0).abs() < 0.6, "{height}");
 }
 
@@ -250,6 +268,24 @@ fn documents_and_bytes_grow_too() {
     window.clipboard.clear();
     window.event(Event::Copy);
     assert_eq!(window.clipboard, "23");
+
+    // There are fewer in a row if they do not fit, and the same one stays at the top.
+    window.press(Key::PageDown);
+    turn(&mut window, area, 20.0);
+    assert_eq!(zoom(&mut window), 300);
+    let first = |window: &Window| {
+        let is_shown = |at: &usize| window.is_drawn(&format!("{at:08x}"));
+        (0..200).map(|row| row * 8).find(is_shown).unwrap()
+    };
+    let start = first(&window);
+    assert!(start > 0x50, "{start}");
+    let characters = text.replace('\n', "·");
+    let shown: String = characters.chars().skip(start).take(8).collect();
+    let characters = window.place_of_drawn(&shown);
+    assert!(characters.right() < 1180.0, "{characters:?}");
+    window.picture("bytes-300");
+    window.press_with(CTRL, Key::Num0);
+    assert_eq!(first(&window), start / 16 * 16);
 }
 
 #[test]
@@ -335,4 +371,132 @@ fn the_end_of_wide_rows_can_be_reached() {
             assert!(place.right() < 1200.0, "{place:?}");
         }
     }
+}
+
+#[test]
+fn the_editor_grows_too() {
+    let mut window = edit(300);
+    let normal = window.place_of_row("line 5.").unwrap();
+    for _ in 0..3 {
+        window.press_with(CTRL, Key::Plus);
+    }
+    assert_eq!(zoom(&mut window), 150);
+    let larger = window.place_of_row("line 5.").unwrap();
+    assert!((larger.height() / normal.height() - 1.5).abs() < 0.08);
+    assert!((larger.width() / normal.width() - 1.5).abs() < 0.08);
+    window.picture("editor-150");
+    turn(&mut window, normal, 1.0);
+    assert_eq!(zoom(&mut window), 175);
+    assert_eq!(window.chosen("Size of texts"), "175 %");
+    assert!(window.has("Save") && !window.has("• changed"));
+
+    // A click finds the character with the smallest and the largest step.
+    for (notches, line) in [(-20.0, 7), (20.0, 4)] {
+        turn(&mut window, normal, notches);
+        let place = window.place_of_row(&format!("line {line}.")).unwrap();
+        window.click_at(at(place, 2, 7));
+        window.type_text("x");
+        let text = window.long_field().1;
+        assert_eq!(text.lines().nth(line - 1), Some(&*format!("lixne {line}.")));
+    }
+}
+
+#[test]
+fn the_editor_keeps_its_place() {
+    let mut window = edit(300);
+    // The cursor is far above.
+    let place = window.place_of_row("line 5.").unwrap();
+    window.hover(place.center());
+    window.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, -2000.0),
+        phase: TouchPhase::Move,
+        modifiers: Default::default(),
+    });
+    window.settle();
+    let first = edited(&window)[0];
+    assert!(first > 50, "{first}");
+    for key in [Key::Plus, Key::Plus, Key::Plus, Key::Minus, Key::Num0] {
+        window.press_with(CTRL, key);
+        assert!(edited(&window)[0].abs_diff(first) <= 1);
+    }
+
+    // The cursor stays in sight, also from the last visible row.
+    let last = *edited(&window).last().unwrap() - 1;
+    let row = format!("line {last}.");
+    let place = window.place_of_row(&row).unwrap();
+    window.click_at(at(place, 3, 7));
+    for _ in 0..8 {
+        window.press_with(CTRL, Key::Plus);
+        assert!(window.place_of_row(&row).is_some(), "{last}");
+    }
+    window.press_with(CTRL, Key::Num0);
+    assert!(window.place_of_row(&row).is_some());
+
+    // The end is still the end.
+    window.press_with(CTRL | Modifiers::CTRL, Key::End);
+    for key in [Key::Plus, Key::Minus, Key::Minus, Key::Minus] {
+        window.press_with(CTRL, key);
+        assert!(window.place_of_row("line 300.").is_some());
+    }
+}
+
+#[test]
+fn comparisons_grow_too() {
+    let window = Window::new(&[]);
+    let left = numbered(300).replace("line 7.", "the old line");
+    let right = numbered(300).replace("line 7.", "the new line");
+    fs::write(window.path("left").join("a.txt"), left).unwrap();
+    fs::write(window.path("right").join("a.txt"), right).unwrap();
+    let mut window = window.restart_with(["left", "right"]);
+    window.select("a.txt");
+    window.press_with(SHIFT, Key::F3);
+    let row = |window: &Window, n: usize| {
+        let places = window.places_of(&format!("line {n}."));
+        assert_eq!(places.len(), 2);
+        assert_eq!(places[0].y_range(), places[1].y_range(), "side by side");
+        places[0]
+    };
+    let normal = row(&window, 1);
+    for (steps, percent) in [(-30.0, 75), (30.0, 300)] {
+        turn(&mut window, normal, steps);
+        assert_eq!(zoom(&mut window), percent);
+        let (first, second) = (row(&window, 1), row(&window, 2));
+        assert!((first.bottom() - second.top()).abs() < 0.01);
+        assert!((first.height() - 18.0 * percent as f32 / 100.0).abs() < 0.6);
+        // Numbers are next to their lines, and end where these begin.
+        let number = window.place_of_drawn("2");
+        assert!(second.y_range().contains(number.center().y));
+        assert!((number.width() / 7.0 - percent as f32 / 100.0).abs() < 0.1);
+        let old = window.place_of("the old line");
+        let buttons = window.places_of("Copy to the right");
+        assert!(old.y_range().contains(buttons[0].center().y));
+        window.picture(&format!("comparing-{percent}"));
+    }
+    window.press_with(CTRL, Key::Num0);
+    assert_eq!(row(&window, 1), normal);
+    window.press_with(CTRL, Key::Plus);
+    assert_eq!(window.chosen("Size of texts"), "110 %");
+
+    window.click("Hex");
+    let height = |window: &Window| {
+        let place = |text| window.place_of_drawn(text).top();
+        place("00000010") - place("00000000")
+    };
+    let normal = height(&window);
+    let place = window.place_of_drawn("00000010");
+    for _ in 0..3 {
+        window.press_with(CTRL, Key::Plus);
+    }
+    assert_eq!(zoom(&mut window), 175);
+    assert!((height(&window) / normal - 175.0 / 110.0).abs() < 0.05);
+    window.picture("comparing-bytes");
+    turn(&mut window, place, 20.0);
+    assert!(window.is_drawn("00000004") && !window.is_drawn("00000002"));
+    let places = window.places_of("6c 69 6e 65  line");
+    assert!(
+        places.iter().all(|place| place.right() < 1180.0),
+        "{places:?}"
+    );
+    window.picture("comparing-bytes-300");
 }

@@ -10,6 +10,7 @@ use super::{
     icon_button, line, note,
     pane::select,
     primary_button,
+    zoom::{self, Look},
 };
 use crate::{
     app::Act,
@@ -21,15 +22,16 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, FontId, Frame, Id, Key, Label, Layout, Margin, Modifiers, Panel, Rangef, RichText,
-    ScrollArea, TextBuffer, TextEdit, TextStyle, Ui,
+    Align, FontId, Frame, Galley, Id, Key, Label, Layout, Margin, Modifiers, Panel, Rangef,
+    RichText, ScrollArea, TextBuffer, TextEdit, Ui,
     text::{CCursor, LayoutJob},
     text_selection::visuals::paint_text_selection,
+    vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
 use ferro_vfs::{Entry, ErrorKind, Need, VfsError};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 /// Larger texts make typing slow.
 const LIMIT: u64 = 8 << 20;
@@ -51,6 +53,37 @@ pub struct Editor {
     find: FindBar,
     go: GoBar,
     is_new: bool,
+    shown: Option<Shown>,
+}
+
+/// The text as it was on the screen the last time.
+struct Shown {
+    galley: Arc<Galley>,
+    zoom: f32,
+    /// How far it was scrolled, and what fits.
+    offset: f32,
+    height: f32,
+}
+
+impl Shown {
+    /// How far to scroll after the size of the text has changed. The row at the top stays
+    /// there, unless the cursor would get out of sight.
+    fn offset_for(&self, galley: &Galley, cursor: Option<CCursor>) -> f32 {
+        let top = self.galley.cursor_from_pos(vec2(0.0, self.offset));
+        let (old, new) = [&*self.galley, galley]
+            .map(|galley| galley.pos_from_cursor(top))
+            .into();
+        let hidden = ((self.offset - old.top()) / old.height()).clamp(0.0, 1.0);
+        let offset = new.top() + hidden * new.height();
+        let Some(cursor) = cursor else { return offset };
+        let was = self.galley.pos_from_cursor(cursor);
+        let was_visible = was.bottom() > self.offset && was.top() < self.offset + self.height;
+        let below = galley.pos_from_cursor(cursor).bottom() + 4.0 - self.height;
+        match was_visible {
+            true => offset.max(below),
+            false => offset,
+        }
+    }
 }
 
 /// What the user wants to do with changes when they leave.
@@ -97,6 +130,7 @@ impl Editor {
             find: FindBar::new("editor-find"),
             go: GoBar::new("editor-go"),
             is_new: true,
+            shown: None,
         }
     }
 
@@ -166,6 +200,7 @@ impl Editor {
     }
 
     fn keys(&mut self, ui: &Ui, acts: &mut Vec<Act>) {
+        acts.extend(zoom::keys(ui).map(Act::ZoomTexts));
         let command = Modifiers::COMMAND;
         let pressed = |modifiers: Modifiers, key: Key| {
             ui.input_mut(|input| input.consume_key(modifiers, key))
@@ -371,6 +406,9 @@ impl Editor {
                     ui.add_space(6.0);
                     syntaxes(ui, "editor-syntax", colors);
                 }
+                if self.document.is_some() {
+                    acts.extend(zoom::choose(ui).map(Act::ZoomTexts));
+                }
             });
         });
     }
@@ -413,7 +451,7 @@ impl Editor {
         );
     }
 
-    fn body(&mut self, ui: &mut Ui) {
+    fn body(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         if let Some(error) = &self.error {
             let text = if error.kind == ErrorKind::Unsupported {
                 fill(t().not_editable, &[&(LIMIT >> 20)])
@@ -426,6 +464,9 @@ impl Editor {
             ui.centered_and_justified(|ui| ui.spinner());
             return;
         };
+        let wheel = zoom::wheel(ui, ui.available_rect_before_wrap());
+        acts.extend(wheel.map(Act::ZoomTexts));
+        let look = Look::of(ui);
         let mut is_edited = false;
         let (colors, painter) = (&self.colors, &mut self.painter);
         let state = TextEdit::load_state(ui.ctx(), text_id());
@@ -434,9 +475,8 @@ impl Editor {
         let selection = selection.filter(|_| !has_keyboard);
         let mut layout = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
             let p = palette(ui);
-            let font = TextStyle::Monospace.resolve(ui.style());
             let color = ui.visuals().widgets.inactive.text_color();
-            let job = LayoutJob::simple(text.as_str().to_owned(), font, color, width);
+            let job = LayoutJob::simple(text.as_str().to_owned(), look.font.clone(), color, width);
             let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
             let Some(colors) = colors else {
                 return galley;
@@ -452,9 +492,9 @@ impl Editor {
             }
             galley
         };
-        ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+        let shown = ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             let edit = TextEdit::multiline(&mut document.text)
-                .font(TextStyle::Monospace)
+                .font(look.font.clone())
                 .layouter(&mut layout)
                 .frame(Frame::NONE)
                 .lock_focus(true)
@@ -476,6 +516,22 @@ impl Editor {
                 let place = place.translate(output.galley_pos.to_vec2());
                 ui.scroll_to_rect(place.expand(80.0), None);
             }
+            output
+        });
+        let (mut state, height) = (shown.state, shown.inner_rect.height());
+        let galley = shown.inner.galley;
+        if let Some(last) = self.shown.take().filter(|last| last.zoom != look.zoom) {
+            let cursor = shown.inner.state.cursor.char_range();
+            let offset = last.offset_for(&galley, cursor.map(|range| range.primary));
+            state.offset.y = offset.clamp(0.0, (shown.content_size.y - height).max(0.0));
+            state.store(ui.ctx(), shown.id);
+            ui.ctx().request_discard("the text has another size");
+        }
+        self.shown = Some(Shown {
+            galley,
+            zoom: look.zoom,
+            offset: state.offset.y,
+            height,
         });
         if is_edited {
             self.compare();
@@ -536,7 +592,7 @@ impl Page for Editor {
         }
         egui::CentralPanel::default()
             .frame(frame(8))
-            .show_inside(ui, |ui| self.body(ui));
+            .show_inside(ui, |ui| self.body(ui, acts));
         self.farewell(&ui.ctx().clone(), acts);
     }
 
