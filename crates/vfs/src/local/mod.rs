@@ -128,7 +128,7 @@ fn describe(name: String, path: &Path, meta: &fs::Metadata) -> Entry {
         link_target: if is_link {
             fs::read_link(path)
                 .ok()
-                .map(|target| names::from_os(target.as_os_str()))
+                .map(|target| os::link_text(&target))
         } else {
             None
         },

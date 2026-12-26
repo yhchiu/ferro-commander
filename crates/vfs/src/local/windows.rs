@@ -324,7 +324,20 @@ pub fn set_marks(path: &Path, readonly: Option<bool>, hidden: Option<bool>) -> R
     Ok(check(success)?)
 }
 
+/// What a link says. Relative ones have the same form as on other systems, so that copies
+/// lead somewhere there as well.
+pub fn link_text(target: &Path) -> String {
+    let text = names::from_os(target.as_os_str());
+    match target.has_root() {
+        true => text,
+        false => text.replace('\\', "/"),
+    }
+}
+
 pub fn create_symlink(path: &Path, target: &Path) -> Result<()> {
+    // With slashes, as links from servers and archives have, Windows creates the link, but
+    // cannot follow it.
+    let target = &names::to_os(&names::from_os(target.as_os_str()).replace('/', r"\"));
     // There are different links for folders.
     let place = path.parent().unwrap_or(path).join(target);
     let result = if place.is_dir() {

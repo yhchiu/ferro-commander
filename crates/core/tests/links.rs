@@ -194,8 +194,14 @@ mod symbolic {
 fn symbolic_links_need_a_right_on_windows() {
     let tree = Tree::new("in/a=1\nin/folder/c=3\nout/");
     for (name, inside) in [("a", "1"), ("folder", "3")] {
+        // Written as on servers and in archives.
         let (link, target) = (tree.path(&format!("out/{name}")), format!("../in/{name}"));
-        match LocalFs.create_symlink(&link, &target) {
+        let result = LocalFs.create_symlink(&link, &target);
+        if result.is_ok() {
+            let entry = LocalFs.stat(&link).unwrap();
+            assert_eq!(entry.link_target.as_deref(), Some(&*target));
+        }
+        match result {
             Ok(()) if name == "a" => assert_eq!(tree.read("out/a"), inside),
             Ok(()) => assert_eq!(tree.read("out/folder/c"), inside),
             // Wine has no links.

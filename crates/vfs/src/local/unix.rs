@@ -217,6 +217,11 @@ pub fn set_marks(_path: &Path, _readonly: Option<bool>, _hidden: Option<bool>) -
     Err(ErrorKind::Unsupported.into())
 }
 
+/// What a link says.
+pub fn link_text(target: &Path) -> String {
+    names::from_os(target.as_os_str())
+}
+
 pub fn create_symlink(path: &Path, target: &Path) -> Result<()> {
     std::os::unix::fs::symlink(target, path).map_err(|error| match error.raw_os_error() {
         // Nobody may create them where the file system has none.

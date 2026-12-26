@@ -8,6 +8,8 @@ What is new for people who use Ferro Commander. The first version with downloads
 - An installer for Windows, in English and Traditional Chinese. It works without
   administrator rights as well, updates older versions, and can remove your settings too when
   you uninstall. The zip that needs no installation stays
+- Fixed on Windows: symbolic links copied from servers and archives led nowhere if they were
+  relative, and those copied from Windows to servers did as well
 
 ## 1.8.0 (2026-12-26)
 
