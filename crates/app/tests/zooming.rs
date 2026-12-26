@@ -4,6 +4,7 @@ mod common;
 
 use common::{CTRL, CTRL_SHIFT, SHIFT, Window};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, Rect, TouchPhase, vec2};
+use ferro_app::settings::Settings;
 use std::fs;
 
 const STEPS: [u32; 10] = [75, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -479,6 +480,7 @@ fn comparisons_grow_too() {
     assert_eq!(window.chosen("Size of texts"), "110 %");
 
     window.click("Hex");
+    window.wait("the bytes", |window| window.is_drawn("00000010"));
     let height = |window: &Window| {
         let place = |text| window.place_of_drawn(text).top();
         place("00000010") - place("00000000")
@@ -499,4 +501,73 @@ fn comparisons_grow_too() {
         "{places:?}"
     );
     window.picture("comparing-bytes-300");
+}
+
+/// How large the interface is, in percent, in the settings and on the screen.
+fn interface(window: &mut Window) -> u32 {
+    let settings = &window.app().settings;
+    assert_eq!(settings.text_zoom, 1.0);
+    let zoom = settings.zoom;
+    assert_eq!(window.zoom_factor(), zoom);
+    (zoom * 100.0).round() as u32
+}
+
+#[test]
+fn the_interface_goes_through_the_steps_of_the_settings() {
+    let mut window = Window::new(&[("a.txt", "one")]);
+    let steps = [75, 90, 100, 110, 125, 150, 175, 200];
+    for _ in 0..3 {
+        window.press_with(CTRL, Key::Minus);
+    }
+    for step in steps {
+        assert_eq!(interface(&mut window), step);
+        window.press_with(CTRL, Key::Plus);
+    }
+    assert_eq!(interface(&mut window), 200, "it stops at the end");
+    for step in steps.into_iter().rev() {
+        assert_eq!(interface(&mut window), step);
+        window.press_with(CTRL, Key::Minus);
+    }
+    window.press_with(CTRL, Key::Num0);
+    assert_eq!(interface(&mut window), 100);
+
+    // The settings have the same steps, and the keys work there, too.
+    window.press_with(CTRL, Key::Comma);
+    window.press_with(CTRL, Key::Equals);
+    assert_eq!(window.chosen("Size"), "110 %");
+    // Clicks of tests only meet their target at 100 %.
+    window.press_with(CTRL, Key::Num0);
+    window.click_combo("Size");
+    window.picture("settings-zoom");
+    window.click("175 %");
+    assert_eq!(interface(&mut window), 175);
+    let mut window = window.restart();
+    assert_eq!(interface(&mut window), 175);
+}
+
+#[test]
+fn a_zoom_of_an_older_version_becomes_the_nearest_step() {
+    for (old, new) in [(1.3, 125), (0.5, 75), (3.0, 200), (1.4, 150)] {
+        let settings = Settings {
+            zoom: old,
+            ..Settings::default()
+        };
+        let mut window = Window::with_settings(&[], settings);
+        assert_eq!(interface(&mut window), new);
+    }
+}
+
+#[test]
+fn the_keys_for_the_zoom_are_in_the_list() {
+    let mut window = Window::new(&[]);
+    window.press(Key::F1);
+    window.type_text("size of");
+    assert!(window.has("Size of everything"));
+    assert!(window.has("Size of texts in files"));
+    assert_eq!(window.places_of("Ctrl+0").len(), 2);
+    assert_eq!(window.places_of("Ctrl+wheel").len(), 1);
+    window.picture("keys-fixed");
+    window.press_with(CTRL, Key::A);
+    window.type_text("wheel");
+    assert!(!window.has("Size of everything") && window.has("Ctrl+wheel"));
 }

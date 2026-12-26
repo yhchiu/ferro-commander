@@ -1,5 +1,5 @@
-//! How large texts are. This goes in steps, so that every size can be tested, and so that
-//! characters are only drawn for a few sizes.
+//! How large everything is, and texts on their own. This goes in steps, so that every size can
+//! be tested, and so that characters are only drawn for a few sizes.
 
 use super::{name_list, scroll::Scroll, text_width};
 use crate::i18n::t;
@@ -7,6 +7,9 @@ use egui::{
     ComboBox, Context, Event, FontId, Id, InputState, MouseWheelUnit, Rect, Ui,
     gui_zoom::kb_shortcuts,
 };
+
+/// For the whole window, in percent.
+pub const INTERFACE: &[u32] = &[75, 90, 100, 110, 125, 150, 175, 200];
 
 /// For texts in the viewer, the editor and the comparison, in percent.
 pub const TEXTS: &[u32] = &[75, 90, 100, 110, 125, 150, 175, 200, 250, 300];

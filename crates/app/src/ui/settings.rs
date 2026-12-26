@@ -6,6 +6,7 @@ use super::{
     dropdown,
     files::column_title,
     font_list, icon_button, line, note, toolbar_editor,
+    zoom::{self, INTERFACE},
 };
 use crate::{
     app::Act,
@@ -282,10 +283,13 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, sources: Sources) {
             (Theme::Dark, t().dark),
         ];
         dropdown(ui, id.with("theme"), t().theme, &mut settings.theme, themes);
-        let mut percent = (settings.zoom * 100.0).round() as u32;
+        let mut percent = zoom::percent(settings.zoom);
         let before = percent;
-        let names = ["75 %", "90 %", "100 %", "110 %", "125 %", "150 %", "200 %"];
-        let options = [75, 90, 100, 110, 125, 150, 200].into_iter().zip(names);
+        let names: Vec<_> = INTERFACE.iter().map(|step| format!("{step} %")).collect();
+        let options = INTERFACE
+            .iter()
+            .copied()
+            .zip(names.iter().map(String::as_str));
         dropdown(ui, id.with("zoom"), t().zoom, &mut percent, options);
         if percent != before {
             settings.zoom = percent as f32 / 100.0;

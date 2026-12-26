@@ -11,10 +11,11 @@ use crate::{
     keys::{Changes, Command, Keymap, Keys, change},
     theme::{self, palette},
 };
+use egui::gui_zoom::kb_shortcuts::{ZOOM_IN, ZOOM_OUT, ZOOM_RESET};
 use egui::{
     Align, Context, CornerRadius, Event, EventFilter, FontId, Frame, Id, Key, Layout, Margin,
-    Modifiers, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
-    WidgetInfo, WidgetType, vec2,
+    Modifiers, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
+    Vec2, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 
@@ -187,12 +188,24 @@ impl KeyList {
             if !std::mem::take(&mut is_first) {
                 ui.add_space(14.0);
             }
-            let title = RichText::new(title).font(theme::semibold(13.0));
-            ui.label(title.color(palette(ui).accent_text));
-            ui.add_space(4.0);
+            heading(ui, title);
             for command in commands {
                 self.row(ui, id.with(command), command, map, changes);
             }
+        }
+        let fixed = fixed_keys(&context);
+        let fixed = fixed.iter().filter(|(title, keys)| {
+            let mut texts = keys.iter().map(String::as_str).chain([*title]);
+            texts.any(|text| text.to_lowercase().contains(&wanted))
+        });
+        for (index, (title, keys)) in fixed.enumerate() {
+            if index == 0 {
+                if !std::mem::take(&mut is_first) {
+                    ui.add_space(14.0);
+                }
+                heading(ui, t().fixed_keys);
+            }
+            fixed_row(ui, title, keys);
         }
         if is_first {
             note(ui, t().nothing_found);
@@ -398,11 +411,22 @@ fn below<T>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> T) {
 
 /// Keys that can be changed. Returns whether they were clicked.
 fn chip(ui: &mut Ui, keys: &str) -> bool {
+    let response = keys_in_frame(ui, keys, Sense::click());
+    response.on_hover_text(t().change_keys).clicked()
+}
+
+fn keys_in_frame(ui: &mut Ui, keys: &str, sense: Sense) -> Response {
     let p = palette(ui);
     let font = FontId::monospace(12.0);
     let width = text_width(ui, keys, font.clone()) + 16.0;
-    let (area, response) = ui.allocate_exact_size(vec2(width.max(24.0), 22.0), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, keys));
+    let (area, response) = ui.allocate_exact_size(vec2(width.max(24.0), 22.0), sense);
+    let can_change = sense.senses_click();
+    let kind = if can_change {
+        WidgetType::Button
+    } else {
+        WidgetType::Label
+    };
+    response.widget_info(|| WidgetInfo::labeled(kind, true, keys));
     let is_active = response.hovered() || response.has_focus();
     let color = if is_active { p.accent } else { p.border };
     let radius = CornerRadius::same(theme::RADIUS - 2);
@@ -410,7 +434,43 @@ fn chip(ui: &mut Ui, keys: &str) -> bool {
     let painter = ui.painter();
     painter.rect(area, radius, p.surface, stroke, StrokeKind::Inside);
     line(ui, area, keys, font, p.dim, Align::Center);
-    response.on_hover_text(t().change_keys).clicked()
+    response
+}
+
+fn heading(ui: &mut Ui, title: &str) {
+    let title = RichText::new(title).font(theme::semibold(13.0));
+    ui.label(title.color(palette(ui).accent_text));
+    ui.add_space(4.0);
+}
+
+/// What nobody can change, since other programs have the same.
+fn fixed_keys(context: &Context) -> [(&'static str, Vec<String>); 2] {
+    let shortcuts = [ZOOM_IN, ZOOM_OUT, ZOOM_RESET];
+    let keys = shortcuts
+        .map(|keys| context.format_shortcut(&keys))
+        .to_vec();
+    let control = context.format_modifiers(Modifiers::COMMAND);
+    let wheel = fill(t().with_wheel, &[&control]);
+    let all = keys.iter().cloned().chain([wheel]).collect();
+    [(t().keys_for_zoom, keys), (t().keys_for_text_zoom, all)]
+}
+
+fn fixed_row(ui: &mut Ui, title: &str, keys: &[String]) {
+    let size = vec2(ui.available_width(), ROW);
+    let (area, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, title));
+    let inner = area.shrink2(vec2(8.0, 0.0));
+    let layout = Layout::right_to_left(Align::Center);
+    let mut ui_right = ui.new_child(UiBuilder::new().max_rect(inner).layout(layout));
+    ui_right.spacing_mut().item_spacing.x = 6.0;
+    // As far to the left as those that have a button beside them.
+    ui_right.add_space(30.0);
+    for keys in keys.iter().rev() {
+        keys_in_frame(&mut ui_right, keys, Sense::hover());
+    }
+    let place = inner.with_max_x(ui_right.min_rect().left() - 8.0);
+    let font = FontId::proportional(13.5);
+    line(ui, place, title, font, palette(ui).text, Align::Min);
 }
 
 /// It is only visible where the mouse or the keyboard is, since there is one for

@@ -693,6 +693,10 @@ texts! {
     theme: "Colours", "配色";
     zoom: "Size", "縮放";
     text_zoom: "Size of texts", "文字縮放";
+    fixed_keys: "Keys that stay as they are", "固定的按鍵";
+    keys_for_zoom: "Size of everything", "整個介面的縮放";
+    keys_for_text_zoom: "Size of texts in files", "檔案內文字的縮放";
+    with_wheel: "{0}+wheel", "{0}+滾輪";
     interface_font: "Font of the interface", "介面字型";
     text_font: "Font of texts", "文字字型";
     our_font: "Built in ({0})", "內建（{0}）";

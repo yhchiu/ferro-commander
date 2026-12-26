@@ -1050,6 +1050,10 @@ impl Window {
         Palette::of(self.harness.ctx.theme())
     }
 
+    pub fn zoom_factor(&self) -> f32 {
+        self.harness.ctx.zoom_factor()
+    }
+
     /// The fonts of a family, in the order in which characters are looked for.
     pub fn fonts(&self, family: &egui::FontFamily) -> Vec<String> {
         let context = &self.harness.ctx;
@@ -1073,6 +1077,7 @@ impl Window {
     }
 
     /// Where a text is that is only drawn, without a name for others.
+    #[track_caller]
     pub fn place_of_drawn(&self, text: &str) -> egui::Rect {
         self.find_drawn(text).expect("it is drawn")
     }

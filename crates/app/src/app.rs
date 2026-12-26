@@ -317,7 +317,10 @@ impl App {
         theme::install(context);
         Dragging::install(context);
         context.set_theme(egui::ThemePreference::from(settings.theme));
-        context.set_zoom_factor(settings.zoom.clamp(0.5, 3.0));
+        // Its steps would be others.
+        context.options_mut(|options| options.zoom_with_keyboard = false);
+        settings.zoom = Zoom::To(settings.zoom).apply(zoom::INTERFACE, 1.0);
+        context.set_zoom_factor(settings.zoom);
         settings.text_zoom = Zoom::To(settings.text_zoom).apply(zoom::TEXTS, 1.0);
         zoom::set_texts(context, settings.text_zoom);
 
@@ -407,8 +410,6 @@ impl App {
     /// Draws the window and does what the user wants.
     pub fn show(&mut self, ui: &mut Ui) {
         let context = self.context.clone();
-        // The keys for this belong to the library for windows.
-        self.settings.zoom = context.zoom_factor();
         self.has_menu = egui::Popup::is_any_open(&context) || ui::fields::has_menu(&context);
         ui::fields::keys(&context);
         // Not in the first frame, since the window may fail to appear.
@@ -454,6 +455,11 @@ impl App {
         dialogs.append(&mut self.dialogs);
         self.dialogs = dialogs;
         self.toasts.show(&context);
+        // Pages with texts have taken these keys already.
+        if let Some(zoom) = zoom::keys(ui) {
+            self.settings.zoom = zoom.apply(zoom::INTERFACE, self.settings.zoom);
+            context.set_zoom_factor(self.settings.zoom);
+        }
 
         if !acts.is_empty() {
             context.request_repaint();
