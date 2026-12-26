@@ -39,6 +39,7 @@ cat << EOF
 The files are not signed, so Windows warns before it starts the installer: “More info”
 leads to “Run anyway”. \`SHA256SUMS\` has the checksums of all files.
 
+[Older changes](https://github.com/yhchiu/ferro-commander/blob/$tag/CHANGELOG.md) ·
 [README](https://github.com/yhchiu/ferro-commander/blob/$tag/README.md) ·
 [正體中文說明](https://github.com/yhchiu/ferro-commander/blob/$tag/README.zh-TW.md)
 EOF
