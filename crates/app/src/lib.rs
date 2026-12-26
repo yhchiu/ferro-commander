@@ -10,6 +10,7 @@ mod content;
 pub mod crash;
 pub mod dragging;
 pub mod drives;
+pub mod fonts;
 mod format;
 pub mod grid;
 pub mod i18n;

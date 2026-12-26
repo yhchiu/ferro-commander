@@ -1,6 +1,8 @@
 //! Operates the window like a user, without a screen.
 #![allow(dead_code, reason = "not every test uses everything")]
 
+pub mod fonts;
+
 use egui::{Key, Modifiers, ViewportCommand, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
@@ -8,6 +10,7 @@ use ferro_app::{
     App, Options,
     dragging::{DragOut, Dragging, End},
     drives::Provider,
+    fonts::Place,
     placing::{Desktop, Look, Screen},
     plugins::Folders,
     programs::{self, Offer, Registered},
@@ -398,6 +401,7 @@ impl Window {
             drag_out: Some(Box::new(others.clone())),
             window: Some(Box::new(desktop.clone())),
             desktop: picture.is_some(),
+            fonts: Place::Folder(folder.path().join("fonts")),
         });
         let harness = Harness::builder()
             .with_size(picture.unwrap_or([1200.0, 760.0]))
@@ -1007,6 +1011,12 @@ impl Window {
 
     pub fn palette(&self) -> &'static Palette {
         Palette::of(self.harness.ctx.theme())
+    }
+
+    /// The fonts of a family, in the order in which characters are looked for.
+    pub fn fonts(&self, family: &egui::FontFamily) -> Vec<String> {
+        let context = &self.harness.ctx;
+        context.fonts(|fonts| fonts.definitions().families[family].clone())
     }
 
     /// The colour that a word is drawn with.

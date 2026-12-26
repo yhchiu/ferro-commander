@@ -5,10 +5,11 @@ use super::{
     dialogs::{Choice, buttons, field, field_with_hint, password_field, window},
     dropdown,
     files::column_title,
-    icon_button, line, note, toolbar_editor,
+    font_list, icon_button, line, note, toolbar_editor,
 };
 use crate::{
     app::Act,
+    fonts::{Fonts, Purpose},
     format,
     i18n::{Language, fill, t},
     network::Network,
@@ -35,6 +36,7 @@ pub struct Sources<'a> {
     pub settings: &'a Settings,
     pub orders: &'a Orders,
     pub network: &'a Network,
+    pub fonts: &'a Fonts,
     /// The folder of the active pane, if it is on this computer.
     pub here: Option<&'a str>,
     /// The folder with the settings.
@@ -246,7 +248,7 @@ fn content(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
             match category {
-                Category::Appearance => appearance(ui, id, settings, sources.kept_in),
+                Category::Appearance => appearance(ui, id, settings, sources),
                 Category::List => list(ui, id, settings, sources.orders, acts),
                 Category::Toolbar => {}
                 Category::Operations => operations(ui, id, settings),
@@ -265,7 +267,7 @@ fn fields(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, kept_in: Option<&Path>) {
+fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, sources: Sources) {
     fields(ui, |ui| {
         let languages = [
             (Language::Auto, t().like_system),
@@ -288,13 +290,35 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, kept_in: Option<&Pat
         if percent != before {
             settings.zoom = percent as f32 / 100.0;
         }
+        let (purpose, choice) = (Purpose::Interface, &mut settings.interface_font);
+        let (id_of_list, label) = (id.with("interface-font"), t().interface_font);
+        font_list::show(
+            ui,
+            id_of_list,
+            label,
+            "Inter",
+            purpose,
+            choice,
+            sources.fonts,
+        );
+        let (purpose, choice) = (Purpose::Texts, &mut settings.text_font);
+        let (id_of_list, label) = (id.with("text-font"), t().text_font);
+        font_list::show(
+            ui,
+            id_of_list,
+            label,
+            "Hack",
+            purpose,
+            choice,
+            sources.fonts,
+        );
     });
     ui.checkbox(&mut settings.keep_window, t().keep_window);
     note(ui, t().keep_window_note);
     ui.separator();
     ui.checkbox(&mut settings.sidebar, t().cmd_sidebar);
     ui.checkbox(&mut settings.function_keys, t().show_function_keys);
-    if let Some(folder) = kept_in {
+    if let Some(folder) = sources.kept_in {
         note(ui, fill(t().settings_folder, &[&folder.display()]));
     }
 }

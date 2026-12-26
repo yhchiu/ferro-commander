@@ -134,20 +134,21 @@ impl Region {
 pub fn find(region: Region) -> Vec<(String, FontData)> {
     let mut database = Database::new();
     database.load_system_fonts();
-    choose(&database, region)
-        .into_iter()
-        .filter_map(|id| {
-            // SAFETY: only wrong if someone changes a font file in place while
-            // the program runs. Installers replace the file instead.
-            let (data, index) = unsafe { database.make_shared_face_data(id) }?;
-            // The fonts stay until the program ends.
-            let data: &'static Arc<_> = Box::leak(Box::new(data));
-            let mut font = FontData::from_static(data.as_ref().as_ref());
-            font.index = index;
-            // Not only the name of the font: several files can have the same one.
-            Some((format!("system-{id}"), font))
-        })
-        .collect()
+    let chosen = choose(&database, region).into_iter();
+    // Not only the name of the font: several files can have the same one.
+    let open = |id| Some((format!("system-{id}"), open(&mut database, id)?));
+    chosen.filter_map(open).collect()
+}
+
+/// Opens a font without reading it into memory. It stays open until the program ends.
+pub fn open(database: &mut Database, id: ID) -> Option<FontData> {
+    // SAFETY: only wrong if someone changes a font file in place while the program runs.
+    // Installers replace the file instead.
+    let (data, index) = unsafe { database.make_shared_face_data(id) }?;
+    let data: &'static Arc<_> = Box::leak(Box::new(data));
+    let mut font = FontData::from_static(data.as_ref().as_ref());
+    font.index = index;
+    Some(font)
 }
 
 /// The best font for every sample that any font has.
@@ -181,7 +182,7 @@ fn choose(database: &Database, region: Region) -> Vec<ID> {
 
 /// Whether a font can draw a character. Some have only a picture in color for it,
 /// which would be shown as nothing.
-fn draws(face: &Face, character: char) -> bool {
+pub fn draws(face: &Face, character: char) -> bool {
     face.glyph_index(character)
         .is_some_and(|glyph| face.glyph_bounding_box(glyph).is_some())
 }

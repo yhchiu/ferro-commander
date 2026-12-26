@@ -14,6 +14,7 @@ pub mod extract;
 pub mod fields;
 pub mod files;
 pub mod find;
+mod font_list;
 pub mod history;
 pub mod jobs;
 pub mod keys;

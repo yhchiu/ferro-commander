@@ -2,12 +2,12 @@
 
 use crate::{
     archives::Archives,
-    background::Task,
     borrowed::Borrowed,
     clipboard::{self, Clipboard, Paste},
     crash,
     dragging::{DragOut, Dragging},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
+    fonts::{self, Fonts},
     format,
     i18n::{self, fill, t},
     jobs::{self, Jobs, Program, Then},
@@ -22,7 +22,7 @@ use crate::{
     settings::{Renaming, Settings, Storage, Theme, ThumbnailSize, View},
     source::{Item, Source},
     system,
-    system_fonts::{self, Region},
+    system_fonts::Region,
     tab::{Arrival, Row, Tab},
     theme,
     thumbnails::Thumbnails,
@@ -238,8 +238,10 @@ pub struct Options {
     pub drag_out: Option<Box<dyn DragOut>>,
     /// Knows where the window is.
     pub window: Option<Box<dyn Desktop>>,
-    /// Whether to use the fonts and the clipboard of the desktop.
+    /// Whether to use the clipboard of the desktop, and its fonts for missing characters.
     pub desktop: bool,
+    /// The fonts to choose from.
+    pub fonts: fonts::Place,
 }
 
 pub struct App {
@@ -291,7 +293,7 @@ pub struct App {
     is_leaving: bool,
     /// Whether other programs can take what the user is dragging.
     has_left: bool,
-    fonts: Option<Task<Vec<(String, egui::FontData)>>>,
+    fonts: Fonts,
     /// Whether the V key was seen going down, see [`App::paste_key`].
     v_is_down: bool,
     pasted: bool,
@@ -377,10 +379,14 @@ impl App {
             follower: Follower::new(&settings.window, options.window),
             is_leaving: false,
             has_left: false,
-            fonts: options.desktop.then(|| {
-                let region = Region::of(&i18n::locale(settings.language));
-                Task::start(context, move || Ok(system_fonts::find(region)))
-            }),
+            fonts: Fonts::new(
+                context,
+                options.fonts,
+                options
+                    .desktop
+                    .then(|| Region::of(&i18n::locale(settings.language))),
+                [settings.interface_font.clone(), settings.text_font.clone()],
+            ),
             v_is_down: false,
             pasted: false,
             may_quit: false,
@@ -441,6 +447,7 @@ impl App {
                 settings: &self.settings,
                 orders: &self.orders,
                 network: &self.network,
+                fonts: &self.fonts,
             };
             dialogs.retain_mut(|open| open.show(&context, sources, &mut acts));
         }
@@ -827,9 +834,9 @@ impl App {
 
     fn poll(&mut self) {
         let context = self.context.clone();
-        if let Some(Ok(fonts)) = self.fonts.as_ref().and_then(Task::poll) {
-            self.fonts = None;
-            context.set_fonts(theme::fonts(theme::Chosen::default(), fonts));
+        if let Some([interface, texts]) = self.fonts.poll(&context) {
+            self.settings.interface_font = interface;
+            self.settings.text_font = texts;
         }
         for side in 0..2 {
             // No matter how the user came there.
@@ -1445,6 +1452,8 @@ impl App {
         self.context
             .set_theme(egui::ThemePreference::from(new.theme));
         self.context.set_zoom_factor(new.zoom);
+        self.fonts
+            .set(&self.context, [&new.interface_font, &new.text_font]);
         self.jobs.set_parallel(new.parallel_jobs);
         self.network.proxy = new.proxy.clone();
         let off = new.plugins_off.keys().cloned().collect();
@@ -1539,6 +1548,7 @@ impl App {
             _ => String::new(),
         };
         let plugin = Some(path).filter(|path| path.ends_with(DLL_SUFFIX));
+        self.fonts.list(&self.context);
         self.open_dialog(Dialog::Settings(SettingsPage {
             category,
             plugin: plugin.unwrap_or_default(),
@@ -2513,6 +2523,7 @@ impl App {
             && self.borrowed.is_idle()
             && self.dialogs.iter().all(Open::is_idle)
             && self.network.is_idle()
+            && self.fonts.is_idle()
             && self.thumbnails.is_idle()
             && self.pages.iter().all(|page| page.is_idle())
             && !self.quick_view.as_ref().is_some_and(QuickView::is_busy)

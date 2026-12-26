@@ -185,6 +185,7 @@ fn main() -> ExitCode {
         drag_out: None,
         window: desktop,
         desktop: true,
+        fonts: ferro_app::fonts::Place::System,
     };
     if arguments.renderer == Renderer::Software {
         return software(viewport, start, options);

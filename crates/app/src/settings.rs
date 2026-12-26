@@ -1,6 +1,7 @@
 //! What the program remembers between runs.
 
 use crate::{
+    fonts,
     i18n::Language,
     keys,
     orders::{self, Order},
@@ -166,6 +167,10 @@ pub struct Settings {
     pub zoom: f32,
     /// For the contents of files. It does not depend on the other one.
     pub text_zoom: f32,
+    /// `None` is ours.
+    pub interface_font: Option<fonts::Choice>,
+    /// For the contents of files.
+    pub text_font: Option<fonts::Choice>,
     pub show_hidden: bool,
     pub compact: bool,
     /// How lists are sorted until the user changes it.
@@ -282,6 +287,8 @@ impl Default for Settings {
             theme: Theme::System,
             zoom: 1.0,
             text_zoom: 1.0,
+            interface_font: None,
+            text_font: None,
             show_hidden: false,
             compact: false,
             usual_order: Order::default(),
@@ -618,6 +625,10 @@ mod tests {
             language: Language::TraditionalChinese,
             theme: Theme::Dark,
             text_zoom: 1.5,
+            text_font: Some(fonts::Choice {
+                family: "Some Mono".into(),
+                files: vec!["/some/mono.ttf".into()],
+            }),
             ask_for_large_files: false,
             large_file: 5000,
             favorites: vec![VPath::new("/a b")],

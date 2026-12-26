@@ -693,6 +693,12 @@ texts! {
     theme: "Colours", "配色";
     zoom: "Size", "縮放";
     text_zoom: "Size of texts", "文字縮放";
+    interface_font: "Font of the interface", "介面字型";
+    text_font: "Font of texts", "文字字型";
+    our_font: "Built in ({0})", "內建（{0}）";
+    font_sample: "AaBbCc 0O 1Il| 繁體 简体 àéñ", "AaBbCc 0O 1Il| 繁體中文 简体 àéñ";
+    font_is_missing: "This computer does not have this font. The one that is built in is used instead.", "這部電腦沒有這個字型，目前使用內建的字型。";
+    search_fonts: "Search fonts", "搜尋字型";
     like_system: "Like the system", "跟隨系統";
     light: "Light", "淺色";
     dark: "Dark", "深色";
