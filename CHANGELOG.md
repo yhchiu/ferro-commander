@@ -1,0 +1,80 @@
+# Changelog
+
+What is new for people who use Ferro Commander. The first version with downloads is 1.9.0.
+
+## 1.9.0 (2026-12-26)
+
+- Downloads for every version, with checksums
+- An installer for Windows, in English and Traditional Chinese. It works without
+  administrator rights as well, updates older versions, and can remove your settings too when
+  you uninstall. The zip that needs no installation stays
+
+## 1.8.0 (2026-12-26)
+
+- Choose the font of the interface and the font of texts
+- Make texts larger or smaller on their own in the viewer, the editor and the comparison, with
+  Ctrl and the mouse wheel or `+`, `-` and `0`
+- Characters of more languages, if a font on the computer has them
+- Everything stays reachable in small windows
+- Fixed: comparing two files as bytes sometimes started below the first rows
+
+## 1.7.1 (2026-12-26)
+
+- Fixed: without OpenGL, or if the window was minimized or behind others, closing it lost
+  unsaved changes and stopped copies without a question
+
+## 1.7.0 (2026-12-25)
+
+- Select files with the mouse as elsewhere: click, Ctrl, Shift, and a frame around them
+- Make columns wider, and choose the order that folders have at first. Each folder keeps its own
+- Select and copy text in the viewer, and in fields with a menu
+- The viewer shows documents in Markdown
+- The window and all tabs come back the way they were left. Tabs on servers wait until you want
+  to connect
+
+## 1.6.1 (2026-12-25)
+
+- Synchronising folders asks before it downloads files that are only in the cloud
+
+## 1.6.0 (2026-12-25)
+
+- Storage that is compatible with Amazon S3
+- Google Drive, OneDrive and Dropbox through rclone, with login in the browser
+- Files that are only in the cloud are marked, and not downloaded without a question
+
+## 1.5.0 (2026-12-24)
+
+- Permissions, times and attributes of many items at once. Copies keep them
+- Symbolic and hard links, the contents of the trash, and encrypted drives (LUKS) on Linux
+- Drag files to other programs on Linux
+- Texts of any length and SVG pictures in the viewer
+- Settings next to the program, for USB drives
+
+## 1.4.0 (2026-12-24)
+
+- Synchronise folders, find duplicates, calculate and verify checksums
+- Compare two files, and merge the differences of texts
+- Programs in colours, replacing, and going to a line in the editor
+- Cut files into parts and put them together again
+
+## 1.3.0 (2026-12-24)
+
+- Archives like folders: open, search, extract, make, change and test them
+
+## 1.2.0 (2026-12-23)
+
+- SFTP, NFS and WebDAV, and proxy servers
+- Install, turn off and remove plugins in the settings
+
+## 1.1.0 (2026-12-23)
+
+- Views with names only and with thumbnails, a list of all files in subfolders, and quick view
+- Resume interrupted copies, and verify them
+- Change names in the list, other programs for files, and keys and a toolbar of your own
+- Locked and named tabs
+- Drag files to other programs on Windows
+
+## 1.0.1 (2026-12-23)
+
+- Overwriting a file keeps the old one until the new one is complete, also on FTP servers
+- A report if the program crashes, which stays on the computer

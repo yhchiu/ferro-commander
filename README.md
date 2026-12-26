@@ -66,11 +66,20 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 
 ## Systems
 
+[All downloads](https://github.com/yhchiu/ferro-commander/releases), and
+[what is new in each version](CHANGELOG.md):
+
 | System | Oldest version | Package |
 |--------|----------------|---------|
 | Debian, Ubuntu and relatives, 64 bit | Debian 10 | `ferro-commander_*_amd64.deb` |
-| Windows, 64 bit | Windows 7 | `ferro-commander-*-windows-x86_64.zip`, needs no installation |
-| Windows, 32 bit | Windows 7 | `ferro-commander-*-windows-i686.zip`, needs no installation |
+| Windows, 64 bit | Windows 7 | `ferro-commander-*-windows-x86_64-setup.exe`, or the `.zip`, which needs no installation |
+| Windows, 32 bit | Windows 7 | `ferro-commander-*-windows-i686-setup.exe`, or the `.zip` |
+
+The installer works for everybody on the computer, or without administrator rights only for
+you. It replaces an older version and leaves your settings alone. It is not signed, so
+Windows warns before it starts: “More info” leads to “Run anyway”. `SHA256SUMS` on the page
+with the downloads has their checksums. To install without questions, use
+`/S`, with `/AllUsers` or `/CurrentUser`, and `/D=C:\Some folder` at the end.
 
 The Windows version runs on Windows Server 2012. For Windows 7 it was tested with
 Wine set to that version, and each function it asks for when it starts is known
@@ -139,7 +148,7 @@ scripts/build-windows.sh i686
 ```
 
 The first needs Docker, as it builds in Debian 10. The others run on Linux and
-need MinGW-w64, curl, 7z, zip, unzip and `pip install pefile`.
+need MinGW-w64, Wine, curl, 7z, zip, unzip and `pip install pefile`.
 [ADR 0002](docs/adr/0002-windows-7-through-win7-targets.md) tells how programs
 for Windows 7 are possible with a current Rust.
 
@@ -155,6 +164,15 @@ for Windows 7 are possible with a current Rust.
 | `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
 | `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, loads its plugins and copies files with it, also out of an archive | Docker |
 | `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7, loads its plugins, copies a file with it and opens a RAR archive | Wine, Xvfb, xdotool, ImageMagick |
+| `scripts/test-installer.sh INSTALLER` | Installs, updates and removes the program in Wine | The same |
+| `scripts/test-installer.ps1 FOLDER` | The same with both installers on a real Windows | A Windows that is thrown away afterwards |
+
+GitHub runs them for every push, except those that need a virtual machine or a desktop.
+
+To make a release, raise the version in `Cargo.toml`, describe it in `CHANGELOG.md`, and push
+a tag such as `v1.2.3`. After all checks have passed, the packages appear among the
+[releases](https://github.com/yhchiu/ferro-commander/releases). A tag such as `v1.2.3-rc.1`
+makes one that is only for testing.
 
 ## How it is made
 

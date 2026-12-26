@@ -1,0 +1,47 @@
+name: Release
+
+# A tag for a version, such as v1.2.3, makes a release with its packages after all checks
+# have passed. A tag such as v1.2.3-rc.1 makes one that is only for testing.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  # Before anything that takes long.
+  notes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/release-notes.sh "$GITHUB_REF_NAME"
+
+  checks:
+    needs: notes
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      # The same files that the checks have used.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '{debian-package,windows-package-*,windows-installer-{x86_64,i686}}'
+          path: files
+          merge-multiple: true
+      - run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          cd files
+          [ "$(ls | wc -l)" = 5 ]
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          case $GITHUB_REF_NAME in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag $kind \
+            --title "Ferro Commander ${GITHUB_REF_NAME#v}" --notes-file ../notes.md -- *
+        env:
+          GH_TOKEN: ${{ github.token }}

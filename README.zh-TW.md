@@ -52,11 +52,18 @@
 
 ## 支援的系統
 
+請到[發佈頁](https://github.com/yhchiu/ferro-commander/releases)下載：
+
 | 系統 | 最舊版本 | 套件 |
 |------|----------|------|
 | Debian、Ubuntu 及其衍生版，64 位元 | Debian 10 | `ferro-commander_*_amd64.deb` |
-| Windows，64 位元 | Windows 7 | `ferro-commander-*-windows-x86_64.zip`，免安裝 |
-| Windows，32 位元 | Windows 7 | `ferro-commander-*-windows-i686.zip`，免安裝 |
+| Windows，64 位元 | Windows 7 | `ferro-commander-*-windows-x86_64-setup.exe`，或免安裝的 `.zip` |
+| Windows，32 位元 | Windows 7 | `ferro-commander-*-windows-i686-setup.exe`，或免安裝的 `.zip` |
+
+安裝程式可以安裝給所有使用者，沒有系統管理員權限時也能只安裝給自己。安裝新版會取代舊版，
+並保留您的設定。安裝程式沒有數位簽章，所以 Windows 會先警告：按「其他資訊」，再按「仍要執行」。
+發佈頁的 `SHA256SUMS` 是各檔案的校驗碼。要略過所有詢問，請用 `/S`，搭配 `/AllUsers` 或
+`/CurrentUser`，並可在最後加上 `/D=C:\某個資料夾`。
 
 Windows 版可在 Windows Server 2012 上執行。Windows 7 的部分以設定成該版本的 Wine
 測試過，也逐一確認了它啟動時用到的系統函式在 Windows 7 都存在，但還沒有人在真正的
@@ -121,7 +128,7 @@ scripts/build-windows.sh i686
 ```
 
 第一個在 Debian 10 容器中建置，需要 Docker。後兩個在 Linux 上執行，需要 MinGW-w64、
-curl、zip、unzip 與 `pip install pefile`。
+Wine、curl、7z、zip、unzip 與 `pip install pefile`。
 
 測試方式、程式架構與外掛的寫法請見[英文說明](README.md#checks)。
 
