@@ -29,6 +29,8 @@ pub struct ByteView {
     room: u64,
     /// The difference that the user is at.
     current: Option<usize>,
+    /// It has to be visible, once it is known how much fits on the screen.
+    has_moved: bool,
 }
 
 impl ByteView {
@@ -45,6 +47,7 @@ impl ByteView {
             width: 16,
             room: 0,
             current: None,
+            has_moved: false,
         }
     }
 
@@ -63,8 +66,7 @@ impl ByteView {
             context.request_repaint_after(Duration::from_millis(150));
         }
         if self.current.is_none() && !self.runs.runs.is_empty() {
-            self.current = Some(0);
-            self.reveal();
+            (self.current, self.has_moved) = (Some(0), true);
         }
     }
 
@@ -75,8 +77,7 @@ impl ByteView {
     pub fn go(&mut self, step: isize) {
         let next = self.current.and_then(|at| at.checked_add_signed(step));
         if let Some(next) = next.filter(|&at| at < self.runs.runs.len()) {
-            self.current = Some(next);
-            self.reveal();
+            (self.current, self.has_moved) = (Some(next), true);
         }
     }
 
@@ -124,6 +125,9 @@ impl ByteView {
         let width = self.width;
         let count = total.div_ceil(width);
         self.room = (ui.available_height() / height).floor().max(1.0) as u64;
+        if std::mem::take(&mut self.has_moved) {
+            self.reveal();
+        }
         let area = self.rows.show(ui, count.saturating_sub(self.room), height);
         let runs = self.runs.runs.iter();
         let places = runs.map(|run| run.start / width..run.end.div_ceil(width));
@@ -224,5 +228,52 @@ impl ByteView {
                 self.current = Some(next);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{theme, ui::zoom::set_texts};
+    use egui::RawInput;
+    use ferro_core::Location;
+    use ferro_vfs::{LocalFs, Vfs};
+    use std::{fs, sync::Arc};
+
+    #[test]
+    fn what_can_be_seen_is_not_scrolled_to() {
+        let folder = tempfile::tempdir().unwrap();
+        // How far the view is after all differences were known before it was drawn first.
+        let top = |difference: usize| {
+            let files = Pair::of(|side| {
+                let mut bytes = vec![0; 16 * 1000];
+                bytes[difference] = side as u8;
+                let path = folder.path().join(format!("{side:?}"));
+                fs::write(&path, bytes).unwrap();
+                let path = LocalFs::from_native(&path);
+                let entry = LocalFs.stat(&path).unwrap();
+                let place = Location::new(Arc::new(LocalFs), path);
+                File { place, entry }
+            });
+            let context = Context::default();
+            context.set_fonts(theme::fonts(theme::Chosen::default(), Vec::new()));
+            set_texts(&context, 1.0);
+            let mut view = ByteView::new(&files, &context);
+            while view.search.is_some() {
+                view.poll(&context);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(view.position(), (Some(0), 1));
+            for _ in 0..2 {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 600.0))),
+                    ..Default::default()
+                };
+                _ = context.run_ui(input, |ui| view.show(ui));
+            }
+            view.rows.top * view.width
+        };
+        assert_eq!(top(16 * 3), 0);
+        assert_eq!(top(16 * 500), 16 * (500 - ABOVE));
     }
 }
