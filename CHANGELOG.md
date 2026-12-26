@@ -10,6 +10,7 @@ What is new for people who use Ferro Commander. The first version with downloads
   you uninstall. The zip that needs no installation stays
 - Fixed on Windows: symbolic links copied from servers and archives led nowhere if they were
   relative, and those copied from Windows to servers did as well
+- Fixed: the viewer did not show the end of large files that something was still written to
 
 ## 1.8.0 (2026-12-26)
 

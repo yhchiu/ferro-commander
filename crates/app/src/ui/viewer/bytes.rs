@@ -144,7 +144,8 @@ pub struct Bytes {
     /// In a row.
     width: u64,
     place: Location,
-    size: u64,
+    /// How large the file is, as far as is known.
+    pub size: u64,
     blocks: Blocks,
     rows: Scroll,
     found: Option<Range<u64>>,

@@ -145,8 +145,8 @@ pub struct Sheet {
     entry: Entry,
     /// `None` until the start of the file is known.
     mode: Option<Mode>,
-    /// Finds out what the file is. `None` means that it is no text.
-    look: Option<Task<Option<Reading>>>,
+    /// Finds out what the file is, and its size. `None` means that it is no text.
+    look: Option<Task<(Option<Reading>, u64)>>,
     text: Part<Reading>,
     /// As soon as there is a text. Long ones have none.
     colors: Option<Colors>,
@@ -179,6 +179,15 @@ pub struct Sheet {
 fn read_long(place: &Location, size: u64, start: &[u8]) -> Reading {
     let text = LongText::new(place.clone(), size, start, None);
     Reading::Long(Box::new(Long::new(place.clone(), text)))
+}
+
+/// How large a file is now. Lists tell this less exactly while something is still written:
+/// the ones of Windows are behind until the file is closed. Asking a server costs too much.
+fn size_now(place: &Location, listed: u64) -> u64 {
+    match place.fs.native_path(&place.path) {
+        Some(_) => place.fs.stat(&place.path).map_or(listed, |now| now.size),
+        None => listed,
+    }
 }
 
 fn broken(error: ImageError) -> VfsError {
@@ -289,6 +298,7 @@ impl Sheet {
         let (place, asks, size) = (self.place.clone(), self.asks, self.entry.size);
         self.text = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
             get_ready(&place, asks, wish)?;
+            let size = size_now(&place, size);
             let go_on = |_: &[u8]| !wish.is_gone();
             if size > TEXT_LIMIT {
                 let (data, _) = content::read_start(&place, BLOCK, go_on)?;
@@ -300,14 +310,16 @@ impl Sheet {
     }
 
     /// Reads the file as text, but only its start if it is none.
-    fn look(&self, ui: &Ui) -> Task<Option<Reading>> {
+    fn look(&self, ui: &Ui) -> Task<(Option<Reading>, u64)> {
         let (place, asks, size) = (self.place.clone(), self.asks, self.entry.size);
         Task::start_with(ui.ctx(), move |wish| {
             get_ready(&place, asks, wish)?;
+            let size = size_now(&place, size);
             if size > TEXT_LIMIT {
                 let go_on = |_: &[u8]| !wish.is_gone();
                 let (data, _) = content::read_start(&place, BLOCK, go_on)?;
-                return Ok((!is_binary(&data)).then(|| read_long(&place, size, &data)));
+                let text = (!is_binary(&data)).then(|| read_long(&place, size, &data));
+                return Ok((text, size));
             }
             let mut is_text = true;
             let go_on = |data: &[u8]| {
@@ -316,14 +328,11 @@ impl Sheet {
             };
             let result = content::read_start(&place, TEXT_LIMIT, go_on);
             if !is_text {
-                return Ok(None);
+                return Ok((None, size));
             }
             let (data, is_complete) = result?;
-            Ok(Some(Reading::Short(content::Text::new(
-                data,
-                is_complete,
-                None,
-            ))))
+            let text = content::Text::new(data, is_complete, None);
+            Ok((Some(Reading::Short(text)), size))
         })
     }
 
@@ -435,9 +444,12 @@ impl Sheet {
         } else if let Some(look) = &self.look {
             if let Some(result) = look.poll() {
                 self.look = None;
+                if let Ok((_, size)) = &result {
+                    self.bytes.size = *size;
+                }
                 self.mode = Some(match result {
-                    Ok(None) => Mode::Bytes,
-                    Ok(Some(text)) => {
+                    Ok((None, _)) => Mode::Bytes,
+                    Ok((Some(text), _)) => {
                         self.text = Part::Ready(text);
                         match self.is_document() {
                             true => Mode::Document,
@@ -657,7 +669,7 @@ impl Sheet {
 
     /// What there is to say about the file.
     pub fn facts(&self) -> Vec<String> {
-        let mut facts = vec![format::size(self.entry.size)];
+        let mut facts = vec![format::size(self.bytes.size)];
         if self.copying.is_some() {
             facts.insert(0, t().copying_text.to_owned());
         }

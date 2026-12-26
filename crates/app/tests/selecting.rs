@@ -278,6 +278,21 @@ fn a_little_of_a_huge_file_can_be_copied() {
     assert_eq!(copied(&mut window), "end");
 }
 
+/// Such as a log. The lists of Windows are behind as long as it is open.
+#[test]
+fn what_was_written_after_the_list_is_seen() {
+    let mut window = Window::new(&[("a.bin", "one\0")]);
+    window.select("a.bin");
+    let mut file = fs::File::options();
+    let mut file = file.append(true).open(window.path("left/a.bin")).unwrap();
+    file.write_all(b"two").unwrap();
+    window.press(Key::F3);
+    window.press(Key::End);
+    assert!(window.is_drawn("one·two"), "{}", window.text());
+    window.press_with(CTRL, Key::A);
+    assert_eq!(copied(&mut window), "6f 6e 65 00 74 77 6f");
+}
+
 #[test]
 fn the_quick_view_shares_the_keyboard_with_the_list() {
     let mut window = Window::new(&[("a.txt", "one two"), ("b.txt", "three")]);
