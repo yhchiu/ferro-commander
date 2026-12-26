@@ -1,30 +1,44 @@
 name: CI
 
-# Runs only when somebody asks for it: in the Actions tab, or with
-# `gh workflow run ci.yml`.
+# Also runs before a release, which `release.yml` starts, and when somebody asks
+# for it in the Actions tab. Only then the packages are kept.
 on:
+  push:
+    branches: [master]
+    paths-ignore: ['docs/**', '**.md']
+  pull_request:
+    paths-ignore: ['docs/**', '**.md']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
+
+# Nobody waits for the checks of something that has been replaced.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: scripts/check.sh
 
   servers:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y 7zip genisoimage libarchive-tools lzip unrar zip zstd
       - run: scripts/integration-tests.sh
 
   system:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           sudo apt-get update
           sudo apt-get install -y cryptsetup-bin dbus-daemon e2fsprogs gnome-keyring udisks2
@@ -34,22 +48,29 @@ jobs:
   windows-tests:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cargo test --workspace
 
   debian-package:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: scripts/build-deb.sh
       - run: mkdir pictures && scripts/test-deb.sh dist/*.deb debian:10 pictures
       - run: scripts/test-deb.sh dist/*.deb ubuntu:24.04 pictures
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: debian-pictures
+          path: pictures/*.png
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         with:
           name: debian-package
-          path: |
-            dist/*.deb
-            pictures/*.png
+          path: dist/*.deb
+          compression-level: 0
+          retention-days: 3
 
   windows-package:
     runs-on: ubuntu-24.04
@@ -58,7 +79,7 @@ jobs:
       matrix:
         arch: [x86_64, i686]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
@@ -66,9 +87,16 @@ jobs:
             wine wine32:i386 wine64 xvfb xdotool imagemagick
       - run: scripts/build-windows.sh ${{ matrix.arch }}
       - run: mkdir pictures && scripts/test-windows.sh dist/*.zip pictures
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: windows-pictures-${{ matrix.arch }}
+          path: pictures/*.png
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         with:
           name: windows-package-${{ matrix.arch }}
-          path: |
-            dist/*.zip
-            pictures/*.png
+          path: dist/*.zip
+          compression-level: 0
+          retention-days: 3
