@@ -119,12 +119,24 @@ mod permissions {
         std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
     }
 
+    /// Folders have to come before what is in them. They are open while this looks inside,
+    /// since only the administrator could do that otherwise.
     fn modes(tree: &Tree, names: &[&str]) -> Vec<String> {
-        let mode = |name: &&str| LocalFs.stat(&tree.path(name)).unwrap().mode.unwrap();
-        names
-            .iter()
-            .map(|name| format!("{:o}", mode(name)))
-            .collect()
+        let mut folders = Vec::new();
+        let mut modes = Vec::new();
+        for name in names {
+            let mode = LocalFs.stat(&tree.path(name)).unwrap().mode.unwrap();
+            modes.push(format!("{mode:o}"));
+            let path = tree.native(name);
+            if path.is_dir() {
+                set(&path, mode | 0o700);
+                folders.push((path, mode));
+            }
+        }
+        for (path, mode) in folders.iter().rev() {
+            set(path, *mode);
+        }
+        modes
     }
 
     /// Not even the administrator gets into a folder without permission.

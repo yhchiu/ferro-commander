@@ -18,7 +18,9 @@ export LC_ALL=C.UTF-8
 export WINEPREFIX="$work/wine" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree=;mshtml='
 Xvfb -displayfd 3 -screen 0 1280x800x24 3> "$work/display" 2> /dev/null &
 screen=$!
-trap 'wineserver -k || true; kill $screen; rm -rf "$work"' EXIT
+# Also shows what was on the screen if something does not work.
+trap '[ $? = 0 ] || import -window root "$pictures/$name-failed.png" || true
+    wineserver -k || true; kill $screen; rm -rf "$work"' EXIT
 while [ ! -s "$work/display" ]; do sleep 0.1; done
 DISPLAY=:$(cat "$work/display")
 export DISPLAY
@@ -36,10 +38,11 @@ for plugin in archive ftp nfs rclone s3 sftp smb webdav; do
         exit 1
     }
 done
+# From here on, programs that do not end are stopped, because nobody would see that.
 mkdir "$drive/left" "$drive/right"
 echo content > "$drive/left/file.txt"
 cp "$samples/rar5-solid.rar" "$drive/sample.rar"
-wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\left' 'C:\right' &
+timeout 90 wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\left' 'C:\right' &
 program=$!
 find_window() {
     for _ in $(seq 80); do
@@ -70,7 +73,7 @@ grep -q '"show_hidden": true' "$drive/config/settings.json"
 
 # 7-Zip opens the archive.
 mkdir "$drive/unpacked"
-wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\sample.rar' 'C:\unpacked' &
+timeout 90 wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\sample.rar' 'C:\unpacked' &
 program=$!
 find_window
 press ctrl+a F5 Return
@@ -84,7 +87,7 @@ wait $program
 # Whoever closes the window with a changed text is asked, also without OpenGL.
 mkdir "$drive/texts"
 echo ' text' > "$drive/texts/file.txt"
-wine "$work/$name/ferrocmd.exe" --renderer software --config 'C:\config' 'C:\texts' 'C:\right' &
+timeout 90 wine "$work/$name/ferrocmd.exe" --renderer software --config 'C:\config' 'C:\texts' 'C:\right' &
 program=$!
 find_window
 press Down F4 n e w alt+F4
@@ -97,7 +100,7 @@ wait $program
 
 # With its settings next to it.
 touch "$work/$name/portable.txt"
-wine "$work/$name/ferrocmd.exe" 'C:\left' 'C:\right' &
+timeout 90 wine "$work/$name/ferrocmd.exe" 'C:\left' 'C:\right' &
 program=$!
 find_window
 press ctrl+h ctrl+q

@@ -24,6 +24,13 @@ docker run --rm --interactive --network host \
     "$image" sh -eu <<'INSIDE'
 . /etc/os-release
 echo "$PRETTY_NAME"
+# Shows what was on the screen if something does not work. A program that does not end gets
+# stopped, because nobody would see that.
+trap '[ $? = 0 ] || import -window root "/pictures/$ID-$VERSION_ID-failed.png" || true' EXIT
+start() {
+    timeout 60 ferrocmd "$@" 2> /tmp/log &
+    program=$!
+}
 if [ "$ID $VERSION_ID" = 'debian 10' ]; then
     printf 'deb http://archive.debian.org/%s main\n' \
         'debian buster' 'debian-security buster/updates' > /etc/apt/sources.list
@@ -52,8 +59,7 @@ Xvfb -displayfd 3 -screen 0 1280x800x24 3> /tmp/display > /dev/null 2>&1 &
 while [ ! -s /tmp/display ]; do sleep 0.1; done
 DISPLAY=:$(cat /tmp/display)
 export DISPLAY FERRO_LOG=info
-ferrocmd /tmp/left /tmp/right 2> /tmp/log &
-program=$!
+start /tmp/left /tmp/right
 find_window() {
     for _ in $(seq 40); do
         window=$(xdotool search --onlyvisible --name 'Ferro Commander' || true)
@@ -84,8 +90,7 @@ grep -q '"show_hidden": true' "$HOME/.config/ferro-commander/settings.json"
 
 tar -czf /tmp/sample.tar.gz -C /tmp/left file.txt
 mkdir /tmp/unpacked
-ferrocmd /tmp/sample.tar.gz /tmp/unpacked 2> /tmp/log &
-program=$!
+start /tmp/sample.tar.gz /tmp/unpacked
 find_window
 press ctrl+a F5 Return
 sleep 1
@@ -105,8 +110,7 @@ for _ in $(seq 40); do
 done
 mkdir /tmp/texts
 echo ' text' > /tmp/texts/file.txt
-ferrocmd --renderer software /tmp/texts /tmp/right 2> /tmp/log &
-program=$!
+start --renderer software /tmp/texts /tmp/right
 find_window
 press Down F4 n e w alt+F4
 sleep 1
@@ -119,8 +123,8 @@ kill $manager
 
 rm -r "$HOME/.config/ferro-commander"
 mkdir /tmp/portable
-/disk/usr/bin/ferrocmd /tmp/left /tmp/portable 2> /tmp/log &
-program=$!
+PATH=/disk/usr/bin:$PATH
+start /tmp/left /tmp/portable
 find_window
 press ctrl+h ctrl+a F5 Return
 sleep 1

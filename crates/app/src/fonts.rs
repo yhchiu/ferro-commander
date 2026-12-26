@@ -560,19 +560,26 @@ mod tests {
     #[test]
     fn a_font_that_moved_is_found_again() {
         let folder = tempfile::tempdir().unwrap();
-        let [old, new] = ["old", "new"].map(|name| folder.path().join(name));
-        fs::create_dir(&old).unwrap();
-        fill(&old);
-        let choice = Place::Folder(old.clone()).families()[0].choice();
-        assert!(!Slot::new(Some(choice.clone())).is_missing());
+        fill(folder.path());
+        let families = Place::Folder(folder.path().to_owned()).families();
+        let found = families[0].choice();
+        assert!(!Slot::new(Some(found.clone())).is_missing());
         assert!(!Slot::new(None).is_missing());
 
-        fs::rename(&old, &new).unwrap();
+        // Windows does not move a folder with a file that is in use, so it only looks as if
+        // the files had been elsewhere.
+        let before = |file: &String| {
+            let name = std::path::Path::new(file).file_name().unwrap();
+            folder.path().join("old").join(name).display().to_string()
+        };
+        let choice = Choice {
+            files: found.files.iter().map(before).collect(),
+            ..found
+        };
         let mut slot = Slot::new(Some(choice.clone()));
         assert!(slot.is_missing());
         assert!(!slot.find(&[]), "it is not there");
         assert_eq!(slot.choice.as_ref(), Some(&choice), "the choice stays");
-        let families = Place::Folder(new.clone()).families();
         assert!(slot.find(&families) && !slot.is_missing());
         assert_ne!(slot.choice.as_ref(), Some(&choice));
         assert!(!slot.find(&families), "it is where it should be");
