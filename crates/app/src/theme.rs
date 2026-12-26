@@ -278,7 +278,7 @@ fn named(name: &str) -> FontFamily {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::epaint::text::{FontsImpl, TextOptions};
+    use egui::epaint::text::{Fonts, FontsImpl, TextOptions};
 
     const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
 
@@ -362,5 +362,40 @@ mod tests {
                 assert!((ours - size * 1.21).abs() < 0.05, "{ours}");
             }
         }
+    }
+
+    #[test]
+    fn a_large_screen_of_different_characters_fits() {
+        // 3840 × 2160 at 200 %, with characters as wide as they are high, as in
+        // Chinese. The same character in another size needs a place of its own.
+        let (across, down) = (3840 / 27, 2160 / 36);
+        let data = fonts(Chosen::default(), Vec::new());
+        let icons = ttf_parser::Face::parse(&data.font_data["icons"].font, 0).unwrap();
+        let all: Vec<_> = PRIVATE
+            .filter(|&c| icons.glyph_index(c).is_some())
+            .collect();
+        let full = |max_texture_side| {
+            let options = TextOptions {
+                max_texture_side,
+                ..Default::default()
+            };
+            let mut fonts = Fonts::new(options, data.clone());
+            let mut shown = 0;
+            for (step, chunk) in (0..).zip(all.chunks(across).cycle()) {
+                if shown >= across * down {
+                    break;
+                }
+                shown += chunk.len();
+                let size = 13.5 - (step * across / all.len()) as f32 / 64.0;
+                let row = chunk.iter().collect();
+                let mut view = fonts.with_pixels_per_point(2.0);
+                view.layout_no_wrap(row, FontId::proportional(size), Color32::WHITE);
+            }
+            fonts.font_atlas_fill_ratio()
+        };
+        // From 80 % on, all of them are drawn anew for every frame.
+        let limit = egui_software_backend::MAX_TEXTURE_SIDE;
+        assert!(full(limit) < 0.8, "{}", full(limit));
+        assert!(full(2048) > 0.8);
     }
 }

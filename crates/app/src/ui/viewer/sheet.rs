@@ -183,7 +183,12 @@ fn broken(error: ImageError) -> VfsError {
 }
 
 fn largest_texture(ui: &Ui) -> u32 {
-    ui.input(|input| input.max_texture_side) as u32
+    match ui.input(|input| input.max_texture_side) {
+        // Without OpenGL, this is there for characters. Pictures of that size take more
+        // memory and twice the time. Graphics cards with the same limit are not better.
+        egui_software_backend::MAX_TEXTURE_SIDE => 2048,
+        largest => largest as u32,
+    }
 }
 
 /// What is seen through a transparent picture. Neither black nor white disappears on it.

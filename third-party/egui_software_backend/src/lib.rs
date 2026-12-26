@@ -105,7 +105,8 @@ mod winit;
 
 #[cfg(feature = "winit")]
 pub use winit::{
-    App, SoftwareBackend, SoftwareBackendAppConfiguration, run_app_with_software_backend,
+    App, MAX_TEXTURE_SIDE, SoftwareBackend, SoftwareBackendAppConfiguration,
+    run_app_with_software_backend,
 };
 
 #[inline(always)]

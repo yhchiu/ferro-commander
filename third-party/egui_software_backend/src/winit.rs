@@ -220,7 +220,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
             &self.window,
             Some(self.window.scale_factor() as f32),
             None,
-            None,
+            Some(MAX_TEXTURE_SIDE),
         );
 
         let egui_app = (self.egui_app_factory)(self.egui_context.clone());
@@ -1122,6 +1122,11 @@ impl Default for SoftwareBackendAppConfiguration {
         Self::new()
     }
 }
+
+/// The largest side of a texture. The limit is only a matter of memory here. It has to
+/// be large enough for all glyphs that a screen can show at once: if they do not fit, egui
+/// draws all of them anew for every frame.
+pub const MAX_TEXTURE_SIDE: usize = 4096;
 
 const ONE_PIXEL: NonZeroU32 = NonZeroU32::new(1).unwrap();
 
