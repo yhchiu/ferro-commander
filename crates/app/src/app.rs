@@ -292,7 +292,6 @@ pub struct App {
     v_is_down: bool,
     pasted: bool,
     may_quit: bool,
-    is_closing: bool,
     /// Whether the user knows about crashes of the last run.
     has_told_of_crash: bool,
     has_told_of_settings: bool,
@@ -378,7 +377,6 @@ impl App {
             v_is_down: false,
             pasted: false,
             may_quit: false,
-            is_closing: false,
             has_told_of_crash: false,
             has_told_of_settings: false,
             scratch: None,
@@ -1406,7 +1404,7 @@ impl App {
             Act::SetThumbnailSize(size) => self.settings.thumbnail_size = size,
             Act::QuitNow => {
                 self.may_quit = true;
-                self.close();
+                context.send_viewport_cmd(ViewportCommand::Close);
             }
         }
     }
@@ -2392,56 +2390,65 @@ impl App {
             Command::Settings => self.open_settings(Category::default()),
             Command::Keys => self.open_dialog(Dialog::Keys(Box::default())),
             Command::About => self.open_dialog(Dialog::About),
-            Command::Quit => {
-                if self.can_close() {
-                    self.close();
-                }
-            }
+            Command::Quit => context.send_viewport_cmd(ViewportCommand::Close),
         }
     }
 
     // The end
 
-    /// Whether the window closes with this frame.
-    pub fn is_closing(&self) -> bool {
-        self.is_closing
-    }
-
-    fn close(&mut self) {
-        self.is_closing = true;
-        self.context.send_viewport_cmd(ViewportCommand::Close);
-    }
-
-    /// Holds back the end of the program if the user closes the window too early.
-    fn close_request(&mut self) {
-        let is_wanted = |input: &egui::InputState| input.viewport().close_requested();
-        if self.context.input(is_wanted) && !self.can_close() {
-            self.context.send_viewport_cmd(ViewportCommand::CancelClose);
+    /// A window that nobody sees might not be drawn, but can still be closed.
+    pub fn before_frame(&mut self) {
+        if self.is_unseen() {
+            self.close_request();
         }
     }
 
-    /// Whether nothing is lost if the program ends now. If not, this asks the user.
-    fn can_close(&mut self) -> bool {
+    /// Whether the window is minimized or behind others.
+    fn is_unseen(&self) -> bool {
+        self.context
+            .input(|input| input.viewport().visible() == Some(false))
+    }
+
+    /// Holds back the end of the program while files are being processed.
+    fn close_request(&mut self) {
+        let is_closing = self
+            .context
+            .input(|input| input.viewport().close_requested());
+        if !is_closing {
+            return;
+        }
         if self.may_quit {
-            return true;
+            return;
         }
         if let Some(page) = self.pages.last_mut().filter(|page| page.has_changes()) {
             page.want_to_leave(&mut Vec::new());
-            return false;
+            self.stay();
+            return;
         }
         let is_upload = |open: &Open| matches!(open.dialog, Dialog::Upload(..));
         if self.ask_for_uploads() || self.dialogs.iter().any(is_upload) {
             // The copies are deleted at the end.
-            return false;
+            self.stay();
+            return;
         }
         if !self.jobs.is_busy() && self.borrowed.is_idle() {
-            return true;
+            return;
         }
+        self.stay();
         let is_asked = |open: &Open| matches!(open.dialog, Dialog::Quit);
         if !self.dialogs.iter().any(is_asked) {
             self.open_dialog(Dialog::Quit);
         }
-        false
+    }
+
+    /// Does not let the window close. The user has to see why.
+    fn stay(&self) {
+        self.context.send_viewport_cmd(ViewportCommand::CancelClose);
+        if self.is_unseen() {
+            for wish in [ViewportCommand::Minimized(false), ViewportCommand::Focus] {
+                self.context.send_viewport_cmd(wish);
+            }
+        }
     }
 
     fn remember_window(&mut self) {

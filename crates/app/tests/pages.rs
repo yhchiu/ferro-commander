@@ -295,6 +295,26 @@ fn unsaved_changes_are_asked_about() {
 }
 
 #[test]
+fn unsaved_changes_outlive_the_button_that_closes_the_window() {
+    let mut window = open(&[("a.txt", b"text")], Key::F4);
+    window.type_text("more ");
+    let question = "Save the changes to “a.txt”?";
+    for is_minimized in [false, true, false] {
+        window.minimize(is_minimized);
+        window.close();
+        assert!(window.has(question) && !window.is_closed);
+        window.answer("Cancel");
+        assert!(!window.has(question) && window.has("• changed"));
+    }
+    window.close();
+    window.answer("Save");
+    assert_eq!(window.read("left/a.txt"), "more text");
+    assert!(!window.is_closed);
+    window.close();
+    assert!(window.is_closed);
+}
+
+#[test]
 fn a_program_is_chosen_for_a_file() {
     let mut window = Window::new(&[("a.txt", "text"), ("b", "more"), ("folder/c", "")]);
     let started = |window: &Window| -> Vec<String> {

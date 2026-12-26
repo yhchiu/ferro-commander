@@ -81,6 +81,20 @@ wait $program
 [ "$(cat "$drive/unpacked/a.txt")" = first ]
 [ "$(ls "$drive/unpacked" | wc -l)" = 6 ]
 
+# Whoever closes the window with a changed text is asked, also without OpenGL.
+mkdir "$drive/texts"
+echo ' text' > "$drive/texts/file.txt"
+wine "$work/$name/ferrocmd.exe" --renderer software --config 'C:\config' 'C:\texts' 'C:\right' &
+program=$!
+find_window
+press Down F4 n e w alt+F4
+sleep 1
+import -window root "$pictures/$name-closing.png"
+kill -0 $program
+press Escape ctrl+s alt+F4
+wait $program
+[ "$(cat "$drive/texts/file.txt")" = 'new text' ]
+
 # With its settings next to it.
 touch "$work/$name/portable.txt"
 wine "$work/$name/ferrocmd.exe" 'C:\left' 'C:\right' &

@@ -109,6 +109,10 @@ impl Window {
 }
 
 impl eframe::App for Window {
+    fn logic(&mut self, _context: &egui::Context, _frame: &mut eframe::Frame) {
+        self.app.before_frame();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // The window appears after its first frame.
         if ui.ctx().cumulative_frame_nr() > 0 {
@@ -125,11 +129,6 @@ impl eframe::App for Window {
 impl egui_software_backend::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _backend: &mut egui_software_backend::SoftwareBackend) {
         self.show(ui);
-        // Then the window closes without another word. What is below is only about the user
-        // who closes it.
-        if self.app.is_closing() {
-            self.app.end();
-        }
     }
 
     fn on_exit(&mut self, _context: &egui::Context) {

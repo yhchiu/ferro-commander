@@ -152,6 +152,7 @@ struct RunningEguiAppState<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiA
     fullscreen: bool,
     visible: bool,
     input_events: Vec<egui::Event>,
+    close_requested: bool,
 }
 
 impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp> Default
@@ -239,6 +240,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
             fullscreen,
             visible,
             input_events: Vec::new(),
+            close_requested: false,
             software_backend: self.software_backend,
         })
     }
@@ -460,8 +462,14 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
             return Ok(());
         }
 
+        // Ferro Commander: the app hears it like with eframe, and may cancel it. This does not
+        // wait for a redraw, which a minimized window might not get.
+        if matches!(window_event, WindowEvent::CloseRequested) {
+            self.close_requested = true;
+        }
+
         match window_event {
-            WindowEvent::RedrawRequested => {
+            WindowEvent::RedrawRequested | WindowEvent::CloseRequested => {
                 let size = self.window.inner_size();
                 let width = NonZeroU32::new(size.width).unwrap_or(ONE_PIXEL);
                 let height = NonZeroU32::new(size.height).unwrap_or(ONE_PIXEL);
@@ -476,19 +484,22 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                     .events
                     .extend_from_slice(self.input_events.as_slice());
                 self.input_events.clear();
+                let close_requested = mem::take(&mut self.close_requested);
+                if close_requested {
+                    let viewport_id = raw_input.viewport_id;
+                    let viewport = raw_input.viewports.entry(viewport_id).or_default();
+                    viewport.events.push(egui::ViewportEvent::Close);
+                    viewport.minimized = self.window.is_minimized();
+                }
 
                 let full_output = self.egui_context.run_ui(raw_input, |ui| {
                     self.egui_app.ui(ui, &mut self.software_backend);
 
                     self.egui_context.viewport(|r| {
-                        let mut die = false;
                         for command in &r.commands {
                             match command {
-                                ViewportCommand::Close => {
-                                    die = true;
-                                }
-                                ViewportCommand::CancelClose => {
-                                    die = false;
+                                ViewportCommand::Close | ViewportCommand::CancelClose => {
+                                    //See below.
                                 }
                                 ViewportCommand::Title(title) => self.window.set_title(title),
                                 ViewportCommand::Transparent(trans) => {
@@ -681,18 +692,32 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                                     //UNSUPPORTED
                                 }
                             }
-
-                            if die {
-                                self.window.set_visible(false); //I wish eframe did this.
-                                elwt.exit();
-                            }
                         }
                     });
                 });
 
+                let is_sent = |command: &ViewportCommand| {
+                    let output = full_output.viewport_output.get(&egui::ViewportId::ROOT);
+                    output.is_some_and(|output| output.commands.contains(command))
+                };
+                let die = close_requested && !is_sent(&ViewportCommand::CancelClose);
+                // The app can still cancel it in the next frame.
+                self.close_requested = is_sent(&ViewportCommand::Close);
+                if self.close_requested || close_requested {
+                    // What the app asks before might also need another frame.
+                    self.window.request_redraw();
+                }
+
                 //Makes the clipboard work.
                 self.egui_winit
                     .handle_platform_output(self.window.deref(), full_output.platform_output);
+
+                if die {
+                    self.egui_app.on_exit(&self.egui_context);
+                    self.window.set_visible(false); //I wish eframe did this.
+                    elwt.exit();
+                    return Ok(());
+                }
 
                 let clipped_primitives = self
                     .egui_context
@@ -728,10 +753,6 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                 self.software_backend.last_frame_time = start.map(|a| a.elapsed());
             }
 
-            WindowEvent::CloseRequested => {
-                self.egui_app.on_exit(&self.egui_context);
-                elwt.exit();
-            }
             _ => {
                 let response = self
                     .egui_winit

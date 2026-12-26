@@ -30,4 +30,8 @@ a choice. A restart is required because winit allows one event loop per process.
 
 - The egui version is pinned to the one `egui_software_backend` supports.
 - The application code is renderer-agnostic: one `ui` method is called by both.
+  `egui_software_backend` also brings the event loop of its window. It ended the
+  program without a question, so a changed copy of it is in `third-party`. The
+  alternative was an event loop of our own, which would be more code to maintain
+  than this change.
 - Dragging files out to other programs is not available, since winit lacks it.

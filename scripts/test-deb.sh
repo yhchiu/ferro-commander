@@ -34,7 +34,8 @@ export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
     # Recommended packages are left out, so this shows that the program can do
     # without them. The second line is for looking at it.
     apt-get install -y --no-install-recommends /package.deb
-    apt-get install -y --no-install-recommends xvfb xdotool imagemagick desktop-file-utils
+    apt-get install -y --no-install-recommends xvfb xdotool imagemagick desktop-file-utils \
+        openbox
 } > /tmp/apt.log 2>&1 || { tail -n 20 /tmp/apt.log; exit 1; }
 
 desktop-file-validate /usr/share/applications/ferro-commander.desktop
@@ -92,6 +93,24 @@ import -window root "/pictures/$ID-$VERSION_ID-archive.png"
 press ctrl+q
 wait $program
 [ "$(cat /tmp/unpacked/file.txt)" = content ]
+
+# Whoever closes the window with a changed text is asked, also without OpenGL. The program
+# that manages windows knows the key.
+openbox > /dev/null 2>&1 &
+manager=$!
+mkdir /tmp/texts
+echo ' text' > /tmp/texts/file.txt
+ferrocmd --renderer software /tmp/texts /tmp/right 2> /tmp/log &
+program=$!
+find_window
+press Down F4 n e w alt+F4
+sleep 1
+import -window root "/pictures/$ID-$VERSION_ID-closing.png"
+kill -0 $program
+press Escape ctrl+s alt+F4
+wait $program
+[ "$(cat /tmp/texts/file.txt)" = 'new text' ]
+kill $manager
 
 rm -r "$HOME/.config/ferro-commander"
 mkdir /tmp/portable

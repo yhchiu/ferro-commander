@@ -85,29 +85,33 @@ fn conflicts_are_asked_about() {
 
 #[test]
 fn the_program_asks_before_it_ends_in_the_middle_of_work() {
-    let quit = |window: &mut Window| {
+    let with_key: fn(&mut Window) = |window| {
         window.app().run(Command::Quit);
-        window.app().is_closing()
+        window.step();
+        window.step();
     };
-    for answer in ["Cancel", "Quit"] {
-        let mut window = Window::new(FILES);
-        std::fs::write(window.path("right/a.txt"), "old").unwrap();
-        window.select("a.txt");
-        window.press(Key::F5);
-        window.harness_press(Key::Enter);
-        window.wait("a conflict", |w| w.has("“a.txt” exists already"));
-        assert!(!quit(&mut window));
-        assert!(!quit(&mut window), "one question is enough");
-        // One after the other.
-        window.harness_answer("Skip");
-        window.wait("a question", |w| {
-            w.has("Quit while files are being processed?")
-        });
-        window.answer(answer);
-        assert_eq!(window.app().is_closing(), answer == "Quit");
-        assert!(!window.has("Quit while files are being processed?"));
-        assert!(quit(&mut window), "there is nothing left to do");
-        assert_eq!(window.read("right/a.txt"), "old");
+    for quit in [with_key, Window::close] {
+        for answer in ["Cancel", "Quit"] {
+            let mut window = Window::new(FILES);
+            std::fs::write(window.path("right/a.txt"), "old").unwrap();
+            window.select("a.txt");
+            window.press(Key::F5);
+            window.harness_press(Key::Enter);
+            window.wait("a conflict", |w| w.has("“a.txt” exists already"));
+            quit(&mut window);
+            quit(&mut window);
+            assert!(!window.is_closed);
+            // One after the other, and only one question.
+            window.harness_answer("Skip");
+            let question = "Quit while files are being processed?";
+            window.wait("a question", |w| w.has(question));
+            window.answer(answer);
+            assert_eq!(window.is_closed, answer == "Quit");
+            assert!(!window.has(question));
+            quit(&mut window);
+            assert!(window.is_closed, "there is nothing left to do");
+            assert_eq!(window.read("right/a.txt"), "old");
+        }
     }
 }
 

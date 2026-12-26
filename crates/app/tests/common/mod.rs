@@ -1,7 +1,7 @@
 //! Operates the window like a user, without a screen.
 #![allow(dead_code, reason = "not every test uses everything")]
 
-use egui::{Key, Modifiers, accesskit::Role};
+use egui::{Key, Modifiers, ViewportCommand, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
 use ferro_app::{
@@ -305,6 +305,9 @@ pub struct Window {
     pub others: FakeOthers,
     /// The text in it.
     pub clipboard: String,
+    /// Whether the next picture is the last one, if the program does not mind.
+    is_closing: bool,
+    pub is_closed: bool,
 }
 
 impl Window {
@@ -403,7 +406,12 @@ impl Window {
             .renderer(EguiSoftwareRender::new(ColorFieldOrder::Rgba))
             .build_ui_state(
                 move |ui, app: &mut Option<App>| match app {
-                    Some(app) => app.show(ui),
+                    Some(app) => {
+                        app.before_frame();
+                        if ui.input(|input| input.viewport().visible()) != Some(false) {
+                            app.show(ui);
+                        }
+                    }
                     // The fonts can be used in the next frame at the earliest.
                     None => {
                         let options = options.take().unwrap();
@@ -421,6 +429,8 @@ impl Window {
             desktop,
             others,
             clipboard: String::new(),
+            is_closing: false,
+            is_closed: false,
         };
         window.settle();
         window
@@ -477,12 +487,47 @@ impl Window {
                 self.clipboard.clone_from(text);
             }
         }
-        let windows = output.viewport_output.values();
-        let wishes = windows.flat_map(|window| &window.commands);
-        let is_paste = |wish: &egui::ViewportCommand| *wish == egui::ViewportCommand::RequestPaste;
-        if wishes.into_iter().any(is_paste) && !self.clipboard.is_empty() {
+        let wants = |wish: ViewportCommand| {
+            let mut windows = output.viewport_output.values();
+            windows.any(|window| window.commands.contains(&wish))
+        };
+        let is_closed = self.is_closing && !wants(ViewportCommand::CancelClose);
+        self.is_closed |= is_closed;
+        self.is_closing = false;
+        let is_shown = wants(ViewportCommand::Minimized(false));
+        let is_paste = wants(ViewportCommand::RequestPaste);
+        if wants(ViewportCommand::Close) {
+            self.want_to_close();
+        }
+        if is_shown {
+            self.minimize(false);
+        }
+        if is_paste && !self.clipboard.is_empty() {
             let event = egui::Event::Paste(self.clipboard.clone());
             self.harness.input_mut().events.push(event);
+        }
+    }
+
+    fn viewport(&mut self) -> &mut egui::ViewportInfo {
+        let input = self.harness.input_mut();
+        input.viewports.entry(input.viewport_id).or_default()
+    }
+
+    pub fn minimize(&mut self, is_minimized: bool) {
+        self.viewport().minimized = Some(is_minimized);
+    }
+
+    fn want_to_close(&mut self) {
+        self.viewport().events.push(egui::ViewportEvent::Close);
+        self.is_closing = true;
+    }
+
+    /// Closes the window with its own button.
+    pub fn close(&mut self) {
+        self.want_to_close();
+        // A question gets its place after some frames.
+        for _ in 0..3 {
+            self.step();
         }
     }
 
