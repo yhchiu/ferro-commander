@@ -93,6 +93,7 @@ jobs:
             wine wine32:i386 wine64 xvfb xdotool imagemagick
       - run: scripts/build-windows.sh ${{ matrix.arch }}
       - run: mkdir pictures && scripts/test-windows.sh dist/*.zip pictures
+      - run: scripts/test-installer.sh dist/*-setup.exe pictures
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -105,4 +106,30 @@ jobs:
           name: windows-package-${{ matrix.arch }}
           path: dist/*.zip
           compression-level: 0
+          retention-days: 3
+      # For the job that follows. It is gone the next day.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-${{ matrix.arch }}
+          path: dist/*-setup.exe
+          compression-level: 0
+          retention-days: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && 3 || 1 }}
+
+  windows-installer:
+    needs: windows-package
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: windows-installer-*
+          path: installers
+          merge-multiple: true
+      - run: New-Item -ItemType Directory pictures && scripts/test-installer.ps1 installers pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-installer-pictures
+          path: pictures/*.png
           retention-days: 3
