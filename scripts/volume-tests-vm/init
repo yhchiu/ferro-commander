@@ -11,6 +11,8 @@ modprobe -a loop dm-crypt ext4
 udevd=/usr/lib/systemd/systemd-udevd
 [ -x $udevd ] || udevd=/lib/systemd/systemd-udevd
 $udevd --daemon
+# Something that is not from a locked drive, as computers with LVM have.
+dmsetup create other --table '0 8 error'
 dbus-uuidgen --ensure
 dbus-daemon --system
 for udisksd in /usr/libexec/udisks2/udisksd /usr/lib/udisks2/udisksd; do

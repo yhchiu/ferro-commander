@@ -4,6 +4,8 @@
 use ferro_vfs::ErrorKind;
 use ferro_volumes::{Kind, Protection, Volume, Volumes};
 use std::{
+    collections::BTreeSet,
+    ffi::OsString,
     path::Path,
     process::Command,
     sync::mpsc,
@@ -120,9 +122,16 @@ const QUICK: [&str; 5] = [
     "1000",
 ];
 
+/// The drives that are unlocked now, among others that computers may have for themselves.
+fn mapped() -> BTreeSet<OsString> {
+    let list = std::fs::read_dir("/dev/mapper").unwrap();
+    list.map(|file| file.unwrap().file_name()).collect()
+}
+
 #[test]
 #[ignore = "needs UDisks2, root, and a kernel with dm-crypt"]
 fn a_password_opens_a_locked_drive() {
+    let before = mapped();
     let (tell, news) = mpsc::channel();
     let watched = Watched {
         volumes: Volumes::new(move || {
@@ -214,9 +223,7 @@ fn a_password_opens_a_locked_drive() {
     let inside = find(Protection::Unlocked);
     watched.volumes.eject(&inside.id).unwrap();
     watched.wait_for(|list| (!list.iter().any(|volume| is_ours(&volume))).then_some(()));
-    let left = std::fs::read_dir("/dev/mapper").unwrap();
-    let left: Vec<_> = left.map(|file| file.unwrap().file_name()).collect();
-    assert_eq!(left, ["control"], "nothing stays unlocked");
+    assert_eq!(mapped(), before, "nothing stays unlocked");
 }
 
 #[test]
