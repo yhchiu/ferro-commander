@@ -32,6 +32,7 @@
 | **Source** | Where the items of a tab come from: its folder, or places anywhere below it |
 | **Mixed list** | A tab whose items can be in different folders |
 | **View** | How a tab shows its folder: with details, brief or with thumbnails. All views share the cursor, the marks and what the mouse does |
+| **Zoom** | How large the whole window is. The **text zoom** is only for texts of files in the viewer, the editor and the comparison, and comes on top of it |
 | **Order** | The column that sorts a folder, and the direction. The last one is remembered for each folder. Folders without one have the usual order from the settings |
 | **Cursor** | The highlighted entry, moved by the arrow keys |
 | **Marked** | Chosen for the next operation, independent of the cursor. Without marks, operations apply to the cursor |
