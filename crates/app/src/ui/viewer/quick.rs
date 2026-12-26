@@ -9,7 +9,7 @@ use crate::{
     source::Item,
     tab::{Row, Tab},
     theme::{self, palette},
-    ui::{files::large_icon, icon_button},
+    ui::{files::large_icon, icon_button, zoom},
 };
 use egui::{
     Align, CornerRadius, Event, Key, Label, Layout, Modifiers, Popup, Rect, RichText, Sense,
@@ -34,11 +34,15 @@ impl QuickView {
         self.sheet.as_ref().is_some_and(Sheet::is_busy)
     }
 
-    /// Takes the keys to copy text if the user selected some. All others belong to the list.
-    pub fn keys(&mut self, ui: &Ui) {
+    /// Takes the keys to copy text if the user selected some, and those for the zoom. All
+    /// others belong to the list.
+    pub fn keys(&mut self, ui: &Ui, acts: &mut Vec<Act>) {
         let Some(sheet) = self.sheet.as_mut().filter(|_| self.is_touched) else {
             return;
         };
+        if let Some(zoom) = zoom::keys(ui) {
+            sheet.zoom(zoom, acts);
+        }
         if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A)) {
             sheet.select_all();
         }

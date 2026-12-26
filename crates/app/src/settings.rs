@@ -164,6 +164,8 @@ pub struct Settings {
     pub language: Language,
     pub theme: Theme,
     pub zoom: f32,
+    /// For the contents of files. It does not depend on the other one.
+    pub text_zoom: f32,
     pub show_hidden: bool,
     pub compact: bool,
     /// How lists are sorted until the user changes it.
@@ -279,6 +281,7 @@ impl Default for Settings {
             language: Language::Auto,
             theme: Theme::System,
             zoom: 1.0,
+            text_zoom: 1.0,
             show_hidden: false,
             compact: false,
             usual_order: Order::default(),
@@ -614,6 +617,7 @@ mod tests {
         let settings = Settings {
             language: Language::TraditionalChinese,
             theme: Theme::Dark,
+            text_zoom: 1.5,
             ask_for_large_files: false,
             large_file: 5000,
             favorites: vec![VPath::new("/a b")],

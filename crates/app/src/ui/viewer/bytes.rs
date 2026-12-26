@@ -1,16 +1,13 @@
 //! A file as bytes, of which only a part is in memory.
 
-use super::{
-    rows::HEIGHT,
-    select::{Places, Selection, Text},
-};
+use super::select::{Places, Selection, Text};
 use crate::{
     background::Task,
     content::{BLOCK, Blocks, read_part},
     theme::palette,
-    ui::{scroll::Scroll, text_width},
+    ui::{scroll::Scroll, zoom::Look},
 };
-use egui::{Color32, Context, FontId, Pos2, Rect, Response, Sense, Ui, pos2};
+use egui::{Color32, Context, Pos2, Rect, Response, Sense, Ui, pos2};
 use ferro_core::{Location, seek::Wanted};
 use ferro_vfs::{Result, VfsError};
 use std::ops::Range;
@@ -64,6 +61,8 @@ struct Grid {
     area: Rect,
     /// The width of a character.
     advance: f32,
+    /// The height of a row.
+    height: f32,
     /// How many digits the places have.
     digits: usize,
     /// The first byte.
@@ -85,7 +84,7 @@ impl Grid {
 
     fn corner(&self, row: usize, column: usize) -> Pos2 {
         let left = self.area.left() + self.advance * column as f32;
-        pos2(left, self.area.top() + HEIGHT * row as f32)
+        pos2(left, self.area.top() + self.height * row as f32)
     }
 
     fn left(&self, byte: usize) -> f32 {
@@ -103,7 +102,7 @@ impl Grid {
 
     /// The first byte of the row at the pointer.
     fn row(&self, pointer: Pos2) -> u64 {
-        let row = ((pointer.y - self.area.top()) / HEIGHT).max(0.0);
+        let row = ((pointer.y - self.area.top()) / self.height).max(0.0);
         self.start + row as u64 * WIDTH
     }
 
@@ -265,20 +264,21 @@ impl Bytes {
     /// `None` if there is nothing on the screen yet.
     pub fn show(&mut self, ui: &mut Ui) -> Option<Response> {
         let count = self.size.div_ceil(WIDTH);
-        let visible = (ui.available_height() / HEIGHT).ceil() as u64;
+        let look = Look::of(ui);
+        let visible = (ui.available_height() / look.row).ceil() as u64;
         let last = (count + 1).saturating_sub(visible);
-        let area = self.rows.show(ui, last, HEIGHT);
+        let area = self.rows.show(ui, last, look.row);
         let start = self.rows.top * WIDTH;
         let left = self.size.saturating_sub(start).min(visible * WIDTH);
         let Some(data) = self.blocks.get(start, left as usize, ui.ctx()) else {
             ui.put(area, egui::Spinner::new());
             return None;
         };
-        let font = FontId::monospace(13.0);
         let digits = format!("{:x}", self.size).len().max(8);
         let mut grid = Grid {
             area,
-            advance: text_width(ui, "0", font.clone()),
+            advance: look.advance,
+            height: look.row,
             digits,
             start,
             size: self.size,
@@ -307,7 +307,8 @@ impl Bytes {
             }
             let write = |column: usize, text: String, color: Color32| {
                 let place = grid.corner(index, column);
-                painter.text(place, egui::Align2::LEFT_TOP, text, font.clone(), color);
+                let font = look.font.clone();
+                painter.text(place, egui::Align2::LEFT_TOP, text, font, color);
             };
             let start = start + index as u64 * WIDTH;
             write(0, format!("{start:0digits$x}"), p.faint);
@@ -346,12 +347,13 @@ mod tests {
         let grid = |form| Grid {
             area: Rect::from_min_size(pos2(10.0, 20.0), egui::vec2(900.0, 500.0)),
             advance: 8.0,
+            height: 18.0,
             digits: 8,
             start: 32,
             size: 60,
             form,
         };
-        let at = |column: f32, row: f32| pos2(10.0 + 8.0 * column, 20.0 + HEIGHT * row);
+        let at = |column: f32, row: f32| pos2(10.0 + 8.0 * column, 20.0 + 18.0 * row);
         let digits = grid(Form::Digits);
         assert_eq!(digits.place(at(0.0, 0.5)), 32, "before the first one");
         assert_eq!(digits.place(at(10.5, 0.5)), 32);

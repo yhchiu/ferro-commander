@@ -1,7 +1,7 @@
 //! A text that is too long to be in memory as a whole.
 
 use super::{
-    rows::{Drawn, Frame, HEIGHT, Row, add, draw},
+    rows::{Drawn, Frame, Row, add, columns, draw},
     select::{Selection, Text},
 };
 use crate::{
@@ -305,7 +305,8 @@ impl Long {
             .last()
             .map_or(0, |row| row.start.saturating_sub(self.top));
         let mut place = self.top;
-        let (area, rows) = places(ui, &mut self.rest, &mut place, shown as f32, last, HEIGHT);
+        let height = frame.look.row;
+        let (area, rows) = places(ui, &mut self.rest, &mut place, shown as f32, last, height);
         if rows != 0 {
             self.scroll(rows);
         }
@@ -343,7 +344,15 @@ impl Long {
             let found_part = found.map(|found| row.part(found, self.text.encoding));
             let mut job = LayoutJob::default();
             let all = 0..row.text.len();
-            add(&mut job, &row.text, all, found_part.as_ref(), p.text, mark);
+            add(
+                &mut job,
+                &frame.look,
+                &row.text,
+                all,
+                found_part.as_ref(),
+                p.text,
+                mark,
+            );
             let is_marked = found.is_some_and(|found| row.contains(found.start));
             Drawn {
                 row: Placed(row, &self.text),
@@ -352,7 +361,7 @@ impl Long {
                 is_marked,
             }
         });
-        let widest = self.rows.iter().map(|row| row.text.chars().count()).max();
+        let widest = self.rows.iter().map(|row| columns(&row.text)).max();
         let widest = widest.unwrap_or(0);
         let (response, rows) = draw(ui, area, &frame, widest, rows, &mut self.selection);
         if rows != 0 {

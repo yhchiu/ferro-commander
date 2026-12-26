@@ -3,27 +3,26 @@
 use super::select::{Places, Selection};
 use crate::{
     theme::palette,
-    ui::{line, text_width},
+    ui::{
+        line,
+        zoom::{Look, texts},
+    },
 };
 use egui::{
-    Align, Color32, FontId, Galley, Pos2, Rect, Response, ScrollArea, Sense, TextFormat, Ui,
-    UiBuilder, Vec2, WidgetInfo, WidgetType, pos2,
+    Align, Color32, Galley, Pos2, Rect, Response, ScrollArea, Sense, TextFormat, Ui, UiBuilder,
+    Vec2, WidgetInfo, WidgetType, pos2,
     style::ScrollAnimation,
     text::{CCursor, LayoutJob},
     vec2,
 };
 use std::{ops::Range, sync::Arc};
 
-pub const HEIGHT: f32 = 18.0;
 /// What is shown for a tab.
 pub const TAB: &str = "    ";
 
-fn font() -> FontId {
-    FontId::monospace(13.0)
-}
-
 /// How rows fit into the window.
 pub struct Frame {
+    pub look: Look,
     /// The space for the numbers of the lines.
     gutter: f32,
     wrap: bool,
@@ -36,20 +35,21 @@ pub struct Frame {
 impl Frame {
     /// `digits` is the length of the largest number.
     pub fn new(ui: &Ui, digits: usize, wrap: bool) -> Self {
+        let look = Look::of(ui);
         let gutter = match digits {
             0 => 0.0,
-            digits => 9.0 * digits as f32 + 14.0,
+            digits => (9.0 * digits as f32 + 14.0) * look.zoom,
         };
         let room = ui.available_size() - vec2(gutter + 16.0, 0.0);
-        let advance = text_width(ui, "0", font());
         Self {
             gutter,
             wrap,
-            visible: (room.y / HEIGHT).floor().max(1.0) as usize,
+            visible: (room.y / look.row).floor().max(1.0) as usize,
             columns: match wrap {
-                true => (room.x / advance).max(1.0) as usize,
+                true => (room.x / look.advance).max(1.0) as usize,
                 false => usize::MAX,
             },
+            look,
         }
     }
 
@@ -58,9 +58,7 @@ impl Frame {
     pub fn last_top<'a>(&self, rows: impl Iterator<Item = &'a str>, count: usize) -> usize {
         let mut used = 0;
         for (index, row) in rows.enumerate() {
-            // Characters outside ASCII can be twice as wide.
-            let length = row.chars().map(|c| if c.is_ascii() { 1 } else { 2 });
-            used += length.sum::<usize>().div_ceil(self.columns).max(1);
+            used += columns(row).div_ceil(self.columns).max(1);
             if used > self.visible {
                 return (count - index).min(count - 1);
             }
@@ -69,9 +67,21 @@ impl Frame {
     }
 }
 
+/// How many characters without accents would be at least as wide as a row.
+pub fn columns(row: &str) -> usize {
+    let widths = row.chars().map(|character| match character {
+        '\t' => TAB.len(),
+        _ if character.is_ascii() => 1,
+        // These can be twice as wide.
+        _ => 2,
+    });
+    widths.sum()
+}
+
 /// Adds a part of a row, and marks what was found in the row.
 pub fn add(
     job: &mut LayoutJob,
+    look: &Look,
     row: &str,
     part: Range<usize>,
     found: Option<&Range<usize>>,
@@ -90,7 +100,7 @@ pub fn add(
         if part.is_empty() {
             continue;
         }
-        let mut format = TextFormat::simple(font(), color);
+        let mut format = TextFormat::simple(look.font.clone(), color);
         if is_found {
             format.background = mark;
         }
@@ -234,8 +244,11 @@ pub fn paint_part(
             true => row.x_offset(to.column) + edge.x,
             false => row.size.x,
         };
-        // Rows without characters have no height.
-        let height = if row.size.y > 0.0 { row.size.y } else { 15.0 };
+        let height = match row.size.y {
+            // Rows without characters have no height.
+            0.0 => 15.0 * texts(ui.ctx()),
+            height => height,
+        };
         let place = Rect::from_x_y_ranges(left..=right, edge.y..=height - edge.y);
         let place = place.translate(start.to_vec2() + row.pos.to_vec2());
         ui.painter().rect_filled(place, 0.0, color);
@@ -260,8 +273,8 @@ impl<R: Row> Placed<R> {
     }
 }
 
-/// Draws as many rows as there is space for, and lets the user select. `widest` is how many
-/// characters they have if they are not broken. Also returns how many rows to scroll.
+/// Draws as many rows as there is space for, and lets the user select. `widest` is the largest
+/// number of [`columns`] of them. Also returns how many rows to scroll.
 pub fn draw<R: Row>(
     ui: &mut Ui,
     area: Rect,
@@ -278,7 +291,7 @@ pub fn draw<R: Row>(
     ScrollArea::horizontal()
         .auto_shrink(false)
         .show(&mut ui, |ui| {
-            let width = widest as f32 * 8.0 + frame.gutter + 20.0;
+            let width = widest as f32 * frame.look.advance + frame.gutter + 20.0;
             ui.set_width(width.max(area.width()));
             draw_all(ui, area, frame, rows, selection)
         })
@@ -293,6 +306,7 @@ fn draw_all<R: Row>(
     selection: &mut Selection,
 ) -> (Response, i64) {
     let p = palette(ui);
+    let look = &frame.look;
     let left = ui.min_rect().left() + frame.gutter;
     let mut top = area.top();
     let mut placed = Vec::new();
@@ -310,16 +324,16 @@ fn draw_all<R: Row>(
             job.wrap.max_width = area.right() - left;
         }
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-        let height = galley.size().y.max(HEIGHT);
+        let height = galley.size().y.max(look.row);
         let whole = Rect::from_x_y_ranges(area.x_range(), top..=top + height);
         if is_marked {
             ui.painter().rect_filled(whole, 3.0, p.accent_fill());
         }
         if let Some(number) = number {
-            let size = vec2(frame.gutter - 12.0, HEIGHT);
+            let size = vec2(frame.gutter - 12.0 * look.zoom, look.text);
             let place = Rect::from_min_size(pos2(left - frame.gutter, top), size);
-            let font = FontId::monospace(11.5);
-            line(ui, place, &number.to_string(), font, p.faint, Align::Max);
+            let number = number.to_string();
+            line(ui, place, &number, look.small(), p.faint, Align::Max);
         }
         let start = pos2(left, top);
         // For the harness and for screen readers.
@@ -361,6 +375,14 @@ mod tests {
         assert_eq!([2, 3, 4].map(|shown| byte_at(row, shown)), [1, 2, 2]);
         assert_eq!(byte_at(row, 100), 6);
         assert_eq!(byte_at("", 0), 0);
+    }
+
+    #[test]
+    fn there_is_room_for_wide_characters() {
+        assert_eq!(columns("a b"), 3);
+        assert_eq!(columns("a\tb"), 6);
+        assert_eq!(columns("a中文"), 5);
+        assert_eq!(columns(""), 0);
     }
 
     #[test]

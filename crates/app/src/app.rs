@@ -52,6 +52,7 @@ use crate::{
         trash::{PurgeForm, TrashPage},
         unlock::UnlockForm,
         viewer::{QuickView, Series, Viewer},
+        zoom::{self, Zoom},
     },
     visits::{Visit, Visits},
     watcher::Watcher,
@@ -188,6 +189,8 @@ pub enum Act {
     OpenSettings(Category),
     ChangeKeys(keys::Changes),
     SetThumbnailSize(ThumbnailSize),
+    /// Makes texts larger or smaller, but not the interface.
+    ZoomTexts(Zoom),
     QuitNow,
 }
 
@@ -307,12 +310,14 @@ pub struct App {
 
 impl App {
     pub fn new(context: &Context, options: Options) -> Self {
-        let settings: Settings = options.storage.load(SETTINGS);
+        let mut settings: Settings = options.storage.load(SETTINGS);
         i18n::set_language(settings.language);
         theme::install(context);
         Dragging::install(context);
         context.set_theme(egui::ThemePreference::from(settings.theme));
         context.set_zoom_factor(settings.zoom.clamp(0.5, 3.0));
+        settings.text_zoom = Zoom::To(settings.text_zoom).apply(zoom::TEXTS, 1.0);
+        zoom::set_texts(context, settings.text_zoom);
 
         let window = settings.last_window();
         let state = options.storage.load(STATE);
@@ -662,7 +667,7 @@ impl App {
         }
         let typing = focused == Some(filter);
         if let Some(quick_view) = self.quick_view.as_mut().filter(|_| !typing) {
-            quick_view.keys(ui);
+            quick_view.keys(ui, acts);
         }
         let events = ui.input_mut(|input| std::mem::take(&mut input.events));
         let mut rest = Vec::new();
@@ -1404,6 +1409,11 @@ impl App {
             Act::ChangeKeys(changes) => self.settings.keys = changes,
             Act::OpenSettings(category) => self.open_settings(category),
             Act::SetThumbnailSize(size) => self.settings.thumbnail_size = size,
+            Act::ZoomTexts(zoom) => {
+                let zoom = zoom.apply(zoom::TEXTS, self.settings.text_zoom);
+                self.settings.text_zoom = zoom;
+                zoom::set_texts(&context, zoom);
+            }
             Act::QuitNow => {
                 self.may_quit = true;
                 context.send_viewport_cmd(ViewportCommand::Close);

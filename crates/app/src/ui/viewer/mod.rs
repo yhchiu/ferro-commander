@@ -14,7 +14,7 @@ pub use sheet::{Mode, Sheet};
 use super::{
     Page,
     find::{FindBar, GoBar, Outcome, Step},
-    icon_button,
+    icon_button, zoom,
 };
 use crate::{
     app::Act,
@@ -161,6 +161,9 @@ impl Viewer {
     }
 
     fn keys(&mut self, ui: &Ui, acts: &mut Vec<Act>) {
+        if let Some(zoom) = zoom::keys(ui) {
+            self.sheet.zoom(zoom, acts);
+        }
         let is_typing = self.find.has_keyboard(ui) || self.go.has_keyboard(ui);
         let events = ui.input(|input| input.events.clone());
         for event in events {
@@ -296,8 +299,10 @@ impl Viewer {
                 if self.sheet.mode() == Some(Mode::Document) {
                     self.sheet.encodings(ui);
                 }
-                if self.sheet.mode() == Some(Mode::Picture) {
-                    self.sheet.sizes(ui);
+                match self.sheet.mode() {
+                    Some(Mode::Picture) => self.sheet.sizes(ui),
+                    Some(_) => acts.extend(zoom::choose(ui).map(Act::ZoomTexts)),
+                    None => {}
                 }
                 ui.add_space(6.0);
                 for (mode, label) in self.sheet.modes().into_iter().rev() {

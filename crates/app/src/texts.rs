@@ -692,6 +692,7 @@ texts! {
     language: "Language", "語言";
     theme: "Colours", "配色";
     zoom: "Size", "縮放";
+    text_zoom: "Size of texts", "文字縮放";
     like_system: "Like the system", "跟隨系統";
     light: "Light", "淺色";
     dark: "Dark", "深色";

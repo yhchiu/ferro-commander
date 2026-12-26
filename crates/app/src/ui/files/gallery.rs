@@ -9,10 +9,10 @@ use crate::{
     tab::{Row, Tab},
     theme::{self, palette},
     thumbnails::{Thumbnail, Thumbnails},
-    ui::line,
+    ui::{line, zoom},
 };
 use egui::{
-    Align, Color32, FontId, Id, Rect, Ui, Vec2,
+    Align, Color32, FontId, Rect, Ui, Vec2,
     epaint::RectShape,
     pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
@@ -39,16 +39,9 @@ fn cell_width(needed: f32, area: f32) -> f32 {
 
 /// Larger or smaller pictures with Ctrl and the wheel. Returns the new size.
 pub fn turned(ui: &Ui, area: Rect, size: ThumbnailSize) -> Option<ThumbnailSize> {
-    if !ui.rect_contains_pointer(area) {
-        return None;
-    }
-    let turned = ui.input(|input| input.zoom_delta()).ln();
-    let id = Id::new("thumbnail-wheel");
-    // One notch of a wheel comes in several parts.
-    let sum = ui.data(|data| data.get_temp(id)).unwrap_or(0.0) + turned;
-    let is_step = sum.abs() > 0.15;
-    ui.data_mut(|data| data.insert_temp(id, if is_step { 0.0 } else { sum }));
-    is_step.then(|| size.step(sum > 0.0))
+    let steps = zoom::turned(ui, area);
+    let new = (0..steps.abs()).fold(size, |size, _| size.step(steps > 0));
+    (new != size).then_some(new)
 }
 
 /// Where the name of an item is.

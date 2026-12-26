@@ -736,6 +736,13 @@ impl Window {
         field.accesskit_node().value().unwrap_or_default()
     }
 
+    /// What was chosen in a list.
+    pub fn chosen(&self, label: &str) -> String {
+        use egui_kittest::kittest::NodeT;
+        let list = self.harness.get_by_role_and_label(Role::ComboBox, label);
+        list.accesskit_node().value().unwrap_or_default()
+    }
+
     pub fn place_of_field(&self, label: &str) -> egui::Rect {
         let field = self.harness.get_by_role_and_label(Role::TextInput, label);
         field.rect()

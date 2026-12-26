@@ -4,7 +4,7 @@ use super::{
     article::Paper,
     bytes::Bytes,
     long::Long,
-    rows::{Drawn, Frame, HEIGHT, Row, add, draw},
+    rows::{Drawn, Frame, Row, add, columns, draw},
     select::{self, Choice, MOST, Selection, Text},
 };
 use crate::{
@@ -25,6 +25,7 @@ use crate::{
         colored::{parts, syntaxes},
         complaint, name_list,
         scroll::Scroll,
+        zoom::{self, Zoom},
     },
     words::Words,
 };
@@ -158,6 +159,8 @@ pub struct Sheet {
     drawing: Option<Task<ColorImage>>,
     /// Factor from pixels to points. `None` fits the picture into the window.
     zoom: Option<f32>,
+    /// How much the user wants to change it.
+    zoom_steps: i32,
     text_rows: Scroll,
     /// The part of the text that was looked for.
     found: Option<Range<usize>>,
@@ -236,6 +239,7 @@ impl Sheet {
             drawn: 0,
             drawing: None,
             zoom: None,
+            zoom_steps: 0,
             text_rows: Scroll::default(),
             found: None,
             selection: Selection::default(),
@@ -629,6 +633,16 @@ impl Sheet {
         }
     }
 
+    /// Makes what is shown larger or smaller. All texts have the same zoom, but every
+    /// picture has its own.
+    pub fn zoom(&mut self, zoom: Zoom, acts: &mut Vec<Act>) {
+        match (self.mode, zoom) {
+            (Some(Mode::Picture), Zoom::By(steps)) => self.zoom_steps += steps,
+            (Some(Mode::Picture), Zoom::To(zoom)) => self.zoom = Some(zoom),
+            _ => acts.push(Act::ZoomTexts(zoom)),
+        }
+    }
+
     pub fn sizes(&mut self, ui: &mut Ui) {
         if ui
             .selectable_label(self.zoom == Some(1.0), "100 %")
@@ -666,6 +680,9 @@ impl Sheet {
     }
 
     pub fn body(&mut self, ui: &mut Ui, wrap: bool, acts: &mut Vec<Act>) {
+        if let Some(zoom) = zoom::wheel(ui, ui.available_rect_before_wrap()) {
+            self.zoom(zoom, acts);
+        }
         self.contents(ui, wrap, acts);
         if let Some(problem) = self.problem.take() {
             acts.push(Act::Complain(t().cannot_copy.to_owned(), problem));
@@ -798,10 +815,10 @@ impl Sheet {
         let frame = Frame::new(ui, count.to_string().len(), wrap);
         let texts = (0..count).rev().map(|index| text.row(index));
         let last = frame.last_top(texts, count);
-        let area = self.text_rows.show(ui, last as u64, HEIGHT);
+        let area = self.text_rows.show(ui, last as u64, frame.look.row);
         let top = self.text_rows.top as usize;
         let near = top..count.min(top + 100);
-        let widest = near.map(|index| text.row(index).chars().count()).max();
+        let widest = near.map(|index| columns(text.row(index))).max();
         let p = palette(ui);
         let mark = p.accent.gamma_multiply(0.45);
         let found = self.found.as_ref();
@@ -817,7 +834,15 @@ impl Sheet {
             let mut job = LayoutJob::default();
             for (range, kind) in parts(row, offset, pieces) {
                 let color = kind.map_or(p.text, |kind| kind.color(p));
-                add(&mut job, row, range, found.as_ref(), color, mark);
+                add(
+                    &mut job,
+                    &frame.look,
+                    row,
+                    range,
+                    found.as_ref(),
+                    color,
+                    mark,
+                );
             }
             Drawn {
                 row: Placed {
@@ -861,6 +886,11 @@ impl Sheet {
             fitting = fitting.min(1.0);
             self.shown
                 .get_or_insert_with(|| Shown::new(ui.ctx(), std::mem::take(image)));
+        }
+        let steps = std::mem::take(&mut self.zoom_steps);
+        if steps != 0 {
+            let zoom = self.zoom.unwrap_or(fitting) * 1.25_f32.powi(steps);
+            self.zoom = Some(zoom.clamp(0.02, 32.0));
         }
         if ui.rect_contains_pointer(area) {
             let turned = ui.input(|input| input.smooth_scroll_delta().y);

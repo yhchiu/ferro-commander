@@ -39,6 +39,7 @@ mod toolbar_editor;
 pub mod trash;
 pub mod unlock;
 pub mod viewer;
+pub mod zoom;
 
 use crate::{
     app::Act,

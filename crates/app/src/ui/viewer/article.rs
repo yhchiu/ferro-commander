@@ -1,7 +1,7 @@
 //! Markdown as a document.
 
 use super::{
-    rows::{HEIGHT, TAB, byte_at, paint_part, shown_before, word_at},
+    rows::{TAB, byte_at, paint_part, shown_before, word_at},
     select::{Places, Selection},
 };
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     },
     syntax,
     theme::{self, Palette, palette},
-    ui::{scroll::places, text_width},
+    ui::{scroll::places, text_width, zoom::Look},
     words::Words,
 };
 use egui::{
@@ -59,9 +59,12 @@ pub struct Paper {
     steps: f32,
     /// Scrolling less than a point.
     rest: f32,
-    /// How high blocks are, as far as this is known for a width.
+    /// How high blocks are, as far as this is known for a width and a zoom.
     heights: Vec<Option<f32>>,
     width: f32,
+    zoom: f32,
+    /// How high a row of code is.
+    row: f32,
     found: Option<Range<usize>>,
     pub selection: Selection,
 }
@@ -165,13 +168,13 @@ impl Places for OnScreen<'_> {
 }
 
 /// How much space the columns of a table need so that no line has to be broken.
-fn wanted(ui: &Ui, text: &str, table: &Table) -> Vec<f32> {
+fn wanted(ui: &Ui, text: &str, table: &Table, zoom: f32) -> Vec<f32> {
     let cells = table.longest.iter().map(|cell| {
         // More does not fit in any case.
         let start: String = text[cell.clone()].chars().take(200).collect();
         // Other cells have fewer characters, but these can be wider.
-        let width = text_width(ui, &start, theme::semibold(SIZE)) * 1.08 + 4.0;
-        width.max(20.0) + 2.0 * PADDING.x
+        let width = text_width(ui, &start, theme::semibold(SIZE * zoom)) * 1.08;
+        width.max(16.0 * zoom) + (4.0 + 2.0 * PADDING.x) * zoom
     });
     cells.collect()
 }
@@ -199,12 +202,12 @@ fn columns(wanted: &[f32], room: f32) -> Vec<f32> {
     widths
 }
 
-fn indent(inside: &[Inside]) -> f32 {
+fn indent(inside: &[Inside], zoom: f32) -> f32 {
     let widths = inside.iter().map(|inside| match inside {
         Inside::Quote => QUOTE,
         Inside::List => LIST,
     });
-    widths.sum()
+    widths.sum::<f32>() * zoom
 }
 
 /// Whether all of its text is strong.
@@ -215,18 +218,19 @@ fn is_heading(block: &Block) -> bool {
     )
 }
 
-fn line_height(kind: Kind) -> f32 {
-    (size_of(kind) * 1.5).round()
+fn line_height(kind: Kind, zoom: f32) -> f32 {
+    (size_of(kind, zoom) * 1.5).round()
 }
 
-fn size_of(kind: Kind) -> f32 {
-    match kind {
+fn size_of(kind: Kind, zoom: f32) -> f32 {
+    let size = match kind {
         Kind::Heading(1) => 25.0,
         Kind::Heading(2) => 20.5,
         Kind::Heading(3) => 17.5,
         Kind::Heading(4) => 15.5,
         _ => SIZE,
-    }
+    };
+    size * zoom
 }
 
 impl Paper {
@@ -241,6 +245,8 @@ impl Paper {
             steps: 0.0,
             rest: 0.0,
             width: 0.0,
+            zoom: 1.0,
+            row: 18.0,
             found: None,
             selection: Selection::default(),
         }
@@ -276,7 +282,7 @@ impl Paper {
         match rows {
             i64::MIN => (self.goal, self.steps) = (Some(Goal::Start), 0.0),
             i64::MAX => (self.goal, self.steps) = (Some(Goal::End), 0.0),
-            rows => self.steps += rows as f32 * HEIGHT,
+            rows => self.steps += rows as f32 * self.row,
         }
     }
 
@@ -303,9 +309,9 @@ impl Paper {
     }
 
     fn format(&self, block: &Block, style: Style, p: &Palette) -> TextFormat {
-        let size = size_of(block.kind);
+        let size = size_of(block.kind, self.zoom);
         let font = if style.is_code || block.kind == Kind::Code {
-            FontId::monospace(size - 1.5)
+            FontId::monospace(size - 1.5 * self.zoom)
         } else if style.is_strong || is_heading(block) {
             theme::semibold(size)
         } else {
@@ -320,10 +326,10 @@ impl Paper {
             _ => p.text,
         };
         let line_height = match style.is_code {
-            _ if block.kind == Kind::Code => HEIGHT,
+            _ if block.kind == Kind::Code => self.row,
             // It is moved down for this, until it stands on the same line.
-            true => line_height(block.kind) - 2.0,
-            false => line_height(block.kind),
+            true => line_height(block.kind, self.zoom) - 2.0 * self.zoom,
+            false => line_height(block.kind, self.zoom),
         };
         TextFormat {
             italics: style.is_emphasized || style.is_picture,
@@ -339,6 +345,7 @@ impl Paper {
     /// Breaks the lines of a block.
     fn lay(&self, ui: &Ui, index: usize, width: f32) -> Laid {
         let p = palette(ui);
+        let zoom = self.zoom;
         let block = &self.article.blocks[index];
         let previous = index
             .checked_sub(1)
@@ -351,13 +358,13 @@ impl Paper {
             (Gap::Small, _) => 4.0,
             (Gap::Usual, Kind::Heading(1..=3)) => 24.0,
             (Gap::Usual, _) => 12.0,
-        };
-        let left = indent(&block.inside);
+        } * zoom;
+        let left = indent(&block.inside, zoom);
         let room = (width - left).max(80.0);
         let columns = match block.kind {
             Kind::Row { table, .. } => {
                 let table = &self.article.tables[table];
-                columns(&wanted(ui, &self.article.text, table), room)
+                columns(&wanted(ui, &self.article.text, table, zoom), room)
             }
             _ => Vec::new(),
         };
@@ -373,12 +380,13 @@ impl Paper {
             Kind::Row { .. } => (PADDING.y, PADDING.y),
             _ => (0.0, 0.0),
         };
+        let (above, below) = (above * zoom, below * zoom);
         let lead = match block.kind {
             Kind::Code => 0.0,
             kind => {
                 let font = self.format(block, Style::default(), p).font_id;
                 let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
-                ((line_height(kind) - height) / 2.0).round()
+                ((line_height(kind, zoom) - height) / 2.0).round()
             }
         };
         let mut cells = Vec::new();
@@ -421,10 +429,11 @@ impl Paper {
             }
             let column = columns.get(index).copied();
             let (edge, room) = match (block.kind, column) {
-                (Kind::Code, _) => (EDGE, room - 2.0 * EDGE),
-                (_, Some(column)) => (PADDING.x, column - 2.0 * PADDING.x),
+                (Kind::Code, _) => (EDGE * zoom, room),
+                (_, Some(column)) => (PADDING.x * zoom, column),
                 _ => (0.0, room),
             };
+            let room = room - 2.0 * edge;
             job.wrap.max_width = room;
             job.wrap.break_anywhere = block.kind == Kind::Code;
             let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
@@ -447,7 +456,7 @@ impl Paper {
         let highest = cells.iter().map(|lines| lines.galley.size().y);
         let content = match block.kind {
             Kind::Line => 1.0,
-            _ => highest.fold(line_height(block.kind), f32::max),
+            _ => highest.fold(line_height(block.kind, zoom), f32::max),
         };
         Laid {
             gap,
@@ -515,7 +524,7 @@ impl Paper {
                 }
                 Goal::Around(byte) => {
                     let index = self.article.block_at(byte);
-                    (index, self.above(ui, index, byte) - 60.0)
+                    (index, self.above(ui, index, byte) - 60.0 * self.zoom)
                 }
             };
             self.top = self.tidy(ui, top);
@@ -550,13 +559,14 @@ impl Paper {
             return (ui.interact(area, id, Sense::CLICK), None);
         }
         let whole = ui.available_rect_before_wrap();
-        let width = (whole.width() - 40.0).clamp(80.0, WIDEST);
-        if width != self.width {
+        let look = Look::of(ui);
+        let width = (whole.width() - 40.0).clamp(80.0, WIDEST * look.zoom);
+        if (width, look.zoom, look.row) != (self.width, self.zoom, self.row) {
             // The same text stays at the top.
             if self.goal.is_none() && self.top != (0, 0.0) {
                 self.goal = Some(Goal::At(self.byte(ui, self.top)));
             }
-            self.width = width;
+            (self.width, self.zoom, self.row) = (width, look.zoom, look.row);
             self.heights.fill(None);
         }
         let last = self.settle(ui, whole);
@@ -596,7 +606,7 @@ impl Paper {
             let previous = index.checked_sub(1).map(|index| &article.blocks[index]);
             let next = article.blocks.get(index + 1);
             name(ui, &article, block, &laid, corner);
-            decorate(ui, block, previous, next, &laid, corner, width);
+            decorate(ui, block, previous, next, &laid, corner, (width, self.zoom));
             blocks.push(Placed {
                 block,
                 laid,
@@ -611,7 +621,7 @@ impl Paper {
         let response = ui.interact(area, ui.id().with("article"), sense);
         let had_menu = Popup::is_any_open(ui.ctx());
         let (_, rows) = self.selection.follow(ui, &response, &screen);
-        self.steps += rows as f32 * HEIGHT;
+        self.steps += rows as f32 * self.row;
         if let Some(place) = self.selection.line() {
             let block = &article.blocks[article.block_at(place as usize)];
             if let (Some(first), Some(last)) = (block.cells.first(), block.cells.last()) {
@@ -670,7 +680,7 @@ impl Paper {
             };
             for span in &cell.spans {
                 if span.style.is_code {
-                    mark(&span.range, 2.0, p.raised);
+                    mark(&span.range, 2.0 * self.zoom, p.raised);
                 }
             }
             if let Some(found) = &self.found {
@@ -705,7 +715,7 @@ impl Paper {
         job.wrap = galley.job.wrap.clone();
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
         ui.painter().galley(
-            start + vec2(size_of(block.kind) * 0.035, 0.0),
+            start + vec2(size_of(block.kind, self.zoom) * 0.035, 0.0),
             galley,
             p.text,
         );
@@ -733,7 +743,7 @@ fn decorate(
     next: Option<&Block>,
     laid: &Laid,
     corner: Pos2,
-    width: f32,
+    (width, zoom): (f32, f32),
 ) {
     let p = palette(ui);
     let painter = ui.painter();
@@ -742,11 +752,11 @@ fn decorate(
     let (left, right) = (corner.x + laid.left, corner.x + width);
     for (depth, inside) in block.inside.iter().enumerate() {
         if *inside == Inside::Quote {
-            let x = corner.x + indent(&block.inside[..depth]) + 2.0;
+            let x = corner.x + indent(&block.inside[..depth], zoom) + 2.0 * zoom;
             let outside = &block.inside[..=depth];
             let goes_on = previous.is_some_and(|other| other.inside.starts_with(outside));
             let from = if goes_on { corner.y } else { top };
-            painter.vline(x, from..=bottom, Stroke::new(3.0_f32, p.border));
+            painter.vline(x, from..=bottom, Stroke::new(3.0 * zoom, p.border));
         }
     }
     let line = Stroke::new(1.0_f32, p.border);
@@ -790,15 +800,15 @@ fn decorate(
         .filter(|inside| **inside == Inside::List);
     match &block.mark {
         Some(Mark::Dot) => {
-            let center = pos2(left - 12.0, middle);
+            let (center, radius) = (pos2(left - 12.0 * zoom, middle), 2.5 * zoom);
             match lists.count() % 2 {
-                1 => _ = painter.circle_filled(center, 2.5, p.dim),
-                _ => _ = painter.circle_stroke(center, 2.5, Stroke::new(1.0_f32, p.dim)),
+                1 => _ = painter.circle_filled(center, radius, p.dim),
+                _ => _ = painter.circle_stroke(center, radius, Stroke::new(zoom, p.dim)),
             }
         }
         Some(Mark::Number(number)) => {
-            let place = pos2(left - 6.0, middle);
-            let font = FontId::proportional(SIZE);
+            let place = pos2(left - 6.0 * zoom, middle);
+            let font = FontId::proportional(SIZE * zoom);
             painter.text(place, Align2::RIGHT_CENTER, number, font, p.dim);
         }
         Some(Mark::Task(is_done)) => {
@@ -806,8 +816,8 @@ fn decorate(
                 true => (icon::CHECK_SQUARE, p.accent_text),
                 false => (icon::SQUARE, p.dim),
             };
-            let place = pos2(left - 4.0, middle);
-            let font = FontId::proportional(17.0);
+            let place = pos2(left - 4.0 * zoom, middle);
+            let font = FontId::proportional(17.0 * zoom);
             painter.text(place, Align2::RIGHT_CENTER, glyph, font, color);
         }
         None => {}
