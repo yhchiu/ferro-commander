@@ -55,8 +55,12 @@ done
 mkdir -p /tmp/left /tmp/right
 echo content > /tmp/left/file.txt
 # It looks for a free number, since the network is that of the host.
-Xvfb -displayfd 3 -screen 0 1280x800x24 3> /tmp/display > /dev/null 2>&1 &
-while [ ! -s /tmp/display ]; do sleep 0.1; done
+Xvfb -displayfd 3 -screen 0 1280x800x24 3> /tmp/display > /tmp/screen.log 2>&1 &
+for _ in $(seq 100); do
+    [ -s /tmp/display ] && break
+    sleep 0.1
+done
+[ -s /tmp/display ] || { cat /tmp/screen.log; echo 'there is no screen'; exit 1; }
 DISPLAY=:$(cat /tmp/display)
 export DISPLAY FERRO_LOG=info
 start /tmp/left /tmp/right

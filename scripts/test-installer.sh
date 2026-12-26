@@ -21,7 +21,11 @@ export WINEPREFIX="$work/wine" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree=;mshtml=
 Xvfb -displayfd 3 -screen 0 1280x800x24 3> "$work/display" 2> /dev/null &
 screen=$!
 trap 'wineserver -k || true; kill $screen; rm -rf "$work"' EXIT
-while [ ! -s "$work/display" ]; do sleep 0.1; done
+for _ in $(seq 100); do
+    [ -s "$work/display" ] && break
+    sleep 0.1
+done
+[ -s "$work/display" ] || { echo 'there is no screen'; exit 1; }
 DISPLAY=:$(cat "$work/display")
 export DISPLAY
 wineboot --init > /dev/null 2>&1

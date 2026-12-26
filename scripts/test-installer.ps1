@@ -30,7 +30,8 @@ function Run($Program, $Arguments) {
 function Remove($Folder, $Arguments = '/S') {
     $code = Run "$Folder\uninstall.exe" "$Arguments _?=$Folder"
     if ($code -eq 0) {
-        Assert ((Get-ChildItem $Folder).Name -eq 'uninstall.exe') "Files are left in $Folder"
+        $left = (Get-ChildItem $Folder).Name -join ', '
+        Assert ($left -eq 'uninstall.exe') "Files are left in ${Folder}: $left"
         Remove-Item -Recurse $Folder
     }
     $code

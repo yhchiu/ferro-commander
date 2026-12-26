@@ -21,7 +21,11 @@ screen=$!
 # Also shows what was on the screen if something does not work.
 trap '[ $? = 0 ] || import -window root "$pictures/$name-failed.png" || true
     wineserver -k || true; kill $screen; rm -rf "$work"' EXIT
-while [ ! -s "$work/display" ]; do sleep 0.1; done
+for _ in $(seq 100); do
+    [ -s "$work/display" ] && break
+    sleep 0.1
+done
+[ -s "$work/display" ] || { echo 'there is no screen'; exit 1; }
 DISPLAY=:$(cat "$work/display")
 export DISPLAY
 wineboot --init > /dev/null 2>&1
