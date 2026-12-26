@@ -1,13 +1,22 @@
 name: Release
 
 # A tag for a version, such as v1.2.3, makes a release with its packages after all checks
-# have passed. A tag such as v1.2.3-rc.1 makes one that is only for testing.
+# have passed. A tag such as v1.2.3-rc.1 makes one that is only for testing. "Run workflow"
+# in the Actions tab does the same and makes the tag as well.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'New tag, such as v1.2.3, or v1.2.3-rc.1 for testing'
+        required: true
 
 permissions:
   contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   # Before anything that takes long.
@@ -15,7 +24,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: scripts/release-notes.sh "$GITHUB_REF_NAME"
+      - run: scripts/release-notes.sh "$TAG"
+      - if: github.event_name == 'workflow_dispatch'
+        run: |
+          if git ls-remote --exit-code origin "refs/tags/$TAG"; then
+              echo "There is already a tag $TAG"
+              exit 1
+          fi
 
   checks:
     needs: notes
@@ -34,14 +49,6 @@ jobs:
           pattern: '{debian-package,windows-package-*,windows-installer-{x86_64,i686}}'
           path: files
           merge-multiple: true
-      - run: |
-          scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
-          cd files
-          [ "$(ls | wc -l)" = 5 ]
-          sha256sum -- * > ../SHA256SUMS
-          mv ../SHA256SUMS .
-          case $GITHUB_REF_NAME in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag $kind \
-            --title "Ferro Commander ${GITHUB_REF_NAME#v}" --notes-file ../notes.md -- *
+      - run: scripts/publish-release.sh "$TAG" files ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}
         env:
           GH_TOKEN: ${{ github.token }}

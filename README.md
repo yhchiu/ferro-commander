@@ -169,8 +169,10 @@ for Windows 7 are possible with a current Rust.
 
 GitHub runs them for every push, except those that need a virtual machine or a desktop.
 
-To make a release, raise the version in `Cargo.toml`, describe it in `CHANGELOG.md`, and push
-a tag such as `v1.2.3`. After all checks have passed, the packages appear among the
+To make a release, raise the version in `Cargo.toml` and describe it in `CHANGELOG.md`. Then
+open [Release](https://github.com/yhchiu/ferro-commander/actions/workflows/release.yml) in the
+Actions tab, choose “Run workflow”, and enter a new tag such as `v1.2.3`. Pushing the tag does
+the same. After all checks have passed, the packages appear among the
 [releases](https://github.com/yhchiu/ferro-commander/releases). A tag such as `v1.2.3-rc.1`
 makes one that is only for testing.
 
