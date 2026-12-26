@@ -28,7 +28,7 @@ echo "$PRETTY_NAME"
 # stopped, because nobody would see that.
 trap '[ $? = 0 ] || import -window root "/pictures/$ID-$VERSION_ID-failed.png" || true' EXIT
 start() {
-    timeout 60 ferrocmd "$@" 2> /tmp/log &
+    timeout 150 ferrocmd "$@" 2> /tmp/log &
     program=$!
 }
 if [ "$ID $VERSION_ID" = 'debian 10' ]; then
@@ -80,14 +80,30 @@ press() {
         sleep 0.4
     done
 }
+# Ends the program. It asks first as long as it still writes, which takes a while on a slow
+# drive, so it is told to go on and asked again.
+quit() {
+    for _ in $(seq 25); do
+        press "$1"
+        sleep 1
+        # One that has ended may still be there until somebody asks for its result.
+        if ! grep -q '^State:.[^Z]' "/proc/$program/status" 2> /dev/null; then
+            wait $program
+            return
+        fi
+        press Escape
+    done
+    echo 'it does not end'
+    exit 1
+}
 find_window
 press ctrl+comma
 import -window root "/pictures/$ID-$VERSION_ID-settings.png"
 press Escape ctrl+a F5 Return
 sleep 1
 import -window root "/pictures/$ID-$VERSION_ID.png"
-press ctrl+h ctrl+q
-wait $program
+press ctrl+h
+quit ctrl+q
 cat /tmp/log
 [ "$(cat /tmp/right/file.txt)" = content ]
 grep -q '"show_hidden": true' "$HOME/.config/ferro-commander/settings.json"
@@ -99,8 +115,7 @@ find_window
 press ctrl+a F5 Return
 sleep 1
 import -window root "/pictures/$ID-$VERSION_ID-archive.png"
-press ctrl+q
-wait $program
+quit ctrl+q
 [ "$(cat /tmp/unpacked/file.txt)" = content ]
 
 # Whoever closes the window with a changed text is asked, also without OpenGL. The program
@@ -120,8 +135,8 @@ press Down F4 n e w alt+F4
 sleep 1
 import -window root "/pictures/$ID-$VERSION_ID-closing.png"
 kill -0 $program
-press Escape ctrl+s alt+F4
-wait $program
+press Escape ctrl+s
+quit alt+F4
 [ "$(cat /tmp/texts/file.txt)" = 'new text' ]
 kill $manager
 
@@ -133,8 +148,7 @@ find_window
 press ctrl+h ctrl+a F5 Return
 sleep 1
 import -window root "/pictures/$ID-$VERSION_ID-portable.png"
-press ctrl+q
-wait $program
+quit ctrl+q
 cat /tmp/log
 [ "$(cat /tmp/portable/file.txt)" = content ]
 [ ! -e "$HOME/.config/ferro-commander" ]
