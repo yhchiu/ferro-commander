@@ -12,4 +12,4 @@ room for 584 × 372, which is less than the smallest window at 100 %.
 Tests
 - Nothing is on top of something else at 640 × 400, 584 × 372 and 1180 × 760
 - The options are only in a row of their own if that is necessary
-- Every dialog can be used in the smallest window
+- The highest dialogs can be used at 584 × 372, with the keyboard as well
