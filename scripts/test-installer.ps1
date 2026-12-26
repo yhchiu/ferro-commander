@@ -8,6 +8,54 @@
 param([string]$Installers, [string]$Pictures = $Installers)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# Saves passwords as the program does, see secrets.rs.
+Add-Type -Namespace Test -Name Passwords -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+struct Credential {
+    public uint Flags, Type;
+    public string TargetName, Comment;
+    public long LastWritten;
+    public uint Size;
+    public IntPtr Blob;
+    public uint Persist, AttributeCount;
+    public IntPtr Attributes;
+    public string TargetAlias, UserName;
+}
+[DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern bool CredWriteW(ref Credential credential, uint flags);
+[DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern bool CredDeleteW(string target, uint type, uint flags);
+[DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern bool CredEnumerateW(string filter, uint flags, out int count, out IntPtr list);
+[DllImport("advapi32")]
+static extern void CredFree(IntPtr list);
+
+static void Check(bool success) {
+    if (!success) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+}
+public static void Save(string target) {
+    var credential = new Credential { Type = 1, TargetName = target, UserName = "me", Persist = 2 };
+    credential.Size = 6;
+    credential.Blob = Marshal.StringToCoTaskMemUTF8("secret");
+    Check(CredWriteW(ref credential, 0));
+    Marshal.FreeCoTaskMem(credential.Blob);
+}
+public static void Delete(string target) {
+    Check(CredDeleteW(target, 1, 0));
+}
+public static string[] List() {
+    int count;
+    IntPtr list;
+    Check(CredEnumerateW(null, 0, out count, out list));
+    var targets = new string[count];
+    for (int i = 0; i < count; i++) {
+        var credential = Marshal.ReadIntPtr(list, i * IntPtr.Size);
+        targets[i] = Marshal.PtrToStructure<Credential>(credential).TargetName;
+    }
+    CredFree(list);
+    return targets;
+}
+'@
 
 $x64 = (Get-Item "$Installers\*-x86_64-setup.exe").FullName
 $x86 = (Get-Item "$Installers\*-i686-setup.exe").FullName
@@ -103,16 +151,17 @@ foreach ($arch in $kinds.Keys) {
     Assert ((Run $kind.Setup '/S /CurrentUser') -eq 0) 'It was not installed'
     $folder = "$env:LOCALAPPDATA\Programs\$name"
     Test-Program $folder (Entry CurrentUser $kind.View) "$env:APPDATA\$menu"
-    cmdkey /generic:"$name/7" /user:me /pass:secret | Out-Null
-    cmdkey /generic:"$name/7/1" /user:me /pass:secret | Out-Null
-    cmdkey /generic:'Another program/7' /user:me /pass:secret | Out-Null
+    $others = "$name for others/7", 'Another program/7'
+    foreach ($target in @("$name/7", "$name/7/1") + $others) { [Test.Passwords]::Save($target) }
+    $before = [Test.Passwords]::List()
+    Assert ($before -contains "$name/7/1") "The passwords were not saved: $($before -join ', ')"
     Assert ((Remove $folder '/S /Settings') -eq 0) 'It was not removed'
     Assert-Nothing "after $arch was removed for the user"
     Assert (-not (Test-Path $settings)) 'The settings are still there'
-    $passwords = cmdkey /list | Out-String
-    Assert (-not $passwords.Contains($name)) 'The passwords are still there'
-    Assert $passwords.Contains('Another program/7') 'The password of another program is gone'
-    cmdkey /delete:'Another program/7' | Out-Null
+    $after = [Test.Passwords]::List()
+    $expected = $before | Where-Object { $_ -notlike "$name/*" }
+    Assert (($after -join ', ') -eq ($expected -join ', ')) "These passwords are left: $($after -join ', ')"
+    foreach ($target in $others) { [Test.Passwords]::Delete($target) }
 }
 
 Write-Output 'One kind takes the place of the other'

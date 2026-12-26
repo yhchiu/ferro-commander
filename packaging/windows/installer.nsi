@@ -218,7 +218,11 @@ Section /o "un.$(Settings)" REMOVE_SETTINGS
             IntPtrOp $3 $1 + $3
             System::Call '*$3(p .r4)'
             System::Call '*$4(i, i .r5, w .r6)'
-            System::Call 'advapi32::CredDeleteW(w r6, i r5, i 0)'
+            ; Never the password of another program.
+            StrCpy $7 $6 16
+            ${If} $7 == "${NAME}/"
+                System::Call 'advapi32::CredDeleteW(w r6, i r5, i 0)'
+            ${EndIf}
         ${EndWhile}
         System::Call 'advapi32::CredFree(p r1)'
     ${EndIf}
