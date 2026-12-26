@@ -1,10 +1,10 @@
 #!/bin/sh
-# Builds the archive for Windows 7 and later in `dist`, on Linux.
+# Builds the zip and the installer for Windows 7 and later in `dist`, on Linux.
 #
 # Usage: build-windows.sh [x86_64|i686]
 #
-# Needs MinGW-w64, curl, 7z, unzip, zip, Python with pefile, and the source code of
-# the standard library (`rustup component add rust-src`). See ADR 0002.
+# Needs MinGW-w64, Wine, curl, 7z, unzip, zip, Python with pefile, and the source code
+# of the standard library (`rustup component add rust-src`). See ADR 0002 and 0010.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -107,3 +107,7 @@ archive=$PWD/dist/$folder.zip
 rm -f "$archive"
 (cd "$build" && zip -q -r -9 "$archive" "$folder")
 echo "$archive"
+
+rm -f "dist/$folder-setup.exe"
+scripts/build-installer.sh "$files" "$arch" "$number" "dist/$folder-setup.exe"
+echo "$PWD/dist/$folder-setup.exe"
