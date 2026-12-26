@@ -4,7 +4,9 @@
 mod common;
 
 use common::plugin;
-use ferro_plugin::{Answer, FileRequest, Nobody, Question, User, host::OpenedFile};
+#[cfg(unix)]
+use ferro_plugin::{Answer, Question};
+use ferro_plugin::{FileRequest, Nobody, User, host::OpenedFile};
 use ferro_vfs::*;
 use std::{path::Path, sync::Arc};
 
@@ -22,8 +24,10 @@ fn open(path: &Path, file_type: &str, user: &dyn User) -> Result<OpenedFile> {
 }
 
 /// Installs something when the program is missing.
+#[cfg(unix)]
 struct Installer<'a>(&'a (dyn Fn(&Question) + Sync));
 
+#[cfg(unix)]
 impl User for Installer<'_> {
     fn ask(&self, question: &Question) -> Result<Answer> {
         assert_eq!(question.title.get("en"), "Another program is needed");

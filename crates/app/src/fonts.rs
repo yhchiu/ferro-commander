@@ -577,9 +577,12 @@ mod tests {
         assert_ne!(slot.choice.as_ref(), Some(&choice));
         assert!(!slot.find(&families), "it is where it should be");
 
-        // Another font has the name of the file now.
-        let choice = slot.choice.clone();
-        fs::copy(new.join("sans.ttf"), new.join("mono.ttf")).unwrap();
-        assert!(Slot::new(choice).is_missing());
+        // Another font is in the file now. Windows does not let anybody write to one that is
+        // in use, so the test looks at another file.
+        let choice = slot.choice.clone().unwrap();
+        assert!(choice.files.iter().all(|file| file.ends_with("mono.ttf")));
+        let sans = |file: &String| file.replace("mono.ttf", "sans.ttf");
+        let files = choice.files.iter().map(sans).collect();
+        assert!(Slot::new(Some(Choice { files, ..choice })).is_missing());
     }
 }

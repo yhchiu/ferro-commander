@@ -15,7 +15,6 @@ use std::{
     collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex},
 };
 
@@ -494,6 +493,7 @@ fn programs_that_unpack_themselves_can_be_opened() {
 }
 
 /// Runs a line in a folder with a sample, where `{}` is the archive in the folder above.
+#[cfg(unix)]
 fn make(folder: &Path, archive: &str, line: &str) -> PathBuf {
     let sample = folder.join("sample");
     if !sample.exists() {
@@ -506,7 +506,7 @@ fn make(folder: &Path, archive: &str, line: &str) -> PathBuf {
         }
     }
     let archive = folder.join(archive);
-    let output = Command::new("sh")
+    let output = std::process::Command::new("sh")
         .args(["-c", &line.replace("{}", archive.to_str().unwrap())])
         .env("LC_ALL", "C.UTF-8")
         .current_dir(&sample)
