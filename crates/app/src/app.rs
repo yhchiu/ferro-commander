@@ -21,7 +21,8 @@ use crate::{
     secrets::Secrets,
     settings::{Renaming, Settings, Storage, Theme, ThumbnailSize, View},
     source::{Item, Source},
-    system, system_fonts,
+    system,
+    system_fonts::{self, Region},
     tab::{Arrival, Row, Tab},
     theme,
     thumbnails::Thumbnails,
@@ -371,9 +372,10 @@ impl App {
             follower: Follower::new(&settings.window, options.window),
             is_leaving: false,
             has_left: false,
-            fonts: options
-                .desktop
-                .then(|| Task::start(context, || Ok(system_fonts::find()))),
+            fonts: options.desktop.then(|| {
+                let region = Region::of(&i18n::locale(settings.language));
+                Task::start(context, move || Ok(system_fonts::find(region)))
+            }),
             v_is_down: false,
             pasted: false,
             may_quit: false,

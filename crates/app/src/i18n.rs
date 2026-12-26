@@ -54,6 +54,15 @@ pub fn set_language(language: Language) {
     CURRENT.set(if chinese { &CHINESE } else { &ENGLISH });
 }
 
+/// The language to expect in names and texts, as the system calls it. Whoever
+/// reads the program in English may still have files from elsewhere.
+pub fn locale(language: Language) -> String {
+    match language {
+        Language::TraditionalChinese => CHINESE.code.to_owned(),
+        Language::Auto | Language::English => sys_locale::get_locale().unwrap_or_default(),
+    }
+}
+
 /// Readers of simplified Chinese are better served with this than with English.
 fn is_chinese(locale: &str) -> bool {
     locale.split(['-', '_']).next() == Some("zh")
