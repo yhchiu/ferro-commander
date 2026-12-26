@@ -98,6 +98,11 @@ wait $program
 # that manages windows knows the key.
 openbox > /dev/null 2>&1 &
 manager=$!
+# While it starts, it can miss that a window wants to be shown.
+for _ in $(seq 40); do
+    xdotool get_desktop > /dev/null 2>&1 && break
+    sleep 0.25
+done
 mkdir /tmp/texts
 echo ' text' > /tmp/texts/file.txt
 ferrocmd --renderer software /tmp/texts /tmp/right 2> /tmp/log &
