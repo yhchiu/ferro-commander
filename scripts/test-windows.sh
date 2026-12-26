@@ -46,7 +46,7 @@ done
 mkdir "$drive/left" "$drive/right"
 echo content > "$drive/left/file.txt"
 cp "$samples/rar5-solid.rar" "$drive/sample.rar"
-timeout 90 wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\left' 'C:\right' &
+timeout 150 wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\left' 'C:\right' &
 program=$!
 find_window() {
     for _ in $(seq 80); do
@@ -64,51 +64,66 @@ press() {
         sleep 0.5
     done
 }
+# Ends the program. It asks first as long as it still writes, which takes a while on a slow
+# drive, so it is told to go on and asked again.
+quit() {
+    for _ in $(seq 25); do
+        press "$1"
+        sleep 1
+        # One that has ended may still be there until somebody asks for its result.
+        if ! grep -q '^State:.[^Z]' "/proc/$program/status" 2> /dev/null; then
+            wait $program
+            return
+        fi
+        press Escape
+    done
+    echo 'it does not end'
+    exit 1
+}
 find_window
 press ctrl+comma
 import -window root "$pictures/$name-settings.png"
 press Escape ctrl+a F5 Return
 sleep 1
 import -window root "$pictures/$name.png"
-press ctrl+h ctrl+q
-wait $program
+press ctrl+h
+quit ctrl+q
 [ "$(cat "$drive/right/file.txt")" = content ]
 grep -q '"show_hidden": true' "$drive/config/settings.json"
 
 # 7-Zip opens the archive.
 mkdir "$drive/unpacked"
-timeout 90 wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\sample.rar' 'C:\unpacked' &
+timeout 150 wine "$work/$name/ferrocmd.exe" --config 'C:\config' 'C:\sample.rar' 'C:\unpacked' &
 program=$!
 find_window
 press ctrl+a F5 Return
 sleep 2
 import -window root "$pictures/$name-archive.png"
-press ctrl+q
-wait $program
+quit ctrl+q
 [ "$(cat "$drive/unpacked/a.txt")" = first ]
 [ "$(ls "$drive/unpacked" | wc -l)" = 6 ]
 
 # Whoever closes the window with a changed text is asked, also without OpenGL.
 mkdir "$drive/texts"
 echo ' text' > "$drive/texts/file.txt"
-timeout 90 wine "$work/$name/ferrocmd.exe" --renderer software --config 'C:\config' 'C:\texts' 'C:\right' &
+timeout 150 wine "$work/$name/ferrocmd.exe" --renderer software --config 'C:\config' 'C:\texts' 'C:\right' &
 program=$!
 find_window
 press Down F4 n e w alt+F4
 sleep 1
 import -window root "$pictures/$name-closing.png"
 kill -0 $program
-press Escape ctrl+s alt+F4
-wait $program
+press Escape ctrl+s
+quit alt+F4
 [ "$(cat "$drive/texts/file.txt")" = 'new text' ]
 
 # With its settings next to it.
 touch "$work/$name/portable.txt"
-timeout 90 wine "$work/$name/ferrocmd.exe" 'C:\left' 'C:\right' &
+timeout 150 wine "$work/$name/ferrocmd.exe" 'C:\left' 'C:\right' &
 program=$!
 find_window
-press ctrl+h ctrl+q
-wait $program
+press ctrl+h
+quit ctrl+q
 grep -q '"show_hidden": true' "$work/$name/settings/settings.json"
 [ -z "$(find "$drive/users" -name 'Ferro Commander')" ]
 rm -r "$work/$name/portable.txt" "$work/$name/settings"
