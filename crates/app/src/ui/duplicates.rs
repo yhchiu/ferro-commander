@@ -6,6 +6,7 @@ use super::{
     complaint,
     dialogs::{field, field_with_hint},
     files::file_icon,
+    header::form_row,
     line,
     list::List,
     note, online, primary_button,
@@ -298,10 +299,10 @@ impl DuplicatesPage {
         let is_valid = self.query().is_some();
         let form = &mut self.form;
         let (mut start, mut stop, mut submitted) = (false, false, false);
-        ui.horizontal(|ui| {
-            let mut column = |ui: &mut Ui, width, draw: &mut dyn FnMut(&mut Ui) -> bool| {
+        let fields = |ui: &mut Ui, scale: f32| {
+            let mut column = |ui: &mut Ui, width: f32, draw: &mut dyn FnMut(&mut Ui) -> bool| {
                 ui.vertical(|ui| {
-                    ui.set_width(width);
+                    ui.set_width(width * scale);
                     submitted |= draw(ui);
                 });
             };
@@ -317,27 +318,27 @@ impl DuplicatesPage {
                 let size = id.with("size");
                 field(ui, size, t().min_size, &mut form.min_size, false, None)
             });
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut form.by_content, t().by_content)
-                        .on_hover_text(t().duplicates_by_content_hint);
-                    ui.checkbox(&mut form.hidden, t().also_hidden);
-                });
-                ui.checkbox(&mut form.same_name, t().same_name);
+        };
+        let boxes = |ui: &mut Ui, _| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut form.by_content, t().by_content)
+                    .on_hover_text(t().duplicates_by_content_hint);
+                ui.checkbox(&mut form.hidden, t().also_hidden);
             });
-            ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
-                if is_running {
-                    stop = ui.button(t().stop_job).clicked();
-                    ui.spinner();
-                } else {
-                    let button = ui
-                        .add_enabled_ui(is_valid, |ui| primary_button(ui, t().start_search, false));
-                    start = button.inner.clicked() || submitted;
-                }
-            });
-        });
+            ui.checkbox(&mut form.same_name, t().same_name);
+        };
+        let button = |ui: &mut Ui| {
+            if is_running {
+                stop = ui.button(t().stop_job).clicked();
+                ui.spinner();
+            } else {
+                let label = t().start_search;
+                let button = ui.add_enabled_ui(is_valid, |ui| primary_button(ui, label, false));
+                start = button.inner.clicked();
+            }
+        };
+        form_row(ui, id.with("row"), 516.0, fields, boxes, button);
+        start |= submitted && !is_running;
         if !is_valid {
             complaint(ui, t().wrong_size);
         }

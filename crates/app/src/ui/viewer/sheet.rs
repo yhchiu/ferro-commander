@@ -49,7 +49,7 @@ const PICTURE_MEMORY: u64 = 1 << 30;
 /// Drawings become blurred if they are shown larger than this.
 const DRAWING: u32 = 4096;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Mode {
     Text,
     /// Text with headings, lists and so on.

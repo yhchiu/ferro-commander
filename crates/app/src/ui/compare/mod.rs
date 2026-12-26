@@ -10,6 +10,7 @@ use super::{
     colored::parts,
     complaint,
     editor::{Farewell, farewell},
+    header::Header,
     icon_button, primary_button,
     scroll::Scroll,
     zoom::{self, Look},
@@ -47,7 +48,7 @@ pub struct File {
     pub entry: Entry,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Mode {
     Text,
     Bytes,
@@ -354,67 +355,55 @@ impl ComparePage {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
-        ui.horizontal_centered(|ui| {
-            let p = palette(ui);
-            let symbol = RichText::new(icon::GIT_DIFF).size(18.0);
-            ui.label(symbol.color(p.accent_text));
-            ui.label(RichText::new(t().compare_title).font(theme::semibold(14.0)));
-            ui.add_space(10.0);
-            for (mode, label) in [(Mode::Text, t().mode_text), (Mode::Bytes, t().mode_bytes)] {
-                let is_possible = mode == Mode::Bytes || self.text.is_some();
-                let is_chosen = self.mode == Some(mode);
-                ui.add_enabled_ui(is_possible, |ui| {
-                    if ui.selectable_label(is_chosen, label).clicked() {
-                        self.set_mode(mode);
-                    }
-                });
-            }
-            if self.mode == Some(Mode::Text) && self.text.is_some() {
-                ui.add_space(10.0);
-                let mut options = self.options;
-                ui.checkbox(&mut options.ignore_space, t().ignore_space);
-                ui.checkbox(&mut options.ignore_case, t().ignore_case);
-                if options != self.options
-                    && let Some(text) = &mut self.text
-                {
-                    self.options = options;
-                    text.set_options(options, ui.ctx());
-                }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if close_button(ui) {
-                    self.leave(acts);
-                }
-                ui.add_space(8.0);
-                self.arrows(ui);
-                if self.mode == Some(Mode::Text) {
-                    self.merging(ui);
-                }
-                if self.mode.is_some() {
-                    ui.add_space(8.0);
-                    acts.extend(zoom::choose(ui).map(Act::ZoomTexts));
+    fn heading(&mut self, ui: &mut Ui, _acts: &mut Vec<Act>) {
+        let symbol = RichText::new(icon::GIT_DIFF).size(18.0);
+        ui.label(symbol.color(palette(ui).accent_text));
+        let title = RichText::new(t().compare_title).font(theme::semibold(14.0));
+        ui.add(Label::new(title).truncate());
+    }
+
+    fn choices(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        for (mode, label) in [(Mode::Text, t().mode_text), (Mode::Bytes, t().mode_bytes)] {
+            let is_possible = mode == Mode::Bytes || self.text.is_some();
+            let is_chosen = self.mode == Some(mode);
+            ui.add_enabled_ui(is_possible, |ui| {
+                if ui.selectable_label(is_chosen, label).clicked() {
+                    self.set_mode(mode);
                 }
             });
-        });
+        }
+        ui.add_space(6.0);
+        if self.mode == Some(Mode::Text) && self.text.is_some() {
+            let mut options = self.options;
+            ui.checkbox(&mut options.ignore_space, t().ignore_space);
+            ui.checkbox(&mut options.ignore_case, t().ignore_case);
+            if options != self.options
+                && let Some(text) = &mut self.text
+            {
+                self.options = options;
+                text.set_options(options, ui.ctx());
+            }
+            ui.add_space(6.0);
+        }
+        if self.mode.is_some() {
+            acts.extend(zoom::choose(ui).map(Act::ZoomTexts));
+        }
+    }
+
+    fn buttons(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        if self.mode == Some(Mode::Text) {
+            self.merging(ui);
+        }
+        self.arrows(ui);
+        ui.add_space(6.0);
+        if close_button(ui) {
+            self.leave(acts);
+        }
     }
 
     /// Buttons for what was copied from one file to the other.
     fn merging(&mut self, ui: &mut Ui) {
         let Some(text) = &mut self.text else { return };
-        ui.add_space(8.0);
-        let redo = ui.add_enabled_ui(text.can_redo(), |ui| {
-            icon_button(ui, icon::ARROW_CLOCKWISE, t().redo, 28.0)
-        });
-        let undo = ui.add_enabled_ui(text.can_undo(), |ui| {
-            icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, t().undo, 28.0)
-        });
-        if redo.inner.clicked() {
-            text.redo();
-        }
-        if undo.inner.clicked() {
-            text.undo();
-        }
         ui.menu_button(t().copy_all_differences, |ui| {
             for (to, label) in [
                 (Side::Right, t().all_to_the_right),
@@ -426,20 +415,36 @@ impl ComparePage {
                 }
             }
         });
+        let undo = ui.add_enabled_ui(text.can_undo(), |ui| {
+            icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, t().undo, 28.0)
+        });
+        let redo = ui.add_enabled_ui(text.can_redo(), |ui| {
+            icon_button(ui, icon::ARROW_CLOCKWISE, t().redo, 28.0)
+        });
+        if undo.inner.clicked() {
+            text.undo();
+        }
+        if redo.inner.clicked() {
+            text.redo();
+        }
+        ui.add_space(6.0);
     }
 
     /// From one difference to the next.
     fn arrows(&mut self, ui: &mut Ui) {
         let (at, count) = self.position();
-        let is_possible = [
-            at.map_or(count > 0, |at| at + 1 < count),
-            at.is_some_and(|at| at > 0),
-        ];
-        let buttons = [
-            (1, icon::CARET_DOWN, t().next_difference, Key::ArrowDown),
-            (-1, icon::CARET_UP, t().previous_difference, Key::ArrowUp),
-        ];
-        for ((step, symbol, label, key), is_possible) in buttons.into_iter().zip(is_possible) {
+        if count > 0 {
+            let at = at.map_or("–".to_owned(), |at| (at + 1).to_string());
+            let text = RichText::new(format!("{at} / {count}")).size(12.5);
+            ui.label(text.color(palette(ui).dim));
+        }
+        let can_go_up = at.is_some_and(|at| at > 0);
+        let can_go_down = at.map_or(count > 0, |at| at + 1 < count);
+        let up = (icon::CARET_UP, t().previous_difference, Key::ArrowUp);
+        let down = (icon::CARET_DOWN, t().next_difference, Key::ArrowDown);
+        for (step, (symbol, label, key), is_possible) in
+            [(-1, up, can_go_up), (1, down, can_go_down)]
+        {
             ui.add_enabled_ui(is_possible, |ui| {
                 let keys = egui::KeyboardShortcut::new(Modifiers::ALT, key);
                 let hint = ui.ctx().format_shortcut(&keys);
@@ -448,11 +453,6 @@ impl ComparePage {
                     self.go(step);
                 }
             });
-        }
-        if count > 0 {
-            let at = at.map_or("–".to_owned(), |at| (at + 1).to_string());
-            let text = RichText::new(format!("{at} / {count}")).size(12.5);
-            ui.label(text.color(palette(ui).dim));
         }
     }
 
@@ -617,10 +617,13 @@ impl Page for ComparePage {
             self.keys(ui, acts);
         }
         let frame = |vertical: i8| Frame::new().inner_margin(Margin::symmetric(14, vertical));
-        Panel::top("compare-header")
-            .exact_size(44.0)
-            .frame(frame(4))
-            .show_inside(ui, |ui| self.header(ui, acts));
+        let state = (self.mode, self.text.is_some());
+        let header = Header {
+            title: Self::heading,
+            options: Self::choices,
+            buttons: Self::buttons,
+        };
+        header.show(ui, "compare", state, self, acts);
         Panel::top("compare-titles")
             .exact_size(38.0)
             .frame(frame(4))

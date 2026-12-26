@@ -6,6 +6,7 @@ use super::{
     dialogs::{field, field_with_hint},
     dropdown,
     files::file_icon,
+    header::form_row,
     line, note, online, primary_button,
 };
 use crate::{
@@ -344,17 +345,17 @@ impl SearchPage {
                 ".git; node_modules",
             );
         });
-        ui.horizontal(|ui| {
+        let fields = |ui: &mut Ui, scale: f32| {
             let mut size = |ui: &mut Ui, label, text: &mut String| {
                 ui.vertical(|ui| {
-                    ui.set_width(110.0);
+                    ui.set_width(110.0 * scale);
                     submitted |= field(ui, id.with(label), label, text, false, None);
                 });
             };
             size(ui, t().min_size, &mut form.min_size);
             size(ui, t().max_size, &mut form.max_size);
             ui.vertical(|ui| {
-                ui.set_width(170.0);
+                ui.set_width(170.0 * scale);
                 let options = [
                     (None, t().any_time),
                     (Some(1), t().last_day),
@@ -364,32 +365,32 @@ impl SearchPage {
                 ];
                 dropdown(ui, id.with("days"), t().changed_in, &mut form.days, options);
             });
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut form.subfolders, t().subfolders);
-                    ui.checkbox(&mut form.hidden, t().also_hidden);
-                    ui.checkbox(&mut form.in_archives, t().in_archives);
-                    ui.checkbox(&mut form.match_case, t().match_case);
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut form.name_is_regex, t().name_is_regex);
-                    ui.checkbox(&mut form.text_is_regex, t().text_is_regex);
-                });
+        };
+        let boxes = |ui: &mut Ui, _| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut form.subfolders, t().subfolders);
+                ui.checkbox(&mut form.hidden, t().also_hidden);
+                ui.checkbox(&mut form.in_archives, t().in_archives);
+                ui.checkbox(&mut form.match_case, t().match_case);
             });
-            ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
-                if is_running {
-                    stop = ui.button(t().stop_job).clicked();
-                    ui.spinner();
-                } else {
-                    let enabled = problem.is_none();
-                    let button = ui
-                        .add_enabled_ui(enabled, |ui| primary_button(ui, t().start_search, false));
-                    start = enabled && (button.inner.clicked() || submitted);
-                }
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut form.name_is_regex, t().name_is_regex);
+                ui.checkbox(&mut form.text_is_regex, t().text_is_regex);
             });
-        });
+        };
+        let is_valid = problem.is_none();
+        let button = |ui: &mut Ui| {
+            if is_running {
+                stop = ui.button(t().stop_job).clicked();
+                ui.spinner();
+            } else {
+                let label = t().start_search;
+                let button = ui.add_enabled_ui(is_valid, |ui| primary_button(ui, label, false));
+                start = button.inner.clicked();
+            }
+        };
+        form_row(ui, id.with("row"), 406.0, fields, boxes, button);
+        start |= submitted && is_valid && !is_running;
         if let Some(problem) = problem {
             super::complaint(ui, &problem);
         }

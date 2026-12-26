@@ -31,8 +31,8 @@ use crate::{
 };
 use egui::text_edit::TextEditOutput;
 use egui::{
-    Align, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, TextEdit, Ui, WidgetInfo,
-    WidgetType,
+    Align, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, ScrollArea, TextEdit, Ui,
+    WidgetInfo, WidgetType,
 };
 use ferro_core::{
     Location,
@@ -274,7 +274,11 @@ impl Open {
     }
 }
 
-/// Draws a window in the middle of the others. Escape leaves it.
+/// Around the content of a window.
+const MARGIN: i8 = 20;
+
+/// Draws a window in the middle of the others. Escape leaves it. If there is not enough room
+/// for it, everything below the title can be scrolled.
 pub fn window<T>(
     context: &Context,
     id: Id,
@@ -291,17 +295,52 @@ where
         .stroke(style.visuals.window_stroke)
         .shadow(style.visuals.window_shadow)
         .corner_radius(style.visuals.window_corner_radius)
-        .inner_margin(Margin::same(20));
+        .inner_margin(Margin::same(MARGIN));
     let modal = Modal::new(id).frame(frame).show(context, |ui| {
         ui.set_width(width.min(ui.ctx().content_rect().width() - 64.0));
         ui.spacing_mut().item_spacing.y = 10.0;
-        ui.label(RichText::new(title).font(theme::semibold(16.0)));
-        content(ui)
+        let title = ui.label(RichText::new(title).font(theme::semibold(16.0)));
+        let rest = 2.0 * f32::from(MARGIN) + title.rect.height() + 10.0 + 16.0;
+        let height = ui.ctx().content_rect().height() - rest;
+        ScrollArea::vertical()
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let result = content(ui);
+                follow_focus(ui, id);
+                result
+            })
+            .inner
     });
     let is_escape = modal.is_top_modal
         && !modal.any_popup_open
         && context.input_mut(|input| input.consume_key(Default::default(), Key::Escape));
     modal.inner.or_else(|| is_escape.then(T::leave).flatten())
+}
+
+/// Brings into sight what gets the keyboard next, such as with the Tab key.
+fn follow_focus(ui: &mut Ui, id: Id) {
+    let id = id.with("focused");
+    let is_here = |focused: Id| {
+        let ctx = ui.ctx();
+        // A response from there would react to the mouse as well.
+        let widget = ctx.viewport(|state| state.this_pass.widgets.get(focused).copied());
+        widget.filter(|widget| widget.layer_id == ui.layer_id())
+    };
+    let new = ui.memory(|memory| memory.focused()).and_then(is_here);
+    let frame = ui.ctx().cumulative_frame_nr();
+    let before: Option<(Option<Id>, u64)> = ui.data(|data| data.get_temp(id));
+    // A window that was not there before shows its beginning.
+    let old = before.filter(|(_, last)| last + 1 >= frame);
+    let old = old.and_then(|(old, _)| old);
+    let next = new.map(|new| new.id).or(old);
+    ui.data_mut(|data| data.insert_temp(id, (next, frame)));
+    if let Some(new) = new
+        && old.is_some_and(|old| old != new.id)
+    {
+        ui.scroll_to_rect(new.rect, None);
+    }
 }
 
 /// What Escape means.

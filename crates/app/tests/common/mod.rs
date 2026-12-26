@@ -985,6 +985,43 @@ impl Window {
         result
     }
 
+    /// What is in the way of something else, or beyond the sides of the window. Rows of lists have
+    /// buttons and do not count. This only makes sense while no dialog is open.
+    pub fn collisions(&self) -> Vec<String> {
+        use egui_kittest::kittest::NodeT;
+        let whole = self.harness.ctx.content_rect().expand(0.5);
+        let mut lists: Vec<egui::Rect> = Vec::new();
+        let mut parts: Vec<(String, egui::Rect)> = Vec::new();
+        for node in self.harness.query_all_by(|_| true) {
+            let is_leaf = node.children().next().is_none();
+            let access = node.accesskit_node();
+            let name = access.label().unwrap_or_default();
+            if name.is_empty() {
+                // Such nodes do not always have a place.
+                continue;
+            }
+            let area = node.rect();
+            if access.role() == Role::Unknown {
+                lists.push(area);
+            } else if is_leaf {
+                parts.push((name, area));
+            }
+        }
+        parts.retain(|(_, area)| !lists.iter().any(|list| list.contains(area.center())));
+        let mut found = Vec::new();
+        for (index, (name, area)) in parts.iter().enumerate() {
+            if area.left() < whole.left() || area.right() > whole.right() {
+                found.push(format!("{name} is outside: {area:?}"));
+            }
+            for (other, place) in &parts[..index] {
+                if area.shrink(0.5).intersects(place.shrink(0.5)) {
+                    found.push(format!("{name} is over {other}"));
+                }
+            }
+        }
+        found
+    }
+
     /// Names of the items in a pane as they are shown.
     pub fn names(&mut self, side: usize) -> Vec<String> {
         let tab = self.app().panes[side].tab();

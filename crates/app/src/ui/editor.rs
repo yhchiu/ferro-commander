@@ -7,9 +7,10 @@ use super::{
     dialogs::{Leave, buttons, window},
     fields,
     find::{FindBar, GoBar, Outcome, Step},
+    header::Header,
     icon_button, line, note,
     pane::select,
-    primary_button,
+    primary_button, text_width,
     zoom::{self, Look},
 };
 use crate::{
@@ -22,8 +23,8 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, FontId, Frame, Galley, Id, Key, Label, Layout, Margin, Modifiers, Panel, Rangef,
-    RichText, ScrollArea, TextBuffer, TextEdit, Ui,
+    Align, FontId, Frame, Galley, Id, Key, Label, Margin, Modifiers, Panel, Rangef, RichText,
+    ScrollArea, TextBuffer, TextEdit, TextStyle, Ui,
     text::{CCursor, LayoutJob},
     text_selection::visuals::paint_text_selection,
     vec2,
@@ -368,49 +369,55 @@ impl Editor {
         ui.memory_mut(|memory| memory.request_focus(text_id()));
     }
 
-    fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let p = palette(ui);
-            ui.label(
-                RichText::new(icon::PENCIL_SIMPLE)
-                    .size(18.0)
-                    .color(p.accent_text),
-            );
+    fn title(&mut self, ui: &mut Ui, _acts: &mut Vec<Act>) {
+        let p = palette(ui);
+        let symbol = RichText::new(icon::PENCIL_SIMPLE).size(18.0);
+        ui.label(symbol.color(p.accent_text));
+        let note = format!("• {}", t().changed_note);
+        let mut room = ui.available_width();
+        if self.is_changed {
+            let font = TextStyle::Body.resolve(ui.style());
+            room -= text_width(ui, &note, font) + ui.spacing().item_spacing.x;
+        }
+        ui.scope(|ui| {
+            ui.set_max_width(room);
             let name = RichText::new(format::name(&self.entry)).font(theme::semibold(14.0));
             ui.add(Label::new(name).truncate())
                 .on_hover_text(format::location(&self.place));
-            if self.is_changed {
-                ui.label(RichText::new(format!("• {}", t().changed_note)).color(p.warning));
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if super::bars::close_button(ui) {
-                    self.leave(acts);
-                }
-                if icon_button(ui, icon::MAGNIFYING_GLASS, t().find, 28.0).clicked() {
-                    self.open_find(ui, false);
-                }
-                if icon_button(ui, icon::ARROWS_LEFT_RIGHT, t().replace, 28.0).clicked() {
-                    self.open_find(ui, true);
-                }
-                ui.add_space(6.0);
-                let can_save = self.is_changed && self.saving.is_none();
-                let save = ui.add_enabled_ui(can_save, |ui| primary_button(ui, t().save, false));
-                if save.inner.clicked() {
-                    self.save(ui.ctx(), acts);
-                }
-                if self.saving.is_some() {
-                    ui.spinner();
-                }
-                if let Some(colors) = &self.colors {
-                    ui.add_space(6.0);
-                    syntaxes(ui, "editor-syntax", colors);
-                }
-                if self.document.is_some() {
-                    acts.extend(zoom::choose(ui).map(Act::ZoomTexts));
-                }
-            });
         });
+        if self.is_changed {
+            ui.label(RichText::new(note).color(p.warning));
+        }
+    }
+
+    fn options(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        if self.document.is_some() {
+            acts.extend(zoom::choose(ui).map(Act::ZoomTexts));
+        }
+        if let Some(colors) = &self.colors {
+            syntaxes(ui, "editor-syntax", colors);
+        }
+    }
+
+    fn buttons(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        if self.saving.is_some() {
+            ui.spinner();
+        }
+        let can_save = self.is_changed && self.saving.is_none();
+        let save = ui.add_enabled_ui(can_save, |ui| primary_button(ui, t().save, false));
+        if save.inner.clicked() {
+            self.save(ui.ctx(), acts);
+        }
+        ui.add_space(6.0);
+        if icon_button(ui, icon::ARROWS_LEFT_RIGHT, t().replace, 28.0).clicked() {
+            self.open_find(ui, true);
+        }
+        if icon_button(ui, icon::MAGNIFYING_GLASS, t().find, 28.0).clicked() {
+            self.open_find(ui, false);
+        }
+        if super::bars::close_button(ui) {
+            self.leave(acts);
+        }
     }
 
     fn status(&self, ui: &mut Ui) {
@@ -560,10 +567,17 @@ impl Page for Editor {
             self.keys(ui, acts);
         }
         let frame = |vertical: i8| Frame::new().inner_margin(Margin::symmetric(14, vertical));
-        Panel::top("editor-header")
-            .exact_size(44.0)
-            .frame(frame(4))
-            .show_inside(ui, |ui| self.header(ui, acts));
+        let state = (
+            self.document.is_some(),
+            self.colors.is_some(),
+            self.saving.is_some(),
+        );
+        let header = Header {
+            title: Self::title,
+            options: Self::options,
+            buttons: Self::buttons,
+        };
+        header.show(ui, "editor", state, self, acts);
         Panel::bottom("editor-status")
             .exact_size(28.0)
             .frame(frame(2))

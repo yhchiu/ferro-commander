@@ -14,6 +14,7 @@ pub use sheet::{Mode, Sheet};
 use super::{
     Page,
     find::{FindBar, GoBar, Outcome, Step},
+    header::Header,
     icon_button, zoom,
 };
 use crate::{
@@ -23,7 +24,7 @@ use crate::{
     picture::is_picture,
     theme::{self, palette},
 };
-use egui::{Align, Event, Frame, Key, Label, Layout, Margin, Panel, RichText, Ui};
+use egui::{Event, Frame, Key, Label, Margin, Panel, RichText, Ui};
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
 use ferro_vfs::Entry;
@@ -271,48 +272,52 @@ impl Viewer {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let p = palette(ui);
-            self.arrows(ui);
-            ui.label(RichText::new(icon::EYE).size(18.0).color(p.accent_text));
-            let name = RichText::new(format::name(self.sheet.entry())).font(theme::semibold(14.0));
-            ui.add(Label::new(name).truncate())
-                .on_hover_text(format::location(self.sheet.place()));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if super::bars::close_button(ui) {
-                    self.close(acts);
-                }
-                if icon_button(ui, icon::PENCIL_SIMPLE, t().cmd_edit, 28.0).clicked() {
-                    self.edit(acts);
-                }
-                if icon_button(ui, icon::MAGNIFYING_GLASS, t().find, 28.0).clicked() {
-                    self.open_find();
-                }
-                ui.add_space(6.0);
-                if self.sheet.mode() == Some(Mode::Text) {
-                    ui.toggle_value(&mut self.wrap, t().wrap);
-                    self.sheet.encodings(ui);
-                    self.sheet.syntaxes(ui);
-                }
-                if self.sheet.mode() == Some(Mode::Document) {
-                    self.sheet.encodings(ui);
-                }
-                match self.sheet.mode() {
-                    Some(Mode::Picture) => self.sheet.sizes(ui),
-                    Some(_) => acts.extend(zoom::choose(ui).map(Act::ZoomTexts)),
-                    None => {}
-                }
-                ui.add_space(6.0);
-                for (mode, label) in self.sheet.modes().into_iter().rev() {
-                    let is_chosen = self.sheet.mode() == Some(mode);
-                    if ui.selectable_label(is_chosen, label).clicked() {
-                        self.sheet.set_mode(mode);
-                    }
-                }
-            });
-        });
+    fn title(&mut self, ui: &mut Ui, _acts: &mut Vec<Act>) {
+        let color = palette(ui).accent_text;
+        self.arrows(ui);
+        ui.label(RichText::new(icon::EYE).size(18.0).color(color));
+        let name = RichText::new(format::name(self.sheet.entry())).font(theme::semibold(14.0));
+        ui.add(Label::new(name).truncate())
+            .on_hover_text(format::location(self.sheet.place()));
+    }
+
+    fn options(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        for (mode, label) in self.sheet.modes() {
+            let is_chosen = self.sheet.mode() == Some(mode);
+            if ui.selectable_label(is_chosen, label).clicked() {
+                self.sheet.set_mode(mode);
+            }
+        }
+        ui.add_space(6.0);
+        let Some(mode) = self.sheet.mode() else {
+            return;
+        };
+        if mode == Mode::Picture {
+            self.sheet.sizes(ui);
+        } else {
+            acts.extend(zoom::choose(ui).map(Act::ZoomTexts));
+        }
+        if mode == Mode::Text {
+            self.sheet.syntaxes(ui);
+        }
+        if matches!(mode, Mode::Text | Mode::Document) {
+            self.sheet.encodings(ui);
+        }
+        if mode == Mode::Text {
+            ui.toggle_value(&mut self.wrap, t().wrap);
+        }
+    }
+
+    fn buttons(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        if icon_button(ui, icon::MAGNIFYING_GLASS, t().find, 28.0).clicked() {
+            self.open_find();
+        }
+        if icon_button(ui, icon::PENCIL_SIMPLE, t().cmd_edit, 28.0).clicked() {
+            self.edit(acts);
+        }
+        if super::bars::close_button(ui) {
+            self.close(acts);
+        }
     }
 
     fn status(&self, ui: &mut Ui) {
@@ -336,10 +341,13 @@ impl Page for Viewer {
         self.poll_find();
         self.look_ahead(ui);
         let frame = |vertical: i8| Frame::new().inner_margin(Margin::symmetric(14, vertical));
-        Panel::top("viewer-header")
-            .exact_size(44.0)
-            .frame(frame(4))
-            .show_inside(ui, |ui| self.header(ui, acts));
+        let state = (self.sheet.modes().len(), self.sheet.mode());
+        let header = Header {
+            title: Self::title,
+            options: Self::options,
+            buttons: Self::buttons,
+        };
+        header.show(ui, "viewer", state, self, acts);
         Panel::bottom("viewer-status")
             .exact_size(28.0)
             .frame(frame(2))

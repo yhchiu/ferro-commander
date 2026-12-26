@@ -7,6 +7,7 @@ use super::{
     dialogs::{Choice, field_with_hint, footer, window},
     dropdown,
     files::file_icon,
+    header::form_row,
     line,
     list::List,
     note, online, primary_button, text_width,
@@ -36,6 +37,8 @@ const SIZE: f32 = 78.0;
 const TIME: f32 = 122.0;
 /// The column that tells what will be done.
 const STEP: f32 = 92.0;
+/// What names get at least. Otherwise the times are left out.
+const NAME: f32 = 160.0;
 
 /// What the user can set.
 struct Form {
@@ -271,9 +274,10 @@ impl SyncPage {
         let (mode, same) = (self.form.mode, self.form.same);
         let form = &mut self.form;
         let (mut start, mut stop) = (false, false);
-        ui.horizontal(|ui| {
+        let mut submitted = false;
+        let fields = |ui: &mut Ui, scale: f32| {
             ui.vertical(|ui| {
-                ui.set_width(230.0);
+                ui.set_width(230.0 * scale);
                 let options = [
                     (Mode::Both, t().sync_both),
                     (Mode::Update(Side::Right), t().update_right),
@@ -284,9 +288,9 @@ impl SyncPage {
                 dropdown(ui, id.with("mode"), t().sync_mode, &mut form.mode, options);
             });
             ui.vertical(|ui| {
-                ui.set_width(230.0);
+                ui.set_width(230.0 * scale);
                 let name = id.with("names");
-                start |= field_with_hint(
+                submitted = field_with_hint(
                     ui,
                     name,
                     t().sync_names,
@@ -294,26 +298,29 @@ impl SyncPage {
                     "*.jpg; *.png | .git; node_modules",
                 );
             });
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
+        };
+        let boxes = |ui: &mut Ui, is_beside: bool| {
+            if is_beside {
+                // As far down as the fields, which have labels.
                 ui.add_space(20.0);
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut form.by_content, t().by_content)
-                        .on_hover_text(t().by_content_hint);
-                    ui.checkbox(&mut form.hidden, t().also_hidden);
-                    ui.checkbox(&mut form.same, t().show_same);
-                });
+            }
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut form.by_content, t().by_content)
+                    .on_hover_text(t().by_content_hint);
+                ui.checkbox(&mut form.hidden, t().also_hidden);
+                ui.checkbox(&mut form.same, t().show_same);
             });
-            ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
-                if is_running {
-                    stop = ui.button(t().stop_job).clicked();
-                    ui.spinner();
-                } else {
-                    start |= ui.button(t().compare_again).clicked();
-                }
-            });
-        });
+        };
+        let button = |ui: &mut Ui| {
+            if is_running {
+                stop = ui.button(t().stop_job).clicked();
+                ui.spinner();
+            } else {
+                start = ui.button(t().compare_again).clicked();
+            }
+        };
+        form_row(ui, id.with("row"), 468.0, fields, boxes, button);
+        start |= submitted;
         if start && !is_running {
             self.start(&ui.ctx().clone());
         }
@@ -467,9 +474,11 @@ impl SyncPage {
                 let size = format::size(entry.size);
                 line(ui, columns.sizes[side], &size, font(), color, Align::Max);
             }
-            if let Some(time) = entry.modified {
-                let time = format::time(time);
-                line(ui, columns.times[side], &time, font(), color, Align::Max);
+            let place = columns.times[side];
+            if let Some(time) = entry.modified
+                && place.width() > 0.0
+            {
+                line(ui, place, &format::time(time), font(), color, Align::Max);
             }
         }
         let choices = plan.choices(index);
@@ -618,16 +627,19 @@ struct Columns {
 
 impl Columns {
     fn new(area: Rect) -> Self {
+        // Names are more important than times.
+        let names = area.width() - 54.0 - STEP - 2.0 * (SIZE + TIME);
+        let time = if names < NAME { 0.0 } else { TIME };
         let mut right = area.right() - 10.0;
         let mut take = |width: f32| {
             let column = Rect::from_x_y_ranges(right - width..=right, area.y_range());
             right -= width;
             column
         };
-        let right_time = take(TIME);
+        let right_time = take(time);
         let right_size = take(SIZE);
         let step = take(STEP);
-        let left_time = take(TIME);
+        let left_time = take(time);
         let left_size = take(SIZE);
         let left = area.left() + 10.0;
         let icon = Rect::from_min_size(pos2(left, area.top()), vec2(18.0, area.height()));
