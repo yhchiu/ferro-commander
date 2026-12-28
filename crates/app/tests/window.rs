@@ -15,6 +15,8 @@ fn kept(window: &mut Window) -> settings::Window {
 fn toggle(window: &mut Window) {
     window.press_with(CTRL, Key::Comma);
     window.picture("settings-appearance");
+    // It can be below what fits.
+    window.scroll_at(egui::pos2(600.0, 400.0), 400.0);
     window.click("Remember window and tabs");
     window.answer("Close");
 }

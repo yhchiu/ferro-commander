@@ -3,7 +3,7 @@
 
 pub mod fonts;
 
-use egui::{Key, Modifiers, ViewportCommand, accesskit::Role};
+use egui::{Color32, ColorImage, Key, Modifiers, ViewportCommand, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use egui_software_backend::{ColorFieldOrder, EguiSoftwareRender};
 use ferro_app::{
@@ -11,7 +11,8 @@ use ferro_app::{
     dragging::{DragOut, Dragging, End},
     drives::Provider,
     fonts::Place,
-    placing::{Desktop, Look, Screen},
+    icons::{self, Look, Type},
+    placing::{self, Desktop, Screen},
     plugins::Folders,
     programs::{self, Offer, Registered},
     secrets::Secrets,
@@ -24,9 +25,10 @@ use ferro_volumes::{Kind, Protection, Volume};
 use std::{
     collections::BTreeMap,
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
@@ -214,6 +216,77 @@ impl SystemMenu for FakeOthers {
     }
 }
 
+/// What a system was asked about its icons.
+#[derive(Default)]
+pub struct Asked {
+    pub types: Vec<Type>,
+    pub files: Vec<PathBuf>,
+    pub drawn: Vec<(String, u32)>,
+    pub refreshed: usize,
+}
+
+/// Icons that fill a square with one color. Those of types have the name of the type.
+/// Files called `*.exe` have icons in them, which have the names of the files.
+#[derive(Clone, Default)]
+pub struct FakeIcons {
+    pub asked: Arc<Mutex<Asked>>,
+    /// Holds everything up while a test has it.
+    pub gate: Arc<Mutex<()>>,
+}
+
+impl FakeIcons {
+    pub fn color(icon: &str) -> Color32 {
+        let mut hasher = DefaultHasher::new();
+        icon.hash(&mut hasher);
+        let [a, b, c, ..] = hasher.finish().to_le_bytes();
+        Color32::from_rgb(a, b, c)
+    }
+
+    pub fn name(kind: &Type) -> &str {
+        match kind {
+            Type::Folder => "folder",
+            Type::Program => "program",
+            Type::Ending(ending) => ending,
+        }
+    }
+
+    pub fn start(&self) -> icons::Start {
+        let icons = self.clone();
+        Box::new(|| Box::new(icons))
+    }
+
+    fn asked(&self) -> MutexGuard<'_, Asked> {
+        drop(self.gate.lock().unwrap());
+        self.asked.lock().unwrap()
+    }
+}
+
+impl icons::Provider for FakeIcons {
+    fn of_type(&mut self, kind: &Type) -> Look {
+        self.asked().types.push(kind.clone());
+        let name = Self::name(kind);
+        assert_ne!(name, ".crash", "something is wrong in a part of the system");
+        Look {
+            icon: (name != ".strange").then(|| name.to_owned()),
+            has_own: name == ".exe",
+        }
+    }
+    fn of_file(&mut self, file: &Path) -> Option<String> {
+        self.asked().files.push(file.to_owned());
+        let version = fs::read_to_string(file).unwrap();
+        let name = file.file_name().unwrap().to_str().unwrap();
+        (version != "broken").then(|| format!("{name} {version}"))
+    }
+    fn draw(&mut self, icon: &str, pixels: u32) -> Option<ColorImage> {
+        self.asked().drawn.push((icon.to_owned(), pixels));
+        let color = Self::color(icon);
+        Some(ColorImage::filled([pixels as usize; 2], color))
+    }
+    fn refresh(&mut self) {
+        self.asked().refreshed += 1;
+    }
+}
+
 /// A keyring that exists only here.
 #[derive(Default)]
 pub struct FakeSecrets(pub Mutex<BTreeMap<u64, String>>);
@@ -230,6 +303,24 @@ impl Secrets for FakeSecrets {
         self.0.lock().unwrap().remove(&site);
         Ok(())
     }
+}
+
+/// How long it usually takes to draw the windows while their lists scroll. They take
+/// turns, so that whatever else the computer does slows down both of them.
+pub fn frames(mut windows: [&mut Window; 2]) -> [Duration; 2] {
+    let mut times = [Vec::new(), Vec::new()];
+    for _ in 0..40 {
+        for (window, times) in windows.iter_mut().zip(&mut times) {
+            window.queue(Key::PageDown);
+            let start = Instant::now();
+            window.step();
+            times.push(start.elapsed());
+        }
+    }
+    times.map(|mut times| {
+        times.sort();
+        times[times.len() / 2]
+    })
 }
 
 /// Writes a file. It is hidden if its name starts with a dot, on Windows too.
@@ -292,12 +383,12 @@ fn file_name_of_library(library: &str) -> String {
 
 /// A desktop with the window where the test wants it. It can be changed at any time.
 #[derive(Clone, Default)]
-pub struct FakeDesktop(Arc<Mutex<Option<Look>>>);
+pub struct FakeDesktop(Arc<Mutex<Option<placing::Look>>>);
 
 impl FakeDesktop {
     pub fn set(&self, corner: [f32; 2], is_maximized: bool) {
         let frame = egui::Rect::from_min_size(corner.into(), egui::vec2(1216.0, 800.0));
-        *self.0.lock().unwrap() = Some(Look {
+        *self.0.lock().unwrap() = Some(placing::Look {
             frame,
             corner: (!is_maximized).then_some(frame.min),
             is_maximized,
@@ -307,7 +398,7 @@ impl FakeDesktop {
 }
 
 impl Desktop for FakeDesktop {
-    fn look(&mut self) -> Option<Look> {
+    fn look(&mut self) -> Option<placing::Look> {
         *self.0.lock().unwrap()
     }
 
@@ -330,6 +421,7 @@ pub struct Window {
     pub programs: Arc<FakePrograms>,
     pub desktop: FakeDesktop,
     pub others: FakeOthers,
+    pub icons: FakeIcons,
     /// The text in it.
     pub clipboard: String,
     /// Whether the next picture is the last one, if the program does not mind.
@@ -397,6 +489,7 @@ impl Window {
             taken: Arc::default(),
             menus: Arc::new(Mutex::new(Some(Vec::new()))),
         };
+        let icons = FakeIcons::default();
         // Cargo puts the libraries of plugins next to the tests.
         let program = std::env::current_exe().unwrap();
         let mut plugins = program.parent().unwrap().to_owned();
@@ -425,6 +518,7 @@ impl Window {
             programs: programs.clone(),
             drag_out: Some(Box::new(others.clone())),
             system_menu: Some(Box::new(others.clone())),
+            icons: Some(icons.start()),
             window: Some(Box::new(desktop.clone())),
             desktop: picture.is_some(),
             fonts: Place::Folder(folder.path().join("fonts")),
@@ -458,6 +552,7 @@ impl Window {
             programs,
             desktop,
             others,
+            icons,
             clipboard: String::new(),
             is_closing: false,
             is_closed: false,
@@ -1170,11 +1265,31 @@ impl Window {
     }
 
     pub fn save_picture(&mut self, path: &Path) {
-        let image = self.harness.render().unwrap();
+        let image = self.pixels();
         // The harness leaves a margin around everything.
         let edge = (8.0 * self.harness.ctx.pixels_per_point()) as u32;
         let (width, height) = (image.width() - 2 * edge, image.height() - 2 * edge);
         let image = image::imageops::crop_imm(&image, edge, edge, width, height);
         image.to_image().save(path).unwrap();
+    }
+
+    /// What is on the screen, where [`Self::place_of`] says.
+    pub fn pixels(&mut self) -> image::RgbaImage {
+        self.harness.render().unwrap()
+    }
+
+    /// Where an icon of the stand-in is in an area, as far as it can be seen.
+    pub fn icon_in(&mut self, icon: &str, area: egui::Rect) -> Option<egui::Rect> {
+        let image = self.pixels();
+        let color = FakeIcons::color(icon).to_array();
+        let mut found = egui::Rect::NOTHING;
+        for (x, y, pixel) in image.enumerate_pixels() {
+            let place = egui::pos2(x as f32, y as f32);
+            if pixel.0 == color && area.contains(place) {
+                let pixel = egui::Rect::from_min_size(place, egui::Vec2::splat(1.0));
+                found = found.union(pixel);
+            }
+        }
+        found.is_positive().then_some(found)
     }
 }

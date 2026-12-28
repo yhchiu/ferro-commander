@@ -16,7 +16,7 @@ use crate::{
     network::Network,
     orders::{COLUMNS, Orders},
     plugins::{Found, State},
-    settings::{ProxyKind, Settings, Theme, ThumbnailSize},
+    settings::{FileIcons, ProxyKind, Settings, Theme, ThumbnailSize},
     theme::{self, palette},
 };
 use egui::{
@@ -40,6 +40,8 @@ pub struct Sources<'a> {
     pub fonts: &'a Fonts,
     /// The folder of the active pane, if it is on this computer.
     pub here: Option<&'a str>,
+    /// Whether the system has icons for files.
+    pub has_icons: bool,
     /// The folder with the settings.
     pub kept_in: Option<&'a Path>,
 }
@@ -283,6 +285,14 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, sources: Sources) {
             (Theme::Dark, t().dark),
         ];
         dropdown(ui, id.with("theme"), t().theme, &mut settings.theme, themes);
+        if sources.has_icons {
+            let icons = [
+                (FileIcons::Own, t().icons_own),
+                (FileIcons::System, t().icons_system),
+            ];
+            let chosen = &mut settings.file_icons;
+            dropdown(ui, id.with("icons"), t().file_icons, chosen, icons);
+        }
         let mut percent = zoom::percent(settings.zoom);
         let before = percent;
         let names: Vec<_> = INTERFACE.iter().map(|step| format!("{step} %")).collect();

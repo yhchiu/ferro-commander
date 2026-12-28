@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window};
+use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window, frames};
 use egui::Key;
 use ferro_app::{
     keys::Command,
@@ -110,24 +110,6 @@ fn go(window: &mut Window, crowd: Crowd) {
     let context = egui::Context::default();
     window.app().panes[0].tab_mut().go(place, None, &context);
     window.settle();
-}
-
-/// How long it usually takes to draw the windows while their lists scroll. They take
-/// turns, so that whatever else the computer does slows down both of them.
-fn frames(mut windows: [&mut Window; 2]) -> [Duration; 2] {
-    let mut times = [Vec::new(), Vec::new()];
-    for _ in 0..40 {
-        for (window, times) in windows.iter_mut().zip(&mut times) {
-            window.queue(Key::PageDown);
-            let start = Instant::now();
-            window.step();
-            times.push(start.elapsed());
-        }
-    }
-    times.map(|mut times| {
-        times.sort();
-        times[times.len() / 2]
-    })
 }
 
 /// Names of what is chosen in the left pane.

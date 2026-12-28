@@ -710,6 +710,9 @@ texts! {
     like_system: "Like the system", "跟隨系統";
     light: "Light", "淺色";
     dark: "Dark", "深色";
+    file_icons: "Icons of files", "檔案圖示";
+    icons_own: "Built-in", "內建";
+    icons_system: "Those of the system", "系統的圖示";
     compact: "Narrow rows", "緊湊的列高";
     thumbnail_size: "Size of thumbnails", "縮圖大小";
     size_small: "Small", "小";

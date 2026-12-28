@@ -15,6 +15,7 @@ pub mod fonts;
 mod format;
 pub mod grid;
 pub mod i18n;
+pub mod icons;
 pub mod jobs;
 pub mod keeping;
 pub mod keys;

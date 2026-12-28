@@ -474,7 +474,8 @@ impl DuplicatesPage {
                 line(ui, area, symbol, font, faint, Align::Center);
                 let symbol = pos2(left + 38.0, area.top());
                 let symbol = Rect::from_min_size(symbol, vec2(18.0, area.height()));
-                file_icon(ui, symbol, &copy.entry);
+                let place = || Some(Location::new(self.place.fs.clone(), copy.path.clone()));
+                file_icon(ui, symbol, &copy.entry, place);
                 let area = part(left + 64.0, right - 140.0);
                 let font = FontId::proportional(13.0);
                 line(ui, area, &path, font.clone(), color, Align::Min);

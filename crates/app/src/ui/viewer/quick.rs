@@ -110,7 +110,7 @@ impl QuickView {
         ui.scope_builder(above, |ui| self.header(ui, tab, acts));
         let Some(sheet) = &mut self.sheet else {
             if let Some(item) = tab.current() {
-                let is_wanted = about(ui, middle, item);
+                let is_wanted = about(ui, middle, tab, item);
                 self.wanted = is_wanted.then(|| tab.place(item));
             }
             return;
@@ -163,9 +163,9 @@ impl QuickView {
 
 /// What there is to say about something that is not read. Returns whether the user wants to
 /// see it nevertheless.
-fn about(ui: &mut Ui, area: Rect, item: &Item) -> bool {
+fn about(ui: &mut Ui, area: Rect, tab: &Tab, item: &Item) -> bool {
     let place = Rect::from_center_size(area.center() - vec2(0.0, 24.0), Vec2::splat(56.0));
-    large_icon(ui, place, item, 56.0);
+    large_icon(ui, place, item, 56.0, || Some(tab.place(item)));
     let below = Rect::from_min_max(
         egui::pos2(area.left(), place.bottom() + 12.0),
         area.right_bottom(),

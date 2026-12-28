@@ -95,7 +95,8 @@ pub fn draw(
             ui.painter().add(shape.with_texture(texture.id(), whole));
         }
         Thumbnail::Waiting | Thumbnail::None => {
-            large_icon(ui, place, entry, icon_size(size));
+            let file = || Some(tab.place(entry));
+            large_icon(ui, place, entry, icon_size(size), file);
         }
     }
     if entry.online_only {

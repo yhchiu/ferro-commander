@@ -408,7 +408,11 @@ impl RenamePage {
                 }
                 let (old, new) = halves(area);
                 let symbol = Rect::from_min_size(old.min, vec2(18.0, HEIGHT));
-                file_icon(ui, symbol, entry);
+                let place = || {
+                    let path = dir.child(&entry.name);
+                    Some(Location::new(self.folder.fs.clone(), path))
+                };
+                file_icon(ui, symbol, entry, place);
                 let old = old.with_min_x(old.left() + 26.0);
                 let old_name = ferro_vfs::names::display(&row.old);
                 let place = line(ui, old, &old_name, font.clone(), p.dim, Align::Min);

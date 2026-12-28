@@ -460,7 +460,11 @@ impl SyncPage {
 
         let columns = Columns::new(area);
         if let Some(entry) = &item.entries[there] {
-            file_icon(ui, columns.icon, entry);
+            let place = || {
+                let path = item.paths[there].clone();
+                Some(Location::new(plan.places[there].fs.clone(), path))
+            };
+            file_icon(ui, columns.icon, entry, place);
         }
         write_path(ui, columns.name, &path);
         for side in Side::BOTH {

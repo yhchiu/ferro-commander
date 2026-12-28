@@ -12,6 +12,7 @@ use crate::{
     fonts::{self, Fonts},
     format,
     i18n::{self, fill, t},
+    icons::{self, Icons},
     jobs::{self, Jobs, Program, Then},
     keys::{self, Command, Keymap, Keys},
     network::{Network, Secret, Session, Site},
@@ -21,7 +22,7 @@ use crate::{
     plugins::{self, Done},
     programs,
     secrets::Secrets,
-    settings::{Renaming, Settings, Storage, Theme, ThumbnailSize, View},
+    settings::{FileIcons, Renaming, Settings, Storage, Theme, ThumbnailSize, View},
     source::{Item, Source},
     system,
     system_fonts::Region,
@@ -251,6 +252,8 @@ pub struct Options {
     pub drag_out: Option<Box<dyn DragOut>>,
     /// `None` if the system has no menu for files.
     pub system_menu: Option<Box<dyn SystemMenu>>,
+    /// `None` if the system has no icons for files.
+    pub icons: Option<icons::Start>,
     /// Knows where the window is.
     pub window: Option<Box<dyn Desktop>>,
     /// Whether to use the clipboard of the desktop, and its fonts for missing characters.
@@ -278,6 +281,7 @@ pub struct App {
     seen_drives: HashSet<String>,
     watcher: Watcher,
     thumbnails: Thumbnails,
+    icons: Icons,
     clipboard: Clipboard,
     pub jobs: Jobs,
     archives: Archives,
@@ -381,6 +385,7 @@ impl App {
                     .map(|cache| cache.join("thumbnails")),
                 &settings,
             ),
+            icons: Icons::new(context, options.icons),
             clipboard: Clipboard::new(options.desktop),
             jobs: Jobs::new(settings.parallel_jobs),
             archives: Archives::new(context),
@@ -443,6 +448,8 @@ impl App {
             }
         }
         self.poll();
+        let has_system_icons = self.settings.file_icons == FileIcons::System;
+        self.icons.show(has_system_icons);
         self.show_system_menu();
         self.follow_changed_keys();
         let mut acts = Vec::new();
@@ -473,11 +480,13 @@ impl App {
                 orders: &self.orders,
                 network: &self.network,
                 fonts: &self.fonts,
+                has_icons: self.icons.is_possible(),
             };
             dialogs.retain_mut(|open| open.show(&context, sources, &mut acts));
         }
         dialogs.append(&mut self.dialogs);
         self.dialogs = dialogs;
+        self.icons.end_frame();
         self.toasts.show(&context);
         // Pages with texts have taken these keys already.
         if let Some(zoom) = zoom::keys(ui) {
@@ -2370,6 +2379,7 @@ impl App {
                 }
                 self.drives.refresh();
                 self.thumbnails.retry();
+                self.icons.refresh();
             }
             Command::Filter => {
                 self.filtering = Some(side);
@@ -2624,6 +2634,7 @@ impl App {
             && self.network.is_idle()
             && self.fonts.is_idle()
             && self.thumbnails.is_idle()
+            && self.icons.is_idle()
             && self.pages.iter().all(|page| page.is_idle())
             && !self.quick_view.as_ref().is_some_and(QuickView::is_busy)
     }

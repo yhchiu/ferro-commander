@@ -29,6 +29,16 @@ pub enum Theme {
     Dark,
 }
 
+/// Which icons files have in lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileIcons {
+    /// Those of this program
+    #[default]
+    Own,
+    System,
+}
+
 impl From<Theme> for egui::ThemePreference {
     fn from(theme: Theme) -> Self {
         match theme {
@@ -165,6 +175,7 @@ fn escape(text: &str) -> String {
 pub struct Settings {
     pub language: Language,
     pub theme: Theme,
+    pub file_icons: FileIcons,
     pub zoom: f32,
     /// For the contents of files. It does not depend on the other one.
     pub text_zoom: f32,
@@ -286,6 +297,7 @@ impl Default for Settings {
         Self {
             language: Language::Auto,
             theme: Theme::System,
+            file_icons: FileIcons::Own,
             zoom: 1.0,
             text_zoom: 1.0,
             interface_font: None,
@@ -625,6 +637,7 @@ mod tests {
         let settings = Settings {
             language: Language::TraditionalChinese,
             theme: Theme::Dark,
+            file_icons: FileIcons::System,
             text_zoom: 1.5,
             text_font: Some(fonts::Choice {
                 family: "Some Mono".into(),

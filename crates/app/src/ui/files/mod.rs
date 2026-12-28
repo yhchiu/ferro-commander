@@ -135,7 +135,7 @@ fn title_menu(response: &Response, side: usize, acts: &mut Vec<Act>) {
 }
 
 /// Icon and name of an item. Returns where the name is and whether it is cut.
-fn name(ui: &Ui, area: Rect, row: Row, is_marked: bool) -> (Rect, bool) {
+fn name(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> (Rect, bool) {
     let p = palette(ui);
     let icon_area = Rect::from_min_size(area.min, vec2(18.0, area.height()));
     let area = area.with_min_x(area.left() + ICON);
@@ -149,7 +149,7 @@ fn name(ui: &Ui, area: Rect, row: Row, is_marked: bool) -> (Rect, bool) {
         }
         Row::Entry(entry) => entry,
     };
-    let faded = file_icon(ui, icon_area, entry);
+    let faded = file_icon(ui, icon_area, entry, || Some(tab.place(entry)));
     let sign = if entry.online_only { CLOUD } else { 0.0 };
     let area = area.with_max_x(area.right() - sign);
     let (color, font) = if is_marked {
@@ -370,7 +370,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
 
     let is_cut = match tab.view() {
         View::Details => details::draw(ui, area, tab, columns, row, is_marked),
-        View::Brief => brief::draw(ui, area, row, is_marked),
+        View::Brief => brief::draw(ui, area, tab, row, is_marked),
         View::Thumbnails => gallery::draw(ui, area, tab, row, is_marked, list.thumbnails, settings),
     };
     let response = match hint(tab, row, is_cut) {

@@ -43,8 +43,8 @@ pub fn name_place(cell: Rect, end: f32) -> Rect {
 }
 
 /// Returns whether the name is cut.
-pub fn draw(ui: &Ui, area: Rect, row: Row, is_marked: bool) -> bool {
-    name(ui, area.shrink2(vec2(PADDING, 0.0)), row, is_marked).1
+pub fn draw(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> bool {
+    name(ui, area.shrink2(vec2(PADDING, 0.0)), tab, row, is_marked).1
 }
 
 #[cfg(test)]

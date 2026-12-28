@@ -537,7 +537,12 @@ impl SearchPage {
         let (left, right) = (area.left() + 10.0, area.right() - 10.0);
         let middle = left + (right - left - 224.0) * 0.45;
         let symbol = Rect::from_min_size(pos2(left, area.top()), vec2(18.0, area.height()));
-        file_icon(ui, symbol, entry);
+        let place = || {
+            let path = dir.child(&entry.name);
+            let is_outside = archives.is_empty();
+            is_outside.then(|| Location::new(self.searched.fs.clone(), path))
+        };
+        file_icon(ui, symbol, entry, place);
         write(ui, left + 26.0, middle - 12.0, &name, p.text, Align::Min);
         let depth = self.searched.path.segments().count();
         let paths = archives.iter().chain([dir]);

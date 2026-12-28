@@ -1,30 +1,51 @@
 //! Icons that show what kind of file something is.
 
 use crate::{
+    icons,
     theme::{self, Palette, palette},
     ui::line,
 };
-use egui::{Align, Color32, FontId, Rect, Ui, Vec2};
+use egui::{Align, Color32, FontId, Rect, TextureHandle, Ui, Vec2, pos2};
 use egui_phosphor::{fill as solid, regular as icon};
+use ferro_core::Location;
 use ferro_vfs::{Entry, Kind};
 
-/// Draws the icon of an entry. Returns how visible its name should be.
-pub fn file_icon(ui: &Ui, area: Rect, entry: &Entry) -> f32 {
-    large_icon(ui, area, entry, 17.0)
+/// Draws the icon of an entry. Returns how visible its name should be. `place` tells where
+/// the entry is, if it is still there.
+pub fn file_icon(
+    ui: &Ui,
+    area: Rect,
+    entry: &Entry,
+    place: impl FnOnce() -> Option<Location>,
+) -> f32 {
+    large_icon(ui, area, entry, 17.0, place)
 }
 
 /// The same in any size.
-pub fn large_icon(ui: &Ui, area: Rect, entry: &Entry, size: f32) -> f32 {
+pub fn large_icon(
+    ui: &Ui,
+    area: Rect,
+    entry: &Entry,
+    size: f32,
+    place: impl FnOnce() -> Option<Location>,
+) -> f32 {
     let p = palette(ui);
     let faded = if entry.hidden { 0.65 } else { 1.0 };
-    let (glyph, color, is_solid) = entry_icon(entry, p);
-    let font = if is_solid {
-        theme::filled(size)
-    } else {
-        FontId::proportional(size)
-    };
-    let color = color.gamma_multiply(faded);
-    line(ui, area, glyph, font, color, Align::Center);
+    // Letters leave some space around them, pictures do not.
+    let pixels = (size / 17.0 * 16.0 * ui.pixels_per_point()).round();
+    match icons::get(ui.ctx(), entry, pixels as u32, place) {
+        Some(texture) => picture(ui, area, &texture, pixels, faded),
+        None => {
+            let (glyph, color, is_solid) = entry_icon(entry, p);
+            let font = if is_solid {
+                theme::filled(size)
+            } else {
+                FontId::proportional(size)
+            };
+            let color = color.gamma_multiply(faded);
+            line(ui, area, glyph, font, color, Align::Center);
+        }
+    }
     if entry.kind.is_link() {
         let scale = size / 17.0;
         let center = area.center() + Vec2::new(6.0, 5.0) * scale;
@@ -35,6 +56,19 @@ pub fn large_icon(ui: &Ui, area: Rect, entry: &Entry, size: f32) -> f32 {
         line(ui, corner, arrow, font, p.text, Align::Center);
     }
     faded
+}
+
+/// Draws an icon of the system in the middle, sharp if it has the right size.
+fn picture(ui: &Ui, area: Rect, texture: &TextureHandle, pixels: f32, faded: f32) {
+    let natural = texture.size_vec2();
+    let size = natural * (pixels / natural.max_elem()).min(1.0);
+    let scale = ui.pixels_per_point();
+    let start = area.center().to_vec2() * scale - size / 2.0;
+    let start = pos2(start.x.round(), start.y.round()) / scale;
+    let place = Rect::from_min_size(start, size / scale);
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let color = Color32::WHITE.gamma_multiply(faded);
+    ui.painter().image(texture.id(), place, whole, color);
 }
 
 /// Icon, colour, and whether the icon is a filled one.

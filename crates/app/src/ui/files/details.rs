@@ -119,7 +119,7 @@ pub fn name_place(row: Rect, columns: &Columns) -> Rect {
 pub fn draw(ui: &Ui, area: Rect, tab: &Tab, columns: &Columns, row: Row, is_marked: bool) -> bool {
     let p = palette(ui);
     let name_area = Rect::from_x_y_ranges(columns.name, area.y_range());
-    let (name, mut is_cut) = name(ui, name_area, row, is_marked);
+    let (name, mut is_cut) = name(ui, name_area, tab, row, is_marked);
     let Row::Entry(entry) = row else {
         return is_cut;
     };

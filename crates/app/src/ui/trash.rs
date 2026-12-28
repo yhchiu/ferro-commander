@@ -198,7 +198,8 @@ impl TrashPage {
             WidgetInfo::selected(WidgetType::SelectableLabel, true, is_chosen, &label)
         });
         let symbol = Rect::from_min_size(pos2(left, area.top()), vec2(18.0, area.height()));
-        file_icon(ui, symbol, &item.entry);
+        // Files have other names there.
+        file_icon(ui, symbol, &item.entry, || None);
         let font = FontId::proportional(13.0);
         let write = |area, text: &str, color, align| {
             line(ui, area, text, font.clone(), color, align);
