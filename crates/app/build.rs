@@ -15,7 +15,7 @@ fn main() {
         .set("FileDescription", "Ferro Commander")
         .set(
             "LegalCopyright",
-            "Copyright (C) 2026 Arthur Chiu, GPL-3.0-only",
+            "Copyright (C) Yu-Hsiung Chiu, GPL-3.0-only",
         );
     if cfg!(unix) {
         let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {

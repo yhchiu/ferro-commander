@@ -94,3 +94,16 @@ fn windows_of_older_versions_come_back() {
     assert_eq!(window.app().panes[0].tabs.len(), 2);
     assert_eq!(window.app().active, 1);
 }
+
+#[test]
+fn the_program_says_who_made_it() {
+    let mut window = Window::new(&[]);
+    window.click("Menu");
+    window.click_menu("About");
+    assert!(
+        window.has("Copyright (C) Yu-Hsiung Chiu"),
+        "{}",
+        window.text()
+    );
+    window.picture("about");
+}

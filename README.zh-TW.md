@@ -1,7 +1,9 @@
 # Ferro Commander
 
+[English](README.md) | 繁體中文
+
 以 Rust 撰寫、外觀現代的跨平台雙面板檔案管理員，參考對象是
-[Double Commander](https://github.com/doublecmd/doublecmd)。[English](README.md)
+[Double Commander](https://github.com/doublecmd/doublecmd)。
 
 ![兩個面板與側邊的磁碟、伺服器](docs/images/main-zh-TW.png)
 
@@ -137,7 +139,7 @@ Wine、curl、7z、zip、unzip 與 `pip install pefile`。
 
 ## 授權
 
-Copyright (C) 2026 Arthur Chiu
+Copyright (C) Yu-Hsiung Chiu
 
 Ferro Commander 是自由軟體，您可以依
 [GNU 通用公共授權條款第 3 版](LICENSE)散布與修改。本程式不附帶任何擔保。

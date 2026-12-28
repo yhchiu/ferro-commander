@@ -110,7 +110,7 @@ VIProductVersion "${NUMBER}.0"
     VIAddVersionKey /LANG=${LANGUAGE} ProductVersion "${NUMBER}"
     VIAddVersionKey /LANG=${LANGUAGE} FileVersion "${NUMBER}"
     VIAddVersionKey /LANG=${LANGUAGE} FileDescription "${NAME}"
-    VIAddVersionKey /LANG=${LANGUAGE} LegalCopyright "© 2026 Arthur Chiu, GPL-3.0"
+    VIAddVersionKey /LANG=${LANGUAGE} LegalCopyright "Copyright (C) Yu-Hsiung Chiu, GPL-3.0-only"
 !macroend
 !insertmacro PROPERTIES ${LANG_ENGLISH}
 !insertmacro PROPERTIES ${LANG_TRADCHINESE}

@@ -1,8 +1,9 @@
 # Ferro Commander
 
+English | [繁體中文](README.zh-TW.md)
+
 A modern, cross-platform, dual-pane file manager written in Rust, in the spirit
 of [Double Commander](https://github.com/doublecmd/doublecmd).
-[正體中文說明](README.zh-TW.md)
 
 ![Two panes with files, and drives and servers at the side](docs/images/main-en.png)
 
@@ -208,7 +209,7 @@ plugin can do everything the program can, so only install those you trust.
 
 ## License
 
-Copyright (C) 2026 Arthur Chiu
+Copyright (C) Yu-Hsiung Chiu
 
 Ferro Commander is free software: you can redistribute it and/or modify it under
 the terms of the [GNU General Public License, version 3](LICENSE). It comes with

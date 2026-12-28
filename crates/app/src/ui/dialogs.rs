@@ -43,6 +43,9 @@ use ferro_core::{
 use ferro_vfs::{Caps, LocalFs, VPath, VfsError, WriteMode, WriteOptions};
 use std::path::PathBuf;
 
+/// Who has written the program.
+const COPYRIGHT: &str = "Copyright (C) Yu-Hsiung Chiu";
+
 pub enum Dialog {
     Transfer(TransferForm),
     Remove(RemoveForm),
@@ -201,6 +204,7 @@ impl Open {
                     let version = fill(t().version, &[&env!("CARGO_PKG_VERSION")]);
                     ui.label(t().about_note);
                     note(ui, version);
+                    note(ui, COPYRIGHT);
                     note(ui, t().license_note);
                     close_footer(ui, is_new)
                 });
