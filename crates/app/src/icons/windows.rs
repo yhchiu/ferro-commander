@@ -81,7 +81,7 @@ impl Provider for Explorer {
             _ => name.rfind('.').map(|dot| &name[dot..]),
         };
         Look {
-            icon: info.map(|info| info.iIcon.to_string()),
+            icon: info.map(|info| name_in_lists(&info)),
             has_own: ending.is_some_and(|ending| has_icons(&Real, ending)),
         }
     }
@@ -116,7 +116,7 @@ impl Provider for Explorer {
         }
         // It can be in no file at all.
         let info = ask(&name, nothing, SHGFI_SYSICONINDEX)?;
-        Some(info.iIcon.to_string())
+        Some(name_in_lists(&info))
     }
 
     fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage> {
@@ -176,6 +176,13 @@ fn name_of(kind: &Type) -> String {
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
+}
+
+/// The name of an icon that the system has in its lists.
+fn name_in_lists(info: &SHFILEINFOW) -> String {
+    // A copy, because 32-bit systems have the number at a place that cannot be borrowed.
+    let index = info.iIcon;
+    index.to_string()
 }
 
 /// `name` ends with zero.
