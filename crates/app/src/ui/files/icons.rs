@@ -33,7 +33,11 @@ pub fn large_icon(
     let faded = if entry.hidden { 0.65 } else { 1.0 };
     // Letters leave some space around them, pictures do not.
     let pixels = (size / 17.0 * 16.0 * ui.pixels_per_point()).round();
-    match icons::get(ui.ctx(), entry, pixels as u32, place) {
+    let style = icons::Style {
+        pixels: pixels as u32,
+        text: p.text,
+    };
+    match icons::get(ui.ctx(), entry, style, place) {
         Some(texture) => picture(ui, area, &texture, pixels, faded),
         None => {
             let (glyph, color, is_solid) = entry_icon(entry, p);

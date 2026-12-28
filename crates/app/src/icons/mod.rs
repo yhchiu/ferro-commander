@@ -1,10 +1,12 @@
 //! Icons of the system for files. They are found in the background, only for files that
 //! are visible. Lists show the icons of this program until then.
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod windows;
 
-use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions};
+use egui::{Color32, ColorImage, Context, Id, TextureHandle, TextureOptions};
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, Kind};
 use std::{
@@ -64,6 +66,15 @@ pub struct Look {
     pub has_own: bool,
 }
 
+/// How an icon has to look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Style {
+    /// Of the longer side at most
+    pub pixels: u32,
+    /// The color of texts next to it, which parts of some icons have as well.
+    pub text: Color32,
+}
+
 /// Where icons come from. Everything happens in a thread of its own, which may take as long
 /// as it needs.
 pub trait Provider {
@@ -73,8 +84,7 @@ pub trait Provider {
     /// The name of the icon in a file. Files that would be slow to read have none.
     fn of_file(&mut self, file: &Path) -> Option<String>;
 
-    /// Draws an icon whose longer side has at most that many pixels.
-    fn draw(&mut self, icon: &str, pixels: u32) -> Option<ColorImage>;
+    fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage>;
 
     /// What was found before can have changed.
     fn refresh(&mut self) {}
@@ -87,7 +97,9 @@ pub type Start = Box<dyn FnOnce() -> Box<dyn Provider> + Send>;
 pub fn of_the_system() -> Option<Start> {
     #[cfg(windows)]
     return Some(Box::new(|| Box::new(windows::Explorer::start())));
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return Some(Box::new(|| Box::new(linux::Themes::start())));
+    #[cfg(not(any(target_os = "linux", windows)))]
     None
 }
 
@@ -96,7 +108,7 @@ enum Question {
     Type(Type),
     /// One version of a file
     File(PathBuf, u64, Option<i64>),
-    Icon(String, u32),
+    Icon(String, Style),
 }
 
 impl Question {
@@ -124,7 +136,7 @@ struct Found {
 }
 
 struct Drawn {
-    pixels: u32,
+    style: Style,
     texture: Option<TextureHandle>,
     used: u64,
     is_old: bool,
@@ -141,7 +153,7 @@ impl Drawn {
 #[derive(Default)]
 struct State {
     found: HashMap<Question, Found>,
-    /// Icons in all sizes that were needed.
+    /// Icons in all styles that were needed.
     drawn: HashMap<String, Vec<Drawn>>,
     /// What this frame needs and does not have, with the order.
     wanted: HashMap<Question, usize>,
@@ -162,14 +174,14 @@ impl State {
         look.map(|(look, _)| look)
     }
 
-    /// The icon in this size, or in another one until that is there.
-    fn draw(&mut self, icon: &str, pixels: u32) -> Option<TextureHandle> {
+    /// The icon in this style, or in another one until that is there.
+    fn draw(&mut self, icon: &str, style: Style) -> Option<TextureHandle> {
         let all = self.drawn.get_mut(icon);
         let all = all.map(Vec::as_mut_slice).unwrap_or_default();
-        let exact = all.iter().position(|one| one.pixels == pixels);
+        let exact = all.iter().position(|one| one.style == style);
         if exact.is_none_or(|index| all[index].is_old) {
             let next = self.wanted.len();
-            let question = Question::Icon(icon.to_owned(), pixels);
+            let question = Question::Icon(icon.to_owned(), style);
             self.wanted.entry(question).or_insert(next);
         }
         let another = || all.iter().rposition(|one| one.texture.is_some());
@@ -181,7 +193,7 @@ impl State {
     fn get(
         &mut self,
         entry: &Entry,
-        pixels: u32,
+        style: Style,
         place: impl FnOnce() -> Option<Location>,
     ) -> Option<TextureHandle> {
         // Such as devices, which no type is made for
@@ -194,19 +206,19 @@ impl State {
             let file = place.and_then(|place| place.fs.native_path(&place.path));
             let question = |file| Question::File(file, entry.size, entry.modified);
             let own = file.and_then(|file| self.look(question(file)));
-            let own = own.and_then(|own| self.draw(&own.icon?, pixels));
+            let own = own.and_then(|own| self.draw(&own.icon?, style));
             if own.is_some() {
                 return own;
             }
         }
-        self.draw(&look.icon?, pixels)
+        self.draw(&look.icon?, style)
     }
 
     fn is_known(&self, question: &Question) -> bool {
         match question {
-            Question::Icon(icon, pixels) => {
+            Question::Icon(icon, style) => {
                 let all = self.drawn.get(icon);
-                all.is_some_and(|all| all.iter().any(|one| one.pixels == *pixels && !one.is_old))
+                all.is_some_and(|all| all.iter().any(|one| one.style == *style && !one.is_old))
             }
             _ => self.found.get(question).is_some_and(|found| !found.is_old),
         }
@@ -215,14 +227,14 @@ impl State {
     fn learn(&mut self, question: Question, answer: Answer, context: &Context) {
         let used = self.frame;
         match (question, answer) {
-            (Question::Icon(icon, pixels), Answer::Icon(image)) => {
+            (Question::Icon(icon, style), Answer::Icon(image)) => {
                 let options = TextureOptions::LINEAR;
                 let load = |image| context.load_texture("icon", image, options);
                 let texture = image.map(load);
                 let all = self.drawn.entry(icon).or_default();
-                all.retain(|one| one.pixels != pixels);
+                all.retain(|one| one.style != style);
                 all.push(Drawn {
-                    pixels,
+                    style,
                     texture,
                     used,
                     is_old: false,
@@ -425,11 +437,11 @@ impl Drop for Icons {
 pub fn get(
     context: &Context,
     entry: &Entry,
-    pixels: u32,
+    style: Style,
     place: impl FnOnce() -> Option<Location>,
 ) -> Option<TextureHandle> {
     let shown = context.data(|data| data.get_temp::<Shown>(Id::NULL))?;
-    lock(&shown.0).get(entry, pixels, place)
+    lock(&shown.0).get(entry, style, place)
 }
 
 /// What the thread does until the program ends.
@@ -456,7 +468,7 @@ fn run(start: Start, work: &Work, context: &Context) {
                     icon: provider.of_file(file),
                     has_own: false,
                 }),
-                Question::Icon(icon, pixels) => Answer::Icon(provider.draw(icon, *pixels)),
+                Question::Icon(icon, style) => Answer::Icon(provider.draw(icon, *style)),
             }
         }));
         let answer = answer.unwrap_or_else(|_| match &question {

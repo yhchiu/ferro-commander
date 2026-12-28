@@ -11,7 +11,7 @@ use ferro_app::{
     dragging::{DragOut, Dragging, End},
     drives::Provider,
     fonts::Place,
-    icons::{self, Look, Type},
+    icons::{self, Look, Style, Type},
     placing::{self, Desktop, Screen},
     plugins::Folders,
     programs::{self, Offer, Registered},
@@ -277,7 +277,8 @@ impl icons::Provider for FakeIcons {
         let name = file.file_name().unwrap().to_str().unwrap();
         (version != "broken").then(|| format!("{name} {version}"))
     }
-    fn draw(&mut self, icon: &str, pixels: u32) -> Option<ColorImage> {
+    fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage> {
+        let pixels = style.pixels;
         self.asked().drawn.push((icon.to_owned(), pixels));
         let color = Self::color(icon);
         Some(ColorImage::filled([pixels as usize; 2], color))

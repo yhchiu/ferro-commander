@@ -1,6 +1,6 @@
 //! Icons like in Windows Explorer.
 
-use super::{Look, Provider, Type};
+use super::{Look, Provider, Style, Type};
 use egui::{Color32, ColorImage};
 use image::{RgbaImage, imageops};
 use std::{ffi::c_void, path::Path};
@@ -75,9 +75,9 @@ impl Provider for Explorer {
         None
     }
 
-    fn draw(&mut self, icon: &str, pixels: u32) -> Option<ColorImage> {
-        let image = listed(icon.parse().ok()?, pixels)?;
-        Some(to_egui(image, pixels))
+    fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage> {
+        let image = listed(icon.parse().ok()?, style.pixels)?;
+        Some(to_egui(image, style.pixels))
     }
 }
 
@@ -266,6 +266,11 @@ impl Drop for Canvas {
 mod tests {
     use super::*;
 
+    fn style(pixels: u32) -> Style {
+        let text = Color32::WHITE;
+        Style { pixels, text }
+    }
+
     /// How many pixels are opaque and how many cannot be seen, in percent.
     fn parts(image: &ColorImage) -> [usize; 2] {
         let all = image.pixels.len();
@@ -291,7 +296,7 @@ mod tests {
             let look = explorer.of_type(kind);
             let icon = look.icon.clone().unwrap();
             for pixels in [16, 20, 24, 32, 40, 48, 64, 128, 256] {
-                let image = explorer.draw(&icon, pixels).unwrap();
+                let image = explorer.draw(&icon, style(pixels)).unwrap();
                 let size = image.size[0].max(image.size[1]);
                 let [opaque, invisible] = parts(&image);
                 println!("{kind:?} {pixels}: {size}, {opaque} % and {invisible} %");
@@ -309,9 +314,9 @@ mod tests {
     #[test]
     fn unknown_icons_are_not_drawn() {
         let mut explorer = Explorer::start();
-        assert!(explorer.draw("", 16).is_none());
-        assert!(explorer.draw("1234567", 16).is_none());
-        assert!(explorer.draw("-5", 16).is_none());
+        assert!(explorer.draw("", style(16)).is_none());
+        assert!(explorer.draw("1234567", style(16)).is_none());
+        assert!(explorer.draw("-5", style(16)).is_none());
     }
 
     #[test]

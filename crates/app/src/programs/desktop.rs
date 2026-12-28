@@ -11,6 +11,7 @@ use std::{
 };
 
 /// Where the files are. The first ones are more important, and the user's own.
+#[derive(Clone)]
 pub struct Dirs {
     pub config: Vec<PathBuf>,
     pub data: Vec<PathBuf>,
@@ -56,12 +57,37 @@ impl Dirs {
         }
         files
     }
+
+    /// Lines of the files about types that have this name.
+    fn lines_about_types(&self, name: &str) -> Vec<String> {
+        let files = self.data.iter().map(|dir| dir.join("mime").join(name));
+        let texts = files.filter_map(|file| fs::read_to_string(file).ok());
+        let texts: Vec<_> = texts.collect();
+        let lines = texts.iter().flat_map(|text| text.lines());
+        lines
+            .filter(|line| !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Lines such as `type:value`. The first one counts if there are several.
+    #[cfg(target_os = "linux")]
+    pub fn values_of_types(&self, name: &str) -> HashMap<String, String> {
+        let mut values = HashMap::new();
+        for line in self.lines_about_types(name) {
+            if let Some((kind, value)) = line.split_once(':') {
+                let value = || value.trim_end().to_owned();
+                values.entry(kind.to_owned()).or_insert_with(value);
+            }
+        }
+        values
+    }
 }
 
 /// Values by group and key.
-type Groups = HashMap<String, HashMap<String, String>>;
+pub type Groups = HashMap<String, HashMap<String, String>>;
 
-fn groups(text: &str) -> Groups {
+pub fn groups(text: &str) -> Groups {
     let mut groups = Groups::new();
     let mut name = String::new();
     for line in text.lines().map(str::trim) {
@@ -90,42 +116,85 @@ fn list(text: &str) -> impl Iterator<Item = &str> {
         .filter(|item| !item.is_empty())
 }
 
-/// Lines of the files about types that have this name.
-fn lines_about_types(dirs: &Dirs, name: &str) -> Vec<String> {
-    let files = dirs.data.iter().map(|dir| dir.join("mime").join(name));
-    let texts = files.filter_map(|file| fs::read_to_string(file).ok());
-    let texts: Vec<_> = texts.collect();
-    let lines = texts.iter().flat_map(|text| text.lines());
-    lines
-        .filter(|line| !line.starts_with('#'))
-        .map(str::to_owned)
-        .collect()
+/// Names of files, and the types that they stand for.
+pub struct Types {
+    patterns: Vec<Pattern>,
+    /// Types with those that they also belong to.
+    parents: Vec<String>,
 }
 
-/// The type of files with this name, if it says something about that.
-fn type_of(dirs: &Dirs, name: &str) -> Option<String> {
-    let small = name.to_lowercase();
-    let mut best: Option<(u32, usize, String)> = None;
-    for line in lines_about_types(dirs, "globs2") {
+struct Pattern {
+    weight: u32,
+    kind: String,
+    glob: String,
+    is_exact: bool,
+}
+
+impl Pattern {
+    fn read(line: &str) -> Option<Self> {
         let mut parts = line.splitn(4, ':');
-        let (Some(weight), Some(kind), Some(glob)) = (parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
+        let (weight, kind, glob) = (parts.next()?, parts.next()?, parts.next()?);
         let is_exact = parts.next().is_some_and(|flags| flags.contains("cs"));
-        let fits = if is_exact {
-            is_match(glob, name)
-        } else {
-            is_match(&glob.to_lowercase(), &small)
-        };
-        let weight = weight.parse().unwrap_or(50);
-        let is_better =
-            |(other, length, _): &(u32, usize, String)| (weight, glob.len()) > (*other, *length);
-        if fits && best.as_ref().is_none_or(is_better) {
-            best = Some((weight, glob.len(), kind.to_owned()));
+        Some(Self {
+            weight: weight.parse().unwrap_or(50),
+            kind: kind.to_owned(),
+            glob: match is_exact {
+                true => glob.to_owned(),
+                false => glob.to_lowercase(),
+            },
+            is_exact,
+        })
+    }
+}
+
+impl Types {
+    pub fn read(dirs: &Dirs) -> Self {
+        let lines = dirs.lines_about_types("globs2");
+        let patterns = lines.iter().filter_map(|line| Pattern::read(line));
+        Self {
+            patterns: patterns.collect(),
+            parents: dirs.lines_about_types("subclasses"),
         }
     }
-    best.map(|(.., kind)| kind)
+
+    /// The type of files with this name, if it says something about that.
+    pub fn of(&self, name: &str) -> Option<String> {
+        let small = name.to_lowercase();
+        let mut best: Option<&Pattern> = None;
+        for pattern in &self.patterns {
+            let name = if pattern.is_exact { name } else { &small };
+            let rank = |pattern: &Pattern| (pattern.weight, pattern.glob.len());
+            if best.is_none_or(|best| rank(pattern) > rank(best)) && is_match(&pattern.glob, name) {
+                best = Some(pattern);
+            }
+        }
+        best.map(|pattern| pattern.kind.clone())
+    }
+
+    /// A type followed by those that it also belongs to, such as a program text,
+    /// which is a text.
+    pub fn with_parents(&self, kind: String) -> Vec<String> {
+        let mut kinds = vec![kind];
+        let mut index = 0;
+        while index < kinds.len() {
+            for line in &self.parents {
+                if let Some((child, parent)) = line.split_once(' ')
+                    && child == kinds[index]
+                    && !kinds.iter().any(|kind| kind == parent)
+                {
+                    kinds.push(parent.to_owned());
+                }
+            }
+            index += 1;
+        }
+        let text = "text/plain";
+        if kinds.iter().any(|kind| kind.starts_with("text/")) && !kinds.iter().any(|k| k == text) {
+            kinds.push(text.to_owned());
+        }
+        // This is said about everything.
+        kinds.retain(|kind| kind != "application/octet-stream");
+        kinds
+    }
 }
 
 /// Nearly all patterns are endings or whole names.
@@ -135,32 +204,6 @@ fn is_match(glob: &str, name: &str) -> bool {
         _ if !glob.contains(['*', '?', '[']) => glob == name,
         _ => ferro_core::pattern::Pattern::new(glob).matches(name),
     }
-}
-
-/// A type followed by those that it also belongs to, such as a program text,
-/// which is a text.
-fn with_parents(dirs: &Dirs, kind: String) -> Vec<String> {
-    let lines = lines_about_types(dirs, "subclasses");
-    let mut kinds = vec![kind];
-    let mut index = 0;
-    while index < kinds.len() {
-        for line in &lines {
-            if let Some((child, parent)) = line.split_once(' ')
-                && child == kinds[index]
-                && !kinds.iter().any(|kind| kind == parent)
-            {
-                kinds.push(parent.to_owned());
-            }
-        }
-        index += 1;
-    }
-    let text = "text/plain";
-    if kinds.iter().any(|kind| kind.starts_with("text/")) && !kinds.iter().any(|k| k == text) {
-        kinds.push(text.to_owned());
-    }
-    // This is said about everything.
-    kinds.retain(|kind| kind != "application/octet-stream");
-    kinds
 }
 
 struct App {
@@ -174,7 +217,7 @@ struct App {
 
 /// All programs, in no order.
 fn apps(dirs: &Dirs, languages: &[String]) -> Vec<App> {
-    let aliases = lines_about_types(dirs, "aliases");
+    let aliases = dirs.lines_about_types("aliases");
     let aliases: HashMap<_, _> = aliases
         .iter()
         .filter_map(|line| line.split_once(' '))
@@ -267,8 +310,11 @@ pub fn offer(
     name: &str,
     is_text: impl FnOnce() -> bool,
 ) -> Offer {
-    let kind = type_of(dirs, name).or_else(|| is_text().then(|| "text/plain".to_owned()));
-    let kinds = kind.clone().map(|kind| with_parents(dirs, kind));
+    let types = Types::read(dirs);
+    let kind = types
+        .of(name)
+        .or_else(|| is_text().then(|| "text/plain".to_owned()));
+    let kinds = kind.clone().map(|kind| types.with_parents(kind));
     let kinds = kinds.unwrap_or_default();
     let preferences = dirs.preferences().into_iter();
     let preferences: Vec<_> = preferences
@@ -555,7 +601,8 @@ Exec=gedit --new
     #[test]
     fn names_tell_the_type() {
         let (_folder, dirs) = sample();
-        let kind = |name: &str| type_of(&dirs, name).unwrap_or_default();
+        let types = Types::read(&dirs);
+        let kind = |name: &str| types.of(name).unwrap_or_default();
         assert_eq!(kind("a.TXT"), "text/plain");
         assert_eq!(kind("a.tar.gz"), "application/x-tar-gz");
         assert_eq!(kind("readme.txt"), "text/x-readme", "more weight");
@@ -563,7 +610,7 @@ Exec=gedit --new
         assert_eq!(kind("a.C"), "text/x-c++src");
         assert_eq!(kind("txt"), "");
         assert_eq!(
-            with_parents(&dirs, kind("a.sc")),
+            types.with_parents(kind("a.sc")),
             ["application/x-script", "text/x-source", "text/plain"]
         );
     }

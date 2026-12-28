@@ -1,7 +1,7 @@
 //! Programs that the system knows for a type of file.
 
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
-mod desktop;
+pub(crate) mod desktop;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(any(windows, test))]
