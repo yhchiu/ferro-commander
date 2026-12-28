@@ -60,8 +60,9 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **A toolbar of your own** with commands, folders and other programs, which get
   the chosen files. The keys of all commands can be changed.
 - **Looks**: light and dark, sharp on every screen, in English and Traditional
-  Chinese. You can choose the fonts. Everything can be made larger, or only the texts in
-  the viewer, the editor and the comparison (Ctrl and the mouse wheel).
+  Chinese. Files have simple icons, or those of Windows Explorer or your Linux desktop. You
+  can choose the fonts. Everything can be made larger, or only the texts in the viewer, the
+  editor and the comparison (Ctrl and the mouse wheel).
 
 ![Two versions of a program side by side](docs/images/compare-en.png)
 

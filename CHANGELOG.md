@@ -2,6 +2,14 @@
 
 What is new for people who use Ferro Commander. The first version with downloads is 1.9.0.
 
+## 1.9.2 (2026-12-28)
+
+- Lists can show the icons of the system: those of Windows Explorer, or those of the theme of
+  the desktop on Linux. Choose them in the settings under Appearance
+- With them, programs, shortcuts and icon files on Windows show their own icon. Files on
+  servers and files that are only in the cloud are not opened for that and show the icon of
+  their type
+
 ## 1.9.1 (2026-12-28)
 
 - Folders on servers and in archives can be favourites, and so can connections. Servers are

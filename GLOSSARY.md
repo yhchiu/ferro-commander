@@ -34,6 +34,8 @@
 | **View** | How a tab shows its folder: with details, brief or with thumbnails. All views share the cursor, the marks and what the mouse does |
 | **Zoom** | How large the whole window is. The **text zoom** is only for texts of files in the viewer, the editor and the comparison, and comes on top of it |
 | **Order** | The column that sorts a folder, and the direction. The last one is remembered for each folder. Folders without one have the usual order from the settings |
+| **Icons of the system** | Those that Windows Explorer, or the theme of the desktop on Linux, has for types of files. The lists show them instead of the built-in ones if the user wants that |
+| **Own icon** | One that is in the file itself, or in the program that a shortcut leads to. Only on Windows |
 | **Cursor** | The highlighted entry, moved by the arrow keys |
 | **Marked** | Chosen for the next operation, independent of the cursor. Without marks, operations apply to the cursor |
 | **Favourite** | A place that the user wants to reach quickly: a folder anywhere, also on servers and in archives, or a site |
