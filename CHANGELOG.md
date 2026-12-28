@@ -2,6 +2,19 @@
 
 What is new for people who use Ferro Commander. The first version with downloads is 1.9.0.
 
+## 1.9.1 (2026-12-28)
+
+- Folders on servers and in archives can be favourites, and so can connections. Servers are
+  connected when you go there
+- Drag favourites up and down to put them in order
+- A double click on a tab lists the favourites, to go to one of them in this tab
+- On Windows, "Show more options" in the menu of files opens the menu that Windows Explorer
+  has for them, with the commands of other programs
+- "Choose another app…" in "Open with…" leaves the choice to the system: to the dialog of
+  Windows, or to that of the desktop on Linux (not on Debian 10, whose version of it is too
+  old). It works for files on servers as well
+- Long menus can be scrolled in small windows
+
 ## 1.9.0 (2026-12-26)
 
 - Downloads for every version, with checksums

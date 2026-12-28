@@ -36,6 +36,9 @@
 | **Order** | The column that sorts a folder, and the direction. The last one is remembered for each folder. Folders without one have the usual order from the settings |
 | **Cursor** | The highlighted entry, moved by the arrow keys |
 | **Marked** | Chosen for the next operation, independent of the cursor. Without marks, operations apply to the cursor |
+| **Favourite** | A place that the user wants to reach quickly: a folder anywhere, also on servers and in archives, or a site |
+| **Menu of the system** | The one that Windows Explorer has for files, with the commands of other programs. The file managers of Linux only have their own ones |
+| **Portal** | What shows dialogs of the desktop for programs on Linux, such as the one to choose a program |
 | **Visit** | A folder that the user went to, or a file that they looked at, changed or opened. The history lists them |
 | **Job** | One background copy, move or delete with its progress |
 | **Conflict** | A job found that a target already exists and needs a decision |

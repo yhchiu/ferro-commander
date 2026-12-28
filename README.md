@@ -9,9 +9,11 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 
 ## What it does
 
-- **Two panes** with tabs, favourites, a path bar, a quick filter, a list of visited
+- **Two panes** with tabs, a path bar, a quick filter, a list of visited
   folders and files that can be searched, and the keys that Commander users know.
   <kbd>F1</kbd> lists them all. If you like, both change folders together.
+- **Favourites**: folders of this computer, on servers and in archives, in the order that
+  you drag them to. A double click on a tab lists them.
 - **Copies, moves and deletes in the background**, with progress, pausing and a
   question when a file already exists, between any two places: also from one
   server to another. Interrupted copies can go on where they stopped, and copies
@@ -42,7 +44,7 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   other pane; a text editor that finds and replaces. Both show programs in colours.
   Other programs can take their places, and what they change in files of servers is
   uploaded again. Files open with the usual program or with another one that the system
-  knows.
+  knows. On Windows, the menu of files also leads to the one of Windows Explorer.
 - **Comparing**: folders can be synchronised in both directions or in one, also with
   servers and archives, and nothing happens before you have seen the plan. Two files
   are shown side by side, and differences between texts can be merged. Files that are
