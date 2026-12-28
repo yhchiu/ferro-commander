@@ -101,8 +101,10 @@ impl Provider for Explorer {
                 return None;
             }
             // The system remembers icons, also those of a program that was replaced. So
-            // this does not ask it for them.
-            if let Ok(entry) = LocalFs.stat(&LocalFs::from_native(&place)) {
+            // this does not ask it for them. The place can be empty.
+            if place.is_absolute()
+                && let Ok(entry) = LocalFs.stat(&LocalFs::from_native(&place))
+            {
                 if entry.online_only {
                     return None;
                 }
