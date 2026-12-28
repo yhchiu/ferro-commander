@@ -7,7 +7,7 @@ use crate::{
     crash,
     dragging::{DragOut, Dragging},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
-    favorites::Favorite,
+    favorites::{self, Favorite},
     fonts::{self, Fonts},
     format,
     i18n::{self, fill, t},
@@ -126,8 +126,10 @@ pub enum Act {
     /// Shows a favourite in a pane, or in a new tab of it.
     OpenFavorite(usize, Favorite, bool),
     AddFavorite(Favorite),
-    /// By their places in the list.
+    /// By its place in the list.
     RemoveFavorite(usize),
+    /// Puts one in front of another one.
+    MoveFavorite(usize, usize),
     Drive(Drive, Wish),
     AskUnlock(Drive),
     /// With the password.
@@ -1269,6 +1271,9 @@ impl App {
                 if index < self.settings.favorites.len() {
                     self.settings.favorites.remove(index);
                 }
+            }
+            Act::MoveFavorite(from, to) => {
+                favorites::shift(&mut self.settings.favorites, from, to);
             }
             Act::Drive(drive, wish) => self.start_drive(&drive, wish),
             Act::AskUnlock(drive) => {

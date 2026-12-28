@@ -4,7 +4,8 @@ mod common;
 
 use common::{CTRL, Window, zip};
 use egui::Key;
-use ferro_app::favorites::Favorite;
+use ferro_app::{favorites::Favorite, visits::Visit};
+use ferro_vfs::LocalFs;
 use std::fs;
 
 /// The favourites as they are saved, without the way to the folders of the test.
@@ -20,6 +21,22 @@ fn saved(window: &mut Window) -> Vec<String> {
         .map(|text| text.trim_start_matches('/').to_owned())
         .map(|text| text.replace(folder.trim_start_matches('/'), ""))
         .collect()
+}
+
+/// Opens a window with these folders at the left as favourites.
+fn open(folders: &[&str]) -> Window {
+    let mut window = Window::new(&[("a.txt", "a"), ("b.txt", "b")]);
+    for folder in folders {
+        let path = window.path("left").join(folder);
+        fs::create_dir(&path).unwrap();
+        let favorite = Favorite::Folder(Visit {
+            path: LocalFs::from_native(&path),
+            ..Visit::default()
+        });
+        window.app().settings.favorites.push(favorite);
+    }
+    window.press_with(CTRL, Key::R);
+    window
 }
 
 /// Connects the active pane to a server of the example plugin, and saves it under a name.
@@ -117,4 +134,83 @@ fn folders_in_archives_are_favourites_too() {
     // The other one is a tab from before.
     window.click_first("inner");
     window.wait("the files", |w| w.names(0) == ["b.txt"]);
+}
+
+#[test]
+fn the_mouse_puts_favourites_in_order() {
+    let mut window = open(&["one", "two", "three"]);
+    let place = |window: &Window, name: &str| {
+        let places = window.places_of(name);
+        // The sidebar comes before the panes.
+        places.into_iter().next().unwrap().center()
+    };
+    let (one, two, three) = (
+        place(&window, "one"),
+        place(&window, "two"),
+        place(&window, "three"),
+    );
+    let below = egui::vec2(0.0, 10.0);
+
+    window.hold_at(one, two + below, 1);
+    window.picture("favourites-order");
+    window.drop_at(two + below);
+    assert_eq!(
+        saved(&mut window),
+        ["/left/two", "/left/one", "/left/three"]
+    );
+    // It did not go there.
+    assert_eq!(
+        window.names(0),
+        ["one", "three", "two", "a.txt", "b.txt"],
+        "{}",
+        window.text()
+    );
+
+    window.drag_at(three, one - below);
+    assert_eq!(
+        saved(&mut window),
+        ["/left/three", "/left/two", "/left/one"]
+    );
+    // Next to itself is where it is already.
+    window.drag_at(two, two + below);
+    window.drag_at(two, three - below);
+    // Neither does it leave the list, nor is it lost.
+    window.drag_at(one, window.place_of("a.txt").center());
+    assert_eq!(
+        saved(&mut window),
+        ["/left/three", "/left/two", "/left/one"]
+    );
+    window.drag_at(one, three + below);
+    let order = ["/left/two", "/left/one", "/left/three"];
+    assert_eq!(saved(&mut window), order);
+
+    let mut window = window.restart();
+    assert_eq!(saved(&mut window), order);
+}
+
+#[test]
+fn files_are_dropped_on_favourites() {
+    let mut window = open(&["one"]);
+    let favorite = window.places_of("one")[0].center();
+    window.drag_at(window.place_of("a.txt").center(), favorite);
+    window.press(Key::Enter);
+    window.wait("the copy", |w| w.path("left/one/a.txt").exists());
+
+    connect(&mut window, "files", "My server");
+    window.press_with(CTRL, Key::B);
+    window.click_first("Home");
+    window.click_first("one");
+    window.wait("the copy", |w| w.names(0) == ["a.txt"]);
+    let favorite = window.places_of("My server")[0].center();
+    window.drag_at(window.place_of("a.txt").center(), favorite);
+    window.press(Key::Enter);
+    window.click_first("My server");
+    window.wait("the copy", |w| w.names(0) == ["a.txt"]);
+
+    // Nothing happens if it is not connected.
+    window.click("Disconnect My server");
+    window.click_first("one");
+    window.drag_at(window.place_of("a.txt").center(), favorite);
+    assert!(!window.has("Copy “a.txt”"), "{}", window.text());
+    assert_eq!(window.names(0), ["a.txt"]);
 }

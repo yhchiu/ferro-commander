@@ -4,7 +4,7 @@ use super::{icon_button, line, pane::gauge};
 use crate::{
     app::{Act, Shared},
     drives::{Drive, Wish},
-    favorites::Favorite,
+    favorites::{Favorite, Words},
     format,
     i18n::{fill, t},
     keys::Command,
@@ -15,13 +15,15 @@ use crate::{
     visits::Visit,
 };
 use egui::{
-    Align, CornerRadius, FontId, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, Vec2,
-    WidgetInfo, WidgetType, vec2,
+    Align, CornerRadius, DragAndDrop, FontId, LayerId, Order, Rect, Response, ScrollArea, Sense,
+    Stroke, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_vfs::VPath;
 use ferro_volumes::{Kind, Protection};
 use std::sync::Arc;
+
+const ROW: f32 = 28.0;
 
 /// A folder that every user has.
 pub struct Place {
@@ -66,15 +68,13 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
         for place in shared.places {
             folder(ui, place.icon, (place.name)(), &place.path, shared, acts);
         }
-        let (trash, _) = item(ui, icon::TRASH, t().trash, 28.0, false, false, 0);
+        let (trash, _) = item(ui, icon::TRASH, t().trash, ROW, false, false, 0);
         if trash.clicked() {
             acts.push(Act::Run(Command::OpenTrash));
         }
         if !shared.settings.favorites.is_empty() {
             heading(ui, t().favorites);
-            for (index, favorite) in shared.settings.favorites.iter().enumerate() {
-                show_favorite(ui, index, favorite, shared, acts);
-            }
+            show_favorites(ui, shared, acts);
         }
         if !shared.drives.list.is_empty() {
             heading(ui, t().drives);
@@ -93,7 +93,7 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
                     show_site(ui, &session.site, false, shared, acts);
                 }
             }
-            let (response, _) = item(ui, icon::PLUS, t().new_connection, 28.0, false, true, 0);
+            let (response, _) = item(ui, icon::PLUS, t().new_connection, ROW, false, true, 0);
             if response.clicked() {
                 acts.push(Act::Run(Command::Connect));
             }
@@ -110,21 +110,71 @@ pub fn favorite_icon(is_on_server: bool) -> &'static str {
     }
 }
 
+/// The place in the list of a favourite that the mouse is moving.
+struct DraggedFavorite(usize);
+
+fn show_favorites(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
+    let favorites = shared.settings.favorites.iter().enumerate();
+    // Those without words are for connections that somebody else has removed.
+    let favorites: Vec<_> = favorites
+        .filter_map(|(index, one)| Some((index, one, one.words(shared.network)?)))
+        .collect();
+    let places: Vec<usize> = favorites.iter().map(|(index, ..)| *index).collect();
+    drop_favorite(ui, &places, acts);
+    for (index, favorite, words) in favorites {
+        show_favorite(ui, index, favorite, words, shared, acts);
+    }
+}
+
+/// Shows where a dragged favourite goes, and puts it there in the end. This is for the rows
+/// that come next, which have these places in the list.
+fn drop_favorite(ui: &Ui, places: &[usize], acts: &mut Vec<Act>) {
+    // Asking for something else than what is dragged would lose it.
+    if !DragAndDrop::has_payload_of_type::<DraggedFavorite>(ui.ctx()) {
+        return;
+    }
+    let size = vec2(ui.available_width(), ROW * places.len() as f32);
+    let area = Rect::from_min_size(ui.cursor().min, size);
+    let response = ui.interact(area, ui.id().with("favorites"), Sense::hover());
+    let Some(pointer) = ui.ctx().pointer_latest_pos() else {
+        return;
+    };
+    // The gap that is nearest
+    let gap = ((pointer.y - area.top()) / ROW).round().max(0.0) as usize;
+    let gap = gap.min(places.len());
+    let last = places.last().map_or(0, |last| last + 1);
+    let to = places.get(gap).copied().unwrap_or(last);
+    let is_change = |from: usize| to != from && to != from + 1;
+    if let Some(from) = response.dnd_release_payload::<DraggedFavorite>() {
+        if is_change(from.0) {
+            acts.push(Act::MoveFavorite(from.0, to));
+        }
+    } else if let Some(from) = response.dnd_hover_payload::<DraggedFavorite>()
+        && is_change(from.0)
+    {
+        let y = area.top() + ROW * gap as f32;
+        let stroke = Stroke::new(2.0_f32, palette(ui).accent);
+        // Above the rows that are drawn later
+        let layer = LayerId::new(Order::Tooltip, response.id);
+        let painter = ui.ctx().layer_painter(layer);
+        painter.hline(area.shrink2(vec2(6.0, 0.0)).x_range(), y, stroke);
+    }
+}
+
 fn show_favorite(
     ui: &mut Ui,
     index: usize,
     favorite: &Favorite,
+    words: Words,
     shared: &Shared,
     acts: &mut Vec<Act>,
 ) {
-    // Somebody else has removed the connection.
-    let Some(words) = favorite.words(shared.network) else {
-        return;
-    };
     let symbol = favorite_icon(words.is_on_server);
     let is_here = favorite.leads_to(&Visit::new(&shared.here, false), shared.network);
     let is_offline = words.is_offline;
-    let (response, _) = item(ui, symbol, &words.name, 28.0, is_here, is_offline, 0);
+    let (response, _) = item(ui, symbol, &words.name, ROW, is_here, is_offline, 0);
+    let response = response.interact(Sense::drag());
+    response.dnd_set_drag_payload(DraggedFavorite(index));
     let is_new_tab = response.middle_clicked() && !is_offline;
     if response.clicked() || is_new_tab {
         let favorite = favorite.clone();
@@ -153,7 +203,7 @@ fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &m
     let name = shared.network.title(site);
     let symbol = icon::HARD_DRIVES;
     let buttons = usize::from(is_connected);
-    let (response, row) = item(ui, symbol, &name, 28.0, is_here, !is_connected, buttons);
+    let (response, row) = item(ui, symbol, &name, ROW, is_here, !is_connected, buttons);
     if let Some(session) = session {
         let corner = egui::pos2(row.right() - 20.0, row.top() + 2.0);
         let place = Rect::from_min_size(corner, Vec2::splat(24.0));
@@ -242,7 +292,7 @@ fn item(
         ui.painter().rect_filled(area, radius, p.hover);
     }
     let inner = area.shrink2(vec2(10.0, 0.0));
-    let row = Rect::from_min_size(inner.min, vec2(inner.width(), 28.0));
+    let row = Rect::from_min_size(inner.min, vec2(inner.width(), ROW));
     let glyph = Rect::from_min_size(row.min, vec2(18.0, row.height()));
     let color = match (is_here, is_faded) {
         (true, _) => p.accent_text,
@@ -289,7 +339,7 @@ fn folder(
     acts: &mut Vec<Act>,
 ) -> Response {
     let is_here = is_here(shared, path);
-    let (response, _) = item(ui, symbol, label, 28.0, is_here, false, 0);
+    let (response, _) = item(ui, symbol, label, ROW, is_here, false, 0);
     open_on_click(&response, path, acts);
     response
 }
@@ -346,7 +396,7 @@ fn show_drive(ui: &mut Ui, drive: &Drive, shared: &Shared, acts: &mut Vec<Act>) 
             .is_some_and(|d| d.path.as_ref() == Some(path))
             && shared.here.fs.caps().has(ferro_vfs::Caps::LOCAL)
     });
-    let height = if drive.space.is_some() { 38.0 } else { 28.0 };
+    let height = if drive.space.is_some() { 38.0 } else { ROW };
     let buttons = usize::from(volume.can_eject || is_busy) + usize::from(volume.can_unmount);
     let (response, row) = item(ui, symbol, &name, height, is_here, !is_mounted, buttons);
     if let Some(space) = drive.space.filter(|space| space.total > 0) {
