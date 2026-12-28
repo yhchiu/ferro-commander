@@ -1,6 +1,9 @@
 //! Icons of the system for files. They are found in the background, only for files that
 //! are visible. Lists show the icons of this program until then.
 
+#[cfg(windows)]
+mod windows;
+
 use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions};
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, Kind};
@@ -82,6 +85,9 @@ pub type Start = Box<dyn FnOnce() -> Box<dyn Provider> + Send>;
 
 /// `None` if the system has no icons for files.
 pub fn of_the_system() -> Option<Start> {
+    #[cfg(windows)]
+    return Some(Box::new(|| Box::new(windows::Explorer::start())));
+    #[cfg(not(windows))]
     None
 }
 
