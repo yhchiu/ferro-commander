@@ -202,17 +202,30 @@ pub fn command(line: &str, file: &Path, exists: &dyn Fn(&Path) -> bool) -> (OsSt
     (program.into(), filled)
 }
 
-/// Whether files with this ending have icons in them.
-pub fn has_icons(registry: &dyn Registry, ending: &str) -> bool {
+/// Where files of a type have an icon of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnIcon {
+    /// In the file, with this number
+    Inside(i32),
+    /// Only a part of some program knows.
+    Elsewhere,
+}
+
+/// `None` if all files with this ending have the same icon.
+pub fn own_icon(registry: &dyn Registry, ending: &str) -> Option<OwnIcon> {
     let text = |key: &str| registry.text(&format!(r"HKCR\{key}"), "");
     let class = text(ending).filter(|class| !class.is_empty());
     let mut keys = class.into_iter().chain([ending.to_owned()]);
-    keys.any(|key| {
-        let place = text(&format!(r"{key}\DefaultIcon"));
+    keys.find_map(|key| {
+        if text(&format!(r"{key}\ShellEx\IconHandler")).is_some() {
+            return Some(OwnIcon::Elsewhere);
+        }
         // This stands for the file.
-        let is_in_file = place.is_some_and(|place| place.contains("%1"));
-        // Or a part of some program finds it.
-        is_in_file || text(&format!(r"{key}\ShellEx\IconHandler")).is_some()
+        let place = text(&format!(r"{key}\DefaultIcon")).filter(|place| place.contains("%1"))?;
+        let number = place
+            .rsplit_once(',')
+            .map(|(_, number)| number.trim().parse());
+        Some(OwnIcon::Inside(number.and_then(Result::ok).unwrap_or(0)))
     })
 }
 
@@ -391,7 +404,7 @@ mod tests {
             [HKCR\.scr]
             @=
             [HKCR\.scr\DefaultIcon]
-            @="%1",0
+            @="%1",-5
             [HKCR\.txt]
             @=txtfile
             [HKCR\txtfile\DefaultIcon]
@@ -400,11 +413,12 @@ mod tests {
             @=nothing
             "#,
         );
-        for ending in [".exe", ".lnk", ".scr"] {
-            assert!(has_icons(&registry, ending), "{ending}");
-        }
+        let own = |ending| own_icon(&registry, ending);
+        assert_eq!(own(".exe"), Some(OwnIcon::Inside(0)));
+        assert_eq!(own(".scr"), Some(OwnIcon::Inside(-5)));
+        assert_eq!(own(".lnk"), Some(OwnIcon::Elsewhere));
         for ending in [".txt", ".gone", ".unknown", ""] {
-            assert!(!has_icons(&registry, ending), "{ending}");
+            assert_eq!(own(ending), None, "{ending}");
         }
     }
 }
