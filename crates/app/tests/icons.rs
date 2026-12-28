@@ -337,8 +337,10 @@ fn lists_scroll_as_fast_as_with_other_icons() {
             fs::write(window.path(&name), "1").unwrap();
         }
     };
+    // While they scroll, the icons in many files are being read.
     let mut own = Window::new(&[]);
     let mut system = Window::with_settings(&[], wanted());
+    *system.icons.delay.lock().unwrap() = Duration::from_millis(5);
     for window in [&mut own, &mut system] {
         there(window);
         window.press_with(CTRL, Key::R);

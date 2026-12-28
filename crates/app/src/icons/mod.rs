@@ -481,3 +481,123 @@ fn run(start: Start, work: &Work, context: &Context) {
         context.request_repaint();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferro_vfs::{LocalFs, ReadStream, Result, VPath, Vfs, WriteOptions, WriteStream};
+
+    /// Files that are not on this computer.
+    struct Server;
+
+    impl Vfs for Server {
+        fn label(&self) -> String {
+            "server".into()
+        }
+        fn caps(&self) -> Caps {
+            Caps::default()
+        }
+        fn list(&self, _: &VPath) -> Result<Vec<Entry>> {
+            unreachable!()
+        }
+        fn stat(&self, _: &VPath) -> Result<Entry> {
+            unreachable!()
+        }
+        fn open_read(&self, _: &VPath, _: u64) -> Result<ReadStream> {
+            unreachable!()
+        }
+        fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+            unreachable!()
+        }
+        fn create_dir(&self, _: &VPath) -> Result<()> {
+            unreachable!()
+        }
+        fn remove_file(&self, _: &VPath) -> Result<()> {
+            unreachable!()
+        }
+        fn remove_dir(&self, _: &VPath) -> Result<()> {
+            unreachable!()
+        }
+        fn rename(&self, _: &VPath, _: &VPath, _: bool) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn only_files_that_are_here_are_opened() {
+        let folder = std::env::temp_dir();
+        let place = |fs: Arc<dyn Vfs>, path| Some(Location::new(fs, path));
+        let here = LocalFs::from_native(&folder.join("a.exe"));
+        let style = Style {
+            pixels: 16,
+            text: Color32::WHITE,
+        };
+        let usual = Entry::new("a.exe", Kind::File);
+        let elsewhere = Entry {
+            online_only: true,
+            ..usual.clone()
+        };
+        let opened = |entry: &Entry, place: Option<Location>, has_own: bool| {
+            let mut state = State::default();
+            let look = Look {
+                icon: Some("program".into()),
+                has_own,
+            };
+            let question = Question::Type(Type::of(entry));
+            state.learn(question, Answer::Look(look), &Context::default());
+            assert!(state.get(entry, style, || place).is_none());
+            let files = state.wanted.keys();
+            files.filter(|q| matches!(q, Question::File(..))).count()
+        };
+        assert_eq!(
+            opened(&usual, place(Arc::new(LocalFs), here.clone()), true),
+            1
+        );
+        assert_eq!(
+            opened(&usual, place(Arc::new(LocalFs), here.clone()), false),
+            0
+        );
+        assert_eq!(
+            opened(&elsewhere, place(Arc::new(LocalFs), here.clone()), true),
+            0
+        );
+        assert_eq!(opened(&usual, place(Arc::new(Server), here), true), 0);
+        assert_eq!(opened(&usual, None, true), 0);
+    }
+
+    #[test]
+    fn icons_that_nobody_sees_are_forgotten() {
+        let mut state = State::default();
+        let context = Context::default();
+        let style = Style {
+            pixels: 512,
+            text: Color32::WHITE,
+        };
+        // A megabyte each
+        for index in 0..100 {
+            state.frame = index;
+            let question = Question::Icon(index.to_string(), style);
+            let image = ColorImage::filled([512; 2], Color32::RED);
+            state.learn(question, Answer::Icon(Some(image)), &context);
+            // This one is always there.
+            assert!(state.draw("0", style).is_some());
+            state.forget_some();
+        }
+        assert!(
+            state.drawn.len() > 10 && state.drawn.len() < 40,
+            "{}",
+            state.drawn.len()
+        );
+        assert!(state.drawn.contains_key("0") && state.drawn.contains_key("99"));
+        assert!(!state.drawn.contains_key("1"));
+
+        for index in 0..30_000 {
+            state.frame = 200 + index;
+            let question = Question::File(format!("{index}").into(), 0, None);
+            state.learn(question, Answer::Look(Look::default()), &context);
+            state.forget_some();
+        }
+        let last = Question::File("29999".into(), 0, None);
+        assert!(state.found.contains_key(&last) && state.found.len() <= REMEMBERED);
+    }
+}

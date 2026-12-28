@@ -202,6 +202,20 @@ pub fn command(line: &str, file: &Path, exists: &dyn Fn(&Path) -> bool) -> (OsSt
     (program.into(), filled)
 }
 
+/// Whether files with this ending have icons in them.
+pub fn has_icons(registry: &dyn Registry, ending: &str) -> bool {
+    let text = |key: &str| registry.text(&format!(r"HKCR\{key}"), "");
+    let class = text(ending).filter(|class| !class.is_empty());
+    let mut keys = class.into_iter().chain([ending.to_owned()]);
+    keys.any(|key| {
+        let place = text(&format!(r"{key}\DefaultIcon"));
+        // This stands for the file.
+        let is_in_file = place.is_some_and(|place| place.contains("%1"));
+        // Or a part of some program finds it.
+        is_in_file || text(&format!(r"{key}\ShellEx\IconHandler")).is_some()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,5 +374,37 @@ mod tests {
             filled(r#"C:\rundll32.exe "C:\p.dll", View %1"#),
             r#"C:\rundll32.exe|"C:\p.dll", View D:\a b.txt"#
         );
+    }
+
+    #[test]
+    fn some_files_have_icons_in_them() {
+        let registry = Sample::new(
+            r#"
+            [HKCR\.exe]
+            @=exefile
+            [HKCR\exefile\DefaultIcon]
+            @=%1
+            [HKCR\.lnk]
+            @=lnkfile
+            [HKCR\lnkfile\ShellEx\IconHandler]
+            @={00021401-0000-0000-C000-000000000046}
+            [HKCR\.scr]
+            @=
+            [HKCR\.scr\DefaultIcon]
+            @="%1",0
+            [HKCR\.txt]
+            @=txtfile
+            [HKCR\txtfile\DefaultIcon]
+            @=C:\Windows\system32\imageres.dll,-102
+            [HKCR\.gone]
+            @=nothing
+            "#,
+        );
+        for ending in [".exe", ".lnk", ".scr"] {
+            assert!(has_icons(&registry, ending), "{ending}");
+        }
+        for ending in [".txt", ".gone", ".unknown", ""] {
+            assert!(!has_icons(&registry, ending), "{ending}");
+        }
     }
 }

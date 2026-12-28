@@ -1,31 +1,42 @@
 //! Icons like in Windows Explorer.
 
 use super::{Look, Provider, Style, Type};
+use crate::programs::{registry::has_icons, windows::Real};
 use egui::{Color32, ColorImage};
+use ferro_vfs::{LocalFs, Vfs};
 use image::{RgbaImage, imageops};
-use std::{ffi::c_void, path::Path};
+use std::{
+    ffi::{OsString, c_void},
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::{Component, Path, PathBuf, Prefix},
+};
 use windows::{
     Win32::{
+        Foundation::S_OK,
         Graphics::Gdi::{
             BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
             DeleteDC, DeleteObject, GdiFlush, HBITMAP, HDC, SelectObject,
         },
         Storage::FileSystem::{
             FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
+            GetDriveTypeW,
         },
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
         UI::{
             Controls::{IImageList, ILD_TRANSPARENT},
             Shell::{
-                SHFILEINFOW, SHGFI_FLAGS, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
-                SHGetFileInfoW, SHGetImageList, SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE,
-                SHIL_SMALL,
+                SHDefExtractIconW, SHFILEINFOW, SHGFI_FLAGS, SHGFI_ICONLOCATION,
+                SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SHGetImageList,
+                SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE, SHIL_SMALL,
             },
             WindowsAndMessaging::{DI_FLAGS, DI_MASK, DI_NORMAL, DestroyIcon, DrawIconEx, HICON},
         },
     },
     core::PCWSTR,
 };
+
+/// Sizes that icons are made for.
+const SIZES: [u32; 10] = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 
 /// The size of the icons in the list with large ones, in pixels. Those that have no larger
 /// ones are in the corner of the list with the largest ones.
@@ -65,19 +76,87 @@ impl Provider for Explorer {
         };
         let wanted = SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES;
         let info = ask(&wide(&name), attributes, wanted);
+        let ending = match kind {
+            Type::Folder => None,
+            _ => name.rfind('.').map(|dot| &name[dot..]),
+        };
         Look {
             icon: info.map(|info| info.iIcon.to_string()),
-            has_own: false,
+            has_own: ending.is_some_and(|ending| has_icons(&Real, ending)),
         }
     }
 
-    fn of_file(&mut self, _: &Path) -> Option<String> {
-        None
+    fn of_file(&mut self, file: &Path) -> Option<String> {
+        if !is_near(file) {
+            return None;
+        }
+        let name: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+        let nothing = FILE_FLAGS_AND_ATTRIBUTES::default();
+        // In the file itself, or in the one that a shortcut points to
+        if let Some(info) = ask(&name, nothing, SHGFI_ICONLOCATION) {
+            let text = info.szDisplayName;
+            let place = text.split(|&letter| letter == 0).next().unwrap_or_default();
+            let place = PathBuf::from(OsString::from_wide(place));
+            if !is_near(&place) {
+                return None;
+            }
+            // The system remembers icons, also those of a program that was replaced. So
+            // this does not ask it for them.
+            if let Ok(entry) = LocalFs.stat(&LocalFs::from_native(&place)) {
+                if entry.online_only {
+                    return None;
+                }
+                // Without one, that of the type is right.
+                extracted(&place, info.iIcon, SIZES[0])?;
+                let version = (entry.size, entry.modified);
+                return Some(Place(info.iIcon, &place).name(version));
+            }
+        }
+        // It can be in no file at all.
+        let info = ask(&name, nothing, SHGFI_SYSICONINDEX)?;
+        Some(info.iIcon.to_string())
     }
 
     fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage> {
-        let image = listed(icon.parse().ok()?, style.pixels)?;
+        let image = match Place::of(icon) {
+            Some(Place(index, file)) => extracted(file, index, style.pixels)?,
+            None => listed(icon.parse().ok()?, style.pixels)?,
+        };
         Some(to_egui(image, style.pixels))
+    }
+}
+
+/// An icon in a file, by its number.
+struct Place<'a>(i32, &'a Path);
+
+impl<'a> Place<'a> {
+    /// Another one for every version of the file.
+    fn name(&self, version: (u64, Option<i64>)) -> String {
+        let (size, modified) = (version.0, version.1.unwrap_or_default());
+        format!("{}|{size}|{modified}|{}", self.0, self.1.display())
+    }
+
+    fn of(name: &'a str) -> Option<Self> {
+        let mut parts = name.splitn(4, '|');
+        let index = parts.next()?.parse().ok()?;
+        Some(Self(index, Path::new(parts.nth(2)?)))
+    }
+}
+
+/// Whether a file is on this computer, so that it can be opened without waiting.
+fn is_near(file: &Path) -> bool {
+    const REMOTE: u32 = 4;
+    let Some(Component::Prefix(prefix)) = file.components().next() else {
+        return true;
+    };
+    match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            let root = [letter, b':', b'\\', 0].map(u16::from);
+            // SAFETY: the text ends with zero.
+            let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+            kind != REMOTE
+        }
+        _ => false,
     }
 }
 
@@ -138,6 +217,24 @@ fn listed(index: i32, pixels: u32) -> Option<RgbaImage> {
         }
     }
     best
+}
+
+/// An icon from a file, at least that large if possible.
+fn extracted(file: &Path, index: i32, pixels: u32) -> Option<RgbaImage> {
+    let size = SIZES.into_iter().find(|&size| size >= pixels);
+    let size = size.unwrap_or(SIZES[SIZES.len() - 1]);
+    let name: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    let mut icon = HICON::default();
+    // SAFETY: the name ends with zero, and there is a place for the icon.
+    let result = unsafe {
+        let name = PCWSTR(name.as_ptr());
+        SHDefExtractIconW(name, index, 0, Some(&mut icon), None, size)
+    };
+    let icon = (!icon.is_invalid()).then(|| Icon(icon))?;
+    // It is another success if there is none.
+    (result == S_OK)
+        .then(|| drawn(&icon, [size, size]))
+        .flatten()
 }
 
 /// Whether there is only a smaller icon in the corner.
@@ -265,6 +362,76 @@ impl Drop for Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use windows::{
+        Win32::{
+            System::{
+                Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile},
+                LibraryLoader::{GetModuleHandleW, GetProcAddress},
+            },
+            UI::Shell::{IShellLinkW, ShellLink},
+        },
+        core::{Interface, s, w},
+    };
+
+    const RED: [u8; 3] = [200, 0, 0];
+    const BLUE: [u8; 3] = [0, 0, 200];
+
+    /// The file of an icon with 32 pixels, of which the left half can be seen. Old ones say
+    /// that only with a second picture, new ones also with every pixel.
+    fn icon([r, g, b]: [u8; 3], is_old: bool) -> Vec<u8> {
+        let bytes: u16 = if is_old { 3 } else { 4 };
+        let mut image = Vec::new();
+        for value in [40_u32, 32, 64] {
+            image.extend(value.to_le_bytes());
+        }
+        image.extend([1, 0]);
+        image.extend((bytes * 8).to_le_bytes());
+        image.resize(40, 0);
+        for column in (0..32).flat_map(|_| 0..32) {
+            let pixel = if column < 16 { [b, g, r, 255] } else { [0; 4] };
+            image.extend(&pixel[..bytes.into()]);
+        }
+        for _ in 0..32 {
+            image.extend([0, 0, 255, 255]);
+        }
+        let mut file = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0];
+        file.extend((bytes * 8).to_le_bytes());
+        file.extend((image.len() as u32).to_le_bytes());
+        file.extend(22_u32.to_le_bytes());
+        file.extend(image);
+        file
+    }
+
+    /// Makes a shortcut. Needs the parts of the system that Explorer consists of.
+    fn shortcut(file: &Path, target: &Path, icon: Option<&Path>) {
+        let text = |path: &Path| wide(path.to_str().unwrap());
+        // SAFETY: the texts end with zero.
+        unsafe {
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            link.SetPath(PCWSTR(text(target).as_ptr())).unwrap();
+            if let Some(icon) = icon {
+                link.SetIconLocation(PCWSTR(text(icon).as_ptr()), 0)
+                    .unwrap();
+            }
+            let link: IPersistFile = link.cast().unwrap();
+            link.Save(PCWSTR(text(file).as_ptr()), true).unwrap();
+        }
+    }
+
+    fn is_wine() -> bool {
+        // SAFETY: the texts end with zero, and this library is always there.
+        unsafe {
+            let library = GetModuleHandleW(w!("ntdll.dll")).unwrap();
+            GetProcAddress(library, s!("wine_get_version")).is_some()
+        }
+    }
+
+    fn program() -> PathBuf {
+        let folder = std::env::var_os("windir").unwrap();
+        Path::new(&folder).join("notepad.exe")
+    }
 
     fn style(pixels: u32) -> Style {
         let text = Color32::WHITE;
@@ -336,5 +503,98 @@ mod tests {
         assert_eq!(small.size, [16, 8]);
         let expected = Color32::from_rgba_premultiplied(100, 50, 0, 128);
         assert!(small.pixels.iter().all(|pixel| *pixel == expected));
+    }
+
+    #[test]
+    fn some_types_have_icons_in_their_files() {
+        let mut explorer = Explorer::start();
+        let mut has = |ending: &str| explorer.of_type(&Type::Ending(ending.into())).has_own;
+        for ending in [".exe", ".EXE", ".lnk"] {
+            assert!(has(ending), "{ending}");
+        }
+        for ending in [".txt", ".no such type", ".html", "name", ".a:b"] {
+            assert!(!has(ending), "{ending}");
+        }
+        assert!(!explorer.of_type(&Type::Folder).has_own);
+    }
+
+    #[test]
+    fn icons_in_files_are_drawn() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut explorer = Explorer::start();
+        for is_old in [true, false] {
+            let file = folder.path().join(format!("{is_old}.ico"));
+            let mut names = Vec::new();
+            // One that is replaced has another icon at once.
+            for (index, [r, g, b]) in [RED, BLUE].into_iter().enumerate() {
+                let mut data = icon([r, g, b], is_old);
+                data.resize(data.len() + index, 0);
+                fs::write(&file, data).unwrap();
+                let name = explorer.of_file(&file).unwrap();
+                for pixels in [16, 32, 48] {
+                    let image = explorer.draw(&name, style(pixels)).unwrap();
+                    assert_eq!(image.size, [pixels as usize; 2]);
+                    let row = &image.pixels[..pixels as usize];
+                    let color = Color32::from_rgb(r, g, b);
+                    println!("{is_old} {pixels}: {:?} {:?}", row[1], row[row.len() - 2]);
+                    assert_eq!(row[1], color, "{is_old}");
+                    assert_eq!(row[row.len() - 2], Color32::TRANSPARENT, "{is_old}");
+                }
+                names.push(name);
+            }
+            assert_ne!(names[0], names[1]);
+        }
+    }
+
+    #[test]
+    fn shortcuts_have_the_icon_of_the_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut explorer = Explorer::start();
+        let kind = explorer.of_type(&Type::Ending(".exe".into())).icon.unwrap();
+        let usual = explorer.draw(&kind, style(32)).unwrap();
+        let name = explorer.of_file(&program()).unwrap();
+        let image = explorer.draw(&name, style(32)).unwrap();
+        assert!(image != usual, "{name} is only the one of the type");
+
+        // One says where its icon is, and the other one only has a program.
+        for icon in [Some(program()), None] {
+            let link = folder.path().join(format!("{}.lnk", icon.is_some()));
+            shortcut(&link, &program(), icon.as_deref());
+            let name = explorer.of_file(&link).unwrap();
+            println!("{name}");
+            // Wine does not look at the program then.
+            if icon.is_some() || !is_wine() {
+                assert!(explorer.draw(&name, style(32)).unwrap() == image, "{name}");
+            }
+        }
+
+        // That of the type stays.
+        let broken = folder.path().join("broken.exe");
+        fs::write(&broken, "MZ and nothing else").unwrap();
+        for file in [&broken, &folder.path().join("gone.exe")] {
+            let name = explorer.of_file(file);
+            let image = name.and_then(|name| explorer.draw(&name, style(32)));
+            assert!(image.is_none_or(|image| image == usual), "{file:?}");
+        }
+    }
+
+    #[test]
+    fn files_on_servers_are_not_opened() {
+        assert!(!is_near(Path::new(r"\\server.example\share\a.exe")));
+        assert!(!is_near(Path::new(r"\\?\UNC\server.example\share\a.exe")));
+        assert!(is_near(&program()));
+        let mut explorer = Explorer::start();
+        let file = Path::new(r"\\server.example\share\a.exe");
+        assert_eq!(explorer.of_file(file), None);
+    }
+
+    #[test]
+    fn names_of_icons_tell_the_place() {
+        let path = Path::new(r"C:\a b\c.dll");
+        let name = Place(-5, path).name((7, Some(8)));
+        let place = Place::of(&name).unwrap();
+        assert_eq!((place.0, place.1), (-5, path));
+        assert_ne!(name, Place(-5, path).name((7, Some(9))));
+        assert!(Place::of("12").is_none());
     }
 }

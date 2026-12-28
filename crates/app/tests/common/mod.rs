@@ -232,6 +232,8 @@ pub struct FakeIcons {
     pub asked: Arc<Mutex<Asked>>,
     /// Holds everything up while a test has it.
     pub gate: Arc<Mutex<()>>,
+    /// How long it takes to find the icon in a file.
+    pub delay: Arc<Mutex<Duration>>,
 }
 
 impl FakeIcons {
@@ -273,6 +275,7 @@ impl icons::Provider for FakeIcons {
     }
     fn of_file(&mut self, file: &Path) -> Option<String> {
         self.asked().files.push(file.to_owned());
+        std::thread::sleep(*self.delay.lock().unwrap());
         let version = fs::read_to_string(file).unwrap();
         let name = file.file_name().unwrap().to_str().unwrap();
         (version != "broken").then(|| format!("{name} {version}"))

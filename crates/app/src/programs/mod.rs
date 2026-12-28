@@ -5,9 +5,9 @@ pub(crate) mod desktop;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(any(windows, test))]
-mod registry;
+pub(crate) mod registry;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 use std::{io, path::Path};
 
