@@ -259,10 +259,37 @@ fn long_texts_are_copied_without_being_in_memory() {
     assert_eq!(copied(&mut window), "");
 }
 
+/// Windows would write all of a large file otherwise, and the drive would have no time for
+/// the other tests. Other systems always do this.
+#[cfg(windows)]
+fn leave_empty_places_out(file: &fs::File) {
+    use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+    use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_SPARSE};
+    let (file, mut length) = (file.as_raw_handle(), 0);
+    let (none, nowhere) = (null_mut(), null_mut());
+    let is_done = unsafe {
+        DeviceIoControl(
+            file,
+            FSCTL_SET_SPARSE,
+            none,
+            0,
+            nowhere,
+            0,
+            &mut length,
+            null_mut(),
+        )
+    };
+    assert!(is_done != 0, "{}", std::io::Error::last_os_error());
+}
+
+#[cfg(not(windows))]
+fn leave_empty_places_out(_: &fs::File) {}
+
 #[test]
 fn a_little_of_a_huge_file_can_be_copied() {
     let mut window = Window::new(&[]);
     let mut file = fs::File::create(window.path("left/huge")).unwrap();
+    leave_empty_places_out(&file);
     file.set_len(5 << 30).unwrap();
     file.seek(SeekFrom::End(0)).unwrap();
     file.write_all(b"the end").unwrap();

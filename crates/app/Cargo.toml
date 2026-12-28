@@ -115,5 +115,8 @@ rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
+
 [lints]
 workspace = true

@@ -666,7 +666,8 @@ impl Window {
         loop {
             while !condition(self) {
                 assert!(
-                    start.elapsed() < Duration::from_secs(10),
+                    // Computers that do much else can stop for some seconds.
+                    start.elapsed() < Duration::from_secs(30),
                     "waited too long for: {what}\n{}",
                     self.text()
                 );
