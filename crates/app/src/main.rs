@@ -9,6 +9,7 @@ use ferro_app::{
     programs::Installed,
     secrets::Keyring,
     settings::{Settings, Storage},
+    system_menu,
 };
 use lexopt::prelude::*;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -183,6 +184,7 @@ fn main() -> ExitCode {
         programs: Arc::new(Installed),
         // Only the window knows it.
         drag_out: None,
+        system_menu: system_menu::of_the_system(),
         window: desktop,
         desktop: true,
         fonts: ferro_app::fonts::Place::System,

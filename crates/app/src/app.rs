@@ -25,6 +25,7 @@ use crate::{
     source::{Item, Source},
     system,
     system_fonts::Region,
+    system_menu::SystemMenu,
     tab::{Arrival, Row, Tab},
     theme,
     thumbnails::Thumbnails,
@@ -167,6 +168,8 @@ pub enum Act {
     Renamed(Location, Vec<(VPath, VPath)>),
     View(Series),
     OpenWith(Location, Program),
+    /// Shows the menu of the system for what is chosen in a pane.
+    SystemMenu(usize),
     /// Whether the changes of another program should go to the server.
     Upload(u64, bool),
     /// The user went to this file in the viewer.
@@ -227,6 +230,8 @@ pub struct Shared<'a> {
     pub has_quick_view: bool,
     /// Whether the frame began with an open menu. A click elsewhere closes it.
     pub has_menu: bool,
+    /// Whether the system has a menu for files.
+    pub has_system_menu: bool,
     /// Whether both panes change folders together.
     pub is_together: bool,
     /// The pane whose filter has been opened.
@@ -244,6 +249,8 @@ pub struct Options {
     pub programs: Arc<dyn programs::Provider>,
     /// `None` if files cannot be dragged to other programs.
     pub drag_out: Option<Box<dyn DragOut>>,
+    /// `None` if the system has no menu for files.
+    pub system_menu: Option<Box<dyn SystemMenu>>,
     /// Knows where the window is.
     pub window: Option<Box<dyn Desktop>>,
     /// Whether to use the clipboard of the desktop, and its fonts for missing characters.
@@ -296,6 +303,9 @@ pub struct App {
     keymap_changes: keys::Changes,
     programs: Arc<dyn programs::Provider>,
     drag_out: Option<Box<dyn DragOut>>,
+    system_menu: Option<Box<dyn SystemMenu>>,
+    /// The frame in which the user wanted it, and the files for it.
+    menu_files: Option<(u64, Vec<PathBuf>)>,
     follower: Follower,
     /// See [`Shared::has_menu`].
     has_menu: bool,
@@ -390,6 +400,8 @@ impl App {
             keymap_changes: keys::Changes::new(),
             programs: options.programs,
             drag_out: options.drag_out,
+            system_menu: options.system_menu,
+            menu_files: None,
             follower: Follower::new(&settings.window, options.window),
             is_leaving: false,
             has_left: false,
@@ -431,6 +443,7 @@ impl App {
             }
         }
         self.poll();
+        self.show_system_menu();
         self.follow_changed_keys();
         let mut acts = Vec::new();
         if let Some(page) = self.pages.last_mut() {
@@ -520,6 +533,7 @@ impl App {
             is_flat: self.panes[self.active].tab().is_flat(),
             has_quick_view: self.quick_view.is_some(),
             has_menu: self.has_menu,
+            has_system_menu: self.system_menu.is_some(),
             is_together: self.is_together(),
             filtering: self.filtering,
         }
@@ -617,6 +631,7 @@ impl App {
             is_flat,
             has_quick_view: self.quick_view.is_some(),
             has_menu: self.has_menu,
+            has_system_menu: self.system_menu.is_some(),
             is_together: self.is_together(),
             filtering: self.filtering,
         };
@@ -1137,6 +1152,29 @@ impl App {
         }
     }
 
+    /// The window stands still while the menu of the system is open. Its own menu has to be
+    /// gone from the screen by then, which takes a whole frame.
+    fn show_system_menu(&mut self) {
+        let frame = self.context.cumulative_frame_nr();
+        let is_ready = |(since, _): &mut (u64, Vec<PathBuf>)| frame > *since + 1;
+        let Some((_, files)) = self.menu_files.take_if(is_ready) else {
+            if self.menu_files.is_some() {
+                self.context.request_repaint();
+            }
+            return;
+        };
+        let Some(menu) = &self.system_menu else {
+            return;
+        };
+        if let Err(error) = menu.show(&files) {
+            log::warn!("cannot show the menu of the system: {error}");
+            let title = t().menu_of_system.to_owned();
+            self.toasts.bad(title, format::error(&error.into()));
+        }
+        // Not every drive tells about changes.
+        self.reload_where(|tab| tab.location.fs.caps().has(Caps::LOCAL));
+    }
+
     fn poll_choices(&mut self) {
         let mut failures = Vec::new();
         self.choices.retain(|(file, choice)| match choice.poll() {
@@ -1408,6 +1446,15 @@ impl App {
                 }
             },
             Act::OpenWith(place, program) => self.open_with(place, program),
+            Act::SystemMenu(side) => {
+                let tab = self.panes[side].tab();
+                let paths = tab.chosen_paths().into_iter();
+                let files = paths.map(|path| tab.location.fs.native_path(&path));
+                if let Some(files) = files.collect() {
+                    self.menu_files = Some((self.context.cumulative_frame_nr(), files));
+                    self.context.request_repaint();
+                }
+            }
             Act::Upload(loan, true) => self.borrowed.give_back(loan, &context),
             Act::Upload(loan, false) => self.borrowed.keep_original(loan),
             Act::Seen(place) => {

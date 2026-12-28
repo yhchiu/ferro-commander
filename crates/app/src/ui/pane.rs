@@ -14,7 +14,7 @@ use crate::{
     thumbnails::Thumbnails,
 };
 use egui::{
-    Align, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Popup, Rect, ScrollArea, Sense,
+    Align, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Popup, Rect, Sense,
     SetOpenCommand, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
     vec2,
 };
@@ -72,6 +72,7 @@ pub fn show(
             side,
             is_active,
             has_menu: shared.has_menu,
+            has_system_menu: shared.has_system_menu,
             settings: shared.settings,
             widths,
             thumbnails,
@@ -315,13 +316,12 @@ fn tab_menu(ui: &mut Ui, side: usize, index: usize, pane: &Pane, acts: &mut Vec<
 
 /// The favourites, to show one of them in the active tab, which is this one.
 fn favorites(ui: &mut Ui, side: usize, tab: &Tab, shared: &Shared, acts: &mut Vec<Act>) {
-    use super::bars::entry;
+    use super::bars::{entry, long_menu};
     /// More letters would make the menu too wide.
     const MOST: usize = 40;
     ui.spacing_mut().item_spacing.y = 2.0;
     let here = tab.visit();
-    let height = ui.ctx().content_rect().height() * 0.7;
-    ScrollArea::vertical().max_height(height).show(ui, |ui| {
+    long_menu(ui, |ui| {
         let mut is_empty = true;
         for favorite in &shared.settings.favorites {
             let Some(words) = favorite.words(shared.network) else {

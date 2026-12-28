@@ -174,6 +174,7 @@ pub struct List<'a> {
     pub is_active: bool,
     /// A menu is open, so a click only closes it.
     pub has_menu: bool,
+    pub has_system_menu: bool,
     pub settings: &'a Settings,
     pub widths: &'a Widths,
     pub thumbnails: &'a mut Thumbnails,
@@ -422,7 +423,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
         tab.press(index);
         acts.push(Act::Activate(side));
     }
-    response.context_menu(|ui| item_menu(ui, acts));
+    response.context_menu(|ui| item_menu(ui, side, tab, list.has_system_menu, acts));
 }
 
 /// Shows next to the pointer what is being dragged.
@@ -465,10 +466,21 @@ pub fn navigate(tab: &mut Tab, key: Key, modifiers: Modifiers) -> bool {
     true
 }
 
-fn item_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
-    super::bars::menu_items(ui, PaneMenu::Item, acts);
+fn item_menu(ui: &mut Ui, side: usize, tab: &Tab, has_system_menu: bool, acts: &mut Vec<Act>) {
+    super::bars::long_menu(ui, |ui| {
+        super::bars::menu_items(ui, PaneMenu::Item, acts);
+        // Other programs know nothing about files of servers and archives.
+        let fs = &tab.location.fs;
+        let is_known = |item| fs.native_path(&tab.place(item).path).is_some();
+        if has_system_menu && tab.current().is_some_and(is_known) {
+            ui.separator();
+            if super::bars::entry(ui, icon::LIST_PLUS, t().menu_of_system, "").clicked() {
+                acts.push(Act::SystemMenu(side));
+            }
+        }
+    });
 }
 
 fn folder_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
-    super::bars::menu_items(ui, PaneMenu::Folder, acts);
+    super::bars::long_menu(ui, |ui| super::bars::menu_items(ui, PaneMenu::Folder, acts));
 }

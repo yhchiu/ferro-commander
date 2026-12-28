@@ -35,6 +35,7 @@ pub mod source;
 pub mod syntax;
 mod system;
 mod system_fonts;
+pub mod system_menu;
 pub mod tab;
 pub mod theme;
 pub mod thumbnails;

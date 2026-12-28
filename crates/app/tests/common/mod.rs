@@ -16,6 +16,7 @@ use ferro_app::{
     programs::{self, Offer, Registered},
     secrets::Secrets,
     settings::{Settings, Storage},
+    system_menu::SystemMenu,
     theme::Palette,
 };
 use ferro_vfs::{ErrorKind, Result};
@@ -193,12 +194,23 @@ pub struct FakeOthers {
     /// Where dragging ends.
     pub end: Arc<Mutex<End>>,
     pub taken: Arc<Mutex<Vec<Vec<PathBuf>>>>,
+    /// Files for the menu of the system. Without it, there is a failure.
+    pub menus: Arc<Mutex<Option<Vec<Vec<PathBuf>>>>>,
 }
 
 impl DragOut for FakeOthers {
     fn drag(&self, files: Vec<PathBuf>, context: &egui::Context) {
         self.taken.lock().unwrap().push(files.clone());
         Dragging::ended(context, *self.end.lock().unwrap(), files);
+    }
+}
+
+impl SystemMenu for FakeOthers {
+    fn show(&self, files: &[PathBuf]) -> io::Result<()> {
+        let mut menus = self.menus.lock().unwrap();
+        let menus = menus.as_mut().ok_or(io::ErrorKind::NotFound)?;
+        menus.push(files.to_owned());
+        Ok(())
     }
 }
 
@@ -383,6 +395,7 @@ impl Window {
         let others = FakeOthers {
             end: Arc::new(Mutex::new(End::Elsewhere)),
             taken: Arc::default(),
+            menus: Arc::new(Mutex::new(Some(Vec::new()))),
         };
         // Cargo puts the libraries of plugins next to the tests.
         let program = std::env::current_exe().unwrap();
@@ -411,6 +424,7 @@ impl Window {
             secrets: secrets.clone(),
             programs: programs.clone(),
             drag_out: Some(Box::new(others.clone())),
+            system_menu: Some(Box::new(others.clone())),
             window: Some(Box::new(desktop.clone())),
             desktop: picture.is_some(),
             fonts: Place::Folder(folder.path().join("fonts")),
@@ -846,6 +860,14 @@ impl Window {
 
     pub fn scroll_with(&mut self, modifiers: Modifiers, label: &str, distance: f32) {
         let place = self.harness.get_by_label(label).rect().center();
+        self.wheel(modifiers, place, distance);
+    }
+
+    pub fn scroll_at(&mut self, place: egui::Pos2, distance: f32) {
+        self.wheel(Modifiers::NONE, place, distance);
+    }
+
+    fn wheel(&mut self, modifiers: Modifiers, place: egui::Pos2, distance: f32) {
         self.harness.hover_at(place);
         self.event(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
@@ -934,6 +956,12 @@ impl Window {
         let mut places: Vec<_> = nodes.map(|node| node.rect()).collect();
         places.sort_by(|a, b| a.left().total_cmp(&b.left()));
         places
+    }
+
+    /// The same for labels that begin or end with something else, such as those in menus.
+    pub fn places_with(&self, part: &str) -> Vec<egui::Rect> {
+        let nodes = self.harness.query_all_by_label_contains(part);
+        nodes.map(|node| node.rect()).collect()
     }
 
     pub fn right_click_last(&mut self, label: &str) {

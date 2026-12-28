@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{CTRL, CTRL_SHIFT, SHIFT, Window};
+use common::{CTRL, CTRL_SHIFT, SHIFT, Window, zip};
 use egui::Key;
 #[cfg(unix)]
 use ferro_app::settings::Settings;
@@ -368,6 +368,65 @@ fn a_program_is_chosen_for_a_file() {
     window.select("folder");
     window.press_with(SHIFT, Key::Enter);
     assert!(!window.text().contains("with"), "{}", window.text());
+}
+
+#[test]
+fn the_menu_of_the_system_is_behind_the_own_one() {
+    let mut window = Window::new(&[("a.txt", "a"), ("b.txt", "b"), ("folder/c.txt", "c")]);
+    let menus = window.others.menus.clone();
+    let shown = || std::mem::take(menus.lock().unwrap().as_mut().unwrap());
+    window.right_click_last("a.txt");
+    assert!(window.is_offered("Show more options"), "{}", window.text());
+    window.picture("more-options");
+    window.click_menu("Show more options");
+    assert_eq!(shown(), [vec![window.path("left/a.txt")]]);
+    window.settle();
+    assert!(shown().is_empty(), "it is shown once");
+
+    // All that is chosen, also where the user does something else meanwhile
+    window.press_with(CTRL, Key::A);
+    window.right_click_last("b.txt");
+    window.click_menu("Show more options");
+    let all = ["left/folder", "left/a.txt", "left/b.txt"].map(|file| window.path(file));
+    let mut files = shown().remove(0);
+    files.sort_unstable();
+    let mut expected = all.to_vec();
+    expected.sort_unstable();
+    assert_eq!(files, expected);
+
+    // It can fail.
+    let _ = menus.lock().unwrap().take();
+    window.right_click_last("b.txt");
+    window.click_menu("Show more options");
+    assert!(window.has("Show more options"), "{}", window.text());
+    window.click("Close");
+    assert!(!window.has("Show more options"), "{}", window.text());
+    *menus.lock().unwrap() = Some(Vec::new());
+
+    // It is the last entry, and the smallest window has no room for all.
+    window.resize([640.0, 400.0]);
+    window.select("b.txt");
+    window.right_click_last("b.txt");
+    window.picture("more-options-small");
+    let first = window.places_with("Open with")[0].center();
+    window.scroll_at(first, 1000.0);
+    window.picture("more-options-small-end");
+    let last = window.places_with("Show more options")[0];
+    assert!(last.max.y < 400.0, "{last}");
+    window.click_at(last.center());
+    assert_eq!(shown().len(), 1);
+    window.resize([1200.0, 760.0]);
+
+    // Others cannot look into archives.
+    fs::write(window.path("left/files.zip"), zip(&[("in.txt", b"in")])).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.wait("the archive", |w| w.names(0).len() == 4);
+    window.double_click("files.zip");
+    assert_eq!(window.names(0), ["in.txt"]);
+    window.right_click_last("in.txt");
+    assert!(window.is_offered("Properties"), "{}", window.text());
+    let text = window.text();
+    assert!(!text.contains(" Show more options"), "{text}");
 }
 
 #[test]
