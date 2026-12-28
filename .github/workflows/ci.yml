@@ -35,6 +35,9 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y 7zip genisoimage libarchive-tools lzip unrar zip zstd
+      # rclone always waits there for the answer of the browser, and the system gives the
+      # same port to other connections if nobody forbids it.
+      - run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=53682
       - run: scripts/integration-tests.sh
 
   system:
