@@ -163,6 +163,7 @@ for Windows 7 are possible with a current Rust.
 | `scripts/volume-tests-vm.sh [IMAGE]` | The same in a virtual machine with Debian 13, or the given image | Docker, QEMU |
 | `scripts/drag-tests.sh x11` and `wayland` | Dragging files to another program and from it | Xvfb and xdotool, or sway, and Python with GTK 3 |
 | `scripts/keyring-tests.sh` | Passwords with a real GNOME Keyring | gnome-keyring |
+| `scripts/portal-tests.sh` | Asking the desktop portal for programs, with a stand-in for it | dbus-daemon |
 | `scripts/test-deb.sh PACKAGE [IMAGE]` | Installs the package in a clean Debian 10, or the given image, loads its plugins and copies files with it, also out of an archive | Docker |
 | `scripts/test-windows.sh PACKAGE` | Starts the Windows package in Wine set to Windows 7, loads its plugins, copies a file with it and opens a RAR archive | Wine, Xvfb, xdotool, ImageMagick |
 | `scripts/test-installer.sh INSTALLER` | Installs, updates and removes the program in Wine | The same |

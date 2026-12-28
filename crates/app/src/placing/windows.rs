@@ -90,7 +90,7 @@ impl Desktop for System {
 }
 
 /// The window of this program. The library for windows has more, which nobody sees.
-fn find() -> Option<HWND> {
+pub fn find() -> Option<HWND> {
     unsafe extern "system" fn check(window: HWND, found: LPARAM) -> BOOL {
         // SAFETY: the place for the result outlives the call that gives it to this function.
         unsafe {

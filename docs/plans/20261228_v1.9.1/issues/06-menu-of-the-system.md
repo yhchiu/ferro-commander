@@ -1,7 +1,7 @@
 # 06. The menu of the system
 
 - "Show more options" at the end of the menu of files opens the menu that Windows Explorer
-  has for them, at the same place
+  has for them, at the pointer
 - Submenus of other programs, such as "Send to", work, too
 - Several files at once, also from different folders in lists of results
 

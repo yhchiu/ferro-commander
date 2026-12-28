@@ -371,6 +371,28 @@ fn a_program_is_chosen_for_a_file() {
 }
 
 #[test]
+fn the_system_can_choose_the_program() {
+    let mut window = Window::new(&[("a.txt", "a")]);
+    let asked = |window: &Window| window.programs.asked.lock().unwrap().clone().unwrap();
+    window.select("a.txt");
+    window.press_with(SHIFT, Key::Enter);
+    window.picture("open-with-system");
+    window.answer("Choose another app…");
+    assert!(!window.has("Open “a.txt” with"), "{}", window.text());
+    window.wait("the dialog", |w| !asked(w).is_empty());
+    assert_eq!(asked(&window), [window.path("left/a.txt")]);
+
+    // It is gone since then.
+    window.press_with(SHIFT, Key::Enter);
+    *window.programs.asked.lock().unwrap() = None;
+    window.answer("Choose another app…");
+    window.wait("the failure", |w| w.has("Cannot open a.txt"));
+    window.press_with(SHIFT, Key::Enter);
+    assert!(window.has("Open “a.txt” with"), "{}", window.text());
+    assert!(!window.has("Choose another app…"), "{}", window.text());
+}
+
+#[test]
 #[cfg(unix)]
 fn other_programs_look_at_files_and_change_them() {
     let settings = Settings {

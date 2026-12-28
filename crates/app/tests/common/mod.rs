@@ -118,6 +118,8 @@ pub struct FakePrograms {
     pub names: Mutex<Vec<&'static str>>,
     /// Name of the program and the file.
     pub started: Mutex<Vec<(String, PathBuf)>>,
+    /// Files for the dialog of the system, if there is one.
+    pub asked: Mutex<Option<Vec<PathBuf>>>,
     /// Pages in the browser, if there is one.
     pub pages: Mutex<Option<Vec<String>>>,
 }
@@ -127,6 +129,7 @@ impl Default for FakePrograms {
         Self {
             names: Mutex::new(vec!["Writer", "Painter", "Player"]),
             started: Mutex::default(),
+            asked: Mutex::new(Some(Vec::new())),
             pages: Mutex::new(Some(Vec::new())),
         }
     }
@@ -156,6 +159,15 @@ impl programs::Provider for FakePrograms {
         }
         let started = (program.name.clone(), file.to_owned());
         self.started.lock().unwrap().push(started);
+        Ok(())
+    }
+    fn has_dialog(&self) -> bool {
+        self.asked.lock().unwrap().is_some()
+    }
+    fn ask(&self, file: &Path, _: Option<usize>) -> io::Result<()> {
+        let mut asked = self.asked.lock().unwrap();
+        let asked = asked.as_mut().ok_or(io::ErrorKind::NotFound)?;
+        asked.push(file.to_owned());
         Ok(())
     }
     fn browse(&self, address: &str) -> io::Result<()> {

@@ -60,7 +60,7 @@ impl System {
     }
 
     /// The window of this program, if the window manager knows it.
-    fn find(&self) -> Result<Option<Window>, ReplyError> {
+    pub fn find(&self) -> Result<Option<Window>, ReplyError> {
         let own = [std::process::id()];
         for window in self.numbers(self.root, self.atoms._NET_CLIENT_LIST, AtomEnum::WINDOW)? {
             // It may be gone by now.

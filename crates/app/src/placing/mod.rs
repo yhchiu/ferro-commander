@@ -156,6 +156,23 @@ pub fn desktop() -> Option<Box<dyn Desktop>> {
     None
 }
 
+/// The number that the system has for the window of this program, if there is one. Has to be
+/// asked in the thread of the window.
+pub fn window() -> Option<usize> {
+    #[cfg(windows)]
+    return windows::find().map(|window| window as usize);
+    #[cfg(target_os = "linux")]
+    {
+        if crate::system::is_wayland() {
+            return None;
+        }
+        let window = x11::System::new().ok()?.find().ok()??;
+        usize::try_from(window).ok()
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    None
+}
+
 /// How the window opens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Start {

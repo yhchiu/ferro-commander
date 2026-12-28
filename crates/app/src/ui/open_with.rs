@@ -31,6 +31,9 @@ pub struct OpenWith {
     programs: Arc<dyn Provider>,
     loading: Option<Task<Offer>>,
     offer: Offer,
+    /// Whether the system has a dialog with even more programs.
+    has_dialog: bool,
+    asking: Option<Task<bool>>,
     /// Either words to look for or a command line.
     text: String,
     /// Index of a program in what is shown.
@@ -63,12 +66,16 @@ impl OpenWith {
             };
             Ok(provider.offer(&file, &is_text))
         };
+        let provider = programs.clone();
+        let ask = move || Ok(provider.has_dialog());
         Self {
             loading: Some(Task::start_with(context, find)),
             place,
             name,
             programs,
             offer: Offer::default(),
+            has_dialog: false,
+            asking: Some(Task::start(context, ask)),
             text: String::new(),
             cursor: 0,
             reveal: false,
@@ -79,6 +86,10 @@ impl OpenWith {
     }
 
     pub fn is_idle(&self) -> bool {
+        self.is_ready() && self.asking.is_none()
+    }
+
+    fn is_ready(&self) -> bool {
         self.loading.is_none() && self.work.is_none()
     }
 
@@ -91,6 +102,10 @@ impl OpenWith {
     }
 
     pub fn show(&mut self, context: &Context, id: Id, is_new: bool, acts: &mut Vec<Act>) -> bool {
+        if let Some(result) = self.asking.as_ref().and_then(Task::poll) {
+            self.asking = None;
+            self.has_dialog = result.unwrap_or(false);
+        }
         if let Some(result) = self.loading.as_ref().and_then(Task::poll) {
             self.loading = None;
             match result {
@@ -183,7 +198,7 @@ impl OpenWith {
         if let Some(error) = &self.error {
             complaint(ui, &format::error(error));
         }
-        let is_possible = self.is_idle() && (is_known || !self.text.trim().is_empty());
+        let is_possible = self.is_ready() && (is_known || !self.text.trim().is_empty());
         buttons(ui, |ui| {
             let go = ui.add_enabled_ui(is_possible, |ui| primary_button(ui, t().cmd_open, false));
             if go.inner.clicked() || (is_possible && submitted) {
@@ -192,8 +207,7 @@ impl OpenWith {
             if ui.button(t().cancel).clicked() {
                 choice = Some(Choice::Leave);
             }
-            let is_local = self.place.fs.native_path(&self.place.path).is_some();
-            if cfg!(windows) && is_local && ui.button(t().dialog_of_windows).clicked() {
+            if self.has_dialog && ui.button(t().other_program).clicked() {
                 acts.push(Act::OpenWith(self.place.clone(), Program::Ask));
                 choice = Some(Choice::Leave);
             }

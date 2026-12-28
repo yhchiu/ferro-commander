@@ -188,6 +188,34 @@ fn a_server_is_used_like_a_folder() {
 }
 
 #[test]
+fn the_dialog_of_the_system_gets_a_copy() {
+    let mut window = Window::new(&[("a.txt", "text")]);
+    window.press(Key::Tab);
+    open_form(&mut window);
+    window.type_text("choosing");
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    window.select("a.txt");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    window.select("a.txt");
+    window.press_with(SHIFT, Key::Enter);
+    window.answer("Choose another app…");
+    let asked = |window: &Window| window.programs.asked.lock().unwrap().clone().unwrap();
+    window.wait("the dialog", |w| !asked(w).is_empty());
+    let copy = &asked(&window)[0];
+    assert_eq!(copy.file_name().unwrap(), "a.txt");
+    assert_eq!(fs::read_to_string(copy).unwrap(), "text");
+
+    // What the chosen program does is noticed.
+    fs::write(copy, "text and more").unwrap();
+    window.wait("a question", |w| w.has("Upload the changes to “a.txt”?"));
+    window.click("Upload");
+    assert_eq!(size_on_the_server(&mut window), 13);
+}
+
+#[test]
 #[cfg(unix)]
 fn changes_of_other_programs_go_back_to_the_server() {
     let settings = Settings {

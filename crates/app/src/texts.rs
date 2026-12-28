@@ -416,7 +416,8 @@ texts! {
     no_programs: "No programs are known. Type a command line above.", "找不到程式，請在上方輸入指令。";
     runs_this_line: "Opens the file with this command line.", "將以這行指令開啟檔案。";
     always_open_with: "Always open files of this type with it", "一律用它開啟這類檔案";
-    dialog_of_windows: "More programs…", "更多程式…";
+    other_program: "Choose another app…", "選擇其他應用程式…";
+    no_dialog_of_system: "The system cannot show its dialog.", "系統無法顯示它的視窗。";
     upload_title: "Upload the changes to “{0}”?", "要上傳「{0}」的變更嗎？";
     upload_note: "Another program changed the copy of this file on this computer. The original is still unchanged:", "其他程式修改了這個檔案在本機的複本，原檔尚未更新：";
     upload: "Upload", "上傳";

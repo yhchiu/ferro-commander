@@ -2,6 +2,8 @@
 
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
 mod desktop;
+#[cfg(target_os = "linux")]
+mod portal;
 #[cfg(any(windows, test))]
 mod registry;
 #[cfg(windows)]
@@ -40,6 +42,13 @@ pub trait Provider: Send + Sync {
 
     fn start(&self, program: &Registered, file: &Path) -> io::Result<()>;
 
+    /// Whether the system has a dialog of its own to choose a program. Can take a while.
+    fn has_dialog(&self) -> bool;
+
+    /// Opens a file with what the user chooses in that dialog, and waits until it is closed.
+    /// `window` is the number of the one below it.
+    fn ask(&self, file: &Path, window: Option<usize>) -> io::Result<()>;
+
     /// Opens a page in the browser.
     fn browse(&self, address: &str) -> io::Result<()> {
         crate::system::browse(address)
@@ -77,6 +86,26 @@ impl Provider for Installed {
         crate::system::start(&words, file.parent())
     }
 
+    #[cfg(target_os = "linux")]
+    fn has_dialog(&self) -> bool {
+        portal::exists()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ask(&self, file: &Path, window: Option<usize>) -> io::Result<()> {
+        portal::ask(file, window)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn has_dialog(&self) -> bool {
+        false
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn ask(&self, _: &Path, _: Option<usize>) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     fn can_change_usual(&self) -> bool {
         true
     }
@@ -98,6 +127,14 @@ impl Provider for Installed {
         crate::system::start_raw(&program, &rest, file.parent())
     }
 
+    fn has_dialog(&self) -> bool {
+        true
+    }
+
+    fn ask(&self, file: &Path, window: Option<usize>) -> io::Result<()> {
+        windows::ask(file, window)
+    }
+
     /// Only the dialog of the system can do that.
     fn can_change_usual(&self) -> bool {
         false
@@ -116,6 +153,14 @@ impl Provider for Installed {
     }
 
     fn start(&self, _: &Registered, _: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn has_dialog(&self) -> bool {
+        false
+    }
+
+    fn ask(&self, _: &Path, _: Option<usize>) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
 

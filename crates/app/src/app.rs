@@ -2,6 +2,7 @@
 
 use crate::{
     archives::Archives,
+    background::Task,
     borrowed::Borrowed,
     clipboard::{self, Clipboard, Paste},
     crash,
@@ -16,7 +17,7 @@ use crate::{
     network::{Network, Secret, Session, Site},
     orders::Orders,
     pane::{self, Pane},
-    placing::{Desktop, Follower},
+    placing::{self, Desktop, Follower},
     plugins::{self, Done},
     programs,
     secrets::Secrets,
@@ -287,6 +288,8 @@ pub struct App {
     quick_view: Option<QuickView>,
     /// Folders whose size is being counted: pane, folder of the tab, key.
     measures: Vec<(usize, Location, String, Measure)>,
+    /// Files for which the system asks the user for a program.
+    choices: Vec<(PathBuf, Task<()>)>,
     borrowed: Borrowed,
     keymap: Arc<Keymap>,
     /// What it was made of.
@@ -381,6 +384,7 @@ impl App {
             quick_view: None,
             has_menu: false,
             measures: Vec::new(),
+            choices: Vec::new(),
             borrowed: Borrowed::default(),
             keymap: Arc::default(),
             keymap_changes: keys::Changes::new(),
@@ -957,6 +961,7 @@ impl App {
             self.jobs.start(upload, Then::Returned(loan), &context);
         }
         self.poll_measures();
+        self.poll_choices();
         self.watch();
     }
 
@@ -1130,6 +1135,27 @@ impl App {
                 tab.reload(&self.context);
             }
         }
+    }
+
+    fn poll_choices(&mut self) {
+        let mut failures = Vec::new();
+        self.choices.retain(|(file, choice)| match choice.poll() {
+            None => true,
+            Some(Ok(())) => false,
+            Some(Err(error)) => {
+                failures.push((file.clone(), error));
+                false
+            }
+        });
+        for (file, error) in failures {
+            self.report_unopened(&file, &error);
+        }
+    }
+
+    fn report_unopened(&mut self, file: &Path, error: &VfsError) {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let title = fill(t().cannot_open, &[&name]);
+        self.toasts.bad(title, format::error(error));
     }
 
     fn poll_measures(&mut self) {
@@ -1959,14 +1985,15 @@ impl App {
         match program {
             Program::Usual => {
                 if let Err(error) = system::open(path) {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    let title = fill(t().cannot_open, &[&name]);
-                    self.toasts.bad(title, format::error(&error.into()));
+                    self.report_unopened(path, &error.into());
                 }
             }
             Program::Ask => {
-                #[cfg(windows)]
-                system::choose_program(path);
+                let (programs, file) = (self.programs.clone(), path.to_owned());
+                let window = placing::window();
+                let ask = move || Ok(programs.ask(&file, window)?);
+                self.choices
+                    .push((path.to_owned(), Task::start(&self.context, ask)));
             }
             Program::Registered(program) => {
                 if let Err(error) = self.programs.start(program, path) {

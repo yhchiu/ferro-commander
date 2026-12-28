@@ -1,19 +1,58 @@
-//! The registry of this computer.
+//! The registry of this computer, and its dialog for programs.
 
 use super::registry::Registry;
 use std::{
+    io,
     os::windows::ffi::OsStrExt,
     path::Path,
     ptr::{null, null_mut},
 };
-use windows_sys::Win32::{
-    Foundation::ERROR_SUCCESS,
-    Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
-    System::Registry::{
-        HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey,
-        RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
+use windows_sys::{
+    Win32::{
+        Foundation::{ERROR_CANCELLED, ERROR_SUCCESS, HWND},
+        Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
+        System::{
+            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+            Registry::{
+                HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey,
+                RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
+            },
+        },
+        UI::Shell::{
+            OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO, SHOpenWithDialog,
+        },
     },
+    core::HRESULT,
 };
+
+/// Shows the dialog in which the user chooses a program, and opens the file with it.
+pub fn ask(file: &Path, window: Option<usize>) -> io::Result<()> {
+    let file: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    let about = OPENASINFO {
+        pcszFile: file.as_ptr(),
+        pcszClass: null(),
+        oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC,
+    };
+    // A window that is gone by now is no window for the dialog, either.
+    let window = window.map_or(null_mut(), |number| number as HWND);
+    // SAFETY: the path is NUL-terminated and outlives the call, and the thread is prepared
+    // for the parts of the system that the dialog consists of.
+    let result = unsafe {
+        let is_prepared = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let result = SHOpenWithDialog(window, &about);
+        if is_prepared {
+            CoUninitialize();
+        }
+        result
+    };
+    match result {
+        0.. | CANCELLED => Ok(()),
+        _ => Err(io::Error::from_raw_os_error(result)),
+    }
+}
+
+/// The user has chosen nothing.
+const CANCELLED: HRESULT = 0x8007_0000_u32.cast_signed() | ERROR_CANCELLED as i32;
 
 pub struct Real;
 

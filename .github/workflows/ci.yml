@@ -46,6 +46,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cryptsetup-bin dbus-daemon e2fsprogs gnome-keyring udisks2
       - run: scripts/keyring-tests.sh
+      - run: scripts/portal-tests.sh
       - run: sudo --preserve-env=HOME env "PATH=$PATH" scripts/volume-tests.sh
 
   windows-tests:
