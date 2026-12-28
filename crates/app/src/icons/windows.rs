@@ -597,9 +597,11 @@ mod tests {
                     let image = explorer.draw(&name, style(pixels)).unwrap();
                     assert_eq!(image.size, [pixels as usize; 2]);
                     let row = &image.pixels[..pixels as usize];
-                    let color = Color32::from_rgb(r, g, b);
                     println!("{is_old} {pixels}: {:?} {:?}", row[1], row[row.len() - 2]);
-                    assert_eq!(row[1], color, "{is_old}");
+                    // Windows makes larger ones out of it, with slightly other colors.
+                    let distance = |(a, b): (u8, u8)| a.abs_diff(b);
+                    let pairs = row[1].to_array().into_iter().zip([r, g, b, 255]);
+                    assert!(pairs.map(distance).max() <= Some(4), "{is_old} {pixels}");
                     assert_eq!(row[row.len() - 2], Color32::TRANSPARENT, "{is_old}");
                 }
                 names.push(name);
@@ -616,16 +618,26 @@ mod tests {
         let usual = explorer.draw(&kind, style(32)).unwrap();
         let system = std::env::var_os("windir").unwrap();
         let mut without = Vec::new();
-        for program in ["notepad.exe", "regedit.exe"] {
-            let name = explorer.of_file(&Path::new(&system).join(program));
-            let image = name
-                .as_deref()
-                .and_then(|name| explorer.draw(name, style(32)));
-            if image.is_none_or(|image| image == usual) {
-                without.push((program, name));
+        for name in ["regedit.exe", "notepad.exe", "explorer.exe"] {
+            let program = Path::new(&system).join(name);
+            let own = explorer.of_file(&program);
+            let own = own.and_then(|own| explorer.draw(&own, style(32)));
+            if own.is_none_or(|own| own == usual) {
+                // Some versions of Windows have programs without one. Then Windows shows the
+                // usual one as well.
+                let program = wide(program.to_str().unwrap());
+                let nothing = FILE_FLAGS_AND_ATTRIBUTES::default();
+                let info = ask(&program, nothing, SHGFI_SYSICONINDEX).unwrap();
+                let image = explorer.draw(&name_in_lists(&info), style(32));
+                without.push((name, image == Some(usual.clone())));
             }
         }
-        assert!(without.is_empty(), "{without:?} and {kind}");
+        assert!(
+            without
+                .iter()
+                .all(|(name, is_usual)| *name != "regedit.exe" && *is_usual),
+            "{without:?}"
+        );
 
         // That of the type stays.
         let broken = folder.path().join("broken.exe");
