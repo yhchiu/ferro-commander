@@ -161,6 +161,7 @@ texts! {
     // Sidebar
     places: "Places", "位置";
     favorites: "Favourites", "我的最愛";
+    no_favorites: "No favourites yet", "還沒有我的最愛";
     drives: "Drives", "磁碟";
     network: "Network", "網路";
     home: "Home", "家目錄";

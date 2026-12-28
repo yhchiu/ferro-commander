@@ -7,6 +7,7 @@ use crate::{
     crash,
     dragging::{DragOut, Dragging},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
+    favorites::Favorite,
     fonts::{self, Fonts},
     format,
     i18n::{self, fill, t},
@@ -122,7 +123,11 @@ pub enum Act {
     },
     Sort(usize, Column),
     EndFilter(usize),
-    Unfavorite(VPath),
+    /// Shows a favourite in a pane, or in a new tab of it.
+    OpenFavorite(usize, Favorite, bool),
+    AddFavorite(Favorite),
+    /// By their places in the list.
+    RemoveFavorite(usize),
     Drive(Drive, Wish),
     AskUnlock(Drive),
     /// With the password.
@@ -1256,7 +1261,15 @@ impl App {
                 self.panes[side].tab_mut().set_filter(String::new());
                 self.filtering = None;
             }
-            Act::Unfavorite(path) => self.settings.favorites.retain(|p| *p != path),
+            Act::OpenFavorite(side, favorite, is_new) => {
+                self.open_favorite(side, favorite, is_new);
+            }
+            Act::AddFavorite(favorite) => self.settings.favorites.push(favorite),
+            Act::RemoveFavorite(index) => {
+                if index < self.settings.favorites.len() {
+                    self.settings.favorites.remove(index);
+                }
+            }
             Act::Drive(drive, wish) => self.start_drive(&drive, wish),
             Act::AskUnlock(drive) => {
                 self.open_dialog(Dialog::Unlock(UnlockForm::new(drive, false)));
@@ -1272,6 +1285,8 @@ impl App {
             Act::EditSite(site) => self.open_connect(ConnectForm::edit(site)),
             Act::AskForget(site) => self.open_dialog(Dialog::Forget(site)),
             Act::ForgetSite(site) => {
+                let gone = Favorite::Connection(site);
+                self.settings.favorites.retain(|known| *known != gone);
                 let result = self.network.forget(site, &context);
                 self.report(result);
             }
@@ -2283,14 +2298,13 @@ impl App {
                 context.memory_mut(|memory| memory.request_focus(id));
             }
             Command::Favorite => {
-                let location = self.tab().location.clone();
-                if location.fs.caps().has(Caps::LOCAL) {
-                    let favorites = &mut self.settings.favorites;
-                    let count = favorites.len();
-                    favorites.retain(|path| *path != location.path);
-                    if favorites.len() == count {
-                        favorites.push(location.path);
-                    }
+                let mut here = self.tab().visit();
+                here.site = here.site.or(self.network.site_of(&here.server));
+                let (favorites, network) = (&mut self.settings.favorites, &self.network);
+                let count = favorites.len();
+                favorites.retain(|known| !known.leads_to(&here, network));
+                if favorites.len() == count {
+                    favorites.push(Favorite::Folder(here));
                 }
             }
 

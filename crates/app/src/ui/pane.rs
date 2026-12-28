@@ -409,10 +409,10 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
                 if room >= 1 && shared.archives.with_options(fs).is_some() {
                     path_button(ui, side, Command::ArchiveOptions, acts);
                 }
-                let path = &pane.tab().location.path;
-                let is_local = pane.tab().location.fs.caps().has(Caps::LOCAL);
-                if is_local && room >= 3 {
-                    let is_favorite = shared.settings.favorites.contains(path);
+                if room >= 3 {
+                    let here = pane.tab().visit();
+                    let mut favorites = shared.settings.favorites.iter();
+                    let is_favorite = favorites.any(|known| known.leads_to(&here, shared.network));
                     let title = if is_favorite {
                         t().cmd_unfavorite
                     } else {

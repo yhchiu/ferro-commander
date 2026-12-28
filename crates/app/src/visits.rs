@@ -76,13 +76,21 @@ impl Visit {
 
     /// What the user reads: the name, and the folder that it is in.
     pub fn words(&self) -> (String, String) {
-        let show = |path: &VPath| match self.server.is_empty() {
+        match (self.path.name(), self.path.parent()) {
+            (Some(name), Some(folder)) => (names::display(name).into_owned(), self.show(&folder)),
+            _ => (self.address(), String::new()),
+        }
+    }
+
+    /// All of it.
+    pub fn address(&self) -> String {
+        self.show(&self.path)
+    }
+
+    fn show(&self, path: &VPath) -> String {
+        match self.server.is_empty() {
             true => ferro_vfs::LocalFs::show(path),
             false => self.server.clone() + &names::display(path.as_str()),
-        };
-        match (self.path.name(), self.path.parent()) {
-            (Some(name), Some(folder)) => (names::display(name).into_owned(), show(&folder)),
-            _ => (show(&self.path), String::new()),
         }
     }
 }

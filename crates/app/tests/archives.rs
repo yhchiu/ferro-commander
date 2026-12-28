@@ -58,7 +58,8 @@ fn archives_are_entered_and_left_like_folders() {
     window.press_with(ALT, Key::ArrowLeft);
     assert_eq!(window.names(0), ["deep", "b.txt"]);
 
-    // The folder with the archive is part of the path.
+    // The folder with the archive is part of the path, if there is room for it.
+    window.resize([1400.0, 760.0]);
     window.click_last("left");
     assert_eq!(window.names(0), ["files.zip", "other.txt"]);
     window.select("files.zip");

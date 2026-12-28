@@ -1,6 +1,7 @@
 //! What the program remembers between runs.
 
 use crate::{
+    favorites::Favorite,
     fonts,
     i18n::Language,
     keys,
@@ -220,7 +221,7 @@ pub struct Settings {
     /// they had.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub plugins_off: BTreeMap<String, Text>,
-    pub favorites: Vec<VPath>,
+    pub favorites: Vec<Favorite>,
     /// Whether to write down where the user has been.
     pub keep_history: bool,
     pub window: Window,
@@ -631,7 +632,7 @@ mod tests {
             }),
             ask_for_large_files: false,
             large_file: 5000,
-            favorites: vec![VPath::new("/a b")],
+            favorites: vec![Favorite::Connection(1)],
             toolbar: false,
             toolbar_items: Some(vec![
                 Item::command(crate::keys::Command::Copy),

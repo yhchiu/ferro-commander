@@ -24,28 +24,49 @@ impl App {
     pub(super) fn revisit(&mut self, visit: Visit) {
         let side = self.active;
         let (path, select) = visit.folder();
+        if let Some(to) = self.locate(&visit) {
+            self.panes[side].go(to, select, &self.context);
+        } else if let Some(site) = self.network.site(visit.site) {
+            let manifest = self.network.plugin(&site.plugin);
+            let manifest = manifest.map(|plugin| plugin.manifest.clone());
+            let mut form = ConnectForm::quick(site, manifest.as_ref());
+            form.go_to = Some((path, select));
+            self.open_connect(form);
+        } else {
+            self.act(Act::GoToText(side, format!("{}{path}", visit.server)));
+        }
+    }
+
+    /// The folder of a visit, unless its server is not connected.
+    fn locate(&mut self, visit: &Visit) -> Option<Location> {
+        let (path, _) = visit.folder();
         let to = match visit.server.as_str() {
             "" => pane::local(path),
-            server => {
-                let address = format!("{server}{path}");
-                if let Some(to) = self.network.find(&address) {
-                    to
-                } else if let Some(site) = self.network.site(visit.site) {
-                    let manifest = self.network.plugin(&site.plugin);
-                    let manifest = manifest.map(|plugin| plugin.manifest.clone());
-                    let mut form = ConnectForm::quick(site, manifest.as_ref());
-                    form.go_to = Some((path, select));
-                    return self.open_connect(form);
-                } else {
-                    return self.act(Act::GoToText(side, address));
-                }
-            }
+            server => self.network.find(&format!("{server}{path}"))?,
         };
-        let to = match visit.is_in_archive {
+        Some(match visit.is_in_archive {
             true => self.archives.enclosed(&to).unwrap_or(to),
             false => to,
+        })
+    }
+
+    pub(super) fn open_favorite(&mut self, side: usize, favorite: Favorite, is_new: bool) {
+        self.activate(side);
+        let to = match &favorite {
+            Favorite::Folder(visit) => self.locate(visit),
+            Favorite::Connection(site) => self.network.session(*site).map(Session::home),
         };
-        self.panes[side].go(to, select, &self.context);
+        match (to, favorite) {
+            (Some(to), _) if is_new => self.new_tab(side, to),
+            (Some(to), _) => self.go(side, to),
+            // Nobody wants an empty tab if there is no connection in the end.
+            (None, Favorite::Folder(visit)) => self.revisit(visit),
+            (None, Favorite::Connection(site)) => {
+                if let Some(site) = self.network.site(Some(site)) {
+                    self.act(Act::OpenSite(site));
+                }
+            }
+        }
     }
 
     pub(super) fn save_history(&mut self) {

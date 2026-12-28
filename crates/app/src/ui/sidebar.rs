@@ -4,6 +4,7 @@ use super::{icon_button, line, pane::gauge};
 use crate::{
     app::{Act, Shared},
     drives::{Drive, Wish},
+    favorites::Favorite,
     format,
     i18n::{fill, t},
     keys::Command,
@@ -11,6 +12,7 @@ use crate::{
     pane::local,
     theme::{self, palette},
     ui::files::Dragged,
+    visits::Visit,
 };
 use egui::{
     Align, CornerRadius, FontId, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, Vec2,
@@ -70,15 +72,8 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
         }
         if !shared.settings.favorites.is_empty() {
             heading(ui, t().favorites);
-            for path in &shared.settings.favorites {
-                let name = path.name().unwrap_or("/");
-                let name = ferro_vfs::names::display(name);
-                let response = folder(ui, icon::STAR, &name, path, shared, acts);
-                response.context_menu(|ui| {
-                    if ui.button(t().cmd_unfavorite).clicked() {
-                        acts.push(Act::Unfavorite(path.clone()));
-                    }
-                });
+            for (index, favorite) in shared.settings.favorites.iter().enumerate() {
+                show_favorite(ui, index, favorite, shared, acts);
             }
         }
         if !shared.drives.list.is_empty() {
@@ -105,6 +100,49 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
         }
         ui.add_space(8.0);
     });
+}
+
+/// What a favourite looks like in lists.
+pub fn favorite_icon(is_on_server: bool) -> &'static str {
+    match is_on_server {
+        true => icon::HARD_DRIVES,
+        false => icon::STAR,
+    }
+}
+
+fn show_favorite(
+    ui: &mut Ui,
+    index: usize,
+    favorite: &Favorite,
+    shared: &Shared,
+    acts: &mut Vec<Act>,
+) {
+    // Somebody else has removed the connection.
+    let Some(words) = favorite.words(shared.network) else {
+        return;
+    };
+    let symbol = favorite_icon(words.is_on_server);
+    let is_here = favorite.leads_to(&Visit::new(&shared.here, false), shared.network);
+    let is_offline = words.is_offline;
+    let (response, _) = item(ui, symbol, &words.name, 28.0, is_here, is_offline, 0);
+    let is_new_tab = response.middle_clicked() && !is_offline;
+    if response.clicked() || is_new_tab {
+        let favorite = favorite.clone();
+        acts.push(Act::OpenFavorite(shared.active, favorite, is_new_tab));
+    }
+    if let Some(folder) = favorite.location(shared.network)
+        && let Some(dragged) = response.dnd_release_payload::<Dragged>()
+    {
+        acts.push(Act::Dropped(dragged.side, folder));
+    }
+    response.context_menu(|ui| {
+        if ui.button(t().cmd_unfavorite).clicked() {
+            acts.push(Act::RemoveFavorite(index));
+        }
+    });
+    if !words.address.is_empty() {
+        response.on_hover_text(words.address);
+    }
 }
 
 /// A server, whether connected or not.
@@ -143,6 +181,22 @@ fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &m
             }
         } else if ui.button(t().connect).clicked() {
             acts.push(Act::OpenSite(site.clone()));
+        }
+        let favorite = match session {
+            Some(session) if !is_saved => {
+                let mut home = Visit::new(&session.home(), false);
+                home.site = Some(site.id);
+                Favorite::Folder(home)
+            }
+            _ => Favorite::Connection(site.id),
+        };
+        let mut favorites = shared.settings.favorites.iter();
+        if let Some(index) = favorites.position(|known| *known == favorite) {
+            if ui.button(t().cmd_unfavorite).clicked() {
+                acts.push(Act::RemoveFavorite(index));
+            }
+        } else if ui.button(t().cmd_favorite).clicked() {
+            acts.push(Act::AddFavorite(favorite));
         }
         if is_saved {
             if ui.button(t().edit_connection).clicked() {
