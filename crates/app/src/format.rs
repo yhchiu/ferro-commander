@@ -9,7 +9,7 @@ use jiff::{
     civil::{Date, Time},
     tz::TimeZone,
 };
-use std::path::MAIN_SEPARATOR_STR;
+use std::{borrow::Cow, path::MAIN_SEPARATOR_STR};
 
 /// Three significant digits and a unit.
 pub fn size(bytes: u64) -> String {
@@ -143,6 +143,25 @@ pub fn name(entry: &Entry) -> String {
     ferro_vfs::names::display(&entry.name).into_owned()
 }
 
+/// Up to so many letters of a text. This is where names say what they are.
+pub fn start_of(text: &str, most: usize) -> Cow<'_, str> {
+    match text.chars().count() > most {
+        true => (text.chars().take(most - 1).collect::<String>() + "…").into(),
+        false => text.into(),
+    }
+}
+
+/// The same from the end, which tells paths apart.
+pub fn end_of(text: &str, most: usize) -> Cow<'_, str> {
+    match text.chars().count().checked_sub(most) {
+        Some(more @ 1..) => {
+            let rest: String = text.chars().skip(more + 1).collect();
+            format!("…{rest}").into()
+        }
+        _ => text.into(),
+    }
+}
+
 /// Why a plugin cannot be used.
 pub fn load_error(reason: &LoadError) -> String {
     let t = t();
@@ -239,6 +258,15 @@ mod tests {
         assert_eq!(error(&denied), t().err_denied);
         denied.detail = Some(VfsError::NO_RIGHT_TO_LINK.to_owned());
         assert_eq!(error(&denied), t().err_no_right_to_link);
+    }
+
+    #[test]
+    fn long_texts_are_cut_between_letters() {
+        assert_eq!(start_of("資料夾", 3), "資料夾");
+        assert_eq!(start_of("資料夾", 2), "資…");
+        assert_eq!(end_of("/a/資料夾", 6), "/a/資料夾");
+        assert_eq!(end_of("/a/資料夾", 4), "…資料夾");
+        assert_eq!(end_of("", 4), "");
     }
 
     #[test]

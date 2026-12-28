@@ -14,8 +14,9 @@ use crate::{
     thumbnails::Thumbnails,
 };
 use egui::{
-    Align, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Rect, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
+    Align, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Popup, Rect, ScrollArea, Sense,
+    SetOpenCommand, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
+    vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
@@ -49,7 +50,7 @@ pub fn show(
     ui.set_clip_rect(area);
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let has_menu = side == 0 && !shared.settings.toolbar;
-    tabs(ui, side, pane, is_active, has_menu, acts);
+    tabs(ui, side, pane, shared, has_menu, acts);
     path_bar(ui, side, pane, shared, acts);
     // Both are needed at the same time.
     let (tab, widths) = (&mut pane.tabs[pane.active], &mut pane.widths);
@@ -123,11 +124,12 @@ fn tabs(
     ui: &mut Ui,
     side: usize,
     pane: &Pane,
-    is_active: bool,
+    shared: &Shared,
     has_menu: bool,
     acts: &mut Vec<Act>,
 ) {
     let p = palette(ui);
+    let is_active = side == shared.active;
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
     let radius = CornerRadius {
         nw: theme::PANE_RADIUS,
@@ -215,6 +217,15 @@ fn tabs(
         }
         let response = response.on_hover_text(format::location(&tab.location));
         response.context_menu(|ui| tab_menu(ui, side, index, pane, acts));
+        // The first click has selected the tab.
+        Popup::menu(&response)
+            .id(id.with("favorites"))
+            .open_memory(
+                response
+                    .double_clicked()
+                    .then_some(SetOpenCommand::Bool(true)),
+            )
+            .show(|ui| favorites(ui, side, tab, shared, acts));
         if can_close {
             let place = egui::pos2(area.right() - 14.0, area.center().y);
             let place = Rect::from_center_size(place, Vec2::splat(18.0));
@@ -300,6 +311,45 @@ fn tab_menu(ui: &mut Ui, side: usize, index: usize, pane: &Pane, acts: &mut Vec<
             acts.push(Act::CloseTab(side, index));
         }
     });
+}
+
+/// The favourites, to show one of them in the active tab, which is this one.
+fn favorites(ui: &mut Ui, side: usize, tab: &Tab, shared: &Shared, acts: &mut Vec<Act>) {
+    use super::bars::entry;
+    /// More letters would make the menu too wide.
+    const MOST: usize = 40;
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let here = tab.visit();
+    let height = ui.ctx().content_rect().height() * 0.7;
+    ScrollArea::vertical().max_height(height).show(ui, |ui| {
+        let mut is_empty = true;
+        for favorite in &shared.settings.favorites {
+            let Some(words) = favorite.words(shared.network) else {
+                continue;
+            };
+            is_empty = false;
+            let symbol = super::sidebar::favorite_icon(words.is_on_server);
+            let (name, folder) = (&words.name, &words.folder);
+            let (name, folder) = (format::start_of(name, MOST), format::end_of(folder, MOST));
+            if entry(ui, symbol, &name, &folder).clicked() {
+                acts.push(Act::OpenFavorite(side, favorite.clone(), false));
+            }
+        }
+        if is_empty {
+            super::note(ui, t().no_favorites);
+        }
+    });
+    ui.separator();
+    let mut favorites = shared.settings.favorites.iter();
+    let title = match favorites.any(|known| known.leads_to(&here, shared.network)) {
+        true => t().cmd_unfavorite,
+        false => t().cmd_favorite,
+    };
+    let command = Command::Favorite;
+    if entry(ui, command.icon(), title, &command.keys(ui.ctx())).clicked() {
+        acts.push(Act::Activate(side));
+        acts.push(Act::Run(command));
+    }
 }
 
 /// Icon and explanation of a list that is not just a folder.

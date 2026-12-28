@@ -214,3 +214,72 @@ fn files_are_dropped_on_favourites() {
     assert!(!window.has("Copy “a.txt”"), "{}", window.text());
     assert_eq!(window.names(0), ["a.txt"]);
 }
+
+/// Whether the list of a tab is there. It has icons in front of the names.
+fn is_open(window: &Window) -> bool {
+    let star = egui_phosphor::regular::STAR;
+    window.text().contains(&format!("{star} "))
+}
+
+#[test]
+fn a_double_click_on_a_tab_shows_the_favourites() {
+    let mut window = open(&["one", "two"]);
+    // In the pane that is not active
+    let tab = window.places_of("right")[0].center();
+    window.double_click_at(tab);
+    assert!(is_open(&window), "{}", window.text());
+    window.picture("favourites-of-a-tab");
+    window.click_menu("two");
+    window.press_with(CTRL, Key::H);
+    assert!(!is_open(&window), "{}", window.text());
+    let shown = |window: &mut Window, side: usize| {
+        let tab = window.app().panes[side].tab();
+        tab.location.path.name().unwrap_or("/").to_owned()
+    };
+    assert_eq!(shown(&mut window, 0), "left");
+    assert_eq!(shown(&mut window, 1), "two");
+    assert_eq!(window.app().panes[1].tabs.len(), 1);
+
+    // A click somewhere else closes it, and does nothing more.
+    window.double_click_at(tab);
+    assert!(is_open(&window));
+    window.click_at(window.place_of("a.txt").center());
+    assert!(!is_open(&window), "{}", window.text());
+
+    // It also changes the list.
+    window.double_click_at(tab);
+    window.click_menu("Remove from favourites");
+    assert_eq!(saved(&mut window), ["/left/one"]);
+    window.double_click_at(tab);
+    window.click_menu("Add to favourites");
+    assert_eq!(saved(&mut window), ["/left/one", "/left/two"]);
+
+    // A locked tab stays where it is.
+    window.app().panes[1].tab_mut().is_locked = true;
+    window.double_click_at(tab);
+    window.click_menu("one");
+    assert_eq!(window.app().panes[1].tabs.len(), 2);
+    assert_eq!(shown(&mut window, 1), "one");
+}
+
+#[test]
+fn the_list_of_a_tab_connects_as_well() {
+    let mut window = Window::new(&[]);
+    let tab = window.places_of("right")[0].center();
+    window.double_click_at(tab);
+    assert!(window.has("No favourites yet"), "{}", window.text());
+    window.press(Key::Escape);
+    assert!(!window.has("No favourites yet"), "{}", window.text());
+
+    window.click_at(window.places_of("left")[0].center());
+    connect(&mut window, "list", "My server");
+    window.press(Key::F7);
+    window.type_text("there");
+    window.press(Key::Enter);
+    window.press_with(CTRL, Key::B);
+    window.click("Disconnect My server");
+    window.double_click_at(tab);
+    window.click_menu("My server");
+    window.wait("the connection", |w| w.has("Disconnect My server"));
+    window.wait("the folder", |w| w.names(1) == ["there"]);
+}
