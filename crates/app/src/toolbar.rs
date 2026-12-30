@@ -61,8 +61,16 @@ impl Item {
             Self::Program { icon, .. } => (icon, icon::APP_WINDOW),
             Self::Separator | Self::Space | Self::Unknown(_) => return None,
         };
-        let known = ICONS.iter().find(|(name, _)| name == chosen);
-        Some(known.map_or(usual, |(_, glyph)| glyph))
+        Some(chosen_icon(chosen).unwrap_or(usual))
+    }
+
+    /// The command line of a program whose own icon the button has if there is one, because
+    /// the user has not chosen another one.
+    pub fn with_own_icon(&self) -> Option<&str> {
+        match self {
+            Self::Program { line, icon, .. } if chosen_icon(icon).is_none() => Some(line),
+            _ => None,
+        }
     }
 
     /// What the button is called.
@@ -112,6 +120,12 @@ impl Item {
             _ => false,
         }
     }
+}
+
+/// `None` for the usual one, and for what only a newer version knows.
+fn chosen_icon(name: &str) -> Option<&'static str> {
+    let known = ICONS.iter().find(|(known, _)| *known == name);
+    known.map(|(_, glyph)| *glyph)
 }
 
 /// Puts new items in front of the one at this place, or at the end. What is in the bar already

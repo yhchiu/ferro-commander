@@ -3,9 +3,9 @@
 use crate::{
     icons,
     theme::{self, Palette, palette},
-    ui::line,
+    ui::{line, symbol::Picture},
 };
-use egui::{Align, Color32, FontId, Rect, TextureHandle, Ui, Vec2, pos2};
+use egui::{Align, Color32, FontId, Rect, Ui, Vec2};
 use egui_phosphor::{fill as solid, regular as icon};
 use ferro_core::Location;
 use ferro_vfs::{Entry, Kind};
@@ -31,14 +31,9 @@ pub fn large_icon(
 ) -> f32 {
     let p = palette(ui);
     let faded = if entry.hidden { 0.65 } else { 1.0 };
-    // Letters leave some space around them, pictures do not.
-    let pixels = (size / 17.0 * 16.0 * ui.pixels_per_point()).round();
-    let style = icons::Style {
-        pixels: pixels as u32,
-        text: p.text,
-    };
-    match icons::get(ui.ctx(), entry, style, place) {
-        Some(texture) => picture(ui, area, &texture, pixels, faded),
+    let get = |style| icons::get(ui.ctx(), entry, style, place);
+    match Picture::get(ui, size, get) {
+        Some(picture) => picture.paint(ui, area, faded),
         None => {
             let (glyph, color, is_solid) = entry_icon(entry, p);
             let font = if is_solid {
@@ -60,19 +55,6 @@ pub fn large_icon(
         line(ui, corner, arrow, font, p.text, Align::Center);
     }
     faded
-}
-
-/// Draws an icon of the system in the middle, sharp if it has the right size.
-fn picture(ui: &Ui, area: Rect, texture: &TextureHandle, pixels: f32, faded: f32) {
-    let natural = texture.size_vec2();
-    let size = natural * (pixels / natural.max_elem()).min(1.0);
-    let scale = ui.pixels_per_point();
-    let start = area.center().to_vec2() * scale - size / 2.0;
-    let start = pos2(start.x.round(), start.y.round()) / scale;
-    let place = Rect::from_min_size(start, size / scale);
-    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    let color = Color32::WHITE.gamma_multiply(faded);
-    ui.painter().image(texture.id(), place, whole, color);
 }
 
 /// Icon, colour, and whether the icon is a filled one.

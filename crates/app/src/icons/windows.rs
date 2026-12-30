@@ -9,6 +9,7 @@ use egui::{Color32, ColorImage};
 use ferro_vfs::{LocalFs, Vfs};
 use image::{RgbaImage, imageops};
 use std::{
+    env,
     ffi::{OsString, c_void},
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Component, Path, PathBuf, Prefix},
@@ -141,6 +142,10 @@ impl Provider for Explorer {
         Some(name_in_lists(&info))
     }
 
+    fn of_program(&mut self, words: &[String]) -> Option<String> {
+        self.of_file(&find_program(words.first()?)?)
+    }
+
     fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage> {
         let image = match Place::of(icon) {
             Some(Place(index, file)) => extracted(file, index, style.pixels)?,
@@ -245,6 +250,25 @@ impl Shortcut {
         };
         self.icon.or_else(|| self.target.and_then(of_target))
     }
+}
+
+/// The file of a program, looked for as when it is started, but only on this computer.
+fn find_program(name: &str) -> Option<PathBuf> {
+    let has_path = name.contains(['\\', '/', ':']);
+    let folders = if has_path {
+        vec![PathBuf::new()]
+    } else {
+        let own = env::current_exe().ok();
+        let own = own.and_then(|program| Some(program.parent()?.to_owned()));
+        let system = env::var_os("SystemRoot").map(PathBuf::from);
+        let system = system.map(|root| [root.join("System32"), root]);
+        let path = env::var_os("PATH").unwrap_or_default();
+        let folders = own.into_iter().chain(system.into_iter().flatten());
+        folders.chain(env::split_paths(&path)).collect()
+    };
+    let is_there = |file: &PathBuf| is_near(file) && file.is_file();
+    let files = |folder: PathBuf| [folder.join(name), folder.join(format!("{name}.exe"))];
+    folders.into_iter().flat_map(files).find(is_there)
 }
 
 /// Whether a file is on this computer, so that it can be opened without waiting.
@@ -674,6 +698,33 @@ mod tests {
         let name = explorer.of_file(&folder.path().join("gone.exe"));
         let image = name.and_then(|name| explorer.draw(&name, style(32)));
         assert!(image.is_none_or(|image| image == usual));
+    }
+
+    #[test]
+    fn programs_are_found_as_when_they_are_started() {
+        let mut explorer = Explorer::start();
+        let mut icon = |line: &str| {
+            let words = crate::toolbar::words(line).unwrap();
+            let icon = explorer.of_program(&words)?;
+            explorer.draw(&icon, style(20))
+        };
+        let system = env::var("windir").unwrap();
+        let expected = icon(&format!("{system}\\regedit.exe")).unwrap();
+        assert_eq!(expected.size, [20, 20]);
+        for line in [
+            "regedit",
+            "RegEdit.exe {file}",
+            &format!("\"{system}\\regedit\" /s a"),
+        ] {
+            assert_eq!(icon(line).as_ref(), Some(&expected), "{line}");
+        }
+        for line in [
+            "no-such-program",
+            r"C:\no\such\program.exe",
+            r"\\server.example\share\a.exe",
+        ] {
+            assert_eq!(icon(line), None, "{line}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The bars above and below the panes, and the menus.
 
-use super::{dialogs::follow_focus, icon_button, line};
+use super::{dialogs::follow_focus, icon_button, line, symbol::Symbol};
 use crate::{
     app::{Act, PaneMenu},
     i18n::t,
@@ -53,12 +53,13 @@ pub fn command_item(ui: &mut Ui, command: Command, acts: &mut Vec<Act>) {
 }
 
 /// Anything in a menu, with keys at the right.
-pub fn entry(ui: &mut Ui, symbol: &str, title: &str, keys: &str) -> Response {
+pub fn entry<'a>(ui: &mut Ui, symbol: impl Into<Symbol<'a>>, title: &str, keys: &str) -> Response {
     let keys = RichText::new(keys).color(palette(ui).faint).size(12.0);
-    let button = Button::new((RichText::new(symbol).size(16.0), format!(" {title}")))
-        .right_text(keys)
-        .min_size(vec2(230.0, 0.0));
-    ui.add(button)
+    symbol.into().button(ui, 16.0, |symbol| {
+        Button::new((symbol, format!(" {title}")))
+            .right_text(keys)
+            .min_size(vec2(230.0, 0.0))
+    })
 }
 
 /// Commands of a menu. `None` is a line.

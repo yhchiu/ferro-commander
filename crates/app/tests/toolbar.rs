@@ -636,3 +636,97 @@ fn files_that_only_look_like_programs_are_no_buttons() {
     window.picture("toolbar-no-program");
     assert_eq!(bar(&mut window), "Copy");
 }
+
+/// A program with an icon that the user has chosen, or with its own one.
+fn program_with(line: &str, chosen: &str) -> Item {
+    Item::Program {
+        line: line.to_owned(),
+        title: line.rsplit(['/', '\\']).next().unwrap().to_owned(),
+        icon: chosen.to_owned(),
+    }
+}
+
+#[test]
+fn programs_have_their_own_icon() {
+    let mut window = with_items(&[("paint", "1"), ("other", "1")], Vec::new());
+    let path = |name: &str| window.path("left").join(name).display().to_string();
+    let (paint, other, gone) = (path("paint"), path("other"), path("gone"));
+    let gate = window.icons.gate.clone();
+    let held = gate.lock().unwrap();
+    let items = vec![
+        program_with(&paint, ""),
+        program_with(&other, "star"),
+        program_with(&gone, ""),
+        Item::Space,
+    ];
+    window.app().settings.toolbar_items = Some(items);
+    window.pass(0.5);
+    let button = |window: &Window| {
+        let top = |place: &egui::Rect| place.top() < 40.0;
+        window.places_of("paint").into_iter().find(top).unwrap()
+    };
+    // Until it is there, it is that of this program, and nothing moves.
+    let place = button(&window);
+    assert_eq!(window.icon_in("paint 1", place), None);
+    window.picture("program-icon-before");
+    drop(held);
+    window.wait("the icon", |w| w.icon_in("paint 1", place).is_some());
+    window.settle();
+    assert_eq!(button(&window), place);
+    let icon = window.icon_in("paint 1", place).unwrap();
+    assert_eq!(icon.size(), egui::Vec2::splat(18.0));
+    assert!((icon.center() - place.center()).length() <= 1.0, "{icon}");
+    window.picture("program-icon");
+    // Nobody needs that of the second one, and lists show their usual icons.
+    let screen = window.screen();
+    assert_eq!(window.icon_in("other 1", screen), None);
+    let asked = window.icons.asked.clone();
+    let mut programs = asked.lock().unwrap().programs.clone();
+    programs.sort();
+    assert_eq!(programs, [gone, paint.clone()]);
+    assert!(asked.lock().unwrap().types.is_empty());
+
+    // Another version takes its place. The old one stays until then.
+    std::fs::write(&paint, "2").unwrap();
+    let held = gate.lock().unwrap();
+    window.app().run(Command::Refresh);
+    window.pass(0.5);
+    assert!(window.icon_in("paint 1", place).is_some());
+    drop(held);
+    window.wait("the new one", |w| w.icon_in("paint 2", place).is_some());
+}
+
+#[test]
+fn icons_of_programs_are_in_menus_and_settings() {
+    let mut window = editor(&[]);
+    let paint = window.path("left/paint").display().to_string();
+    std::fs::write(&paint, "1").unwrap();
+    let has_icon = |w: &mut Window, place: egui::Rect| w.icon_in("paint 1", place).is_some();
+    // The bar behind the settings is dark. The one at the right is in their list.
+    set(&mut window, vec![program_with(&paint, "")]);
+    let row = window.places_of("paint").pop().unwrap();
+    window.wait("the icon", |w| has_icon(w, row));
+    // It is also the first one to choose.
+    window.click_at(row.center());
+    window.click("Choose an icon");
+    let usual = window.places_with(" Usual icon")[0];
+    assert!(has_icon(&mut window, usual));
+    window.picture("program-icon-settings");
+    window.click("star");
+    assert!(!has_icon(&mut window, row));
+    window.click_menu("Choose an icon");
+    let usual = window.places_with(" Usual icon")[0];
+    assert!(has_icon(&mut window, usual));
+    window.click_menu("Usual icon");
+    assert!(has_icon(&mut window, row));
+    window.press(Key::Escape);
+
+    // The buttons that have no room are in a menu.
+    let mut items = vec![Item::command(Command::Copy); 40];
+    items.push(program_with(&paint, ""));
+    set(&mut window, items);
+    window.click("More");
+    let entry = window.places_with(" paint")[0];
+    window.wait("the icon", |w| has_icon(w, entry));
+    window.picture("program-icon-more");
+}

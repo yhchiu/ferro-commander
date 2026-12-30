@@ -6,11 +6,12 @@ mod linux;
 #[cfg(windows)]
 pub(crate) mod windows;
 
+use crate::toolbar::words;
 use egui::{Color32, ColorImage, Context, Id, TextureHandle, TextureOptions};
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, Kind};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     mem,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
@@ -84,6 +85,9 @@ pub trait Provider {
     /// The name of the icon in a file. Files that would be slow to read have none.
     fn of_file(&mut self, file: &Path) -> Option<String>;
 
+    /// The name of the icon of a program that a command line with these words starts.
+    fn of_program(&mut self, words: &[String]) -> Option<String>;
+
     fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage>;
 
     /// What was found before can have changed.
@@ -108,6 +112,8 @@ enum Question {
     Type(Type),
     /// One version of a file
     File(PathBuf, u64, Option<i64>),
+    /// The command line of a program
+    Program(String),
     Icon(String, Style),
 }
 
@@ -117,7 +123,7 @@ impl Question {
         match self {
             Self::Type(_) => 0,
             Self::Icon(..) => 1,
-            Self::File(..) => 2,
+            Self::File(..) | Self::Program(_) => 2,
         }
     }
 }
@@ -158,6 +164,8 @@ struct State {
     /// What this frame needs and does not have, with the order.
     wanted: HashMap<Question, usize>,
     frame: u64,
+    /// Whether the user wants them in lists. Programs have their icons anyway.
+    is_in_lists: bool,
 }
 
 impl State {
@@ -212,6 +220,24 @@ impl State {
             }
         }
         self.draw(&look.icon?, style)
+    }
+
+    fn get_program(&mut self, line: &str, style: Style) -> Option<TextureHandle> {
+        let look = self.look(Question::Program(line.to_owned()))?;
+        self.draw(&look.icon?, style)
+    }
+
+    /// Drops all icons in lists.
+    fn forget_lists(&mut self) {
+        let is_program = |question: &Question| matches!(question, Question::Program(_));
+        self.found.retain(|question, _| is_program(question));
+        let icons = self
+            .found
+            .values()
+            .filter_map(|found| found.look.icon.as_deref());
+        let icons: HashSet<&str> = icons.collect();
+        self.drawn.retain(|icon, _| icons.contains(icon.as_str()));
+        self.wanted.clear();
     }
 
     fn is_known(&self, question: &Question) -> bool {
@@ -306,7 +332,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How lists find the icons without getting them handed through everything.
+/// How all that shows icons finds them without getting them handed through everything.
 #[derive(Clone)]
 struct Shown(Arc<Mutex<State>>);
 
@@ -317,20 +343,23 @@ pub struct Icons {
     /// `None` as soon as the thread runs.
     start: Option<Start>,
     is_possible: bool,
-    is_shown: bool,
     /// Whether the next frame can use something new.
     has_news: bool,
 }
 
 impl Icons {
     pub fn new(context: &Context, start: Option<Start>) -> Self {
+        let state: Arc<Mutex<State>> = Arc::default();
+        if start.is_some() {
+            let shown = Shown(state.clone());
+            context.data_mut(|data| data.insert_temp(Id::NULL, shown));
+        }
         Self {
             context: context.clone(),
-            state: Arc::default(),
+            state,
             work: Arc::default(),
             is_possible: start.is_some(),
             start,
-            is_shown: false,
             has_news: false,
         }
     }
@@ -341,18 +370,10 @@ impl Icons {
     }
 
     /// Whether lists show the icons of the system, if there are any.
-    pub fn show(&mut self, is_shown: bool) {
-        let is_shown = is_shown && self.is_possible;
-        if mem::replace(&mut self.is_shown, is_shown) == is_shown {
-            return;
-        }
-        if is_shown {
-            let shown = Shown(self.state.clone());
-            self.context
-                .data_mut(|data| data.insert_temp(Id::NULL, shown));
-        } else {
-            self.context.data_mut(|data| data.remove::<Shown>(Id::NULL));
-            *lock(&self.state) = State::default();
+    pub fn show_in_lists(&mut self, is_shown: bool) {
+        let mut state = lock(&self.state);
+        if mem::replace(&mut state.is_in_lists, is_shown) && !is_shown {
+            state.forget_lists();
         }
     }
 
@@ -423,7 +444,7 @@ impl Icons {
 
 impl Drop for Icons {
     fn drop(&mut self) {
-        self.show(false);
+        self.context.data_mut(|data| data.remove::<Shown>(Id::NULL));
         let mut queue = lock(&self.work.queue);
         queue.is_over = true;
         drop(queue);
@@ -441,7 +462,16 @@ pub fn get(
     place: impl FnOnce() -> Option<Location>,
 ) -> Option<TextureHandle> {
     let shown = context.data(|data| data.get_temp::<Shown>(Id::NULL))?;
-    lock(&shown.0).get(entry, style, place)
+    let mut state = lock(&shown.0);
+    let state = Some(&mut *state).filter(|state| state.is_in_lists);
+    state?.get(entry, style, place)
+}
+
+/// The same for the program that a command line starts. It makes no difference what the user
+/// wants in lists.
+pub fn of_program(context: &Context, line: &str, style: Style) -> Option<TextureHandle> {
+    let shown = context.data(|data| data.get_temp::<Shown>(Id::NULL))?;
+    lock(&shown.0).get_program(line, style)
 }
 
 /// What the thread does until the program ends.
@@ -466,6 +496,10 @@ fn run(start: Start, work: &Work, context: &Context) {
                 Question::Type(kind) => Answer::Look(provider.of_type(kind)),
                 Question::File(file, ..) => Answer::Look(Look {
                     icon: provider.of_file(file),
+                    has_own: false,
+                }),
+                Question::Program(line) => Answer::Look(Look {
+                    icon: words(line).and_then(|words| provider.of_program(&words)),
                     has_own: false,
                 }),
                 Question::Icon(icon, style) => Answer::Icon(provider.draw(icon, *style)),

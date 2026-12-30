@@ -35,6 +35,7 @@ mod scroll;
 pub mod search;
 pub mod settings;
 pub mod sidebar;
+pub mod symbol;
 pub mod sync;
 pub mod toasts;
 pub mod toolbar;
@@ -44,6 +45,7 @@ pub mod unlock;
 pub mod viewer;
 pub mod zoom;
 
+use self::symbol::Symbol;
 use crate::{
     app::Act,
     theme::{self, palette},
@@ -182,7 +184,7 @@ pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, size: f32) -> Response 
 
 /// The same, highlighted if `on`.
 pub fn icon_button_at(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool) -> Response {
-    let response = plain_icon_button(ui, icon, label, size, on);
+    let response = plain_icon_button(ui, icon.into(), label, size, on);
     match label.is_empty() {
         true => response,
         false => response.on_hover_text(label),
@@ -190,18 +192,18 @@ pub fn icon_button_at(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool)
 }
 
 /// The same with a hint that is not only its name.
-pub fn icon_button_with(
+pub fn icon_button_with<'a>(
     ui: &mut Ui,
-    icon: &str,
+    symbol: impl Into<Symbol<'a>>,
     label: &str,
     hint: impl FnOnce(&mut Ui),
     size: f32,
     on: bool,
 ) -> Response {
-    plain_icon_button(ui, icon, label, size, on).on_hover_ui(hint)
+    plain_icon_button(ui, symbol.into(), label, size, on).on_hover_ui(hint)
 }
 
-fn plain_icon_button(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool) -> Response {
+fn plain_icon_button(ui: &mut Ui, symbol: Symbol, label: &str, size: f32, on: bool) -> Response {
     let (area, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let p = palette(ui);
     let enabled = ui.is_enabled();
@@ -219,9 +221,7 @@ fn plain_icon_button(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool) 
     } else {
         p.dim
     };
-    let font = FontId::proportional((size * 0.58).round());
-    let center = Align2::CENTER_CENTER;
-    ui.painter().text(area.center(), center, icon, font, color);
+    symbol.paint(ui, area, (size * 0.58).round(), color);
     response
 }
 

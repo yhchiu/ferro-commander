@@ -4,7 +4,7 @@ use crate::programs::desktop::groups;
 use std::{collections::HashMap, fs, ops::RangeInclusive, path::PathBuf};
 
 /// It has what no other theme has.
-const LAST: &str = "hicolor";
+pub const LAST: &str = "hicolor";
 
 pub struct Theme {
     /// Its folders, since users can add icons to a theme of the system.
@@ -12,6 +12,13 @@ pub struct Theme {
     folders: Vec<Folder>,
     parents: Vec<String>,
 }
+
+/// What icons are for. Parts of a theme with others are left out.
+pub type Contexts = &'static [&'static str];
+
+pub const FILES: Contexts = &["MimeTypes", "Places"];
+/// Programs can have icons of any kind.
+pub const ANY: Contexts = &[];
 
 /// A part of a theme with icons for one purpose.
 struct Folder {
@@ -21,10 +28,10 @@ struct Folder {
 }
 
 impl Folder {
-    fn read(name: &str, about: &HashMap<String, String>) -> Option<Self> {
+    fn read(name: &str, about: &HashMap<String, String>, contexts: Contexts) -> Option<Self> {
         let is_wanted = |context: &String| {
-            let all = ["MimeTypes", "Places"];
-            all.iter().any(|name| name.eq_ignore_ascii_case(context))
+            let is_same = |name: &&str| name.eq_ignore_ascii_case(context);
+            contexts.is_empty() || contexts.iter().any(is_same)
         };
         if !about.get("Context").is_none_or(is_wanted) {
             return None;
@@ -53,7 +60,7 @@ impl Folder {
 }
 
 impl Theme {
-    fn read(places: &[PathBuf], name: &str) -> Option<Self> {
+    pub fn read(places: &[PathBuf], name: &str, contexts: Contexts) -> Option<Self> {
         if name.is_empty() || name.starts_with('.') || name.contains('/') {
             return None;
         }
@@ -67,7 +74,7 @@ impl Theme {
             names.map(str::trim).filter(|name| !name.is_empty())
         };
         let folders = names("Directories").chain(names("ScaledDirectories"));
-        let folders = folders.filter_map(|name| Folder::read(name, groups.get(name)?));
+        let folders = folders.filter_map(|name| Folder::read(name, groups.get(name)?, contexts));
         Some(Self {
             folders: folders.collect(),
             parents: names("Inherits").map(str::to_owned).collect(),
@@ -94,8 +101,8 @@ impl Theme {
 }
 
 /// The first of the themes that exists, and all others that it inherits from.
-pub fn with_parents(places: &[PathBuf], names: &[String]) -> Vec<Theme> {
-    let first = |name: &String| Some((name.clone(), Theme::read(places, name)?));
+pub fn with_parents(places: &[PathBuf], names: &[String], contexts: Contexts) -> Vec<Theme> {
+    let first = |name: &String| Some((name.clone(), Theme::read(places, name, contexts)?));
     let Some((name, theme)) = names.iter().find_map(first) else {
         return Vec::new();
     };
@@ -107,12 +114,12 @@ pub fn with_parents(places: &[PathBuf], names: &[String]) -> Vec<Theme> {
         if known.contains(&name) {
             continue;
         }
-        if let Some(theme) = Theme::read(places, &name) {
+        if let Some(theme) = Theme::read(places, &name, contexts) {
             waiting.extend(theme.parents.iter().rev().cloned());
             themes.push(theme);
         }
         known.push(name);
     }
-    themes.extend(Theme::read(places, LAST));
+    themes.extend(Theme::read(places, LAST, contexts));
     themes
 }

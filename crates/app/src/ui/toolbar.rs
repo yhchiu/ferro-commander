@@ -1,6 +1,9 @@
 //! The bar above the panes.
 
-use super::{bars, icon_button_at, icon_button_with, settings::Category, shortened, text_width};
+use super::{
+    bars, icon_button_at, icon_button_with, settings::Category, shortened, symbol::Symbol,
+    text_width,
+};
 use crate::{
     app::{Act, Shared},
     dragging::Dragged,
@@ -175,7 +178,7 @@ fn arrange(items: &[&Item], room: f32) -> (usize, f32) {
 }
 
 fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) -> Option<Response> {
-    let symbol = item.icon()?;
+    let symbol = symbol(item)?;
     let title = item.title();
     let (label, target, is_on) = match item {
         Item::Command { name, .. } => {
@@ -207,6 +210,14 @@ fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) -> Opt
         acts.push(Act::NewTabHere(pane::local(toolbar::folder(path))));
     }
     Some(response)
+}
+
+/// What a button shows. `None` for what this version does not know.
+pub fn symbol(item: &Item) -> Option<Symbol<'_>> {
+    Some(Symbol {
+        glyph: item.icon()?,
+        program: item.with_own_icon(),
+    })
 }
 
 /// Name and target of a button in one line, as in `Notes (C:\\Tools\\notes.exe)`. If there is not
@@ -245,7 +256,7 @@ fn entry(ui: &mut Ui, item: &Item, acts: &mut Vec<Act>) {
             }
         }
         _ => {
-            let Some(symbol) = item.icon() else { return };
+            let Some(symbol) = symbol(item) else { return };
             if bars::entry(ui, symbol, &item.title(), "").clicked() {
                 acts.extend(act(item));
             }

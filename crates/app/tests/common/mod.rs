@@ -251,6 +251,8 @@ impl SystemMenu for FakeOthers {
 pub struct Asked {
     pub types: Vec<Type>,
     pub files: Vec<PathBuf>,
+    /// Words of command lines with spaces between them.
+    pub programs: Vec<String>,
     pub drawn: Vec<(String, u32)>,
     pub refreshed: usize,
 }
@@ -309,6 +311,13 @@ impl icons::Provider for FakeIcons {
         let version = fs::read_to_string(file).unwrap();
         let name = file.file_name().unwrap().to_str().unwrap();
         (version != "broken").then(|| format!("{name} {version}"))
+    }
+    fn of_program(&mut self, words: &[String]) -> Option<String> {
+        self.asked().programs.push(words.join(" "));
+        std::thread::sleep(*self.delay.lock().unwrap());
+        let version = fs::read_to_string(&words[0]).ok()?;
+        let name = Path::new(&words[0]).file_name()?.to_str()?;
+        Some(format!("{name} {version}"))
     }
     fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage> {
         let pixels = style.pixels;

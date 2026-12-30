@@ -215,15 +215,10 @@ struct App {
     kinds: Vec<String>,
 }
 
-/// All programs, in no order.
-fn apps(dirs: &Dirs, languages: &[String]) -> Vec<App> {
-    let aliases = dirs.lines_about_types("aliases");
-    let aliases: HashMap<_, _> = aliases
-        .iter()
-        .filter_map(|line| line.split_once(' '))
-        .collect();
+/// Ids and texts of the files of all programs, in no order.
+fn files(dirs: &Dirs) -> Vec<(String, String)> {
     let mut known = HashSet::new();
-    let mut apps = Vec::new();
+    let mut files = Vec::new();
     for dir in &dirs.data {
         let root = dir.join("applications");
         let mut folders = vec![(root, String::new())];
@@ -239,12 +234,54 @@ fn apps(dirs: &Dirs, languages: &[String]) -> Vec<App> {
                     && known.insert(id.clone())
                     && let Ok(text) = fs::read_to_string(entry.path())
                 {
-                    apps.extend(app(id, &text, languages, &aliases));
+                    files.push((id, text));
                 }
             }
         }
     }
-    apps
+    files
+}
+
+/// All programs, in no order.
+fn apps(dirs: &Dirs, languages: &[String]) -> Vec<App> {
+    let aliases = dirs.lines_about_types("aliases");
+    let aliases: HashMap<_, _> = aliases
+        .iter()
+        .filter_map(|line| line.split_once(' '))
+        .collect();
+    let files = files(dirs).into_iter();
+    let apps = files.filter_map(|(id, text)| app(id, &text, languages, &aliases));
+    apps.collect()
+}
+
+/// How the menu of the desktop starts a program, and its icon there.
+#[cfg(target_os = "linux")]
+pub struct Starter {
+    /// The program and its arguments, without those for files.
+    pub words: Vec<String>,
+    /// The name in the theme, or a path.
+    pub icon: String,
+    /// Whether the menu shows it.
+    pub is_shown: bool,
+}
+
+/// All programs with icons, in no order.
+#[cfg(target_os = "linux")]
+pub fn starters(dirs: &Dirs) -> Vec<Starter> {
+    let read = |(_, text): (String, String)| {
+        let mut groups = groups(&text);
+        let values = groups.remove("Desktop Entry")?;
+        let is = |key: &str| values.get(key).is_some_and(|value| value == "true");
+        let icon = values.get("Icon").filter(|icon| !icon.is_empty())?;
+        let is_program = values.get("Type").is_some_and(|kind| kind == "Application");
+        let (_, words) = launcher(&text, &[]).filter(|_| is_program && !is("Hidden"))?;
+        Some(Starter {
+            words,
+            icon: unescape(icon),
+            is_shown: !is("NoDisplay"),
+        })
+    };
+    files(dirs).into_iter().filter_map(read).collect()
 }
 
 fn app(id: String, text: &str, languages: &[String], aliases: &HashMap<&str, &str>) -> Option<App> {

@@ -468,7 +468,7 @@ impl App {
         }
         self.poll();
         let has_system_icons = self.settings.file_icons == FileIcons::System;
-        self.icons.show(has_system_icons);
+        self.icons.show_in_lists(has_system_icons);
         let settings = &self.settings;
         self.remarks
             .show(settings.file_hints && settings.system_hints);

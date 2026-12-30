@@ -1,6 +1,8 @@
 //! The page of the settings that changes the bar above the panes.
 
-use super::{bars, complaint, dialogs::field, icon_button, line, note};
+use super::{
+    bars, complaint, dialogs::field, icon_button, line, note, symbol::Symbol, toolbar as bar,
+};
 use crate::{
     i18n::t,
     keys::Command,
@@ -284,15 +286,7 @@ fn row(
         p.faint,
         Align::Center,
     );
-    let glyph = FontId::proportional(17.0);
-    line(
-        ui,
-        part(left + 26.0, left + 46.0),
-        symbol,
-        glyph,
-        p.dim,
-        Align::Center,
-    );
+    symbol.paint(ui, part(left + 26.0, left + 46.0), 17.0, p.dim);
     let color = if is_chosen { p.accent_text } else { p.text };
     let place = part(left + 56.0, right - 4.0);
     let shown = line(ui, place, &title, theme::medium(13.5), color, Align::Min);
@@ -323,9 +317,9 @@ fn row(
 }
 
 /// What to show for an item: icon, title and details.
-fn describe(item: &Item) -> (&'static str, String, String) {
+fn describe(item: &Item) -> (Symbol<'_>, String, String) {
     let (symbol, name) = kind(item);
-    let symbol = item.icon().unwrap_or(symbol);
+    let symbol = bar::symbol(item).unwrap_or(symbol.into());
     let title = item.title();
     let is_known = item.icon().is_some();
     match item {
@@ -416,8 +410,9 @@ fn details(ui: &mut Ui, id: Id, item: &mut Item, is_new: bool) -> Rect {
     if matches!(item, Item::Separator | Item::Space | Item::Unknown(_)) {
         return Rect::NOTHING;
     }
-    let usual = usual_icon(item);
-    let shown = item.icon();
+    let before = item.clone();
+    let without = without_icon(item);
+    let (usual, shown) = (bar::symbol(&without), bar::symbol(&before));
     let frame = Frame::new().inner_margin(Margin {
         left: 56,
         right: 8,
@@ -452,8 +447,8 @@ fn details(ui: &mut Ui, id: Id, item: &mut Item, is_new: bool) -> Rect {
     shown.response.rect
 }
 
-/// The icon of an item that has no other one.
-fn usual_icon(item: &Item) -> Option<&'static str> {
+/// The same item with the icon that it has if the user chooses none.
+fn without_icon(item: &Item) -> Item {
     let mut item = item.clone();
     match &mut item {
         Item::Command { icon, .. } | Item::Folder { icon, .. } | Item::Program { icon, .. } => {
@@ -461,14 +456,13 @@ fn usual_icon(item: &Item) -> Option<&'static str> {
         }
         Item::Separator | Item::Space | Item::Unknown(_) => {}
     }
-    item.icon()
+    item
 }
 
-fn choose_icon(ui: &mut Ui, chosen: &mut String, usual: &'static str, shown: &'static str) {
+fn choose_icon(ui: &mut Ui, chosen: &mut String, usual: Symbol, shown: Symbol) {
     const PER_ROW: usize = 9;
     ui.horizontal(|ui| {
-        let label = (RichText::new(shown).size(18.0), t().choose_icon);
-        let button = ui.add(Button::new(label));
+        let button = shown.button(ui, 18.0, |symbol| Button::new((symbol, t().choose_icon)));
         Popup::menu(&button).show(|ui| {
             bars::long_menu(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::splat(2.0);

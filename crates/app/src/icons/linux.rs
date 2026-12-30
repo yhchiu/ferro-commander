@@ -1,9 +1,10 @@
 //! Icons from the theme of the desktop.
 
 mod chosen;
+mod programs;
 mod theme;
 
-use self::theme::Theme;
+use self::{programs::Programs, theme::Theme};
 use super::{Look, Provider, Style, Type};
 use crate::{
     picture,
@@ -15,6 +16,9 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
 };
+
+/// In front of names of icons for programs, which have themes of their own here.
+const PROGRAM: &str = "program:";
 
 /// More than any icon needs to be read, in bytes.
 const MEMORY: u64 = 64 << 20;
@@ -30,6 +34,10 @@ pub struct Themes {
     others: [HashMap<String, String>; 2],
     /// The theme of the desktop, and those that have what it does not have.
     themes: Vec<Theme>,
+    /// Folders with programs that need no path.
+    search: Vec<PathBuf>,
+    /// Icons of programs, as soon as somebody wants one.
+    programs: Option<Programs>,
 }
 
 impl Themes {
@@ -38,18 +46,27 @@ impl Themes {
         let home = env::var_os("HOME").map(|home| Path::new(&home).join(".icons"));
         let shared = dirs.data.iter().map(|dir| dir.join("icons"));
         let places = home.into_iter().chain(shared).collect();
-        Self::read(dirs, places, chosen::names)
+        let search = env::var_os("PATH").unwrap_or_default();
+        let search = env::split_paths(&search).collect();
+        Self::read(dirs, places, chosen::names, search)
     }
 
-    fn read(dirs: Dirs, places: Vec<PathBuf>, choose: fn(&Dirs) -> Vec<String>) -> Self {
+    fn read(
+        dirs: Dirs,
+        places: Vec<PathBuf>,
+        choose: fn(&Dirs) -> Vec<String>,
+        search: Vec<PathBuf>,
+    ) -> Self {
         let names = choose(&dirs);
         Self {
             types: Types::read(&dirs),
             others: ["icons", "generic-icons"].map(|name| dirs.values_of_types(name)),
-            themes: theme::with_parents(&places, &names),
+            themes: theme::with_parents(&places, &names, theme::FILES),
             dirs,
             places,
             choose,
+            search,
+            programs: None,
         }
     }
 
@@ -99,19 +116,42 @@ impl Provider for Themes {
         None
     }
 
+    fn of_program(&mut self, words: &[String]) -> Option<String> {
+        let programs = self.programs.get_or_insert_with(|| {
+            let names = (self.choose)(&self.dirs);
+            Programs::read(&self.dirs, &self.search, &self.places, &names)
+        });
+        Some(format!("{PROGRAM}{}", programs.icon(words)?))
+    }
+
     fn draw(&mut self, icon: &str, style: Style) -> Option<ColorImage> {
-        let (theme, name) = icon.split_once('/')?;
-        let theme = self.themes.get(theme.parse::<usize>().ok()?)?;
-        theme.files(name, style.pixels).find_map(|file| {
+        let draw = |file: PathBuf| {
             let data = with_color_of_texts(fs::read(file).ok()?, style.text);
             let picture = picture::decode(&data, style.pixels, MEMORY).ok()?;
             Some(picture::to_egui(&picture.pixels))
-        })
+        };
+        let icon_of_program = icon.strip_prefix(PROGRAM);
+        let icon = icon_of_program.unwrap_or(icon);
+        if icon.starts_with('/') {
+            return draw(icon.into());
+        }
+        let (theme, name) = icon.split_once('/')?;
+        let theme = theme.parse().ok()?;
+        match icon_of_program {
+            Some(_) => {
+                let programs = self.programs.as_ref()?;
+                programs.files(theme, name, style.pixels).find_map(draw)
+            }
+            None => {
+                let theme: &Theme = self.themes.get(theme)?;
+                theme.files(name, style.pixels).find_map(draw)
+            }
+        }
     }
 
     fn refresh(&mut self) {
         let (dirs, places) = (self.dirs.clone(), self.places.clone());
-        *self = Self::read(dirs, places, self.choose);
+        *self = Self::read(dirs, places, self.choose, self.search.clone());
     }
 }
 
@@ -219,7 +259,8 @@ mod tests {
             desktops: Vec::new(),
         };
         let places = dirs.data.iter().map(|dir| dir.join("icons")).collect();
-        let themes = Themes::read(dirs, places, names);
+        let search = vec![root.join("bin")];
+        let themes = Themes::read(dirs, places, names, search);
         Sample { folder, themes }
     }
 
@@ -333,6 +374,45 @@ mod tests {
         assert_eq!(sample.draw(&icon, 32), None);
         assert_eq!(sample.draw("0/no such icon", 32), None);
         assert_eq!(sample.draw("7/text-plain", 32), None);
+    }
+
+    #[test]
+    fn programs_have_the_icon_of_their_entry() {
+        let sample = |main: &str, color: [u8; 3]| {
+            let entry = "[Desktop Entry]\nType=Application\nName=Paint\nExec=paint %U\nIcon=";
+            let theme = theme("");
+            let files = [
+                ("system/icons/hicolor/index.theme", theme.into_bytes()),
+                ("system/icons/hicolor/16/actions/brush.png", png(16, color)),
+                (
+                    "system/applications/paint.desktop",
+                    format!("{entry}brush").into(),
+                ),
+                ("bin/paint", Vec::new()),
+                (main, Vec::new()),
+            ];
+            sample(|_| Vec::new(), &files)
+        };
+        let words = ["paint", "a.png"].map(str::to_owned);
+        // Even if the desktop has no theme, as the types of files show
+        let mut sample = sample("system/icons/x", RED);
+        assert_eq!(sample.themes.of_type(&Type::Folder).icon, None);
+        let icon = sample.themes.of_program(&words).unwrap();
+        assert_eq!(sample.draw(&icon, 16), Some((16, RED)));
+
+        // Another program with an icon of its own takes the place of the first one.
+        let root = sample.folder.path().to_owned();
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=x\nExec=paint\nIcon={}\n",
+            root.join("own.png").display()
+        );
+        write(&root, "own.png", png(32, BLUE));
+        write(&root, "user/applications/paint.desktop", entry);
+        assert_eq!(sample.themes.of_program(&words).unwrap(), icon);
+        sample.themes.refresh();
+        let icon = sample.themes.of_program(&words).unwrap();
+        assert_eq!(sample.draw(&icon, 16), Some((16, BLUE)));
+        assert_eq!(sample.themes.of_program(&["other".to_owned()]), None);
     }
 
     #[test]
