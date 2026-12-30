@@ -77,6 +77,19 @@ pub fn open(path: &Path) -> io::Result<()> {
     open_in(path.as_os_str(), path.parent().unwrap_or(root))
 }
 
+/// How long after a click another one makes it a double click, in seconds.
+pub fn double_click_time() -> f64 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+        // SAFETY: only reads a setting.
+        f64::from(unsafe { GetDoubleClickTime() }) / 1000.0
+    }
+    // Each desktop has its own setting for it.
+    #[cfg(not(windows))]
+    0.5
+}
+
 /// Opens a page in the browser.
 pub fn browse(address: &str) -> io::Result<()> {
     open_in(OsStr::new(address), &std::env::temp_dir())

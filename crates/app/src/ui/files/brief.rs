@@ -1,6 +1,6 @@
 //! Only the names, in as many columns as fit.
 
-use super::{CLOUD, ICON, PADDING, name, row_height};
+use super::{CLOUD, ICON, Name, PADDING, name, row_height};
 use crate::{
     format,
     grid::{Flow, Grid},
@@ -40,9 +40,8 @@ pub fn name_place(cell: Rect, end: f32) -> Rect {
     Rect::from_x_y_ranges(left..=right, cell.y_range())
 }
 
-/// Returns whether the name is cut.
-pub fn draw(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> bool {
-    name(ui, area.shrink2(vec2(PADDING, 0.0)), tab, row, is_marked).1
+pub fn draw(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> Name {
+    name(ui, area.shrink2(vec2(PADDING, 0.0)), tab, row, is_marked)
 }
 
 #[cfg(test)]

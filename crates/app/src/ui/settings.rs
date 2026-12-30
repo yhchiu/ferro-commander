@@ -348,6 +348,7 @@ fn list(ui: &mut Ui, id: Id, settings: &mut Settings, sources: Sources, acts: &m
         let system = &mut settings.system_hints;
         ui.add_enabled_ui(has_hints, |ui| ui.checkbox(system, t().system_hints));
     }
+    ui.checkbox(&mut settings.rename_with_click, t().rename_with_click);
     ui.separator();
     fields(ui, |ui| {
         let columns = COLUMNS.map(|(column, _)| (column, column_title(column)));

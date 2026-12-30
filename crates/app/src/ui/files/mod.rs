@@ -4,6 +4,7 @@
 //! mouse. A view says how its items are arranged and draws what is in them.
 
 pub mod about;
+pub mod again;
 mod brief;
 mod details;
 mod gallery;
@@ -156,8 +157,17 @@ fn title_menu(response: &Response, side: usize, acts: &mut Vec<Act>) {
     response.context_menu(|ui| super::bars::command_item(ui, Command::UsualOrder, acts));
 }
 
-/// Icon and name of an item. Returns where the name is and whether it is cut.
-fn name(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> (Rect, bool) {
+/// The name of an item on the screen.
+struct Name {
+    /// Where its letters are.
+    place: Rect,
+    /// Where the signs end that belong to it.
+    end: f32,
+    is_cut: bool,
+}
+
+/// Icon and name of an item.
+fn name(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> Name {
     let p = palette(ui);
     let icon_area = Rect::from_min_size(area.min, vec2(18.0, area.height()));
     let area = area.with_min_x(area.left() + ICON);
@@ -167,7 +177,12 @@ fn name(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> (Rect, boo
             let glyph = FontId::proportional(16.0);
             let up = icon::ARROW_BEND_LEFT_UP;
             line(ui, icon_area, up, glyph, p.dim, Align::Center);
-            return line_or_cut(ui, area, "..", font, p.dim, Align::Min);
+            let (place, is_cut) = line_or_cut(ui, area, "..", font, p.dim, Align::Min);
+            return Name {
+                place,
+                end: place.right(),
+                is_cut,
+            };
         }
         Row::Entry(entry) => entry,
     };
@@ -179,15 +194,16 @@ fn name(ui: &Ui, area: Rect, tab: &Tab, row: Row, is_marked: bool) -> (Rect, boo
     } else {
         (p.text.gamma_multiply(faded), font)
     };
-    let (mut place, is_cut) = line_or_cut(ui, area, &format::name(entry), font, color, Align::Min);
+    let (place, is_cut) = line_or_cut(ui, area, &format::name(entry), font, color, Align::Min);
+    let mut end = place.right();
     if entry.online_only {
         let sign =
             Rect::from_x_y_ranges(place.right() + 6.0..=place.right() + CLOUD, area.y_range());
         let font = FontId::proportional(13.0);
         line(ui, sign, icon::CLOUD, font, p.dim, Align::Min);
-        place.max.x = sign.right();
+        end = sign.right();
     }
-    (place, is_cut)
+    Name { place, end, is_cut }
 }
 
 /// What the list needs besides its tab.
@@ -254,6 +270,8 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     }
 
     about::watch_keys(ui);
+    let is_ready = list.is_active && !list.has_menu && tab.naming.is_none();
+    again::watch(ui, side, is_ready);
     let view = tab.view();
     let area = beside_bar(area, tab, settings);
     let grid = match view {
@@ -303,6 +321,7 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
                 ui.scroll_to_rect(place(tab.cursor()), None);
             }
         });
+    again::wait(ui, tab, is_ready, list.acts);
     // Dropping between the items means this folder.
     if let Some(dragged) = background.dnd_release_payload::<Dragged>() {
         list.acts.push(Act::Dropped(dragged, tab.location.clone()));
@@ -377,7 +396,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
             .rect_stroke(shape, radius, stroke, StrokeKind::Inside);
     }
 
-    let is_cut = match tab.view() {
+    let shown = match tab.view() {
         View::Details => details::draw(ui, area, tab, columns, row, is_marked),
         View::Brief => brief::draw(ui, area, tab, row, is_marked),
         View::Thumbnails => gallery::draw(ui, area, tab, row, is_marked, list.thumbnails, settings),
@@ -388,7 +407,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
             if !list.has_menu
                 && tab.naming.is_none()
                 && about::is_resting(ui, &response)
-                && let Some(mut hint) = Hint::new(tab, item, is_cut, settings.file_hints) =>
+                && let Some(mut hint) = Hint::new(tab, item, shown.is_cut, settings.file_hints) =>
         {
             response.on_hover_ui(|ui| {
                 if settings.file_hints
@@ -433,7 +452,12 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
         drag_hint(ui, tab);
     }
     if response.clicked() && !list.has_menu {
+        let is_again = settings.rename_with_click
+            && again::is_meant(ui, side, tab, index, shown.place, &response);
         tab.click(index, modifiers.command, modifiers.shift);
+        if is_again {
+            again::begin(ui, tab, index);
+        }
         acts.push(Act::Activate(side));
     }
     if response.double_clicked() {

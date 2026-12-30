@@ -1,6 +1,6 @@
 //! The list with one item per row and a column for each detail.
 
-use super::{ICON, PADDING, name, row_height, title};
+use super::{ICON, Name, PADDING, name, row_height, title};
 use crate::{
     app::Act,
     columns::{self, ALWAYS, Columns, Field, Place, Width, Widths},
@@ -115,16 +115,15 @@ pub fn name_place(row: Rect, columns: &Columns) -> Rect {
     name.with_min_x(name.left() + ICON - 5.0)
 }
 
-/// Returns whether the name is cut.
-pub fn draw(ui: &Ui, area: Rect, tab: &Tab, columns: &Columns, row: Row, is_marked: bool) -> bool {
+pub fn draw(ui: &Ui, area: Rect, tab: &Tab, columns: &Columns, row: Row, is_marked: bool) -> Name {
     let p = palette(ui);
     let name_area = Rect::from_x_y_ranges(columns.name, area.y_range());
-    let (name, mut is_cut) = name(ui, name_area, tab, row, is_marked);
+    let mut name = name(ui, name_area, tab, row, is_marked);
     let Row::Entry(entry) = row else {
-        return is_cut;
+        return name;
     };
     if let Some(target) = &entry.link_target {
-        let rest = name_area.with_min_x(name.right() + 6.0);
+        let rest = name_area.with_min_x(name.end + 6.0);
         if rest.width() > 40.0 {
             let text = format!("{} {target}", icon::ARROW_RIGHT);
             let font = FontId::proportional(12.0);
@@ -149,9 +148,9 @@ pub fn draw(ui: &Ui, area: Rect, tab: &Tab, columns: &Columns, row: Row, is_mark
         };
         let font = FontId::proportional(12.5);
         let (_, is_short) = line_or_cut(ui, area, &text, font, color, place.field.align);
-        is_cut |= is_short && place.field.column == Column::Folder;
+        name.is_cut |= is_short && place.field.column == Column::Folder;
     }
-    is_cut
+    name
 }
 
 #[cfg(test)]

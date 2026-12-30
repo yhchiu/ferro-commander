@@ -8,7 +8,10 @@ use crate::{
     pane,
     settings::View,
     source::{Item, Progress, Source, follow},
-    ui::{files::naming::Naming, viewer::Series},
+    ui::{
+        files::{again::Again, naming::Naming},
+        viewer::Series,
+    },
     visits::Visit,
 };
 use egui::Context;
@@ -152,6 +155,8 @@ pub struct Tab {
     pub reveal: bool,
     /// A name that the user is changing in the list.
     pub naming: Option<Naming>,
+    /// A click that may lead to it
+    pub again: Option<Again>,
     /// What the user calls this tab. Empty for the name of the folder.
     pub label: String,
     /// Whether it stays in its folder and cannot be closed.
@@ -204,6 +209,7 @@ impl Tab {
             is_loaded: false,
             reveal: true,
             naming: None,
+            again: None,
             label: String::new(),
             is_locked: false,
             grid: Grid::default(),
@@ -1102,6 +1108,27 @@ impl Tab {
         self.marked.contains(&*item.key())
     }
 
+    /// Whether the user has chosen the item of a row, and nothing else. The cursor alone does
+    /// not say that, since it is always somewhere.
+    pub fn is_only_choice(&self, row: usize) -> bool {
+        let Some(Row::Entry(item)) = self.row(row) else {
+            return false;
+        };
+        match (&self.start, self.marked.len()) {
+            (Some(start), 0) => {
+                let is_here = start.key.as_ref().is_some_and(|key| *key == item.key());
+                row == self.cursor && start.is_choice && is_here
+            }
+            (_, 1) => self.is_marked(item),
+            _ => false,
+        }
+    }
+
+    /// Whether names can change here, as far as it is known.
+    pub fn can_rename(&self) -> bool {
+        self.location.fs.caps().has(Caps::WRITE)
+    }
+
     pub fn marked_count(&self) -> usize {
         self.marked.len()
     }
@@ -1484,6 +1511,31 @@ mod tests {
                 assert_eq!(marks(&tab), expected, "click {index} of {clicks:?}");
             }
         }
+    }
+
+    #[test]
+    fn only_the_user_chooses() {
+        let (_folder, mut tab) = sample();
+        let choice = |tab: &Tab| {
+            let rows = (0..tab.row_count()).filter(|&row| tab.is_only_choice(row));
+            rows.map(|row| row.to_string()).collect::<String>()
+        };
+        // The row above can be chosen, but is no item.
+        tab.click(0, false, false);
+        assert_eq!(choice(&tab), "");
+        tab.click(1, false, false);
+        assert_eq!(choice(&tab), "1");
+        tab.move_cursor(2, false);
+        assert_eq!(choice(&tab), "2");
+        // Something else moves the cursor.
+        tab.set_cursor(1);
+        assert_eq!(choice(&tab), "");
+        tab.click(1, true, false);
+        assert_eq!(choice(&tab), "1", "it is marked");
+        tab.click(2, true, false);
+        assert_eq!(choice(&tab), "", "it is not the only one");
+        tab.unmark_all();
+        assert_eq!(choice(&tab), "");
     }
 
     #[test]

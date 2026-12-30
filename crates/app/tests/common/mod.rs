@@ -1145,6 +1145,13 @@ impl Window {
         self.settle();
     }
 
+    /// Another window comes to the front, or this one again.
+    pub fn focus(&mut self, is_in_front: bool) {
+        self.harness.input_mut().focused = is_in_front;
+        self.harness.event(egui::Event::WindowFocused(is_in_front));
+        self.step();
+    }
+
     pub fn hover(&mut self, at: egui::Pos2) {
         self.harness.hover_at(at);
         self.step();

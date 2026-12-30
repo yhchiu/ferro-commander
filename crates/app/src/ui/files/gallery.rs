@@ -1,6 +1,6 @@
 //! Pictures of the files with their names below.
 
-use super::icons::large_icon;
+use super::{Name, icons::large_icon};
 use crate::{
     format,
     grid::{Flow, Grid},
@@ -51,7 +51,6 @@ pub fn name_place(cell: Rect, settings: &Settings) -> Rect {
     place.shrink2(vec2(PADDING, 0.0))
 }
 
-/// Returns whether the name is cut.
 pub fn draw(
     ui: &Ui,
     area: Rect,
@@ -60,7 +59,7 @@ pub fn draw(
     is_marked: bool,
     thumbnails: &mut Thumbnails,
     settings: &Settings,
-) -> bool {
+) -> Name {
     let p = palette(ui);
     let size = settings.thumbnail_size.points();
     let place = Rect::from_center_size(
@@ -117,8 +116,8 @@ fn icon_size(size: f32) -> f32 {
     (size * 0.55).min(72.0)
 }
 
-/// Writes a name in two lines at most. Returns whether it is cut.
-fn name(ui: &Ui, area: Rect, text: &str, color: Color32, is_marked: bool) -> bool {
+/// Writes a name in two lines at most.
+fn name(ui: &Ui, area: Rect, text: &str, color: Color32, is_marked: bool) -> Name {
     let font = if is_marked {
         theme::medium(12.5)
     } else {
@@ -132,9 +131,14 @@ fn name(ui: &Ui, area: Rect, text: &str, color: Color32, is_marked: bool) -> boo
         ..Default::default()
     };
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-    let is_cut = galley.elided;
+    let place = galley.rect.translate(area.center_top().to_vec2());
+    let name = Name {
+        place,
+        end: place.right(),
+        is_cut: galley.elided,
+    };
     ui.painter().galley(area.center_top(), galley, color);
-    is_cut
+    name
 }
 
 #[cfg(test)]

@@ -189,6 +189,8 @@ pub struct Settings {
     pub file_hints: bool,
     /// Also what the system says, which has to open the file for that.
     pub system_hints: bool,
+    /// Whether a click on the name of the chosen item changes the name.
+    pub rename_with_click: bool,
     /// How lists are sorted until the user changes it.
     #[serde(deserialize_with = "orders::read_if_known")]
     pub usual_order: Order,
@@ -310,6 +312,7 @@ impl Default for Settings {
             compact: false,
             file_hints: true,
             system_hints: true,
+            rename_with_click: true,
             usual_order: Order::default(),
             keep_window: true,
             keep_orders: true,

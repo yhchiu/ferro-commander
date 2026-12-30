@@ -740,6 +740,7 @@ texts! {
     icons_system: "Those of the system", "系統的圖示";
     compact: "Narrow rows", "緊湊的列高";
     system_hints: "Also what the system says, such as the author of a document", "包含系統提供的資訊，例如文件的作者";
+    rename_with_click: "Rename with a second click on the name", "再點一下名稱即可重新命名";
     file_hints: "Show details when the mouse rests on a file", "滑鼠停在檔案上時顯示詳細資訊";
     thumbnail_size: "Size of thumbnails", "縮圖大小";
     size_small: "Small", "小";

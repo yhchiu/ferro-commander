@@ -202,6 +202,7 @@ fn the_memory_for_orders_can_be_turned_off_and_cleared() {
     assert_eq!(window.names(0), BY_SIZE, "what was known is still there");
 
     settings(&mut window);
+    window.scroll("Remember the order of each folder", 300.0);
     window.click("Forget all of them (1)");
     assert!(window.has("Forget all of them (0)"));
     window.picture("settings-orders");

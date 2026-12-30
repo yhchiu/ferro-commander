@@ -359,7 +359,10 @@ impl App {
         Dragging::install(context, options.pointer);
         context.set_theme(egui::ThemePreference::from(settings.theme));
         // Its steps would be others.
-        context.options_mut(|options| options.zoom_with_keyboard = false);
+        context.options_mut(|options| {
+            options.zoom_with_keyboard = false;
+            options.input_options.max_double_click_delay = system::double_click_time();
+        });
         settings.zoom = Zoom::To(settings.zoom).apply(zoom::INTERFACE, 1.0);
         context.set_zoom_factor(settings.zoom);
         settings.text_zoom = Zoom::To(settings.text_zoom).apply(zoom::TEXTS, 1.0);
