@@ -24,7 +24,9 @@ fn is_possible(command: Command, tab: &Tab) -> bool {
         Command::View | Command::Rename => current.is_some(),
         Command::Edit => current.is_some() && !is_folder,
         // Other programs get copies of files, but not of folders.
-        Command::OpenWith => current.is_some() && (!is_folder || tab.is_known_to_others(current)),
+        Command::OpenUsual | Command::OpenWith => {
+            current.is_some() && (!is_folder || tab.is_known_to_others(current))
+        }
         Command::Terminal => tab.is_known_to_others(None),
         Command::Pack
         | Command::Extract
@@ -67,6 +69,7 @@ pub type Items = &'static [Option<Command>];
 
 const ITEM: Items = &[
     Some(Command::Open),
+    Some(Command::OpenUsual),
     Some(Command::OpenWith),
     Some(Command::OpenOther),
     Some(Command::View),
@@ -108,11 +111,21 @@ const FOLDER: Items = &[
     Some(Command::Terminal),
 ];
 
-pub fn menu_items(ui: &mut Ui, menu: PaneMenu, tab: &Tab, acts: &mut Vec<Act>) {
+/// `is_for_viewer` tells whether the item opens there, so that there must be another way to its
+/// program.
+pub fn menu_items(
+    ui: &mut Ui,
+    menu: PaneMenu,
+    tab: &Tab,
+    is_for_viewer: bool,
+    acts: &mut Vec<Act>,
+) {
     let entries = match menu {
         PaneMenu::Item => ITEM,
         PaneMenu::Folder => FOLDER,
     };
+    let entries = entries.iter().copied();
+    let entries = entries.filter(|entry| *entry != Some(Command::OpenUsual) || is_for_viewer);
     items(ui, entries, |command| is_possible(command, tab), acts);
 }
 
@@ -136,12 +149,17 @@ pub fn long_menu_above(ui: &mut Ui, rest: f32, content: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn items(ui: &mut Ui, items: Items, is_possible: impl Fn(Command) -> bool, acts: &mut Vec<Act>) {
+fn items(
+    ui: &mut Ui,
+    items: impl IntoIterator<Item = Option<Command>>,
+    is_possible: impl Fn(Command) -> bool,
+    acts: &mut Vec<Act>,
+) {
     ui.spacing_mut().item_spacing.y = 2.0;
     for item in items {
         match item {
             Some(command) => {
-                ui.add_enabled_ui(is_possible(*command), |ui| command_item(ui, *command, acts));
+                ui.add_enabled_ui(is_possible(command), |ui| command_item(ui, command, acts));
             }
             None => {
                 ui.separator();
@@ -152,6 +170,7 @@ fn items(ui: &mut Ui, items: Items, is_possible: impl Fn(Command) -> bool, acts:
 
 const FILES: Items = &[
     Some(Command::Open),
+    Some(Command::OpenUsual),
     Some(Command::OpenWith),
     Some(Command::View),
     Some(Command::Edit),
@@ -288,7 +307,7 @@ pub fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
         for (symbol, title, entries) in menus() {
             let label = (RichText::new(symbol).size(16.0), format!(" {title}"));
             ui.menu_button(label, |ui| {
-                long_menu(ui, |ui| items(ui, entries, |_| true, acts))
+                long_menu(ui, |ui| items(ui, entries.iter().copied(), |_| true, acts))
             });
         }
         ui.separator();

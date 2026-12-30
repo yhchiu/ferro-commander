@@ -18,6 +18,7 @@ use crate::{
     plugins::{Found, State},
     settings::{FileIcons, ProxyKind, Settings, Theme, ThumbnailSize},
     theme::{self, palette},
+    viewable::EXCEPTIONS,
 };
 use egui::{
     Align, Context, CornerRadius, DragValue, EventFilter, FontId, Id, Key, Label, Layout, Rect,
@@ -413,6 +414,25 @@ fn operations(ui: &mut Ui, id: Id, settings: &mut Settings) {
 }
 
 fn programs(ui: &mut Ui, id: Id, settings: &mut Settings) {
+    ui.checkbox(&mut settings.open_in_viewer, t().open_in_viewer);
+    note(ui, t().open_in_viewer_note);
+    ui.add_enabled_ui(settings.open_in_viewer, |ui| {
+        let exceptions = &mut settings.viewer_exceptions;
+        fields(ui, |ui| {
+            field(
+                ui,
+                id.with("exceptions"),
+                t().viewer_exceptions,
+                exceptions,
+                false,
+                None,
+            );
+        });
+        if exceptions != EXCEPTIONS && ui.button(t().usual_values).clicked() {
+            EXCEPTIONS.clone_into(exceptions);
+        }
+    });
+    ui.separator();
     fields(ui, |ui| {
         let programs = [
             (t().viewer_program, &mut settings.viewer),

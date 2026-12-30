@@ -7,11 +7,12 @@ use crate::{
     keys,
     orders::{self, Order},
     toolbar::{self, Item},
+    viewable,
     visits::Visit,
 };
-use ferro_core::{jobs::CopyOptions, rename::Rule};
+use ferro_core::{jobs::CopyOptions, pattern::Pattern, rename::Rule};
 use ferro_plugin::{Field, FieldKind, FileType, Text};
-use ferro_vfs::VPath;
+use ferro_vfs::{Entry, VPath};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -223,6 +224,10 @@ pub struct Settings {
     /// Command lines of programs to look at files and to change them. Empty for
     /// what this program can do itself.
     pub viewer: String,
+    /// Whether files open there if it can show them.
+    pub open_in_viewer: bool,
+    /// Patterns for files that open with the usual program nevertheless.
+    pub viewer_exceptions: String,
     pub editor: String,
     pub comparer: String,
     /// Command line of the terminal program. Empty for the usual one.
@@ -332,6 +337,8 @@ impl Default for Settings {
             thumbnail_cache: 200,
             server_thumbnails: false,
             viewer: String::new(),
+            open_in_viewer: false,
+            viewer_exceptions: viewable::EXCEPTIONS.to_owned(),
             editor: String::new(),
             comparer: String::new(),
             terminal: String::new(),
@@ -368,6 +375,15 @@ impl Settings {
             follow_links: false,
             overwrite: false,
         }
+    }
+
+    /// Whether a file opens in the viewer instead of the usual program.
+    pub fn prefers_viewer(&self, entry: &Entry) -> bool {
+        let exceptions = self.viewer_exceptions.trim();
+        // An empty pattern is for everything.
+        let is_exception =
+            || !exceptions.is_empty() && Pattern::new(exceptions).matches(&entry.name);
+        self.open_in_viewer && viewable::is_viewable(entry) && !is_exception()
     }
 
     pub fn toolbar_items(&self) -> &[Item] {
@@ -700,6 +716,8 @@ mod tests {
         let settings: Settings = storage.load("s.json");
         assert!(settings.compact && settings.sidebar);
         assert_eq!(settings.last_renaming, None);
+        assert!(!settings.open_in_viewer);
+        assert_eq!(settings.viewer_exceptions, viewable::EXCEPTIONS);
         // Nothing is written about what was not used so far.
         storage.save("s.json", &settings).unwrap();
         assert!(!fs::read_to_string(&file).unwrap().contains("last_renaming"));

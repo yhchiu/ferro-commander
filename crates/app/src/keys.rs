@@ -37,6 +37,7 @@ macro_rules! commands {
 
 commands! {
     Open: cmd_open, icon::ARROW_SQUARE_OUT;
+    OpenUsual: cmd_open_usual, icon::APP_WINDOW;
     OpenWith: cmd_open_with, icon::SQUARES_FOUR;
     Pack: cmd_pack, icon::BOX_ARROW_DOWN;
     Extract: cmd_extract, icon::BOX_ARROW_UP;

@@ -53,6 +53,11 @@ pub trait Provider: Send + Sync {
     /// `window` is the number of the one below it.
     fn ask(&self, file: &Path, window: Option<usize>) -> io::Result<()>;
 
+    /// Opens a file with the usual program for it.
+    fn open(&self, file: &Path) -> io::Result<()> {
+        crate::system::open(file)
+    }
+
     /// Opens a page in the browser.
     fn browse(&self, address: &str) -> io::Result<()> {
         crate::system::browse(address)

@@ -126,6 +126,8 @@ pub struct FakePrograms {
     pub asked: Mutex<Option<Vec<PathBuf>>>,
     /// Pages in the browser, if there is one.
     pub pages: Mutex<Option<Vec<String>>>,
+    /// Files that were opened with their usual programs, if there are any.
+    pub opened: Mutex<Option<Vec<PathBuf>>>,
 }
 
 impl Default for FakePrograms {
@@ -135,6 +137,7 @@ impl Default for FakePrograms {
             started: Mutex::default(),
             asked: Mutex::new(Some(Vec::new())),
             pages: Mutex::new(Some(Vec::new())),
+            opened: Mutex::default(),
         }
     }
 }
@@ -190,6 +193,12 @@ impl programs::Provider for FakePrograms {
         let mut asked = self.asked.lock().unwrap();
         let asked = asked.as_mut().ok_or(io::ErrorKind::NotFound)?;
         asked.push(file.to_owned());
+        Ok(())
+    }
+    fn open(&self, file: &Path) -> io::Result<()> {
+        let mut opened = self.opened.lock().unwrap();
+        let opened = opened.as_mut().ok_or(io::ErrorKind::NotFound)?;
+        opened.push(file.to_owned());
         Ok(())
     }
     fn browse(&self, address: &str) -> io::Result<()> {

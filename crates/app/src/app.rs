@@ -2109,6 +2109,9 @@ impl App {
             pane.go(place, None, &context);
         } else if self.archives.is_archive(&entry.name) {
             pane.go(self.archives.contents(place), None, &context);
+        } else if self.settings.prefers_viewer(&entry) {
+            let series = tab.series();
+            self.act(Act::View(series));
         } else {
             self.open_with(place, Program::Usual);
         }
@@ -2168,7 +2171,7 @@ impl App {
     fn start_with(&mut self, path: &Path, program: &Program) {
         match program {
             Program::Usual => {
-                if let Err(error) = system::open(path) {
+                if let Err(error) = self.programs.open(path) {
                     self.report_unopened(path, &error.into());
                 }
             }
@@ -2355,6 +2358,15 @@ impl App {
                 if let Some(archive) = self.archives.with_options(&at.fs) {
                     let form = ArchiveOptions::new(at, &archive);
                     self.open_dialog(Dialog::ArchiveOptions(form));
+                }
+            }
+            Command::OpenUsual => {
+                let tab = self.tab();
+                let known =
+                    |item: &&Item| !item.kind.is_dir_like() || tab.is_known_to_others(Some(item));
+                let place = tab.current().filter(known).map(|item| tab.place(item));
+                if let Some(place) = place {
+                    self.open_with(place, Program::Usual);
                 }
             }
             Command::OpenWith => {

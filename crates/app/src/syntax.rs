@@ -231,6 +231,12 @@ fn detect(name: &str, text: &str) -> Option<&'static SyntaxReference> {
     syntax.filter(|syntax| !is_plain(syntax))
 }
 
+/// Whether there is a language whose files have this name or this ending.
+pub fn is_known(name: &str) -> bool {
+    let syntax = SYNTAXES.find_syntax_by_extension(name);
+    syntax.is_some_and(|syntax| !is_plain(syntax))
+}
+
 fn is_plain(syntax: &SyntaxReference) -> bool {
     syntax.name == SYNTAXES.find_syntax_plain_text().name
 }

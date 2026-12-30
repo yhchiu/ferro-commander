@@ -471,7 +471,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
         tab.press(index);
         acts.push(Act::Activate(side));
     }
-    response.context_menu(|ui| item_menu(ui, side, tab, list.has_system_menu, acts));
+    response.context_menu(|ui| item_menu(ui, side, tab, list.has_system_menu, settings, acts));
 }
 
 /// Shows next to the pointer what is being dragged.
@@ -514,9 +514,18 @@ pub fn navigate(tab: &mut Tab, key: Key, modifiers: Modifiers) -> bool {
     true
 }
 
-fn item_menu(ui: &mut Ui, side: usize, tab: &Tab, has_system_menu: bool, acts: &mut Vec<Act>) {
+fn item_menu(
+    ui: &mut Ui,
+    side: usize,
+    tab: &Tab,
+    has_system_menu: bool,
+    settings: &Settings,
+    acts: &mut Vec<Act>,
+) {
     super::bars::long_menu(ui, |ui| {
-        super::bars::menu_items(ui, PaneMenu::Item, tab, acts);
+        let current = tab.current();
+        let is_for_viewer = current.is_some_and(|item| settings.prefers_viewer(item));
+        super::bars::menu_items(ui, PaneMenu::Item, tab, is_for_viewer, acts);
         let is_known = |item| tab.is_known_to_others(Some(item));
         if has_system_menu && tab.current().is_some_and(is_known) {
             ui.separator();
@@ -529,6 +538,6 @@ fn item_menu(ui: &mut Ui, side: usize, tab: &Tab, has_system_menu: bool, acts: &
 
 fn folder_menu(ui: &mut Ui, tab: &Tab, acts: &mut Vec<Act>) {
     super::bars::long_menu(ui, |ui| {
-        super::bars::menu_items(ui, PaneMenu::Folder, tab, acts)
+        super::bars::menu_items(ui, PaneMenu::Folder, tab, false, acts)
     });
 }

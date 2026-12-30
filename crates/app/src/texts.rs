@@ -19,6 +19,7 @@ texts! {
 
     // Commands
     cmd_open: "Open", "開啟";
+    cmd_open_usual: "Open with the usual program", "用預設程式開啟";
     cmd_open_with: "Open with…", "開啟方式…";
     cmd_pack: "Pack…", "壓縮…";
     cmd_extract: "Extract…", "解壓縮…";
@@ -790,6 +791,9 @@ texts! {
     editor_program: "Editor", "編輯器";
     compare_program: "Comparing files", "比較檔案";
     programs_note: "Empty fields mean what is built in, and the terminal of the system.", "留空時使用內建的功能，以及系統預設的終端機。";
+    open_in_viewer: "Open files in the viewer if it can show them", "檢視器支援的檔案優先用檢視器開啟";
+    open_in_viewer_note: "This is for pictures, Markdown, source code and other texts. The menu of such a file still has the usual program.", "適用於圖片、Markdown、原始碼與其他文字檔。這些檔案的右鍵選單仍可選擇用預設程式開啟。";
+    viewer_exceptions: "Except for", "例外";
     program_file_note: "The files are the last arguments, or stand where {file} or {files} is. Paths with spaces need quotation marks.", "檔案會加在指令的最後，或放在 {file} 或 {files} 的位置。含有空白的路徑請加引號。";
     proxy: "Proxy server", "代理伺服器";
     no_proxy: "None", "不使用";
