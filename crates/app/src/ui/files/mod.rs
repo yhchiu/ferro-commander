@@ -3,6 +3,7 @@
 //! What all views have in common is here: scrolling, the cursor, marks and the
 //! mouse. A view says how its items are arranged and draws what is in them.
 
+pub mod about;
 mod brief;
 mod details;
 mod gallery;

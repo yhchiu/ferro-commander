@@ -116,6 +116,26 @@ pub fn mode(mode: u32) -> String {
         .collect()
 }
 
+/// Attributes of Windows, with the letters that its Explorer has for them, like `RHA`.
+pub fn attributes(attributes: u32) -> String {
+    const LETTERS: [(u32, char); 12] = [
+        (0x1, 'R'),
+        (0x2, 'H'),
+        (0x4, 'S'),
+        (0x10, 'D'),
+        (0x20, 'A'),
+        (0x100, 'T'),
+        (0x200, 'P'),
+        (0x400, 'L'),
+        (0x800, 'C'),
+        (0x1000, 'O'),
+        (0x2000, 'I'),
+        (0x4000, 'E'),
+    ];
+    let set = LETTERS.iter().filter(|(bit, _)| attributes & bit != 0);
+    set.map(|(_, letter)| letter).collect()
+}
+
 /// A location the way the user would write it.
 pub fn location(location: &Location) -> String {
     if let Some(file) = location.file() {

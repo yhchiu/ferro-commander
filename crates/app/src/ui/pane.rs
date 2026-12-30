@@ -58,8 +58,13 @@ pub fn show(
     let has_filter_bar = shared.filtering == Some(side) || !tab.filter().is_empty();
     let mut rest = ui.available_rect_before_wrap();
     rest.min.y += files::HEADER;
-    let footer = rest.split_top_bottom_at_y(rest.bottom() - 30.0);
-    rest = footer.0;
+    let above_status = rest.split_top_bottom_at_y(rest.bottom() - 30.0);
+    rest = above_status.0;
+    // The brief view shows only names. A line of its own tells more about one item.
+    let mut about = Rect::NOTHING;
+    if tab.view() == View::Brief {
+        (rest, about) = rest.split_top_bottom_at_y(rest.bottom() - files::about::LINE);
+    }
     let (above, bar) = match has_filter_bar {
         true => rest.split_top_bottom_at_y(rest.bottom() - 38.0),
         false => (rest, Rect::NOTHING),
@@ -84,7 +89,15 @@ pub fn show(
         };
         files::list(ui, tab, list);
     });
-    ui.scope_builder(UiBuilder::new().max_rect(footer.1), |ui| status(ui, tab));
+    let lines = about.union(above_status.1);
+    ui.painter()
+        .hline(lines.x_range(), lines.top(), Stroke::new(1.0_f32, p.border));
+    if about.is_positive() {
+        // A bit closer to the line below it than to the list
+        let area = about.shrink2(vec2(12.0, 0.0)).translate(vec2(0.0, 3.0));
+        files::about::cursor_line(ui, area, tab);
+    }
+    status(ui, above_status.1, tab);
 
     // A folder that takes long
     if let Some((to, elapsed)) = tab.destination()
@@ -726,11 +739,9 @@ fn filter_bar(ui: &mut Ui, side: usize, tab: &mut Tab, acts: &mut Vec<Act>) {
     });
 }
 
-fn status(ui: &mut Ui, tab: &Tab) {
+/// The number of items and the free space.
+fn status(ui: &Ui, area: Rect, tab: &Tab) {
     let p = palette(ui);
-    let area = ui.max_rect();
-    ui.painter()
-        .hline(area.x_range(), area.top(), Stroke::new(1.0_f32, p.border));
     let mut area = area.shrink2(vec2(12.0, 0.0));
     let font = FontId::proportional(12.0);
     if let Some(space) = tab.space.filter(|space| space.total > 0) {
