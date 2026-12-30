@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, Window, zip};
+use common::{ALT, CTRL, Window, tar, zip};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
@@ -14,7 +14,7 @@ use ferro_vfs::{
 };
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::Path,
     process::Command,
     sync::{
@@ -443,6 +443,74 @@ fn the_pane_shows_how_far_the_copy_is() {
         assert!(!window.has(title));
         assert_eq!(window.names(0), CONTENTS, "{}", window.text());
     }
+}
+
+/// A packed archive in which every file needs all that comes before it.
+fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    packed.write_all(&tar(files)).unwrap();
+    packed.finish().unwrap()
+}
+
+const SLOW: &str = "Going back takes long, because temporary files may take at most 20.0 MB";
+
+#[test]
+fn the_user_knows_why_it_takes_long_to_go_back() {
+    let _alone = alone();
+    let little = Settings {
+        limit_temporary: true,
+        temporary_limit: 20,
+        ..settings()
+    };
+    let mut window = Window::with_settings(&[], little);
+    let files: [(&str, &[u8]); 3] = [
+        ("a.bin", &vec![1; 40 << 20]),
+        ("b.txt", b"second"),
+        ("c.txt", b"third"),
+    ];
+    fs::write(window.path("left/a.tar.gz"), tar_gz(&files)).unwrap();
+    window.press_with(CTRL, Key::R);
+    enter(&mut window, "a.tar.gz");
+    let count = |window: &Window| window.text().matches(SLOW).count();
+    let look = |window: &mut Window, name: &str, text: &str| {
+        window.select(name);
+        window.press(Key::F3);
+        assert!(window.has(text), "{}", window.text());
+    };
+    look(&mut window, "b.txt", "second");
+    assert_eq!(count(&window), 0);
+    window.press(Key::Escape);
+    for _ in 0..2 {
+        look(&mut window, "c.txt", "third");
+        window.press(Key::Escape);
+        look(&mut window, "b.txt", "second");
+        window.press(Key::Escape);
+    }
+    // In the list, and then in the viewer instead.
+    assert_eq!(count(&window), 1, "{}", window.text());
+    window.picture("slow-list");
+    look(&mut window, "b.txt", "second");
+    assert_eq!(count(&window), 1, "{}", window.text());
+    window.picture("slow-viewer");
+    window.press(Key::Escape);
+    // Only this archive is slow.
+    window.press(Key::Backspace);
+    assert_eq!(count(&window), 0, "{}", window.text());
+    enter(&mut window, "a.tar.gz");
+    assert_eq!(count(&window), 1);
+    window.click("Settings for temporary files");
+    window.click_check_box("Never more than");
+    window.press(Key::Escape);
+    assert_eq!(count(&window), 0, "{}", window.text());
+    let before = used();
+    for _ in 0..2 {
+        look(&mut window, "b.txt", "second");
+        window.press(Key::Escape);
+        look(&mut window, "c.txt", "third");
+        window.press(Key::Escape);
+    }
+    assert_eq!(count(&window), 0, "{}", window.text());
+    assert!(used() >= before + (40 << 20), "there is room now");
 }
 
 /// A disc with a text and so many megabytes.

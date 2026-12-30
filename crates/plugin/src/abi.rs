@@ -251,7 +251,10 @@ pub struct PluginTable {
         error: *mut Buffer,
     ) -> Status,
 
-    /// Reads up to `len` bytes. `done` is 0 at the end of the file only.
+    /// Reads up to `len` bytes. `done` is 0 at the end of the file only. If it takes long, a
+    /// plugin can fail with [`ferro_vfs::VfsError::INTERRUPTED`], and goes on when the host
+    /// calls this again. It must not do that if the host is older than version 1.9.4, which
+    /// means that there is no [`HostTable::temporary_folder`].
     pub read: unsafe extern "C" fn(
         stream: *mut c_void,
         data: *mut u8,
@@ -303,6 +306,12 @@ pub struct PluginTable {
             error: *mut Buffer,
         ) -> Status,
     >,
+
+    /// Removes a temporary file that only saves time, and that nobody has used for a while.
+    /// Returns 0 if there is none. The host calls this if there is no room for something
+    /// else, from any thread, also while this plugin waits for the answer. Exists since
+    /// version 1.9.4.
+    pub make_room: Option<unsafe extern "C" fn() -> u8>,
 }
 
 impl PluginTable {
@@ -399,6 +408,9 @@ mod tests {
         ERROR
     }
     unsafe extern "C" fn free(_: Buffer) {}
+    unsafe extern "C" fn make_room() -> u8 {
+        1
+    }
 
     /// Reads a table of which only the first `size` bytes exist.
     fn read_part(
@@ -420,6 +432,7 @@ mod tests {
             free,
             connect_asking: Some(asking),
             open_file: Some(open_file),
+            make_room: Some(make_room),
         };
         // Exactly as large, so that tools for finding wrong reads notice one more.
         let mut memory = vec![0u64; size.div_ceil(8)];
@@ -445,10 +458,14 @@ mod tests {
         let part = offset_of!(PluginTable, open_file);
         let plugin = read_part(part, part, ABI_VERSION).unwrap();
         assert!(plugin.connect_asking.is_some() && plugin.open_file.is_none());
+        // As in version 1.9.3.
+        let part = offset_of!(PluginTable, make_room);
+        let plugin = read_part(part, part, ABI_VERSION).unwrap();
+        assert!(plugin.open_file.is_some() && plugin.make_room.is_none());
 
         for size in [now, now + 64] {
             let plugin = read_part(size, size, ABI_VERSION).unwrap();
-            assert!(plugin.connect_asking.is_some() && plugin.open_file.is_some());
+            assert!(plugin.open_file.is_some() && plugin.make_room.is_some());
         }
         let refusal = |size, version| read_part(now, size, version).err().unwrap();
         assert_eq!(refusal(now, ABI_VERSION + 1), Some(ABI_VERSION + 1));

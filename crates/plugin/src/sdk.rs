@@ -88,7 +88,9 @@ pub unsafe fn entry<P: Plugin>(host: *const HostTable) -> *const PluginTable {
         HostLogger::install(&host);
         if let Some(room) = HostRoom::of(&host) {
             ferro_temporary::install(Arc::new(room));
+            // All of this is new in version 1.9.4.
             KNOWS_COPIES.store(true, Ordering::Relaxed);
+            serve::MAY_INTERRUPT.store(true, Ordering::Relaxed);
         }
     }
     &Exports::<P>::TABLE
@@ -284,6 +286,7 @@ impl<P: Plugin> Exports<P> {
         connect: Self::connect,
         connect_asking: Some(Self::connect_asking),
         open_file: Some(Self::open_file),
+        make_room: Some(Self::make_room),
         ..serve::TABLE
     };
 
@@ -295,6 +298,11 @@ impl<P: Plugin> Exports<P> {
                 Ok(())
             })
         }
+    }
+
+    unsafe extern "C" fn make_room() -> u8 {
+        let result = catch_unwind(ferro_temporary::make_room);
+        result.unwrap_or_default().into()
     }
 
     unsafe extern "C" fn connect(

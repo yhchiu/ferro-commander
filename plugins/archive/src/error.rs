@@ -4,7 +4,11 @@ use std::io;
 /// Unpacking fails for two reasons: the file cannot be read, which its file system
 /// explains, or its contents make no sense.
 pub fn unpacking_failed(error: io::Error) -> io::Error {
-    explain(error).into()
+    match error.kind() {
+        // This is not over yet.
+        io::ErrorKind::Interrupted => error,
+        _ => explain(error).into(),
+    }
 }
 
 pub fn needs_password() -> VfsError {

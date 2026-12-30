@@ -5,10 +5,12 @@
 //! their copy of this crate asks the program: [`install`] tells it how.
 
 mod file;
+mod spare;
 mod store;
 
 pub use file::{Counted, Folder, TemporaryFile};
-pub use store::{Choice, State, Store};
+pub use spare::{Spare, make_room, offer};
+pub use store::{Answer, Choice, State, Store};
 
 use ferro_vfs::Result;
 use std::{
@@ -23,7 +25,8 @@ pub trait Room: Send + Sync {
     fn folder(&self) -> Result<PathBuf>;
 
     /// Asks before so many bytes are written to such a folder. They count until they are
-    /// given back. Fails with [`ferro_vfs::ErrorKind::NoSpace`].
+    /// given back. Fails with [`ferro_vfs::ErrorKind::NoSpace`], if it does not help that
+    /// everything goes away that was [`offer`]ed.
     fn take(&self, folder: &Path, bytes: u64) -> Result<()>;
 
     /// Whether [`Room::take`] would work, for those who know how much it is going to be.

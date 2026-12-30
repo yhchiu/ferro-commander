@@ -2,10 +2,10 @@
 
 use crate::{
     Location,
-    streams::read_full,
+    streams::{read_full, unless},
     sync::{Pair, Side},
 };
-use ferro_vfs::VfsError;
+use ferro_vfs::{ErrorKind, VfsError};
 use std::{
     ops::Range,
     sync::{
@@ -98,11 +98,16 @@ fn compare(
     let mut streams = [open(Side::Left)?, open(Side::Right)?];
     let mut blocks = [vec![0; BLOCK], vec![0; BLOCK]];
     let mut start = 0;
-    while !stop.load(Ordering::Relaxed) {
+    let is_stopped = || stop.load(Ordering::Relaxed);
+    while !is_stopped() {
         let mut counts = [0; 2];
         for (index, side) in Side::BOTH.into_iter().enumerate() {
-            counts[index] = read_full(&mut streams[index], &mut blocks[index])
-                .map_err(|error| (side, error.into()))?;
+            let block = &mut blocks[index];
+            match read_full(&mut streams[index], block, &mut unless(is_stopped)) {
+                Ok(count) => counts[index] = count,
+                Err(error) if error.kind == ErrorKind::Cancelled && is_stopped() => return Ok(()),
+                Err(error) => return Err((side, error)),
+            }
         }
         let common = counts[0].min(counts[1]);
         let found = differences(&blocks[0][..common], &blocks[1][..common]);

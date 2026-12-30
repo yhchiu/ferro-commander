@@ -390,6 +390,10 @@ impl Page for Viewer {
             .show_inside(ui, |ui| self.sheet.body(ui, self.wrap, acts));
     }
 
+    fn place(&self) -> Option<&Location> {
+        Some(self.sheet.place())
+    }
+
     fn is_idle(&self) -> bool {
         !self.sheet.is_busy() && !self.near.iter().any(Sheet::is_busy)
     }

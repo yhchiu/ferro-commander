@@ -52,16 +52,19 @@ pub mod zoom;
 use self::symbol::Symbol;
 use crate::{
     app::Act,
+    format,
+    i18n::t,
     theme::{self, palette},
 };
 use egui::{
-    Align, Align2, Button, Color32, ComboBox, Context, CornerRadius, FontId, Id, Label, Rect,
-    Response, RichText, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
+    Align, Align2, Button, Color32, ComboBox, Context, CornerRadius, FontId, Galley, Id, Label,
+    Link, Rect, Response, RichText, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
     text::{LayoutJob, TextWrapping},
 };
 
 use ferro_core::{Location, jobs::Action};
-use std::borrow::Cow;
+use ferro_vfs::Shortage;
+use std::{borrow::Cow, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Tells screen readers what a list to choose from is for, and what is chosen.
@@ -79,6 +82,11 @@ pub trait Page {
 
     /// For tests: whether nothing is being loaded.
     fn is_idle(&self) -> bool;
+
+    /// The file that it shows, if that may take long.
+    fn place(&self) -> Option<&Location> {
+        None
+    }
 
     /// Whether closing it now would lose something.
     fn has_changes(&self) -> bool {
@@ -289,6 +297,55 @@ pub fn primary_button(ui: &mut Ui, label: &str, danger: bool) -> Response {
 pub fn note(ui: &mut Ui, text: impl Into<String>) -> Response {
     let color = palette(ui).dim;
     ui.label(RichText::new(text).color(color).size(12.5))
+}
+
+/// Tells why whoever goes back in an archive has to wait.
+pub struct SlowNote {
+    text: Arc<Galley>,
+    link: f32,
+}
+
+impl SlowNote {
+    const SYMBOL: f32 = 20.0;
+
+    /// The text gets a second line if the first one is not enough.
+    pub fn new(ui: &Ui, shortage: &Shortage, width: f32) -> Self {
+        let font = FontId::proportional(12.0);
+        let link = text_width(ui, t().temporary_change, font.clone());
+        let color = palette(ui).dim;
+        let mut text = LayoutJob::simple(format::slow(shortage), font, color, 0.0);
+        text.wrap = TextWrapping {
+            max_width: width - Self::SYMBOL - link - 12.0,
+            max_rows: 2,
+            ..Default::default()
+        };
+        let text = ui.fonts_mut(|fonts| fonts.layout_job(text));
+        Self { text, link }
+    }
+
+    pub fn height(&self) -> f32 {
+        self.text.size().y + 13.0
+    }
+
+    pub fn show(self, ui: &mut Ui, area: Rect, acts: &mut Vec<Act>) {
+        let p = palette(ui);
+        let symbol = egui_phosphor::regular::WARNING_CIRCLE;
+        let font = FontId::proportional(15.0);
+        line(ui, area, symbol, font, p.warning, Align::Min);
+        let place = area.with_min_x(area.left() + Self::SYMBOL);
+        let place = Align2::LEFT_CENTER.align_size_within_rect(self.text.size(), place);
+        let response = ui.interact(place, ui.id().with("slow"), Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &self.text.job.text));
+        if self.text.elided {
+            response.on_hover_text(&self.text.job.text);
+        }
+        ui.painter().galley(place.min, self.text, p.dim);
+        let link = RichText::new(t().temporary_change).size(12.0);
+        let place = area.with_min_x(area.right() - self.link);
+        if ui.put(place, Link::new(link)).clicked() {
+            acts.push(Act::OpenSettings(settings::Category::Temporary));
+        }
+    }
 }
 
 /// Text about something that went wrong.

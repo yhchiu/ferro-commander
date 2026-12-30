@@ -306,6 +306,15 @@ impl Runner<'_> {
         if status.cancelled { Err(Stop) } else { Ok(()) }
     }
 
+    /// Reads something, unless the user cancels the job meanwhile.
+    fn read(&self, reader: &mut ReadStream, buffer: &mut [u8]) -> Result<usize> {
+        let mut go_on = || {
+            self.checkpoint()
+                .map_err(|Stop| ErrorKind::Cancelled.into())
+        };
+        read(reader, buffer, &mut go_on)
+    }
+
     fn ask(&self, question: Question) -> Step<Answer> {
         self.shared.update(|status| {
             status.answer = None;
@@ -842,7 +851,7 @@ impl Runner<'_> {
         buffer.resize(BUFFER, 0);
         loop {
             self.checkpoint().map_err(|Stop| ErrorKind::Cancelled)?;
-            match read(&mut reader, &mut buffer)? {
+            match self.read(&mut reader, &mut buffer)? {
                 0 => break,
                 count => {
                     take(&buffer[..count]);
@@ -1509,7 +1518,7 @@ impl Runner<'_> {
         buffer.resize(BUFFER, 0);
         // Opening an old file for writing empties it. Find out before whether
         // there is something to put into it.
-        let mut count = read(reader, &mut buffer)?;
+        let mut count = self.read(reader, &mut buffer)?;
         // Documents of Google look empty, because they are only made when somebody wants
         // to have them.
         let is_known = count as u64 <= entry.size;
@@ -1536,7 +1545,7 @@ impl Runner<'_> {
             if self.checkpoint().is_err() {
                 return Err(ErrorKind::Cancelled.into());
             }
-            count = read(reader, &mut buffer)?;
+            count = self.read(reader, &mut buffer)?;
         }
         self.buffer = buffer;
         writer.finish()?;
@@ -1565,7 +1574,7 @@ impl Runner<'_> {
         let mut buffer = std::mem::take(&mut self.buffer);
         buffer.resize(BUFFER, 0);
         loop {
-            let count = read(&mut reader, &mut buffer)?;
+            let count = self.read(&mut reader, &mut buffer)?;
             if count == 0 {
                 break;
             }

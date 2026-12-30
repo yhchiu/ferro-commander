@@ -80,6 +80,10 @@ impl VfsError {
         }
     }
 
+    /// Reading takes long, and whoever does it can decide whether to go on. It is the same as
+    /// [`io::ErrorKind::Interrupted`].
+    pub const INTERRUPTED: &str = "interrupted";
+
     const COPY_FIRST: &str = "copy_first:";
 
     /// A file has to be copied to this computer before anybody can use it, and nobody
@@ -147,6 +151,9 @@ impl From<io::Error> for VfsError {
         if let Some(inner) = error.get_ref().and_then(|e| e.downcast_ref::<VfsError>()) {
             return inner.clone();
         }
+        if error.kind() == Io::Interrupted {
+            return Self::other("reading takes long").with_detail(Self::INTERRUPTED);
+        }
         let kind = match error.kind() {
             Io::NotFound => ErrorKind::NotFound,
             Io::PermissionDenied => ErrorKind::PermissionDenied,
@@ -184,6 +191,9 @@ impl From<io::Error> for VfsError {
 
 impl From<VfsError> for io::Error {
     fn from(error: VfsError) -> Self {
+        if error.detail.as_deref() == Some(VfsError::INTERRUPTED) {
+            return io::ErrorKind::Interrupted.into();
+        }
         let kind = match error.kind {
             ErrorKind::NotFound => io::ErrorKind::NotFound,
             ErrorKind::PermissionDenied => io::ErrorKind::PermissionDenied,
@@ -204,6 +214,15 @@ mod tests {
         let original = VfsError::new(ErrorKind::NoSpace, "disk full");
         let io: io::Error = original.clone().into();
         assert_eq!(VfsError::from(io), original);
+    }
+
+    #[test]
+    fn whoever_reads_tries_again_after_an_interruption() {
+        let error = VfsError::from(io::Error::from(io::ErrorKind::Interrupted));
+        // As it travels between the program and its plugins.
+        let error = serde_json::to_string(&error).unwrap();
+        let error: VfsError = serde_json::from_str(&error).unwrap();
+        assert_eq!(io::Error::from(error).kind(), io::ErrorKind::Interrupted);
     }
 
     #[test]

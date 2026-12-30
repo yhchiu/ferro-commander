@@ -11,7 +11,10 @@ use std::{
     ffi::c_void,
     io::{self, Read, Write},
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The functions for sessions made by [`open_session`]. The others fail until they
@@ -30,7 +33,11 @@ pub const TABLE: PluginTable = PluginTable {
     free: ffi::free,
     connect_asking: None,
     open_file: None,
+    make_room: None,
 };
+
+/// Whether the other side can be told that reading takes long.
+pub(crate) static MAY_INTERRUPT: AtomicBool = AtomicBool::new(false);
 
 /// What a session is on this side. Dropped in this order.
 struct Opened {
@@ -142,7 +149,10 @@ unsafe extern "C" fn read(
                 return Err(ErrorKind::Unsupported.into());
             };
             let buffer = std::slice::from_raw_parts_mut(data, len);
-            done.write(retry(|| reader.read(buffer))?);
+            done.write(match MAY_INTERRUPT.load(Ordering::Relaxed) {
+                true => reader.read(buffer)?,
+                false => retry(|| reader.read(buffer))?,
+            });
             Ok(())
         })
     }
@@ -182,8 +192,8 @@ unsafe extern "C" fn close(stream: *mut c_void, commit: u8, error: *mut Buffer) 
     }
 }
 
-/// Repeats an operation that a signal interrupted, since the ABI has no way to
-/// express that.
+/// Repeats an operation that was interrupted, for another side that would take it for an
+/// error.
 fn retry(mut operation: impl FnMut() -> io::Result<usize>) -> Result<usize> {
     loop {
         match operation() {

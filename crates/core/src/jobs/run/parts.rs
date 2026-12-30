@@ -301,7 +301,7 @@ impl Runner<'_> {
         while count > 0 {
             self.checkpoint().map_err(|Stop| ErrorKind::Cancelled)?;
             let length = count.min(BUFFER as u64) as usize;
-            let length = read(source, &mut buffer[..length])?;
+            let length = self.read(source, &mut buffer[..length])?;
             if length == 0 {
                 return Err(damaged("a file is shorter than it was"));
             }

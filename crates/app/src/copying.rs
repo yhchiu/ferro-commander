@@ -11,8 +11,8 @@ use crate::{
     settings::Settings,
 };
 use ferro_core::Location;
-use ferro_plugin::{Field, FieldKind, Question, User};
-use ferro_temporary::{Room, Store, TemporaryFile};
+use ferro_plugin::{Field, FieldKind, Question, User, host::LoadedPlugin};
+use ferro_temporary::{Answer, Room, Store, TemporaryFile};
 use ferro_vfs::*;
 use std::{
     cell::Cell,
@@ -68,6 +68,12 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// The plugins have files that can go away if somebody else needs the room.
+    pub fn set_plugins(&self, plugins: Vec<Arc<LoadedPlugin>>) {
+        let help = move || plugins.iter().any(|plugin| plugin.make_room());
+        self.store.set_help(help);
+    }
+
     pub fn new(store: Arc<Store>) -> Self {
         Self {
             store,
@@ -115,6 +121,8 @@ pub struct Gate {
     total: AtomicU64,
     done: AtomicU64,
     refusal: Mutex<Option<VfsError>>,
+    /// Why nothing is kept of what was unpacked, so that it takes long to go back.
+    shortage: Mutex<Option<Shortage>>,
 }
 
 impl Gate {
@@ -138,7 +146,41 @@ impl Gate {
             total: AtomicU64::default(),
             done: AtomicU64::default(),
             refusal: Mutex::default(),
+            shortage: Mutex::default(),
         }
+    }
+
+    pub fn shortage(&self) -> Option<Shortage> {
+        lock(&self.shortage).clone()
+    }
+
+    pub fn forget_shortage(&self) {
+        *lock(&self.shortage) = None;
+    }
+
+    /// Finds out whether a plugin that reads something goes on without a temporary file,
+    /// because there is no room for one.
+    fn notice<T>(&self, read: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        // Whatever somebody else has asked for.
+        Store::last_answer();
+        let result = read();
+        let answer = Store::last_answer();
+        let goes_on = match &result {
+            Ok(_) => true,
+            Err(error) => error.kind() == io::ErrorKind::Interrupted,
+        };
+        match answer.filter(|_| goes_on) {
+            Some(Answer::ThereIsNone(shortage)) => *lock(&self.shortage) = Some(shortage),
+            Some(Answer::ThereIsRoom) => self.forget_shortage(),
+            None => {}
+        }
+        result
+    }
+
+    /// Reads from the archive. See [`Self::shortage`].
+    pub fn open(self: &Arc<Self>, open: impl FnOnce() -> Result<ReadStream>) -> Result<ReadStream> {
+        let stream = self.notice(|| Ok(open()?))?;
+        Ok(Box::new(FromArchive(stream, self.clone())))
     }
 
     pub fn asker(&self) -> &Asker {
@@ -365,6 +407,15 @@ impl Read for FromPacked {
         };
         self.position += count as u64;
         Ok(count)
+    }
+}
+
+/// What an archive has unpacked.
+struct FromArchive(ReadStream, Arc<Gate>);
+
+impl Read for FromArchive {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        self.1.notice(|| self.0.read(data))
     }
 }
 

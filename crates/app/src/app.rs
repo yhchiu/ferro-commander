@@ -35,7 +35,7 @@ use crate::{
     toolbar::{self, Places, Problem},
     ui,
     ui::{
-        Page,
+        Page, SlowNote,
         archive_options::ArchiveOptions,
         compare::File,
         connect::ConnectForm,
@@ -503,6 +503,17 @@ impl App {
             let color = theme::palette(ui).surface;
             let frame = Frame::new().fill(color);
             let panel = CentralPanel::default().frame(frame);
+            let shortage = page.place().and_then(|place| self.archives.shortage(place));
+            if let Some(shortage) = shortage {
+                let note = SlowNote::new(ui, &shortage, ui.available_width() - 28.0);
+                Panel::bottom("slow")
+                    .exact_size(note.height())
+                    .frame(frame.inner_margin(Margin::symmetric(14, 0)))
+                    .show_inside(ui, |ui| {
+                        let area = ui.available_rect_before_wrap();
+                        note.show(ui, area, &mut acts);
+                    });
+            }
             panel.show_inside(ui, |ui| page.show(ui, &mut acts));
         } else {
             self.keys(ui, &mut acts);

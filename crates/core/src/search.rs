@@ -4,6 +4,7 @@ use crate::{
     Location, encoding,
     online::{Consent, Missing},
     pattern::{self, Names, Pattern},
+    streams::{read_full, unless},
     walk::walk,
 };
 use encoding_rs::{
@@ -14,7 +15,6 @@ use regex::bytes::{Regex, RegexBuilder};
 use std::{
     cell::{Cell, RefCell},
     fmt::Write as _,
-    io::Read,
     ops::ControlFlow,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -473,7 +473,7 @@ impl Needle {
         let mut decoder: Option<Decoder> = None;
         let mut first = true;
         loop {
-            let count = fill(&mut *reader, &mut block)?;
+            let count = read_full(&mut *reader, &mut block, &mut unless(&stop))?;
             let mut data = &block[..count];
             if first {
                 first = false;
@@ -506,20 +506,6 @@ impl Needle {
             from -= done;
         }
     }
-}
-
-/// Reads until the buffer is full or the file ends.
-fn fill(reader: &mut dyn Read, buffer: &mut [u8]) -> std::io::Result<usize> {
-    let mut count = 0;
-    while count < buffer.len() {
-        match reader.read(&mut buffer[count..]) {
-            Ok(0) => break,
-            Ok(more) => count += more,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(count)
 }
 
 fn decode(decoder: &mut Decoder, mut data: &[u8], last: bool, text: &mut Vec<u8>) {

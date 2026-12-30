@@ -1,6 +1,6 @@
 //! A pane: tabs, path, files and what there is to say about them.
 
-use super::{crumbs, fields, files, icon_button, line, text_width};
+use super::{SlowNote, crumbs, fields, files, icon_button, line, text_width};
 use crate::{
     app::{Act, Shared},
     format,
@@ -65,6 +65,13 @@ pub fn show(
     if tab.view() == View::Brief {
         (rest, about) = rest.split_top_bottom_at_y(rest.bottom() - files::about::LINE);
     }
+    let shortage = shared.archives.shortage(&tab.location);
+    let slow = shortage.map(|shortage| {
+        let note = SlowNote::new(ui, &shortage, rest.width() - 24.0);
+        let place;
+        (rest, place) = rest.split_top_bottom_at_y(rest.bottom() - note.height());
+        (note, place)
+    });
     let (above, bar) = match has_filter_bar {
         true => rest.split_top_bottom_at_y(rest.bottom() - 38.0),
         false => (rest, Rect::NOTHING),
@@ -89,6 +96,11 @@ pub fn show(
         };
         files::list(ui, tab, list);
     });
+    if let Some((note, place)) = slow {
+        let border = Stroke::new(1.0_f32, p.border);
+        ui.painter().hline(place.x_range(), place.top(), border);
+        note.show(ui, place.shrink2(vec2(12.0, 0.0)), acts);
+    }
     let lines = about.union(above_status.1);
     ui.painter()
         .hline(lines.x_range(), lines.top(), Stroke::new(1.0_f32, p.border));

@@ -173,6 +173,15 @@ impl LoadedPlugin {
         }))
     }
 
+    /// Asks the plugin to remove a temporary file that it can do without. Returns whether
+    /// there was one.
+    pub fn make_room(&self) -> bool {
+        // SAFETY: the function has no requirements.
+        self.table
+            .make_room
+            .is_some_and(|make| unsafe { make() } != 0)
+    }
+
     /// Opens a session. The plugin may have questions for the user meanwhile.
     pub fn connect(&self, request: &ConnectRequest, user: &dyn User) -> Result<Arc<dyn Vfs>> {
         let json = to_json(request)?;

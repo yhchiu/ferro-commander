@@ -197,9 +197,41 @@ fn contents_that_do_not_fit_are_unpacked_again() {
     };
     look();
     assert!(place.most() >= 40 * MB, "{}", place.most());
+    // Nobody begins with what cannot fit.
     place.allow(Some(30 * MB));
     look();
-    assert!((20 * MB..=30 * MB).contains(&place.most()));
+    assert_eq!(place.most(), 0);
+
+    // It does not fit after all, because something else needs room.
+    place.allow(None);
+    let archive = place.open("new", "", FileMode::Open).unwrap();
+    let start = |part: usize| {
+        let stream = archive.open_read(&VPath::new("a"), (part * MB) as u64);
+        let mut start = vec![0; 1000];
+        let mut stream = stream.unwrap();
+        stream.read_exact(&mut start).unwrap();
+        assert!(start == data[part * MB..][..1000]);
+        stream
+    };
+    for part in [39, 32, 30, 5] {
+        start(part);
+    }
+    assert!(
+        (5 * MB..20 * MB).contains(&place.most()),
+        "{}",
+        place.most()
+    );
+    let choice = Choice {
+        folder: Some(place.temporary.path().to_owned()),
+        limit: Some(20 * MB as u64),
+    };
+    place.room.store.choose(choice);
+    let mut stream = start(6);
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).unwrap();
+    assert!(rest == data[6 * MB + 1000..]);
+    assert!(place.most() <= 20 * MB);
+    assert_eq!(place.room.used(), 0, "nobody needs half of it");
 }
 
 #[test]

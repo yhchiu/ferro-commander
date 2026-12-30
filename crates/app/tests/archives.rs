@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, ALT_SHIFT, CTRL, CTRL_SHIFT, SHIFT, Window, zip, zip_with};
+use common::{ALT, ALT_SHIFT, CTRL, CTRL_SHIFT, SHIFT, Window, tar, zip, zip_with};
 use egui::Key;
 use std::fs;
 use zip::{AesMode, write::SimpleFileOptions};
@@ -596,27 +596,6 @@ fn archives_are_tested() {
         "{}",
         window.text()
     );
-}
-
-/// A tar archive, which has no checksums for the contents of files.
-fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut archive = Vec::new();
-    for (name, data) in files {
-        let mut header = [0; 512];
-        header[..name.len()].copy_from_slice(name.as_bytes());
-        header[100..108].copy_from_slice(b"0000644\0");
-        header[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
-        header[136..148].copy_from_slice(b"00000000000\0");
-        header[148..156].fill(b' ');
-        header[156] = b'0';
-        header[257..265].copy_from_slice(b"ustar\x0000");
-        let sum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
-        header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
-        archive.extend(header);
-        archive.extend(*data);
-        archive.resize(archive.len().next_multiple_of(512), 0);
-    }
-    archive
 }
 
 #[test]

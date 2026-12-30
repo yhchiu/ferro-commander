@@ -1,8 +1,11 @@
 //! Looks for bytes in a file of any size.
 
-use crate::{Location, pattern, streams::read_full};
+use crate::{
+    Location, pattern,
+    streams::{read_full, unless},
+};
 use encoding_rs::{BIG5, Encoding, GBK, SHIFT_JIS};
-use ferro_vfs::Result;
+use ferro_vfs::{ErrorKind, Result};
 use regex::bytes::{Regex, RegexBuilder};
 use std::{fmt::Write, ops::Range};
 
@@ -127,7 +130,10 @@ impl Wanted {
         let mut data: Vec<u8> = Vec::new();
         let mut last = None;
         while !stop() {
-            let count = read_full(&mut stream, &mut block)?;
+            let count = match read_full(&mut stream, &mut block, &mut unless(stop)) {
+                Err(error) if error.kind == ErrorKind::Cancelled && stop() => break,
+                count => count?,
+            };
             data.extend_from_slice(&block[..count]);
             let is_over = count < block.len();
             while let Some(found) = self.regex.find_at(&data, from) {

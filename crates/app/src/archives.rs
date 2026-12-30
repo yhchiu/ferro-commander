@@ -96,6 +96,22 @@ impl Archives {
     /// Follows the settings about archives that have to be copied.
     pub fn choose(&self, settings: &Settings) {
         self.maker.copying.choose(settings);
+        // There may be room now.
+        for archive in self.open.iter().filter_map(Weak::upgrade) {
+            archive.gate.forget_shortage();
+        }
+    }
+
+    /// Why it takes long to go back in the archive with this place, or in one around it.
+    pub fn shortage(&self, place: &Location) -> Option<Shortage> {
+        let mut place = Some(place.clone());
+        while let Some(archive) = place.and_then(|place| self.find(&place.fs)) {
+            if let Some(shortage) = archive.gate.shortage() {
+                return Some(shortage);
+            }
+            place = Some(archive.file.clone());
+        }
+        None
     }
 
     /// How much has been copied, and how much there is, of an archive that somebody needs
@@ -112,6 +128,7 @@ impl Archives {
 
     pub fn set_plugins(&mut self, mut plugins: Vec<Arc<LoadedPlugin>>) {
         plugins.retain(|plugin| !plugin.manifest.files.is_empty());
+        self.maker.copying.set_plugins(plugins.clone());
         self.maker.plugins = plugins;
     }
 
@@ -572,7 +589,8 @@ impl Vfs for Archive {
     }
 
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
-        self.opened(Need::Names, None)?.open_read(path, offset)
+        let opened = self.opened(Need::Names, None)?;
+        self.gate.open(|| opened.open_read(path, offset))
     }
 
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {

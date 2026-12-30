@@ -45,6 +45,12 @@ at its end, see [ADR 0003](0003-plugin-abi.md).
   makes the copies of archives in other archives and knows their size. Plugins that copy an
   archive for another program say so with `User::may_copy`. Whatever the user did not ask for,
   such as a hint or a tab of the last time, does without
+- **What only saves time goes first.** An archive that can only be unpacked from the beginning
+  keeps what somebody may need again. If there is no room for something else, the program removes
+  what nobody has used for ten seconds, beginning with the oldest, in the plugins as well
+- **Without room it takes longer.** Nobody gets an error because of a file that only saves time.
+  The program notices that a plugin asked in vain and went on, and says why below the list or in
+  the viewer
 - **Files have no name** wherever that is possible, so they are gone if the program is killed.
   The others are in one folder for each running program, which only the user can open
 - **Programs that work for a plugin**, such as rclone and 7-Zip, are told to use the same folder.

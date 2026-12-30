@@ -149,6 +149,9 @@ texts! {
     nothing_matches: "Nothing matches the filter", "沒有符合篩選的項目";
     loading: "Loading…", "載入中…";
     stop_loading: "Esc to stop", "按 Esc 停止";
+    slow_no_room: "Going back takes long, because there is no room for {0} in {1}", "回頭讀取前面的內容會很慢，因為 {1} 放不下 {0} 的暫存內容";
+    slow_little_room: "Going back takes long, because there is too little room in {0}", "回頭讀取前面的內容會很慢，因為 {0} 的空間不足";
+    slow_limit: "Going back takes long, because temporary files may take at most {0}", "回頭讀取前面的內容會很慢，因為暫存檔最多只能使用 {0}";
     copied_so_far: "{0} of {1} copied", "已複製 {0}，共 {1}";
     items_so_far: "{0} items so far", "目前 {0} 個項目";
     folders_missing: "{0} folders could not be read", "{0} 個資料夾無法讀取";

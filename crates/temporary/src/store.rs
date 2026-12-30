@@ -3,10 +3,11 @@
 use crate::Room;
 use ferro_vfs::{ErrorKind, LocalFs, Result, Shortage, Vfs, VfsError};
 use std::{
+    cell::RefCell,
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
@@ -117,6 +118,18 @@ struct Homes {
 }
 
 type Look = dyn Fn(&Path) -> Result<Disk> + Send + Sync;
+type Help = dyn Fn() -> bool + Send + Sync;
+
+/// What a store has said to somebody who asked for room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    ThereIsRoom,
+    ThereIsNone(Shortage),
+}
+
+thread_local! {
+    static LAST_ANSWER: RefCell<Option<Answer>> = const { RefCell::new(None) };
+}
 
 /// The folder and the limits for the temporary files of a program and its plugins.
 ///
@@ -129,6 +142,8 @@ pub struct Store {
     /// Held while somebody looks whether something fits, and takes it.
     taking: Mutex<()>,
     look: Box<Look>,
+    /// Makes room in the plugins.
+    help: Mutex<Option<Arc<Help>>>,
     /// Where to go without a choice, beginning with the best.
     usual: Vec<PathBuf>,
 }
@@ -154,8 +169,21 @@ impl Store {
             used: AtomicU64::new(0),
             taking: Mutex::default(),
             look: Box::new(look),
+            help: Mutex::default(),
             usual,
         }
+    }
+
+    /// Whom to ask if there is no room, besides [`crate::make_room`]. It returns whether it
+    /// has removed anything.
+    pub fn set_help(&self, help: impl Fn() -> bool + Send + Sync + 'static) {
+        *lock(&self.help) = Some(Arc::new(help));
+    }
+
+    /// The last answer that this thread got since somebody looked. So whoever calls a plugin
+    /// learns that it goes on without a file, for which there was no room.
+    pub fn last_answer() -> Option<Answer> {
+        LAST_ANSWER.take()
     }
 
     /// The folder without a choice, if it works.
@@ -231,6 +259,31 @@ impl Store {
             }
         }
         Err(failure)
+    }
+
+    fn make_room(&self) -> bool {
+        // Nobody else has to wait meanwhile.
+        let help = lock(&self.help).clone();
+        crate::make_room() || help.is_some_and(|help| help())
+    }
+
+    /// Tries it until it works, or nothing is left that can go away.
+    fn insist(&self, attempt: impl Fn() -> Result<()>) -> Result<()> {
+        loop {
+            let result = attempt();
+            let shortage = match &result {
+                Err(error) if error.kind == ErrorKind::NoSpace => error.shortage.as_deref(),
+                _ => None,
+            };
+            if shortage.is_some() && self.make_room() {
+                continue;
+            }
+            LAST_ANSWER.set(match shortage {
+                Some(shortage) => Some(Answer::ThereIsNone(shortage.clone())),
+                None => result.is_ok().then_some(Answer::ThereIsRoom),
+            });
+            return result;
+        }
     }
 
     fn ask(&self, folder: &Path, bytes: u64, needed: Option<u64>) -> Result<()> {
@@ -339,14 +392,16 @@ impl Room for Store {
     }
 
     fn take(&self, folder: &Path, bytes: u64) -> Result<()> {
-        let _one = lock(&self.taking);
-        self.ask(folder, bytes, None)?;
-        self.used.fetch_add(bytes, Relaxed);
-        Ok(())
+        self.insist(|| {
+            let _one = lock(&self.taking);
+            self.ask(folder, bytes, None)?;
+            self.used.fetch_add(bytes, Relaxed);
+            Ok(())
+        })
     }
 
     fn check(&self, folder: &Path, bytes: u64) -> Result<()> {
-        self.ask(folder, bytes, Some(bytes))
+        self.insist(|| self.ask(folder, bytes, Some(bytes)))
     }
 
     fn give_back(&self, bytes: u64) {
@@ -435,6 +490,42 @@ mod tests {
         store.give_back(GB);
         *disk.lock().unwrap() = memory(7 * GB);
         store.take(&home, GB).unwrap();
+    }
+
+    #[test]
+    fn others_make_room_if_there_is_none() {
+        let folder = tempfile::tempdir().unwrap();
+        let (store, _) = disks(&[folder.path()], disk(100 * GB, 90 * GB));
+        let store = Arc::new(store);
+        store.choose(Choice {
+            limit: Some(5 * GB),
+            ..Choice::default()
+        });
+        let home = store.folder().unwrap();
+        store.take(&home, 5 * GB).unwrap();
+        assert_eq!(Store::last_answer(), Some(Answer::ThereIsRoom));
+        assert_eq!(Store::last_answer(), None);
+        // Two of the files can go away.
+        let left = Arc::new(Mutex::new(vec![GB, 2 * GB]));
+        let help = {
+            let (store, left) = (Arc::downgrade(&store), left.clone());
+            move || match (store.upgrade(), left.lock().unwrap().pop()) {
+                (Some(store), Some(bytes)) => {
+                    store.give_back(bytes);
+                    true
+                }
+                _ => false,
+            }
+        };
+        store.set_help(help);
+        store.take(&home, GB).unwrap();
+        assert_eq!(*left.lock().unwrap(), [GB], "one was enough");
+        store.check(&home, 2 * GB).unwrap();
+        assert!(left.lock().unwrap().is_empty());
+        let shortage = shortage(store.check(&home, 3 * GB));
+        let answer = Store::last_answer();
+        assert_eq!(answer, Some(Answer::ThereIsNone(shortage)));
+        assert_eq!(store.state().unwrap().used, 3 * GB);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::{
     Location,
     online::{Consent, Missing},
     pattern::{Names, Pattern},
-    streams::{read, read_full},
+    streams::{read, read_full, unless},
     walk::walk,
 };
 use ferro_vfs::{Entry, ErrorKind, Kind, Result, VPath};
@@ -154,8 +154,12 @@ impl Seeker {
         change(&mut lock(&self.shared).status);
     }
 
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
     fn checkpoint(&self) -> Result<(), Stopped> {
-        match self.stop.load(Ordering::Relaxed) {
+        match self.is_stopped() {
             true => Err(Stopped),
             false => Ok(()),
         }
@@ -323,7 +327,8 @@ impl Seeker {
 
     fn start_of(&self, file: &Copy) -> Result<blake3::Hash> {
         let mut data = vec![0; START];
-        let count = read_full(&mut self.place.fs.open_read(&file.path, 0)?, &mut data)?;
+        let mut reader = self.place.fs.open_read(&file.path, 0)?;
+        let count = read_full(&mut reader, &mut data, &mut unless(|| self.is_stopped()))?;
         Ok(blake3::hash(&data[..count]))
     }
 
@@ -333,7 +338,7 @@ impl Seeker {
         let mut hasher = blake3::Hasher::new();
         loop {
             self.checkpoint().map_err(|Stopped| ErrorKind::Cancelled)?;
-            match read(&mut reader, &mut data)? {
+            match read(&mut reader, &mut data, &mut unless(|| self.is_stopped()))? {
                 0 => return Ok(hasher.finalize()),
                 count => {
                     hasher.update(&data[..count]);

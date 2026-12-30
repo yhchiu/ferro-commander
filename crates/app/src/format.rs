@@ -246,6 +246,16 @@ fn shortage(shortage: &Shortage) -> String {
     lines.join("\n")
 }
 
+/// Why whoever goes back in an archive has to wait.
+pub fn slow(shortage: &Shortage) -> String {
+    let t = t();
+    match (shortage.limit, shortage.needed) {
+        (Some(limit), _) => fill(t.slow_limit, &[&size(limit)]),
+        (None, Some(needed)) => fill(t.slow_no_room, &[&size(needed), &shortage.place]),
+        (None, None) => fill(t.slow_little_room, &[&shortage.place]),
+    }
+}
+
 /// A size as the user writes it, such as `10 MB`, `1.5g` or `300`.
 pub fn parse_size(text: &str) -> Option<u64> {
     let text = text.trim().to_ascii_lowercase();
