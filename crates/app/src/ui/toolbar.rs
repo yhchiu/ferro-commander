@@ -1,6 +1,6 @@
 //! The bar above the panes.
 
-use super::{bars, icon_button_at, settings::Category};
+use super::{bars, icon_button_at, icon_button_with, settings::Category, shortened, text_width};
 use crate::{
     app::{Act, Shared},
     i18n::t,
@@ -11,8 +11,8 @@ use crate::{
     toolbar::{self, Item},
 };
 use egui::{
-    Button, Popup, RichText, Sense, Ui, Vec2, WidgetInfo, WidgetType, containers::menu::MenuButton,
-    vec2,
+    Button, Popup, RichText, Sense, TextStyle, TextWrapMode, Ui, Vec2, WidgetInfo, WidgetType,
+    containers::menu::MenuButton, vec2,
 };
 use egui_phosphor::regular as icon;
 
@@ -94,7 +94,7 @@ fn arrange(items: &[&Item], room: f32) -> (usize, f32) {
 fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) {
     let Some(symbol) = item.icon() else { return };
     let title = item.title();
-    let (label, details, is_on) = match item {
+    let (label, target, is_on) = match item {
         Item::Command { name, .. } => {
             let Some(command) = Command::named(name) else {
                 return;
@@ -110,12 +110,11 @@ fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) {
         Item::Program { line, .. } => (title, line.clone(), false),
         _ => return,
     };
-    let response = icon_button_at(ui, symbol, &label, BUTTON, is_on);
-    let response = if details.is_empty() || details == label {
-        response
-    } else {
-        response.on_hover_text(details)
+    let hint = |ui: &mut Ui| {
+        ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+        ui.label(hint(ui, &label, &target));
     };
+    let response = icon_button_with(ui, symbol, &label, hint, BUTTON, is_on);
     if response.clicked() {
         acts.extend(act(item));
     }
@@ -125,6 +124,20 @@ fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) {
     {
         acts.push(Act::NewTabHere(pane::local(toolbar::folder(path))));
     }
+}
+
+/// Name and target of a button in one line, as in `Notes (C:\\Tools\\notes.exe)`. If there is not
+/// enough room for both, the name and the end of the target matter most.
+fn hint(ui: &Ui, title: &str, target: &str) -> String {
+    let room = ui.ctx().content_rect().width() - 48.0;
+    let font = TextStyle::Body.resolve(ui.style());
+    if target.is_empty() || target == title {
+        return shortened(ui, title, font, room).into_owned();
+    }
+    let around = text_width(ui, " ()", font.clone());
+    let title = shortened(ui, title, font.clone(), (room - around) / 2.0);
+    let rest = room - around - text_width(ui, &title, font.clone());
+    format!("{title} ({})", shortened(ui, target, font, rest))
 }
 
 /// What can be done with the bar itself.

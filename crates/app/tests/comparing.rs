@@ -59,6 +59,9 @@ fn texts_are_shown_side_by_side() {
     assert!(window.has("2 / 3") && window.has("two") && window.has("line 200"));
     window.picture("comparing-missing");
     assert!(!window.has("line 2") && !window.has("line 390"));
+    let hints = window.hints(window.place_of("Next difference").center());
+    assert_eq!(hints.len(), 1, "{hints:?}");
+    assert_eq!(hints[0].0, "Next difference  (Alt+Down)");
     window.click("Next difference");
     assert!(window.has("3 / 3") && window.has("line 390"));
     window.press_with(ALT, Key::ArrowDown);

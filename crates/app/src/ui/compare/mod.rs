@@ -11,7 +11,7 @@ use super::{
     complaint,
     editor::{Farewell, farewell},
     header::Header,
-    icon_button, primary_button,
+    icon_button, icon_button_with, primary_button,
     scroll::Scroll,
     zoom::{self, Look},
 };
@@ -447,8 +447,9 @@ impl ComparePage {
         {
             ui.add_enabled_ui(is_possible, |ui| {
                 let keys = egui::KeyboardShortcut::new(Modifiers::ALT, key);
-                let hint = ui.ctx().format_shortcut(&keys);
-                let button = icon_button(ui, symbol, label, 28.0).on_hover_text(hint);
+                let hint = format!("{label}  ({})", ui.ctx().format_shortcut(&keys));
+                let hint = |ui: &mut Ui| _ = ui.label(hint);
+                let button = icon_button_with(ui, symbol, label, hint, 28.0, false);
                 if button.clicked() {
                     self.go(step);
                 }

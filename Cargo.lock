@@ -2091,6 +2091,7 @@ dependencies = [
  "tempfile",
  "ttf-parser",
  "two-face",
+ "unicode-segmentation",
  "wayland-backend",
  "wayland-client",
  "windows",

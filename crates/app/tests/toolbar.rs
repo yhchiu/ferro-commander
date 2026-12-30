@@ -159,6 +159,63 @@ fn a_menu_has_what_does_not_fit() {
     assert!(window.has("Refresh") && window.has("Show as"));
 }
 
+#[test]
+fn every_button_has_one_hint() {
+    let long = format!(
+        "/{}the last folder",
+        "a folder with a long name/".repeat(20)
+    );
+    let folder = |path: &str, title: &str| Item::Folder {
+        path: path.into(),
+        title: title.into(),
+        icon: String::new(),
+    };
+    let program = |line: &str, title: &str| Item::Program {
+        line: line.into(),
+        title: title.into(),
+        icon: String::new(),
+    };
+    let buttons = [
+        (Item::command(Command::Search), "Search files  (Alt+F7)"),
+        (Item::command(Command::About), "About"),
+        (folder("/data/reports", ""), "reports (/data/reports)"),
+        (folder("/data/reports", "Work"), "Work (/data/reports)"),
+        // The name is the path.
+        (folder("/", ""), "/"),
+        (program("notes --new", "Notes"), "Notes (notes --new)"),
+        (program("/opt/notes -a", ""), "notes (/opt/notes -a)"),
+        (folder(&long, "Far away"), ""),
+    ];
+    let names = buttons.iter().map(|(item, hint)| match item {
+        Item::Command { .. } => (*hint).to_owned(),
+        item => item.title(),
+    });
+    let names: Vec<_> = names.collect();
+    let mut items = vec![Item::Space];
+    items.extend(buttons.iter().map(|(item, _)| item.clone()));
+    let mut window = with_items(&[], items);
+    for size in [[1180.0, 760.0], [640.0, 400.0]] {
+        window.resize(size);
+        for (name, (_, expected)) in names.iter().zip(&buttons) {
+            let button = window.place_of(name);
+            let hints = window.hints(button.center());
+            assert_eq!(hints.len(), 1, "{name}: {hints:?}");
+            let (hint, place) = &hints[0];
+            assert!(window.screen().contains_rect(*place), "{hint}: {place}");
+            assert!(place.height() < 20.0, "one line: {hint}: {place}");
+            if expected.is_empty() {
+                let is_cut = hint.starts_with("Far away (/a folder") && hint.contains('…');
+                assert!(is_cut && hint.ends_with("/the last folder)"), "{hint}");
+                window.picture(&format!("hint-long-{}", size[0]));
+            } else {
+                assert_eq!(hint, expected);
+            }
+        }
+    }
+    window.hints(window.place_of("Work").center());
+    window.picture("hint-folder");
+}
+
 /// The bar as names: commands, `|` for a separator and `_` for a space.
 fn bar(window: &mut Window) -> String {
     let name = |item: &Item| match item {

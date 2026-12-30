@@ -54,6 +54,8 @@ use egui::{
 };
 
 use ferro_core::{Location, jobs::Action};
+use std::borrow::Cow;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Tells screen readers what a list to choose from is for, and what is chosen.
 fn name_list(response: &Response, label: &str, chosen: &str) {
@@ -128,6 +130,50 @@ pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
     galley.size().x
 }
 
+/// A text without a part of its middle if it needs more room, so that its beginning and its end
+/// stay. Names end with what kind of file they are, and paths with the file.
+pub fn shortened<'a>(ui: &Ui, text: &'a str, font: FontId, room: f32) -> Cow<'a, str> {
+    const GAP: &str = "…";
+    let gap = text_width(ui, GAP, font.clone());
+    let layout = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::WHITE);
+    let width = layout.size().x;
+    if width <= room {
+        return text.into();
+    }
+    // Where each character begins. Some letters are several of them.
+    let glyphs = layout.rows.iter().flat_map(|row| &row.glyphs);
+    let starts: Vec<f32> = glyphs.map(|glyph| glyph.pos.x).collect();
+    let (start, end) = around_gap(text, &starts, width, room - gap);
+    format!(
+        "{}{GAP}{}",
+        text[..start].trim_end(),
+        text[end..].trim_start()
+    )
+    .into()
+}
+
+/// How much of the beginning and of the end of a text fit into the room together, in bytes.
+/// `starts` tells where each character begins.
+fn around_gap(text: &str, starts: &[f32], width: f32, room: f32) -> (usize, usize) {
+    let mut count = 0;
+    let letters: Vec<(usize, f32)> = text
+        .grapheme_indices(true)
+        .map(|(at, letter)| {
+            let start = starts.get(count).copied().unwrap_or(width);
+            count += letter.chars().count();
+            (at, start)
+        })
+        .collect();
+    let first = letters.iter().rev().find(|(_, start)| *start <= room / 2.0);
+    let (start, used) = first.copied().unwrap_or_default();
+    let last = letters
+        .iter()
+        .find(|(_, start)| width - start <= room - used);
+    (start, last.map_or(text.len(), |(at, _)| (*at).max(start)))
+}
+
 /// A square button that consists of an icon.
 pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, size: f32) -> Response {
     icon_button_at(ui, icon, label, size, false)
@@ -135,6 +181,26 @@ pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, size: f32) -> Response 
 
 /// The same, highlighted if `on`.
 pub fn icon_button_at(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool) -> Response {
+    let response = plain_icon_button(ui, icon, label, size, on);
+    match label.is_empty() {
+        true => response,
+        false => response.on_hover_text(label),
+    }
+}
+
+/// The same with a hint that is not only its name.
+pub fn icon_button_with(
+    ui: &mut Ui,
+    icon: &str,
+    label: &str,
+    hint: impl FnOnce(&mut Ui),
+    size: f32,
+    on: bool,
+) -> Response {
+    plain_icon_button(ui, icon, label, size, on).on_hover_ui(hint)
+}
+
+fn plain_icon_button(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool) -> Response {
     let (area, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let p = palette(ui);
     let enabled = ui.is_enabled();
@@ -155,11 +221,7 @@ pub fn icon_button_at(ui: &mut Ui, icon: &str, label: &str, size: f32, on: bool)
     let font = FontId::proportional((size * 0.58).round());
     let center = Align2::CENTER_CENTER;
     ui.painter().text(area.center(), center, icon, font, color);
-    if label.is_empty() {
-        response
-    } else {
-        response.on_hover_text(label)
-    }
+    response
 }
 
 /// A labelled choice of one among several.
@@ -217,4 +279,50 @@ pub fn complaint(ui: &mut Ui, text: &str) {
         );
         ui.add(Label::new(RichText::new(text).color(color)).wrap());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shortens a text whose characters are all ten points wide, except for those that belong
+    /// to the letter before them.
+    fn cut(text: &str, room: f32) -> String {
+        let mut width = 0.0;
+        let starts = text.chars().map(|c| {
+            let start = width;
+            width += if matches!(c, '\u{300}'..='\u{36F}' | '\u{200D}' | '\u{FE0F}') {
+                0.0
+            } else {
+                10.0
+            };
+            start
+        });
+        let starts: Vec<_> = starts.collect();
+        let (start, end) = around_gap(text, &starts, width, room - 10.0);
+        format!("{}…{}", &text[..start], &text[end..])
+    }
+
+    #[test]
+    fn the_middle_of_long_texts_is_left_out() {
+        assert_eq!(cut("abcdefghij.txt", 100.0), "abcd…j.txt");
+        assert_eq!(cut("abcdefghij.txt", 90.0), "abcd….txt");
+        assert_eq!(cut("一二三四五六七八九十.txt", 80.0), "一二三….txt");
+        // Not even the end has room.
+        assert_eq!(cut("abc", 25.0), "…c");
+        assert_eq!(cut("abc", 10.0), "…");
+        assert_eq!(cut("abc", 0.0), "…");
+        assert_eq!(cut("", 0.0), "…");
+    }
+
+    #[test]
+    fn letters_stay_whole() {
+        // An accent of its own, and a family of three persons
+        let accents = "e\u{301}".repeat(9);
+        assert_eq!(cut(&accents, 50.0), "e\u{301}e\u{301}…e\u{301}e\u{301}");
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let families = family.repeat(5);
+        assert_eq!(cut(&families, 80.0), format!("{family}…{family}"));
+        assert_eq!(cut(&families, 60.0), format!("…{family}"));
+    }
 }

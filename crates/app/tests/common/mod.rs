@@ -1236,6 +1236,34 @@ impl Window {
         })
     }
 
+    /// All texts that are drawn, and where.
+    fn drawn(&self) -> Vec<(String, egui::Rect)> {
+        let shapes = &self.harness.output().shapes;
+        let texts = shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => {
+                let place = text.galley.rect.translate(text.pos.to_vec2());
+                Some((text.galley.text().to_owned(), place))
+            }
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    /// The hints that appear when the mouse rests somewhere, and where they are.
+    pub fn hints(&mut self, at: egui::Pos2) -> Vec<(String, egui::Rect)> {
+        self.hover(egui::pos2(1.0, 1.0));
+        self.settle();
+        let before = self.drawn();
+        self.hover(at);
+        // They take a moment.
+        for _ in 0..60 {
+            self.step();
+        }
+        let mut hints = self.drawn();
+        hints.retain(|text| !before.contains(text));
+        hints
+    }
+
     /// Whether a text at this place is in sight, and not scrolled away.
     pub fn is_drawn_at(&self, text: &str, place: egui::Rect) -> bool {
         self.harness.output().shapes.iter().any(|shape| {
