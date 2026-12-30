@@ -7,7 +7,7 @@ use egui::Key;
 use ferro_app::{
     i18n::Language,
     keys::Command,
-    settings::{Settings, View},
+    settings::{Settings, Theme, View},
 };
 use ferro_core::Location;
 use ferro_vfs::{
@@ -261,4 +261,248 @@ fn long_names_are_shortened_in_narrow_panes() {
         assert!(counts.is_sorted_by(|a, b| a >= b), "{counts:?}");
         assert!(counts[3] < 4, "{counts:?}");
     }
+}
+
+/// Where the mouse has to be to rest on an item.
+fn on(window: &Window, name: &str) -> egui::Pos2 {
+    window.place_of(name).left_center() + egui::vec2(30.0, 0.0)
+}
+
+/// What the hint about an item says, line by line.
+fn hint(window: &mut Window, name: &str) -> Vec<String> {
+    let at = on(window, name);
+    let mut hints = window.hints(at);
+    hints.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+    hints.into_iter().map(|(text, _)| text).collect()
+}
+
+/// Files that say all there is.
+fn known() -> Vec<Entry> {
+    vec![
+        Entry {
+            created: Some(TIME - 86_400_000),
+            accessed: Some(TIME + 5_000),
+            mode: Some(0o640),
+            owner: Some("arthur".into()),
+            group: Some("users".into()),
+            ..file("a")
+        },
+        Entry {
+            online_only: true,
+            ..file("b")
+        },
+        Entry {
+            link_target: Some("somewhere/else".to_owned()),
+            ..Entry::new("c", Kind::LinkToDir)
+        },
+        Entry {
+            created: Some(TIME),
+            ..file(LONG)
+        },
+    ]
+}
+
+#[test]
+fn hints_tell_all_about_a_file() {
+    let mut window = Window::new(&[]);
+    let server = on_server(&mut window, known());
+    let (date, _) = time()
+        .split_once(' ')
+        .map(|(a, b)| (a.to_owned(), b))
+        .unwrap();
+    for view in [View::Details, View::Brief, View::Thumbnails] {
+        window.app().panes[0].tab_mut().set_view(view);
+        window.settle();
+        let shown = hint(&mut window, "a");
+        window.picture(&format!("hint-{view:?}"));
+        let text = shown.join("|");
+        for part in [
+            "a|",
+            "Size|1.18 MB (1,234,567 bytes)",
+            &format!("Modified|{date}"),
+            "Created|20",
+            "Accessed|20",
+            "Permissions|rw-r-----",
+            "Owner|arthur",
+            "Group|users",
+        ] {
+            assert!(text.contains(part), "{view:?}: {part} is not in {text}");
+        }
+        assert_eq!(shown.len(), 1 + 2 * 7);
+        let shown = hint(&mut window, "b");
+        let note = "Only in the cloud. Opening it downloads 1.18 MB.";
+        assert_eq!(shown.last().unwrap(), note);
+        assert_eq!(shown.len(), 1 + 2 * 2 + 1);
+        assert_eq!(hint(&mut window, "c"), ["c", "Target", "somewhere/else"]);
+        // Others can read it, too.
+        assert!(window.has("Target: somewhere/else"), "{}", window.text());
+        // Long names are complete.
+        assert_eq!(hint(&mut window, LONG)[0], LONG);
+    }
+    assert_eq!(*server.asked.lock().unwrap(), ["list"]);
+}
+
+#[test]
+fn a_hint_goes_when_it_is_not_wanted() {
+    let mut window = Window::new(&[]);
+    on_server(&mut window, known());
+    window.app().run(Command::Details);
+    window.settle();
+    window.pace = Some(0.1);
+    let is_shown = |window: &Window| window.is_drawn("Owner");
+    let at = on(&window, "a");
+    let appears = |window: &mut Window, after: std::ops::Range<f64>| {
+        let mut time = 0.0;
+        while !is_shown(window) {
+            assert!(time < after.end, "it does not appear");
+            window.pass(0.1);
+            time += 0.1;
+        }
+        assert!(time >= after.start, "it appears after {time} s");
+    };
+    window.hover(at);
+    appears(&mut window, 0.2..0.8);
+    // It stays as long as the mouse does.
+    window.pass(3.0);
+    assert!(is_shown(&window));
+
+    // The next item takes the same time again, although other hints appear at once.
+    let next = on(&window, "b");
+    window.hover(next);
+    window.pass(0.1);
+    assert!(!is_shown(&window) && !window.text().contains("Only in the cloud."));
+    window.pass(1.0);
+    assert!(window.text().contains("Only in the cloud."));
+    window.hover(at);
+    appears(&mut window, 0.2..0.8);
+
+    // Keys, until the mouse moves again
+    window.press(Key::ArrowDown);
+    window.pass(1.0);
+    assert!(!is_shown(&window));
+    window.hover(at + egui::vec2(3.0, 0.0));
+    appears(&mut window, 0.2..0.8);
+
+    // A click, and the menu that another one opens
+    window.click_at(at);
+    window.pass(1.0);
+    assert!(!is_shown(&window));
+    window.hover(at + egui::vec2(3.0, 0.0));
+    appears(&mut window, 0.2..0.8);
+    window.right_click_at(at);
+    window.pass(1.0);
+    window.hover(at + egui::vec2(3.0, 0.0));
+    window.pass(1.0);
+    assert!(!is_shown(&window) && !window.menu_entries().is_empty());
+    window.press(Key::Escape);
+    window.settle();
+
+    // The wheel
+    window.hover(at);
+    appears(&mut window, 0.0..2.0);
+    window.turn_wheel(egui::Modifiers::NONE, 10.0);
+    assert!(!is_shown(&window));
+    appears(&mut window, 0.2..0.8);
+
+    // While a file gets another name, and while it is dragged
+    window.hover(at);
+    appears(&mut window, 0.0..2.0);
+    window.select("a");
+    window.app().run(Command::Rename);
+    window.settle();
+    window.hover(next);
+    window.pass(1.0);
+    assert!(!window.text().contains("Only in the cloud."));
+    window.press(Key::Escape);
+    window.settle();
+    window.hold_at(at, next, 20);
+    assert!(!window.text().contains("Only in the cloud."));
+    assert!(!is_shown(&window), "{}", window.text());
+}
+
+#[test]
+fn hints_about_files_can_be_turned_off() {
+    let mut window = Window::new(&[]);
+    on_server(&mut window, known());
+    let _ = hint(&mut window, "a");
+    assert!(window.is_drawn("Owner"));
+    window.press_with(common::CTRL, Key::Comma);
+    window.settle();
+    window.click("File list");
+    window.click_check_box("Show details when the mouse rests on a file");
+    window.press(Key::Escape);
+    window.settle();
+    assert_eq!(hint(&mut window, "a"), [""; 0]);
+    // What there was before stays: long names, and files that are only online.
+    assert_eq!(hint(&mut window, LONG), [LONG]);
+    let note = "Only in the cloud. Opening it downloads 1.18 MB.";
+    assert_eq!(hint(&mut window, "b"), [note]);
+}
+
+#[test]
+fn hints_stay_in_the_window() {
+    for (theme, language) in [
+        (Theme::Dark, Language::English),
+        (Theme::Light, Language::TraditionalChinese),
+    ] {
+        let settings = Settings {
+            theme,
+            language,
+            ..Settings::default()
+        };
+        let mut window = Window::with_settings(&[], settings);
+        let name = "without_a_space_".repeat(12) + ".txt";
+        let mut entries = known();
+        for number in 0..40 {
+            entries.push(file(&format!("{number:02} {name}")));
+        }
+        entries.push(Entry {
+            link_target: Some("a/very/long/path/".repeat(100)),
+            ..file("z")
+        });
+        on_server(&mut window, entries);
+        for size in [[1000.0, 640.0], [640.0, 400.0]] {
+            window.resize(size);
+            window.app().run(Command::Details);
+            for key in ["a", "z"] {
+                window.hover(egui::pos2(1.0, 1.0));
+                window.select(key);
+                window.settle();
+                let at = on(&window, key);
+                let hints = window.hints(at);
+                window.picture(&format!("hint-{theme:?}-{}-{key}", size[0]));
+                let screen = window.screen();
+                assert!(hints.len() > 4);
+                for (text, place) in hints {
+                    assert!(screen.contains_rect(place), "{place:?} {text}");
+                    assert!(!place.contains(at));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn scrolling_with_the_mouse_on_a_list_takes_no_longer() {
+    let open = |file_hints| {
+        let settings = Settings {
+            file_hints,
+            ..Settings::default()
+        };
+        let mut window = Window::with_settings(&[], settings);
+        let files = (0..100_000).map(|number| Entry {
+            owner: Some("arthur".into()),
+            ..file(&format!("{number:05}.txt"))
+        });
+        on_server(&mut window, files.collect());
+        window.app().run(Command::Details);
+        window.settle();
+        window.press(Key::Home);
+        let at = on(&window, "00003.txt");
+        assert_eq!(window.hints(at).len() > 1, file_hints);
+        window
+    };
+    let [without, with] = common::frames([&mut open(false), &mut open(true)]);
+    println!("{without:?} without hints, {with:?} with them");
+    assert!(with < 2 * without + std::time::Duration::from_millis(5));
 }

@@ -185,6 +185,8 @@ pub struct Settings {
     pub text_font: Option<fonts::Choice>,
     pub show_hidden: bool,
     pub compact: bool,
+    /// Tells all that is known about a file when the mouse rests on it.
+    pub file_hints: bool,
     /// How lists are sorted until the user changes it.
     #[serde(deserialize_with = "orders::read_if_known")]
     pub usual_order: Order,
@@ -304,6 +306,7 @@ impl Default for Settings {
             text_font: None,
             show_hidden: false,
             compact: false,
+            file_hints: true,
             usual_order: Order::default(),
             keep_window: true,
             keep_orders: true,

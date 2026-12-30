@@ -4,13 +4,21 @@
 
 use crate::{
     format,
+    i18n::{fill, t},
+    settings::View,
     source::Item,
     tab::{Row, Tab},
-    theme::palette,
+    theme::{self, palette},
     ui::{line, shortened, text_width},
 };
-use egui::{Align, FontId, Rect, Ui};
+use egui::{
+    Align, Color32, Event, FontId, Galley, Id, Rect, Response, Sense, Ui, WidgetInfo, WidgetType,
+    text::{LayoutJob, TextWrapping},
+    vec2,
+};
+use ferro_core::sort::Listed;
 use ferro_vfs::Entry;
+use std::{sync::Arc, time::Duration};
 
 /// The height of the line about the item under the cursor.
 pub const LINE: f32 = 22.0;
@@ -66,10 +74,190 @@ fn fitting(facts: &[f32], width: f32) -> (usize, f32) {
     (count, room(count).max(0.0))
 }
 
+/// What a hint tells about an item.
+#[derive(Debug, Default, PartialEq)]
+pub struct Hint {
+    name: Option<String>,
+    facts: Vec<(&'static str, String)>,
+    note: Option<String>,
+}
+
+impl Hint {
+    /// Everything that the list knows, or without `is_full` only what cannot be seen in it.
+    /// `None` means that there is nothing to tell. `is_cut` tells whether its name is cut.
+    pub fn new(tab: &Tab, item: &Item, is_cut: bool, is_full: bool) -> Option<Self> {
+        // Only one view has room to tell where the items of a mixed list are.
+        let is_elsewhere = tab.view() != View::Details && !item.folder().is_empty();
+        let hint = Self {
+            name: (is_full || is_cut || is_elsewhere).then(|| whole_name(item)),
+            facts: match is_full {
+                true => facts(item, tab.size_of(item)),
+                false => Vec::new(),
+            },
+            note: item
+                .online_only
+                .then(|| fill(t().online_only_hint, &[&format::size(item.size)])),
+        };
+        (hint != Self::default()).then_some(hint)
+    }
+
+    pub fn show(&self, ui: &mut Ui) {
+        const WIDEST: f32 = 380.0;
+        const GAP: f32 = 12.0;
+        let p = palette(ui);
+        let font = FontId::proportional(12.5);
+        let widest = WIDEST.min(ui.ctx().content_rect().width() - 40.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let paragraph = |ui: &mut Ui, text: &str, font: FontId, color| {
+            let text = wrapped(ui, text, font, color, widest);
+            let (place, response) = ui.allocate_exact_size(text.size(), Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text.text()));
+            ui.painter().galley(place.min, text, color);
+        };
+        if let Some(name) = &self.name {
+            paragraph(ui, name, theme::medium(13.0), p.text);
+        }
+        let labels = self.facts.iter();
+        let labels = labels.map(|(label, _)| text_width(ui, label, font.clone()));
+        let labels = labels.fold(0.0, f32::max) + GAP;
+        for (label, value) in &self.facts {
+            let text = wrapped(ui, value, font.clone(), p.text, widest - labels);
+            let size = vec2(labels, 0.0) + text.size();
+            let (place, response) = ui.allocate_exact_size(size, Sense::hover());
+            let name = || format!("{label}: {value}");
+            response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, name()));
+            let label = wrapped(ui, label, font.clone(), p.dim, f32::INFINITY);
+            ui.painter().galley(place.min, label, p.dim);
+            let start = place.min + vec2(labels, 0.0);
+            ui.painter().galley(start, text, p.text);
+        }
+        if let Some(note) = &self.note {
+            paragraph(ui, note, font, p.dim);
+        }
+    }
+}
+
+/// A text with as many lines as it needs, but not without end. Paths can be very long.
+fn wrapped(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple(text.to_owned(), font, color, width);
+    job.wrap = TextWrapping {
+        max_rows: 8,
+        ..job.wrap
+    };
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+/// All that is known about an item besides its name. `size` is missing for folders that
+/// nobody has counted.
+fn facts(entry: &Entry, size: Option<u64>) -> Vec<(&'static str, String)> {
+    let t = t();
+    let size = size.map(|size| match size {
+        ..1024 => format::size(size),
+        _ => fill(t.bytes, &[&format::size(size), &format::exact(size)]),
+    });
+    let time = |time: Option<i64>| time.map(format::exact_time).filter(|time| !time.is_empty());
+    let rights = match entry.mode {
+        Some(_) => t.permissions,
+        None => t.attributes,
+    };
+    let display = |target: &String| ferro_vfs::names::display(target).into_owned();
+    let facts = [
+        (t.link_target, entry.link_target.as_ref().map(display)),
+        (t.col_size, size),
+        (t.col_modified, time(entry.modified)),
+        (t.created, time(entry.created)),
+        (t.accessed, time(entry.accessed)),
+        (rights, self::rights(entry)),
+        (t.owner, entry.owner.as_deref().map(str::to_owned)),
+        (t.group, entry.group.as_deref().map(str::to_owned)),
+    ];
+    let known = facts.into_iter();
+    known
+        .filter_map(|(label, value)| Some((label, value?)))
+        .collect()
+}
+
+/// Whether the mouse rests on an item, so that a hint may be next to it. Other hints also
+/// appear at once when the mouse comes from an item that has one, but here it moves over many.
+pub fn is_resting(ui: &Ui, response: &Response) -> bool {
+    if !response.hovered() {
+        return false;
+    }
+    let (now, rest) = ui.input(|input| (input.time, input.pointer.time_since_last_movement()));
+    let is_typing = ui.data(|data| data.get_temp::<f64>(typed_id()));
+    if is_typing.is_some_and(|typed| now - typed <= f64::from(rest)) {
+        // Who uses the keys does not look at the mouse.
+        return false;
+    }
+    let left = ui.style().interaction.tooltip_delay - rest;
+    if left <= 0.0 || response.is_tooltip_open() {
+        return true;
+    }
+    ui.ctx()
+        .request_repaint_after(Duration::from_secs_f32(left));
+    false
+}
+
+fn typed_id() -> Id {
+    Id::new("last key for hints")
+}
+
+/// Remembers when a key was pressed.
+pub fn watch_keys(ui: &Ui) {
+    let typed = ui.input(|input| {
+        let is_key = |event: &Event| matches!(event, Event::Key { pressed: true, .. });
+        // The others may already have been used.
+        let events = &input.raw.events;
+        events.iter().any(is_key).then_some(input.time)
+    });
+    if let Some(typed) = typed {
+        ui.data_mut(|data| data.insert_temp(typed_id(), typed));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ferro_vfs::Kind;
+
+    #[test]
+    fn only_what_is_known_is_told() {
+        let entry = Entry::new("a", Kind::File);
+        assert_eq!(facts(&entry, Some(1000)), [("Size", "1000 B".to_owned())]);
+        // A folder that nobody has counted, on a server that tells nothing
+        assert_eq!(facts(&Entry::new("a", Kind::Dir), None), []);
+        let link = Entry {
+            link_target: Some("../b".to_owned()),
+            mode: Some(0o777),
+            owner: Some("me".into()),
+            group: Some("1000".into()),
+            ..Entry::new("a", Kind::LinkToDir)
+        };
+        let expected = [
+            ("Target", "../b"),
+            ("Permissions", "rwxrwxrwx"),
+            ("Owner", "me"),
+            ("Group", "1000"),
+        ];
+        assert_eq!(facts(&link, None), expected.map(|(a, b)| (a, b.to_owned())));
+        let file = Entry {
+            modified: Some(0),
+            created: Some(1),
+            accessed: Some(i64::MAX),
+            attributes: Some(0x20),
+            ..entry
+        };
+        let labels = facts(&file, Some(1_234_567)).into_iter();
+        let labels: Vec<_> = labels
+            .map(|(label, value)| match label {
+                "Size" | "Attributes" => value,
+                // Depends on where the computer is.
+                _ => label.to_owned(),
+            })
+            .collect();
+        let size = "1.18 MB (1,234,567 bytes)";
+        assert_eq!(labels, [size, "Modified", "Created", "A"]);
+    }
 
     #[test]
     fn a_name_keeps_some_room() {

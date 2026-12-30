@@ -1020,12 +1020,19 @@ impl Window {
 
     fn wheel(&mut self, modifiers: Modifiers, place: egui::Pos2, distance: f32) {
         self.harness.hover_at(place);
-        self.event(egui::Event::MouseWheel {
+        self.turn_wheel(modifiers, distance);
+        self.settle();
+    }
+
+    /// Turns the wheel where the mouse is, and does not wait for what happens then.
+    pub fn turn_wheel(&mut self, modifiers: Modifiers, distance: f32) {
+        self.harness.event(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -distance),
             phase: egui::TouchPhase::Move,
             modifiers,
         });
+        self.step();
     }
 
     /// Drags something somewhere and keeps it there for some frames.

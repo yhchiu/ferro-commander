@@ -12,6 +12,7 @@ pub mod naming;
 
 pub use icons::{file_icon, large_icon};
 
+use self::about::Hint;
 use super::{line, line_or_cut, text_width};
 use crate::{
     app::{Act, PaneMenu},
@@ -32,7 +33,7 @@ use egui::{
     WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
-use ferro_core::sort::{Column, Listed};
+use ferro_core::sort::Column;
 
 /// What is being dragged: the chosen items of this pane.
 pub struct Dragged {
@@ -255,6 +256,7 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
         );
     }
 
+    about::watch_keys(ui);
     let view = tab.view();
     let area = beside_bar(area, tab, settings);
     let grid = match view {
@@ -343,20 +345,6 @@ fn waiting(
     });
 }
 
-/// What to say about an item below the mouse, if there is more to know than the view shows.
-fn hint(tab: &Tab, row: Row, is_cut: bool) -> Option<String> {
-    let Row::Entry(item) = row else { return None };
-    let mut lines = Vec::new();
-    // Only one view has room to tell where the items of a mixed list are.
-    if is_cut || tab.view() != View::Details && !item.folder().is_empty() {
-        lines.push(ferro_vfs::names::display(&item.key()).into_owned());
-    }
-    if item.online_only {
-        lines.push(fill(t().online_only_hint, &[&format::size(item.size)]));
-    }
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
 /// One item of the list, whatever the view shows of it.
 fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns, list: &mut List) {
     let (side, is_active, settings) = (list.side, list.is_active, list.settings);
@@ -398,9 +386,17 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
         View::Brief => brief::draw(ui, area, tab, row, is_marked),
         View::Thumbnails => gallery::draw(ui, area, tab, row, is_marked, list.thumbnails, settings),
     };
-    let response = match hint(tab, row, is_cut) {
-        Some(hint) => response.on_hover_text(hint),
-        None => response,
+    // Nothing may be in the way of a menu or of a new name.
+    let response = match row {
+        Row::Entry(item)
+            if !list.has_menu
+                && tab.naming.is_none()
+                && about::is_resting(ui, &response)
+                && let Some(hint) = Hint::new(tab, item, is_cut, settings.file_hints) =>
+        {
+            response.on_hover_ui(|ui| hint.show(ui))
+        }
+        _ => response,
     };
 
     // Folders take what is dropped on them.

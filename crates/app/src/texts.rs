@@ -307,6 +307,10 @@ texts! {
     owner: "Owner", "擁有者";
     group: "Group", "群組";
     others: "Others", "其他人";
+    attributes: "Attributes", "屬性";
+    created: "Created", "建立時間";
+    accessed: "Accessed", "存取時間";
+    link_target: "Target", "連結目標";
     read: "Read", "讀取";
     write: "Write", "寫入";
     execute: "Execute", "執行";
@@ -728,6 +732,7 @@ texts! {
     icons_own: "Built-in", "內建";
     icons_system: "Those of the system", "系統的圖示";
     compact: "Narrow rows", "緊湊的列高";
+    file_hints: "Show details when the mouse rests on a file", "滑鼠停在檔案上時顯示詳細資訊";
     thumbnail_size: "Size of thumbnails", "縮圖大小";
     size_small: "Small", "小";
     size_medium: "Medium", "中";

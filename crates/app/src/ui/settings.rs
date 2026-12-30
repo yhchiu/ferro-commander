@@ -340,6 +340,7 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, sources: Sources) {
 fn list(ui: &mut Ui, id: Id, settings: &mut Settings, orders: &Orders, acts: &mut Vec<Act>) {
     ui.checkbox(&mut settings.show_hidden, t().cmd_hidden);
     ui.checkbox(&mut settings.compact, t().compact);
+    ui.checkbox(&mut settings.file_hints, t().file_hints);
     ui.separator();
     fields(ui, |ui| {
         let columns = COLUMNS.map(|(column, _)| (column, column_title(column)));

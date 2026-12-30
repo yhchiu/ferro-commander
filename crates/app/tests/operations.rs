@@ -471,12 +471,12 @@ fn files_are_dragged_to_other_programs() {
     window.settle();
 
     // The button counts as released, so nothing is dragged anymore.
-    window.hover(window.place_of("sub").center());
+    let sub = window.place_of("sub").center();
+    window.hover(sub);
     window.settle();
     assert!(!window.has("Copy to"), "{}", window.text());
 
     // Whoever comes back drops the files here, and not as if they were strange.
-    let sub = window.place_of("sub").center();
     *others.end.lock().unwrap() = End::Here {
         place: sub.into(),
         shift: true,
