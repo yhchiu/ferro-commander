@@ -1,8 +1,8 @@
 # Ferro Commander v1.9.3: more about files, and changing things in place
 
 The window tells more about files without opening them, scroll bars can be seen, names,
-favourites and the toolbar can be changed where they are, and renaming many files says what it
-has done.
+favourites and the toolbar can be changed where they are, and renaming many files and short
+operations say what they have done.
 
 One file per ticket in [`issues/`](issues). Each ticket is one commit-sized task and names
 the tests it needs.
@@ -25,6 +25,8 @@ As of 1.9.2.
 | Renaming with a click, as in Explorer | Missing. F2 opens the field in the list | [12](issues/12-renaming-with-a-click.md) |
 | What renaming many files has done | Only failures are told. After success, the page says "0 names change" | [13](issues/13-results-of-renaming.md) |
 | The last values for renaming many files | Missing. Only rules that were saved with a name can be used again | [14](issues/14-last-values-for-renaming.md) |
+| Seeing the progress of small files | Missing. What takes less than 0.4 seconds is never shown, and the rest goes away at once | [15](issues/15-short-operations.md) |
+| One hint for folders and programs in the toolbar | There are two, one with the name and one with the path | [16](issues/16-one-hint-for-buttons.md) |
 
 Tickets 04 to 06 need 03, 06 needs 05, 10 needs 09, and 14 needs 13. The others can be done in
 any order.
@@ -57,6 +59,8 @@ know yet, and the columns of v2.0 need the same.
   is half a second, the usual time for double clicks on Windows
 - **Results of renaming stay on the page.** A short message in the corner would go away, and it
   has no room for the reasons of many files
+- **Short operations do not move the lists.** The brief view has as many rows as fit. If the
+  progress took room for a second, all names would change their places twice for each small file
 
 ## Double Commander
 
