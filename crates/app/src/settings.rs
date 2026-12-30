@@ -367,6 +367,11 @@ impl Settings {
         self.toolbar_items.as_deref().unwrap_or(toolbar::usual())
     }
 
+    /// Whoever puts everything back has the usual bar again.
+    pub fn set_toolbar_items(&mut self, items: Vec<Item>) {
+        self.toolbar_items = (items != toolbar::usual()).then_some(items);
+    }
+
     pub fn thumbnail_cache_bytes(&self) -> u64 {
         self.thumbnail_cache.saturating_mul(1 << 20)
     }

@@ -106,6 +106,8 @@ pub enum Act {
     Activate(usize),
     /// Shows a folder in the active pane.
     GoHere(Location),
+    /// Puts an item of the toolbar in front of another one, or at the end.
+    MoveButton(usize, usize),
     /// Starts another program, see [`toolbar::arguments`].
     StartProgram(String),
     NewTabHere(Location),
@@ -1370,6 +1372,11 @@ impl App {
             }
             Act::MoveFavorite(from, to) => {
                 favorites::shift(&mut self.settings.favorites, from, to);
+            }
+            Act::MoveButton(from, to) => {
+                let mut items = self.settings.toolbar_items().to_vec();
+                favorites::shift(&mut items, from, to);
+                self.settings.set_toolbar_items(items);
             }
             Act::EditFavorite(favorite) => {
                 self.open_dialog(Dialog::Favorite(FavoriteForm::new(favorite)));

@@ -212,11 +212,11 @@ fn parse(old: &Visit, text: &str) -> Option<VPath> {
     (!is_drive && !is_home).then(|| old.path.resolve(text))
 }
 
-/// Puts one in front of another one, or at the end.
-pub fn shift(list: &mut Vec<Favorite>, from: usize, to: usize) {
+/// Puts something in a list in front of something else, or at the end.
+pub fn shift<T>(list: &mut Vec<T>, from: usize, to: usize) {
     if from < list.len() && to <= list.len() {
-        let favorite = list.remove(from);
-        list.insert(if to > from { to - 1 } else { to }, favorite);
+        let one = list.remove(from);
+        list.insert(if to > from { to - 1 } else { to }, one);
     }
 }
 

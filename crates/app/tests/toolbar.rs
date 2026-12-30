@@ -377,3 +377,129 @@ fn a_long_bar_scrolls_while_sorting() {
         "{bar}"
     );
 }
+
+/// The shown items from left to right.
+fn order(window: &Window) -> Vec<String> {
+    let names = ["one", "two", "three", "four"];
+    let mut places: Vec<_> = names
+        .iter()
+        .filter_map(|name| Some((window.places_of(name).into_iter().next()?.left(), *name)))
+        .collect();
+    places.sort_by(|a, b| a.0.total_cmp(&b.0));
+    places
+        .into_iter()
+        .map(|(_, name)| name.to_owned())
+        .collect()
+}
+
+#[test]
+fn buttons_are_dragged_to_other_places() {
+    let named = |name: &str| Item::Folder {
+        path: format!("/{name}"),
+        title: name.into(),
+        icon: String::new(),
+    };
+    let unknown = Item::Command {
+        name: "FlyToTheMoon".into(),
+        icon: String::new(),
+    };
+    let items = vec![
+        named("one"),
+        unknown,
+        named("two"),
+        Item::Separator,
+        named("three"),
+        Item::Space,
+        named("four"),
+    ];
+    let mut window = with_items(&[], items);
+    let place = |window: &Window, name: &str| window.places_of(name)[0].center();
+    let side = |x: f32| egui::vec2(x, 0.0);
+
+    let (one, two) = (place(&window, "one"), place(&window, "two"));
+    window.hold_at(one, two + side(10.0), 1);
+    window.picture("toolbar-moving");
+    window.drop_at(two + side(10.0));
+    assert_eq!(order(&window), ["two", "one", "three", "four"]);
+    assert_eq!(bar(&mut window), "FlyToTheMoon two one | three _ four");
+    // It is no click.
+    assert_eq!(window.names(0), [""; 0]);
+    assert!(!window.text().contains("Cannot open"), "{}", window.text());
+
+    // Both ends of the space
+    let (three, four) = (place(&window, "three"), place(&window, "four"));
+    let two = place(&window, "two");
+    window.drag_at(two, four - side(60.0));
+    assert_eq!(bar(&mut window), "FlyToTheMoon one | three _ two four");
+    let one = place(&window, "one");
+    window.drag_at(one, three + side(40.0));
+    assert_eq!(bar(&mut window), "FlyToTheMoon | three one _ two four");
+    // The very end, also far away from the last button
+    let one = place(&window, "one");
+    window.drag_at(one, four + side(14.0));
+    assert_eq!(bar(&mut window), "FlyToTheMoon | three _ two four one");
+
+    // Next to itself is where it is already, with or without a line.
+    let two = place(&window, "two");
+    window.drag_at(two, two + side(12.0));
+    window.drag_at(two, two - side(100.0));
+    // Outside of the bar
+    let below = two + egui::vec2(0.0, 200.0);
+    window.drag_at(two, below);
+    // The other button of the mouse
+    window.right_drag_at(two, place(&window, "three"));
+    window.press(Key::Escape);
+    // Esc while it is moving
+    let three = place(&window, "three");
+    window.hold_at(two, three - side(12.0), 0);
+    window.press(Key::Escape);
+    window.drop_at(three - side(12.0));
+    assert_eq!(bar(&mut window), "FlyToTheMoon | three _ two four one");
+    assert!(!window.text().contains("Cannot open"), "{}", window.text());
+
+    // Lines are moved as well.
+    let left = place(&window, "three") - side(25.0);
+    window.drag_at(left, place(&window, "four") + side(10.0));
+    assert_eq!(bar(&mut window), "FlyToTheMoon three _ two four | one");
+
+    let mut window = window.restart();
+    assert_eq!(bar(&mut window), "FlyToTheMoon three _ two four | one");
+    // A click stays a click if the hand moves a little.
+    let three = place(&window, "three");
+    window.pace = Some(0.05);
+    window.drag_at(three, three + side(4.0));
+    assert!(window.text().contains("Cannot open"), "{}", window.text());
+    assert_eq!(bar(&mut window), "FlyToTheMoon three _ two four | one");
+}
+
+#[test]
+fn the_usual_bar_can_be_put_in_order() {
+    let mut window = Window::new(&[]);
+    let place = |window: &Window, name: &str| window.place_of(name).center();
+    let (first, second) = ("New folder  (F7)", "New file  (Shift+F4)");
+    let right = egui::vec2(10.0, 0.0);
+    let (from, to) = (place(&window, first), place(&window, second));
+    window.drag_at(from, to + right);
+    assert!(window.place_of(first).left() > window.place_of(second).left());
+    assert!(window.app().settings.toolbar_items.is_some());
+    // Back to the usual one, which newer versions can change
+    let (from, to) = (place(&window, second), place(&window, first));
+    window.drag_at(from, to + right);
+    assert!(window.app().settings.toolbar_items.is_none());
+
+    // The button for more leads to the others. In front of it is in front of them.
+    let folders = (0..40).map(|n| Item::Folder {
+        path: format!("/{n}"),
+        title: format!("folder {n}"),
+        icon: String::new(),
+    });
+    set(&mut window, folders.collect());
+    let more = place(&window, "More");
+    window.drag_at(place(&window, "folder 0"), more);
+    let items = window.app().settings.toolbar_items().to_vec();
+    let at = items.iter().position(|item| item.title() == "folder 0");
+    let next = items[at.unwrap() + 1].title();
+    assert!(!window.has(&next), "{next}");
+    let gap = window.place_of("More").left() - window.place_of("folder 0").right();
+    assert!((0.0..4.0).contains(&gap), "{gap}");
+}

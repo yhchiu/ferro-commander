@@ -11,8 +11,8 @@ use crate::{
     toolbar::{self, Item},
 };
 use egui::{
-    Button, Popup, RichText, Sense, TextStyle, TextWrapMode, Ui, Vec2, WidgetInfo, WidgetType,
-    containers::menu::MenuButton, vec2,
+    Button, CursorIcon, DragAndDrop, PointerButton, Popup, Rect, Response, RichText, Sense, Stroke,
+    TextStyle, TextWrapMode, Ui, Vec2, WidgetInfo, WidgetType, containers::menu::MenuButton, vec2,
 };
 use egui_phosphor::regular as icon;
 
@@ -35,26 +35,35 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
     ui.spacing_mut().item_spacing.x = GAP;
     let background = ui.interact(ui.max_rect(), ui.id().with("free"), Sense::click());
     background.context_menu(|ui| own_menu(ui, acts));
+    let bar = ui.interact(ui.max_rect(), ui.id().with("bar"), Sense::hover());
     ui.horizontal_centered(|ui| {
         menu_button(ui, BUTTON, acts);
-        let items: Vec<&Item> = shared
-            .settings
-            .toolbar_items()
-            .iter()
-            // Buttons of newer versions
-            .filter(|item| matches!(item, Item::Separator | Item::Space) || item.icon().is_some())
-            .collect();
+        let items = shared.settings.toolbar_items().iter().enumerate();
+        let is_known =
+            |item: &Item| matches!(item, Item::Separator | Item::Space) || item.icon().is_some();
+        // Buttons of newer versions are left out, and stay where they are.
+        let (places, items): (Vec<_>, Vec<_>) = items.filter(|(_, item)| is_known(item)).unzip();
         let room = ui.available_width();
         let (count, space) = arrange(&items, room);
-        for item in &items[..count] {
-            match item {
-                Item::Separator => separator(ui),
+        let mut areas = Vec::new();
+        for (item, &place) in items[..count].iter().zip(&places) {
+            let response = match item {
+                Item::Separator => Some(separator(ui)),
                 Item::Space => {
-                    ui.allocate_exact_size(vec2(space, BUTTON), Sense::hover());
+                    let size = vec2(space, BUTTON);
+                    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+                    areas.push(area);
+                    continue;
                 }
                 _ => button(ui, item, shared, acts),
+            };
+            let Some(response) = response else { continue };
+            areas.push(response.rect);
+            if response.drag_started_by(PointerButton::Primary) {
+                response.dnd_set_drag_payload(DraggedButton(place));
             }
         }
+        drop_button(ui, &bar, &areas, &places, acts);
         if count < items.len() {
             let more = icon_button_at(ui, icon::CARET_DOUBLE_RIGHT, t().more, BUTTON, false);
             Popup::menu(&more).show(|ui| {
@@ -67,6 +76,60 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
             });
         }
     });
+}
+
+/// The place in the settings of an item that the mouse is moving.
+struct DraggedButton(usize);
+
+/// Shows where a dragged button goes, and puts it there in the end. The shown items are in
+/// these areas and have these places in the settings. There can be more places for those that
+/// do not fit.
+fn drop_button(ui: &Ui, bar: &Response, areas: &[Rect], places: &[usize], acts: &mut Vec<Act>) {
+    // Asking for something else than what is dragged would lose it.
+    if !DragAndDrop::has_payload_of_type::<DraggedButton>(ui.ctx()) {
+        return;
+    }
+    let Some(pointer) = ui.ctx().pointer_latest_pos() else {
+        return;
+    };
+    let gap = nearest_gap(areas, pointer.x);
+    let last = places.last().map_or(0, |last| last + 1);
+    let to = places.get(gap).copied().unwrap_or(last);
+    // Next to itself is where it is already.
+    let is_change = |from: usize| {
+        let own = places.iter().position(|place| *place == from);
+        own.is_none_or(|own| gap != own && gap != own + 1)
+    };
+    if let Some(from) = bar.dnd_release_payload::<DraggedButton>() {
+        if is_change(from.0) {
+            acts.push(Act::MoveButton(from.0, to));
+        }
+    } else if let Some(from) = bar.dnd_hover_payload::<DraggedButton>() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if is_change(from.0)
+            && let Some(x) = place_of_gap(areas, gap)
+        {
+            let stroke = Stroke::new(2.0_f32, palette(ui).accent);
+            let height = bar.rect.shrink2(vec2(0.0, 4.0)).y_range();
+            ui.painter().vline(x, height, stroke);
+        }
+    }
+}
+
+/// Where the line for a gap is: in front of the first area, between two of them, or behind the
+/// last one.
+fn place_of_gap(areas: &[Rect], gap: usize) -> Option<f32> {
+    match areas.get(gap) {
+        Some(next) => Some(next.left() - GAP / 2.0),
+        None => areas.last().map(|last| last.right() + GAP / 2.0),
+    }
+}
+
+fn nearest_gap(areas: &[Rect], x: f32) -> usize {
+    let distance = |gap: &usize| place_of_gap(areas, *gap).map_or(0.0, |place| (place - x).abs());
+    let gaps = 0..=areas.len();
+    let nearest = gaps.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+    nearest.unwrap_or_default()
 }
 
 /// How many items fit, and how wide a space between them is.
@@ -91,14 +154,12 @@ fn arrange(items: &[&Item], room: f32) -> (usize, f32) {
     (items.iter().take_while(fits).count(), 0.0)
 }
 
-fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) {
-    let Some(symbol) = item.icon() else { return };
+fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) -> Option<Response> {
+    let symbol = item.icon()?;
     let title = item.title();
     let (label, target, is_on) = match item {
         Item::Command { name, .. } => {
-            let Some(command) = Command::named(name) else {
-                return;
-            };
+            let command = Command::named(name)?;
             let hint = bars::hint(ui, command);
             (hint, String::new(), is_on(command, shared))
         }
@@ -108,13 +169,14 @@ fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) {
             (title, path.clone(), is_here)
         }
         Item::Program { line, .. } => (title, line.clone(), false),
-        _ => return,
+        _ => return None,
     };
     let hint = |ui: &mut Ui| {
         ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
         ui.label(hint(ui, &label, &target));
     };
     let response = icon_button_with(ui, symbol, &label, hint, BUTTON, is_on);
+    let response = response.interact(Sense::drag());
     if response.clicked() {
         acts.extend(act(item));
     }
@@ -124,6 +186,7 @@ fn button(ui: &mut Ui, item: &Item, shared: &Shared, acts: &mut Vec<Act>) {
     {
         acts.push(Act::NewTabHere(pane::local(toolbar::folder(path))));
     }
+    Some(response)
 }
 
 /// Name and target of a button in one line, as in `Notes (C:\\Tools\\notes.exe)`. If there is not
@@ -194,15 +257,51 @@ fn is_on(command: Command, shared: &Shared) -> bool {
     }
 }
 
-fn separator(ui: &mut Ui) {
-    let (area, _) = ui.allocate_exact_size(vec2(SEPARATOR, 18.0), Sense::hover());
-    let stroke = egui::Stroke::new(1.0_f32, palette(ui).border);
-    ui.painter().vline(area.center().x, area.y_range(), stroke);
+/// Only the mouse sees that there is more than a line.
+fn separator(ui: &mut Ui) -> Response {
+    let (area, response) = ui.allocate_exact_size(vec2(SEPARATOR, BUTTON), Sense::drag());
+    let color = match response.dragged() {
+        true => palette(ui).dim,
+        false => palette(ui).border,
+    };
+    let line = area.shrink2(vec2(0.0, (BUTTON - 18.0) / 2.0));
+    let stroke = Stroke::new(1.0_f32, color);
+    ui.painter().vline(area.center().x, line.y_range(), stroke);
+    response
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_button_goes_to_the_nearest_gap() {
+        let area = |x: f32, width: f32| Rect::from_min_size(egui::pos2(x, 0.0), vec2(width, 32.0));
+        // A button, a separator, a wide space and a button
+        let areas = [
+            area(10.0, 32.0),
+            area(44.0, 13.0),
+            area(59.0, 300.0),
+            area(361.0, 32.0),
+        ];
+        for (x, gap, place) in [
+            (-50.0, 0, 9.0),
+            (25.0, 0, 9.0),
+            (27.0, 1, 43.0),
+            (57.0, 2, 58.0),
+            // Both ends of the space
+            (200.0, 2, 58.0),
+            (220.0, 3, 360.0),
+            (370.0, 3, 360.0),
+            (380.0, 4, 394.0),
+            (999.0, 4, 394.0),
+        ] {
+            assert_eq!(nearest_gap(&areas, x), gap, "{x}");
+            assert_eq!(place_of_gap(&areas, gap), Some(place));
+        }
+        assert_eq!(nearest_gap(&[], 5.0), 0);
+        assert_eq!(place_of_gap(&[], 0), None);
+    }
 
     #[test]
     fn buttons_that_do_not_fit_go_into_a_menu() {

@@ -82,8 +82,7 @@ pub fn show(ui: &mut Ui, id: Id, settings: &mut Settings, here: Option<&str>) {
         .show(ui, |ui| list(ui, id, &mut state, &mut items));
 
     if items != settings.toolbar_items() {
-        // Whoever puts everything back has the usual bar again.
-        settings.toolbar_items = (items != toolbar::usual()).then_some(items);
+        settings.set_toolbar_items(items);
     }
     ui.data_mut(|data| data.insert_temp(id, state));
 }
