@@ -16,25 +16,48 @@ use ferro_plugin::{
     host::{LoadedPlugin, OpenedFile},
     keys,
 };
-use ferro_temporary::Store;
+use ferro_temporary::{Spare, Store};
 use ferro_vfs::*;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, Sender, channel, sync_channel},
     },
+    time::{Duration, Instant},
 };
 
 type Values = BTreeMap<String, String>;
 
-/// Everything that is open, and the plugins that can open more.
+/// How long an archive stays open after somebody needed it. Many go back at once.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Everything that was opened in this program.
+static ALL: Mutex<Vec<Weak<Archive>>> = Mutex::new(Vec::new());
+
+/// Closes the archives in files that are about to be deleted, moved or renamed. Some systems do
+/// not do that with files that are open, nor with the folders that they are in. An archive that
+/// is still needed after that is opened again.
+pub fn let_go(is_wanted: impl Fn(&Location) -> bool) {
+    let all: Vec<_> = lock(&ALL).iter().filter_map(Weak::upgrade).collect();
+    // Those in other archives may read from them.
+    for archive in all.iter().rev().filter(|archive| archive.is_working()) {
+        let files = std::iter::successors(Some(archive.file.clone()), Location::file);
+        if files.into_iter().any(|file| is_wanted(&file)) {
+            archive.let_go();
+        }
+    }
+}
+
+/// Everything that somebody went to, and the plugins that can open more.
 pub struct Archives {
     maker: Maker,
-    /// They close when nobody uses them anymore. There is only one for each file, so that
-    /// all tabs see the same file system.
+    /// There is only one for each file, so that all tabs see the same file system. Whoever
+    /// has been there may keep it, and it is only open while somebody needs it.
     open: Vec<Weak<Archive>>,
+    /// See [`PATIENCE`].
+    pub patience: Duration,
     questions: Receiver<Asked>,
 }
 
@@ -89,7 +112,48 @@ impl Archives {
                 copying: Arc::new(Rules::new(temporary)),
             },
             open: Vec::new(),
+            patience: PATIENCE,
             questions,
+        }
+    }
+
+    /// Closes what nobody has needed for some time. `shown` are the places that somebody sees
+    /// or goes to.
+    pub fn close_unused<'a>(&self, shown: impl Iterator<Item = &'a Location>) {
+        let open: Vec<_> = self.open.iter().filter_map(Weak::upgrade).collect();
+        if !open.iter().any(|archive| archive.is_working()) {
+            return;
+        }
+        let mut needed = HashSet::new();
+        for place in shown {
+            let mut place = Some(place.clone());
+            while let Some(archive) = place.and_then(|place| self.find(&place.fs)) {
+                needed.insert(Arc::as_ptr(&archive));
+                place = Some(archive.file.clone());
+            }
+        }
+        let mut unused = Vec::new();
+        // Those in other archives may read from them.
+        for archive in open.into_iter().rev() {
+            let is_shown = needed.contains(&Arc::as_ptr(&archive));
+            archive.is_shown.store(is_shown, Ordering::Relaxed);
+            if is_shown {
+                archive.gate.touch();
+            } else if let Some(last_use) = archive.last_use() {
+                match self.patience.checked_sub(last_use.elapsed()) {
+                    Some(rest) if !rest.is_zero() => self.maker.context.request_repaint_after(rest),
+                    _ => unused.push(archive),
+                }
+            }
+        }
+        if !unused.is_empty() {
+            let context = self.maker.context.clone();
+            // It may be on a server, or have large files.
+            std::thread::spawn(move || {
+                unused.iter().for_each(|archive| drop(archive.take()));
+                // Then it is the turn of those that they are in.
+                context.request_repaint();
+            });
         }
     }
 
@@ -157,7 +221,7 @@ impl Archives {
         let mut open = self.open.iter().filter_map(Weak::upgrade);
         let archive = open.find(|archive| archive.file == file);
         let archive = archive.unwrap_or_else(|| {
-            let archive = Arc::new(self.maker.archive(file, Agreement::ToAsk));
+            let archive = self.maker.archive(file, Agreement::ToAsk);
             self.open.push(Arc::downgrade(&archive));
             archive
         });
@@ -191,10 +255,7 @@ impl Archives {
     /// The top folder in a file for somebody who wants to know whether it is intact.
     pub fn to_check(&self, file: Location) -> Location {
         let maker = self.maker.apart(Manner::Strict);
-        Location::new(
-            Arc::new(maker.archive(file, Agreement::ToAsk)),
-            VPath::root(),
-        )
+        Location::new(maker.archive(file, Agreement::ToAsk), VPath::root())
     }
 
     /// What a search needs to look into archives.
@@ -233,7 +294,7 @@ impl Searcher {
                     true => Agreement::Given,
                     false => Agreement::Missing,
                 };
-                let archive = Arc::new(maker.archive(file.clone(), agreement));
+                let archive = maker.archive(file.clone(), agreement);
                 Location::new(archive, VPath::root())
             })
         })
@@ -268,7 +329,7 @@ impl Maker {
         self.types().any(|kind| kind.ending_of(name).is_some())
     }
 
-    fn archive(&self, file: Location, agreement: Agreement) -> Archive {
+    fn archive(&self, file: Location, agreement: Agreement) -> Arc<Archive> {
         let name = file.path.name().unwrap_or_default();
         let mut openers: Vec<_> = self
             .plugins
@@ -301,7 +362,7 @@ impl Maker {
         let rules = self.copying.clone();
         let gate = Arc::new(Gate::new(&label, rules, asker, agreement, brake.clone()));
         let around = Arc::new(Around::new(file.clone(), gate.clone()));
-        Archive {
+        let archive = Arc::new(Archive {
             label,
             file_type: file_type.map(|(_, kind)| kind.clone()),
             openers: openers.collect(),
@@ -319,7 +380,14 @@ impl Maker {
             has_answered: AtomicBool::default(),
             opened: Mutex::default(),
             opening: Mutex::default(),
-        }
+            last_caps: Mutex::default(),
+            is_shown: AtomicBool::default(),
+        });
+        ferro_temporary::offer(Arc::downgrade(&archive) as Weak<dyn Spare>);
+        let mut all = lock(&ALL);
+        all.retain(|archive| archive.strong_count() > 0);
+        all.push(Arc::downgrade(&archive));
+        archive
     }
 }
 
@@ -440,6 +508,10 @@ pub struct Archive {
     opened: Mutex<Option<Arc<OpenedFile>>>,
     /// Held while somebody opens it.
     opening: Mutex<()>,
+    /// What could be done with it before it was closed.
+    last_caps: Mutex<Option<Caps>>,
+    /// Whether somebody sees it, or something in it.
+    is_shown: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -455,19 +527,56 @@ impl Archive {
             .unwrap_or_default()
     }
 
-    /// Whether it is known what can be done with it.
-    pub fn is_open(&self) -> bool {
+    /// Whether it is known what can be done with it. It may be closed since then.
+    pub fn is_known(&self) -> bool {
+        self.is_working() || lock(&self.last_caps).is_some()
+    }
+
+    /// Whether it is open.
+    pub fn is_working(&self) -> bool {
         lock(&self.opened).is_some()
+    }
+
+    /// Closes it although somebody may need it. It is opened again after that.
+    fn let_go(&self) {
+        // Two of them could not take care of changes.
+        let opened = lock(&self.opened).take_if(|opened| !opened.is_changing());
+        if let Some(opened) = opened {
+            *lock(&self.last_caps) = Some(opened.caps());
+            drop(opened);
+            self.copies.take_copies();
+        }
+    }
+
+    /// Takes everything that is needed to use it. Nothing can be done with that anymore, and to
+    /// drop it can take some time.
+    fn take(&self) -> Option<Box<dyn Send>> {
+        let mut opened = self.opened.try_lock().ok()?;
+        self.last_use_of(opened.as_ref()?)?;
+        let opened = opened.take()?;
+        *lock(&self.last_caps) = Some(opened.caps());
+        // In this order.
+        Some(Box::new((opened, self.copies.take_copies())))
+    }
+
+    /// When somebody used it for the last time, unless somebody needs it right now.
+    fn last_use_of(&self, opened: &Arc<OpenedFile>) -> Option<Instant> {
+        let is_used = self.is_shown.load(Ordering::Relaxed)
+            || Arc::strong_count(opened) > 1
+            || opened.is_changing();
+        self.gate.last_use().filter(|_| !is_used)
     }
 
     /// Opens it anew with other choices as soon as it is needed.
     pub fn choose(&self, values: Values) {
         let mut known = lock(&self.known);
         known.entry(self.label.clone()).or_default().extend(values);
+        *lock(&self.last_caps) = None;
         *lock(&self.opened) = None;
     }
 
     fn opened(&self, need: Need, stop: Option<&Arc<AtomicBool>>) -> Result<Arc<OpenedFile>> {
+        self.gate.touch();
         let known = || {
             // Somebody who only wanted to see the names may know the password after all.
             let has_all = need == Need::Names || !self.is_without_password();
@@ -500,6 +609,7 @@ impl Archive {
         let opened = Arc::new(result?);
         let values = opened.values();
         lock(&self.known).insert(self.label.clone(), values);
+        self.gate.touch();
         *lock(&self.opened) = Some(opened.clone());
         Ok(opened)
     }
@@ -541,6 +651,27 @@ impl Archive {
     }
 }
 
+impl Spare for Archive {
+    fn last_use(&self) -> Option<Instant> {
+        self.last_use_of(self.opened.try_lock().ok()?.as_ref()?)
+    }
+
+    fn give_up(&self) -> bool {
+        let Some(unused) = self.take() else {
+            return false;
+        };
+        // To close files on a server means to wait for it, and whoever needs the room may be
+        // using that one.
+        let (sender, done) = sync_channel::<()>(0);
+        std::thread::spawn(move || {
+            drop(unused);
+            drop(sender);
+        });
+        let _ = done.recv_timeout(Duration::from_secs(1));
+        true
+    }
+}
+
 impl User for Archive {
     fn ask(&self, question: &Question) -> Result<Answer> {
         self.around.brake.check()?;
@@ -577,7 +708,8 @@ impl Vfs for Archive {
 
     fn caps(&self) -> Caps {
         let opened = lock(&self.opened).clone();
-        opened.map(|opened| opened.caps()).unwrap_or_default()
+        let caps = opened.map(|opened| opened.caps());
+        caps.or(*lock(&self.last_caps)).unwrap_or_default()
     }
 
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {

@@ -624,12 +624,15 @@ fn plan(places: Pair<Location>, mode: Mode) -> Plan {
 fn both_sides_get_what_they_miss() {
     let (left, right) = different();
     let plan = plan(local(&left, &right), Mode::Both);
-    let touched = Action::Sync {
+    let action = Action::Sync {
         plan: Arc::new(plan.clone()),
         trash: false,
         options: CopyOptions::default(),
-    }
-    .touched();
+    };
+    let takes = |place: Location, name: &str| action.takes_away(&place.child(name));
+    assert!(takes(left.local(), "newer right") && !takes(left.local(), "newer left"));
+    assert!(takes(right.local(), "newer left") && !takes(right.local(), "same"));
+    let touched = action.touched();
     assert!(touched.contains(&left.local()));
     assert!(touched.contains(&right.local().child("both").child("deep")));
     assert!(!touched.contains(&right.local().child("both")));

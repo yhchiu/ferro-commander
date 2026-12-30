@@ -1,7 +1,7 @@
 //! The state of the program, and everything that changes it.
 
 use crate::{
-    archives::Archives,
+    archives::{self, Archives},
     background::Task,
     borrowed::Borrowed,
     clipboard::{self, Clipboard, Paste},
@@ -311,7 +311,7 @@ pub struct App {
     remarks: remarks::Source,
     clipboard: Clipboard,
     pub jobs: Jobs,
-    archives: Archives,
+    pub archives: Archives,
     dialogs: Vec<Open>,
     last_dialog: u64,
     toasts: Toasts,
@@ -960,6 +960,11 @@ impl App {
             }
         }
         self.keep_together();
+        let tabs = self.panes.iter().flat_map(|pane| &pane.tabs);
+        let tabs = tabs.filter(|tab| !tab.is_waiting());
+        let places = tabs.flat_map(Tab::places);
+        let shown = places.chain(self.pages.iter().flat_map(|page| page.places()));
+        self.archives.close_unused(shown);
         for outcome in self.drives.poll(&context) {
             self.drive_done(outcome);
         }
@@ -1889,6 +1894,7 @@ impl App {
             for archive in self.archives.below(is_there) {
                 self.leave(&archive);
             }
+            archives::let_go(is_there);
             let home = pane::local(pane::home());
             for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
                 if !tab.is_waiting() && is_there(&tab.location) {
@@ -1911,7 +1917,7 @@ impl App {
     fn is_fixed_place(&mut self, place: &Location) -> bool {
         // Nobody knows it before the archive is open.
         let archive = self.archives.find(&place.fs);
-        let is_known = archive.is_none_or(|archive| archive.is_open());
+        let is_known = archive.is_none_or(|archive| archive.is_known());
         let is_fixed = is_known && !place.fs.caps().has(Caps::WRITE);
         let file = place.file().filter(|_| is_fixed);
         let is_fixed = file.is_some();

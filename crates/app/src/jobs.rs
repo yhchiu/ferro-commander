@@ -1,6 +1,6 @@
 //! Copying, moving and deleting that is under way.
 
-use crate::{fetched::Fetched, format, programs::Registered, tab::Tab};
+use crate::{archives, fetched::Fetched, format, programs::Registered, tab::Tab};
 use egui::Context;
 use ferro_core::{
     Location,
@@ -109,7 +109,10 @@ impl Jobs {
     pub fn start(&mut self, action: Action, then: Then, context: &Context) {
         self.last_id += 1;
         let other = context.clone();
-        let job = Job::start(action, &self.queue, move || other.request_repaint());
+        let notify = move || other.request_repaint();
+        let job = Job::start_after(action, &self.queue, notify, |action| {
+            archives::let_go(|file| action.takes_away(file));
+        });
         self.list.push(Running {
             job,
             id: self.last_id,

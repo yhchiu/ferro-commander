@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, Window, tar, zip, zip_with};
+use common::{ALT, CTRL, SHIFT, Window, tar, zip, zip_with};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
@@ -21,7 +21,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zip::{AesMode, CompressionMethod, write::SimpleFileOptions};
 
@@ -660,6 +660,151 @@ fn discs_on_servers_are_copied_as_well() {
     }
 }
 
+/// Archives close so soon after nobody needs them.
+const PATIENCE: Duration = Duration::from_millis(300);
+
+/// How many copies of archives with three megabytes there are.
+fn copies() -> u64 {
+    (used() >> 20) / 3
+}
+
+/// Goes on for longer than an archive stays open.
+fn wait_in_vain(window: &mut Window) {
+    let start = Instant::now();
+    window.wait("nothing", |_| start.elapsed() > 4 * PATIENCE);
+}
+
+#[test]
+fn archives_close_when_nobody_needs_them() {
+    let _alone = alone();
+    let contents = ["first", "second", "third"].map(|text| archive(text, 3));
+    let names = ["a.zip", "b.zip", "c.zip"];
+    let files: Vec<_> = names.into_iter().zip(contents.iter()).collect();
+    let files: Vec<_> = files
+        .into_iter()
+        .map(|(name, data)| (name, &**data))
+        .collect();
+    let never = Settings {
+        ask_before_copying: false,
+        ..settings()
+    };
+    let mut window = window(never, &files);
+    window.app().archives.patience = PATIENCE;
+    for name in names {
+        enter(&mut window, name);
+        assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+        window.wait("only one copy", |_| copies() == 1);
+        window.press(Key::Backspace);
+    }
+    window.wait("no copy", |_| used() == 0);
+
+    // The history leads back to them.
+    for text in ["third", "second", "first"] {
+        window.press_with(ALT, Key::ArrowLeft);
+        assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+        window.select("a.txt");
+        window.press(Key::F3);
+        assert!(window.has(text), "{}", window.text());
+        window.press(Key::Escape);
+        window.press_with(ALT, Key::ArrowLeft);
+        assert_eq!(window.names(0), names);
+    }
+
+    // Somebody still sees it in another tab, even if that is not in front.
+    window.wait("no copy", |_| used() == 0);
+    enter(&mut window, "a.zip");
+    window.press_with(CTRL, Key::T);
+    window.press(Key::Backspace);
+    window.select("b.zip");
+    wait_in_vain(&mut window);
+    assert_eq!(
+        (copies(), window.names(0)),
+        (1, names.map(String::from).to_vec())
+    );
+    window.press_with(CTRL, Key::Tab);
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    window.press(Key::Backspace);
+    window.wait("no copy", |_| used() == 0);
+
+    // The archive around them is closed after them.
+    window.press(Key::Backspace);
+    #[cfg(target_os = "linux")]
+    {
+        let archive = window.path("left/outer.zip");
+        window.wait("the archive to close", |_| !common::is_in_use(&archive));
+    }
+}
+
+#[test]
+fn what_a_viewer_or_a_job_reads_stays_open() {
+    let _alone = alone();
+    let server = Slow::new(true);
+    let never = Settings {
+        ask_before_copying: false,
+        ..settings()
+    };
+    let mut window = server.window(never, "large.zip", &archive("first", 3));
+    window.app().archives.patience = PATIENCE;
+    // Found by a search, so no tab shows it.
+    window.press_with(ALT, Key::F7);
+    window.type_text("a.txt");
+    window.click("Archives too");
+    window.answer("Search");
+    window.press(Key::ArrowDown);
+    window.press(Key::F3);
+    assert!(window.has("first"), "{}", window.text());
+    wait_in_vain(&mut window);
+    assert_eq!(copies(), 1);
+    window.press(Key::Escape);
+    window.wait("no copy", |_| used() == 0);
+    window.press(Key::Escape);
+
+    // The copy is on this computer, so a question stops the job in the middle.
+    fs::write(window.path("right/noise"), "old").unwrap();
+    enter(&mut window, "large.zip");
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.queue(Key::Enter);
+    window.wait("the question", |window| window.has("Overwrite"));
+    window.app().panes[0]
+        .tab_mut()
+        .back(&egui::Context::default());
+    window.wait("the folder", |window| window.names(0) == ["large.zip"]);
+    wait_in_vain(&mut window);
+    window.harness_answer("Overwrite");
+    window.settle();
+    let size = fs::metadata(window.path("right/noise")).unwrap().len();
+    assert_eq!(size, (3 << 20) - 512);
+    window.wait("no copy", |_| used() == 0);
+}
+
+#[test]
+fn archives_make_room_for_others() {
+    let _alone = alone();
+    let files = [
+        ("a.zip", &*archive("first", 3)),
+        ("b.zip", &*archive("second", 3)),
+    ];
+    let little = Settings {
+        ask_before_copying: false,
+        limit_temporary: true,
+        temporary_limit: 5,
+        ..settings()
+    };
+    let mut window = window(little, &files);
+    enter(&mut window, "a.zip");
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    window.press(Key::Backspace);
+    // Many go back at once, so it stays for the moment.
+    enter(&mut window, "b.zip");
+    let is_full = |window: &Window| window.text().contains("There is not enough room");
+    assert!(is_full(&window), "{}", window.text());
+    std::thread::sleep(Duration::from_secs(10));
+    enter(&mut window, "b.zip");
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    assert_eq!(copies(), 1);
+}
+
 #[test]
 #[ignore = "needs servers"]
 fn archives_on_a_samba_share() {
@@ -732,4 +877,12 @@ fn archives_on_a_samba_share() {
         assert_eq!(used(), before);
         window.press(Key::Backspace);
     }
+
+    // Open files would be in the way.
+    window.press(Key::Backspace);
+    window.select(name);
+    window.press_with(SHIFT, Key::Delete);
+    window.press(Key::Enter);
+    assert!(!window.names(1).contains(name), "{}", window.text());
+    assert_eq!(used(), 0);
 }

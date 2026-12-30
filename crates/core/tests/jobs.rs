@@ -733,3 +733,38 @@ fn touched_folders_are_known() {
     let touched = copy.touched();
     assert!(touched[0] == inside && touched[1] == tree.local().child("sub"));
 }
+
+#[test]
+fn it_is_known_what_a_job_takes_away() {
+    let tree = Tree::new("");
+    let here = tree.local();
+    let takes = |action: &Action, path: &str| {
+        action.takes_away(&Location::new(here.fs.clone(), tree.path(path)))
+    };
+    let delete = Action::Delete {
+        fs: here.fs.clone(),
+        items: vec![tree.path("a"), tree.path("b.zip")],
+    };
+    assert!(takes(&delete, "a/x/y.zip") && takes(&delete, "b.zip"));
+    assert!(!takes(&delete, "a.zip") && !takes(&delete, "b") && !takes(&delete, "c.zip"));
+
+    let to_target = || transfer(here.clone(), &["x/a", "x/b.zip"], here.child("to"));
+    // Copies replace what has the same name.
+    let copy = Action::Copy(to_target());
+    assert!(!takes(&copy, "x/b.zip") && !takes(&copy, "to/c.zip"));
+    assert!(takes(&copy, "to/b.zip") && takes(&copy, "to/a/deep.zip"));
+    let moved = Action::Move(to_target());
+    assert!(takes(&moved, "x/b.zip") && takes(&moved, "x/a/c.zip") && takes(&moved, "to/b.zip"));
+    assert!(!takes(&moved, "x/c.zip"));
+    let renamed = Action::Move(Transfer {
+        new_name: Some("new.zip".into()),
+        ..transfer(here.clone(), &["old.zip"], here.clone())
+    });
+    assert!(takes(&renamed, "old.zip") && takes(&renamed, "new.zip"));
+    // Another file system has other files in the same places.
+    let elsewhere = Location::new(
+        Archive::new("", here.child("b.zip")).at("/").fs,
+        tree.path("a"),
+    );
+    assert!(!delete.takes_away(&elsewhere));
+}

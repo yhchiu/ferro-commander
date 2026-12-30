@@ -49,6 +49,11 @@ at its end, see [ADR 0003](0003-plugin-abi.md).
 - **What only saves time goes first.** An archive that can only be unpacked from the beginning
   keeps what somebody may need again. If there is no room for something else, the program removes
   what nobody has used for ten seconds, beginning with the oldest, in the plugins as well
+- **An archive is only open while somebody needs it**: a tab or a page that shows it, or whoever
+  reads or changes it. After a minute it is closed, and its copies are gone. The object stays with
+  whoever has been there, such as the history, and opens the archive again with what is known
+  about it. A job that deletes, moves or replaces an archive closes it before, because some
+  systems and Samba refuse that for open files, and for the folders that they are in
 - **Without room it takes longer.** Nobody gets an error because of a file that only saves time.
   The program notices that a plugin asked in vain and went on, and says why below the list or in
   the viewer

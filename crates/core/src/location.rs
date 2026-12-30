@@ -22,6 +22,11 @@ impl Location {
         self.fs.origin().map(|(fs, path)| Self::new(fs, path))
     }
 
+    /// Whether this is `other`, or in it.
+    pub fn is_in(&self, other: &Self) -> bool {
+        self.path.starts_with(&other.path) && same_fs(&self.fs, &other.fs)
+    }
+
     /// Whether reading this file, which `entry` describes, can begin at any place. If not,
     /// it goes through everything that comes before.
     pub fn can_jump(&self, entry: &Entry) -> bool {

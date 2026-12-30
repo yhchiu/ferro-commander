@@ -4,7 +4,10 @@ mod common;
 
 use common::{ALT, ALT_SHIFT, CTRL, CTRL_SHIFT, SHIFT, Window, tar, zip, zip_with};
 use egui::Key;
-use std::fs;
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
 use zip::{AesMode, write::SimpleFileOptions};
 
 const FILES: &[(&str, &[u8])] = &[
@@ -310,6 +313,125 @@ fn changes_of_the_archive_are_noticed() {
     assert!(!window.has("Cannot open"), "{}", window.text());
     fs::remove_file(archive).unwrap();
     window.wait("the folder", |w| w.names(0).is_empty());
+}
+
+/// Waits until nobody has the archive open because the tab has left it.
+fn wait_until_closed(window: &mut Window, name: &str) {
+    window.app().archives.patience = Duration::from_millis(100);
+    let path = window.path(name);
+    let start = Instant::now();
+    window.wait("the archive to close", |_| {
+        #[cfg(target_os = "linux")]
+        if common::is_in_use(&path) {
+            return false;
+        }
+        let _ = &path;
+        start.elapsed() > Duration::from_millis(300)
+    });
+}
+
+#[test]
+fn the_history_leads_into_closed_archives() {
+    let options = SimpleFileOptions::default().with_aes_encryption(AesMode::Aes256, "geheim");
+    let mut window = window(&[("secret.zip", &zip_with(FILES, options))]);
+    window.press(Key::Enter);
+    window.type_text("geheim");
+    window.press(Key::Enter);
+    window.select("docs");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["deep", "b.txt"], "{}", window.text());
+    window.press(Key::Backspace);
+    window.press(Key::Backspace);
+    wait_until_closed(&mut window, "left/secret.zip");
+
+    // Nobody has to type the password again.
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.names(0), ["docs", "a.txt"], "{}", window.text());
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.names(0), ["deep", "b.txt"], "{}", window.text());
+    window.select("b.txt");
+    window.press(Key::F3);
+    assert!(window.has("second"), "{}", window.text());
+    window.press(Key::Escape);
+    window.press_with(ALT, Key::ArrowRight);
+    assert_eq!(window.names(0), ["docs", "a.txt"]);
+}
+
+#[test]
+fn the_history_leads_out_of_archives_that_are_gone() {
+    let nested = zip(&[("in.zip", &zip(FILES)), ("b.txt", b"")]);
+    let mut window = window(&[("files.zip", &nested)]);
+    fs::create_dir(window.path("left/other")).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.select("files.zip");
+    for name in ["files.zip", "in.zip", "docs"] {
+        window.select(name);
+        window.press(Key::Enter);
+    }
+    assert_eq!(window.names(0), ["deep", "b.txt"], "{}", window.text());
+    let folder = window.path("left/other").display().to_string();
+    window.press_with(CTRL, Key::L);
+    window.type_text(&folder);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), [""; 0], "{}", window.text());
+
+    // The archive has something else now.
+    wait_until_closed(&mut window, "left/files.zip");
+    fs::write(window.path("left/files.zip"), zip(&[("b.txt", b"")])).unwrap();
+    window.press_with(ALT, Key::ArrowLeft);
+    assert!(window.text().contains("Cannot open"), "{}", window.text());
+    assert_eq!(window.names(0), [""; 0]);
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.names(0), ["b.txt"], "{}", window.text());
+
+    // It is gone, and so are the other places in it.
+    fs::remove_file(window.path("left/files.zip")).unwrap();
+    window.wait("the folder", |window| window.names(0) == ["other"]);
+    window.press_with(ALT, Key::ArrowLeft);
+    assert_eq!(window.names(0), ["other"], "{}", window.text());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn archives_are_not_in_the_way_of_jobs() {
+    let files = ["a.zip", "b.zip", "c.zip"];
+    let mut window = window(
+        &files
+            .map(|name| (name, program()))
+            .each_ref()
+            .map(|(name, data)| (*name, &**data)),
+    );
+    let look_into = |window: &mut Window, name: &str| {
+        window.select(name);
+        window.press(Key::Enter);
+        assert_eq!(window.names(0), ["docs", "a.txt"], "{}", window.text());
+        window.press(Key::Backspace);
+        assert!(common::is_in_use(&window.path("left").join(name)), "{name}");
+    };
+    look_into(&mut window, "a.zip");
+    window.press_with(SHIFT, Key::Delete);
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["b.zip", "c.zip"], "{}", window.text());
+    assert!(!common::is_in_use(&window.path("left/a.zip")));
+
+    look_into(&mut window, "b.zip");
+    window.press(Key::F2);
+    window.press_with(CTRL, Key::A);
+    window.type_text("d.zip");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["c.zip", "d.zip"], "{}", window.text());
+    let is_free = |window: &Window| {
+        let names = ["b.zip", "d.zip"].map(|name| window.path("left").join(name));
+        !names.iter().any(|path| common::is_in_use(path))
+    };
+    assert!(is_free(&window));
+
+    look_into(&mut window, "c.zip");
+    window.press(Key::F6);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), ["c.zip"], "{}", window.text());
+    let places = ["left/c.zip", "right/c.zip"].map(|name| window.path(name));
+    assert!(!places.iter().any(|path| common::is_in_use(path)));
 }
 
 #[test]

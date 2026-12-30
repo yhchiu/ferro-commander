@@ -88,6 +88,11 @@ pub trait Page {
         None
     }
 
+    /// The files that it shows or changes.
+    fn places(&self) -> Vec<&Location> {
+        self.place().into_iter().collect()
+    }
+
     /// Whether closing it now would lose something.
     fn has_changes(&self) -> bool {
         false

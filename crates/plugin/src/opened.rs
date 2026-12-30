@@ -124,6 +124,13 @@ impl OpenedFile {
         self.0.state().request.values.clone()
     }
 
+    /// Whether somebody is about to change what is in the file. Nobody else can do that
+    /// meanwhile, as long as this exists.
+    pub fn is_changing(&self) -> bool {
+        let is_changing = &self.0.is_changing;
+        *is_changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn change<T>(&self, work: impl FnOnce(&dyn Vfs) -> Result<T>) -> Result<T> {
         let changes = self.0.begin(None)?;
         let result = work(&changes)?;

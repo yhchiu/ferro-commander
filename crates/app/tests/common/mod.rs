@@ -52,6 +52,17 @@ pub fn temporary() -> Arc<Store> {
     STORE.clone()
 }
 
+/// Whether this program has a file open, even if that was deleted meanwhile.
+#[cfg(target_os = "linux")]
+pub fn is_in_use(path: &Path) -> bool {
+    let open = fs::read_dir("/proc/self/fd").unwrap();
+    let files = open.filter_map(|file| fs::read_link(file.ok()?.path()).ok());
+    let path = path.display().to_string();
+    files
+        .into_iter()
+        .any(|file| file.display().to_string().starts_with(&path))
+}
+
 /// Drives that exist only here.
 #[derive(Default)]
 pub struct FakeDrives(pub Mutex<Vec<Volume>>);

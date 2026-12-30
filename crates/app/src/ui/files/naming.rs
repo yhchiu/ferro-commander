@@ -2,6 +2,7 @@
 
 use crate::{
     app::Act,
+    archives,
     background::Task,
     format,
     i18n::t,
@@ -80,6 +81,8 @@ impl Naming {
         let (folder, old, new) = (self.folder.clone(), self.old.clone(), self.text.clone());
         self.error = None;
         self.work = Some(Task::start(context, move || {
+            let place = folder.child(&old);
+            archives::let_go(|file| file.is_in(&place));
             rename::rename(&*folder.fs, &folder.path, &old, &new)
         }));
     }

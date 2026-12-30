@@ -298,14 +298,54 @@ impl Action {
         }
         folders
     }
+
+    /// Whether this deletes, moves or replaces a file, or a folder that it is in.
+    pub fn takes_away(&self, file: &Location) -> bool {
+        let is_among = |fs: &Arc<dyn Vfs>, items: &[VPath]| {
+            let mut items = items.iter();
+            items.any(|item| file.is_in(&Location::new(fs.clone(), item.clone())))
+        };
+        let is_replaced = |transfer: &Transfer| {
+            let new_name = transfer.new_name.as_deref();
+            let new_name = new_name.filter(|_| transfer.items.len() == 1);
+            file.is_in(&transfer.to)
+                && transfer.items.iter().any(|item| {
+                    let name = new_name.or(item.name()).unwrap_or_default();
+                    file.is_in(&transfer.to.child(name))
+                })
+        };
+        match self {
+            Action::Copy(transfer) => is_replaced(transfer),
+            Action::Move(transfer) => {
+                is_among(&transfer.from, &transfer.items) || is_replaced(transfer)
+            }
+            Action::Delete { fs, items } | Action::Trash { fs, items } => is_among(fs, items),
+            Action::Sync { plan, .. } => Side::BOTH.into_iter().any(|side| {
+                let fs = &plan.places[side].fs;
+                file.is_in(&plan.places[side])
+                    && changed_items(plan, side)
+                        .any(|path| file.is_in(&Location::new(fs.clone(), path.clone())))
+            }),
+            _ => false,
+        }
+    }
+}
+
+/// Whatever is replaced or deleted on one side.
+fn changed_items(plan: &Plan, side: Side) -> impl Iterator<Item = &VPath> {
+    let is_changed =
+        move |step: Step| matches!(step, Step::Copy(to) | Step::Delete(to) if to == side);
+    let changed = plan
+        .items()
+        .iter()
+        .filter(move |item| is_changed(item.step));
+    changed.map(move |item| &item.paths[side])
 }
 
 /// The folders on one side in which something changes.
 fn changed_by(plan: &Plan, side: Side) -> Vec<Location> {
-    let is_changed = |step: Step| matches!(step, Step::Copy(to) | Step::Delete(to) if to == side);
-    let changed = plan.items().iter().filter(|item| is_changed(item.step));
-    let folders: BTreeSet<_> = changed
-        .filter_map(|item| item.paths[side].parent())
+    let folders: BTreeSet<_> = changed_items(plan, side)
+        .filter_map(VPath::parent)
         .collect();
     let fs = &plan.places[side].fs;
     let folders = folders.into_iter();
@@ -610,6 +650,16 @@ impl Job {
         queue: &Arc<Queue>,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Job {
+        Self::start_after(action, queue, notify, |_| ())
+    }
+
+    /// Does something else right before the work begins.
+    pub fn start_after(
+        action: Action,
+        queue: &Arc<Queue>,
+        notify: impl Fn() + Send + Sync + 'static,
+        before: impl FnOnce(&Action) + Send + 'static,
+    ) -> Job {
         let shared = Arc::new(Shared {
             status: Mutex::new(Status {
                 state: State::Queued,
@@ -641,7 +691,11 @@ impl Job {
                     shared: &shared,
                 };
                 let turn = queue.enter(|| shared.lock().cancelled);
-                if turn.is_some() && run::run(&action, &shared).is_ok() {
+                if turn.is_none() {
+                    return;
+                }
+                before(&action);
+                if run::run(&action, &shared).is_ok() {
                     end.state = State::Finished;
                 }
             })

@@ -610,6 +610,11 @@ fn read(
 }
 
 impl Page for ComparePage {
+    fn places(&self) -> Vec<&Location> {
+        let places = Side::BOTH.map(|side| &self.files[side].place);
+        places.into_iter().collect()
+    }
+
     fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let context = ui.ctx().clone();
         self.poll(&context);

@@ -21,8 +21,10 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
+        atomic::AtomicUsize,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
+    time::Instant,
 };
 
 /// So much of a file is read without copying the rest. It is enough to find out what the
@@ -123,6 +125,9 @@ pub struct Gate {
     refusal: Mutex<Option<VfsError>>,
     /// Why nothing is kept of what was unpacked, so that it takes long to go back.
     shortage: Mutex<Option<Shortage>>,
+    /// How many files in the archive are being read.
+    readers: AtomicUsize,
+    last_use: Mutex<Instant>,
 }
 
 impl Gate {
@@ -147,7 +152,19 @@ impl Gate {
             done: AtomicU64::default(),
             refusal: Mutex::default(),
             shortage: Mutex::default(),
+            readers: AtomicUsize::default(),
+            last_use: Mutex::new(Instant::now()),
         }
+    }
+
+    /// Remembers that somebody needs the archive at this moment.
+    pub fn touch(&self) {
+        *lock(&self.last_use) = Instant::now();
+    }
+
+    /// When somebody needed the archive for the last time. `None` while files in it are open.
+    pub fn last_use(&self) -> Option<Instant> {
+        (self.readers.load(Relaxed) == 0).then(|| *lock(&self.last_use))
     }
 
     pub fn shortage(&self) -> Option<Shortage> {
@@ -180,6 +197,7 @@ impl Gate {
     /// Reads from the archive. See [`Self::shortage`].
     pub fn open(self: &Arc<Self>, open: impl FnOnce() -> Result<ReadStream>) -> Result<ReadStream> {
         let stream = self.notice(|| Ok(open()?))?;
+        self.readers.fetch_add(1, Relaxed);
         Ok(Box::new(FromArchive(stream, self.clone())))
     }
 
@@ -287,8 +305,11 @@ struct Packed {
     file: Location,
     gate: Arc<Gate>,
     /// It may consist of several files.
-    copies: Mutex<HashMap<VPath, (Arc<TemporaryFile>, Version)>>,
+    copies: Mutex<Copies>,
 }
+
+/// Copies of files, and what the files were like.
+type Copies = HashMap<VPath, (Arc<TemporaryFile>, Version)>;
 
 impl Packed {
     /// The files that belong to the archive and have to be copied.
@@ -417,7 +438,14 @@ struct FromArchive(ReadStream, Arc<Gate>);
 
 impl Read for FromArchive {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        self.1.touch();
         self.1.notice(|| self.0.read(data))
+    }
+}
+
+impl Drop for FromArchive {
+    fn drop(&mut self) {
+        self.1.readers.fetch_sub(1, Relaxed);
     }
 }
 
@@ -462,6 +490,15 @@ impl Around {
             && self.gate.is_with_plugin.load(Relaxed)
         {
             lock(&packed.copies).clear();
+        }
+    }
+
+    /// Takes the copies away unless somebody is making them.
+    pub fn take_copies(&self) -> Copies {
+        let copies = self.packed.as_ref().map(|packed| packed.copies.try_lock());
+        match copies {
+            Some(Ok(mut copies)) => std::mem::take(&mut copies),
+            _ => Copies::new(),
         }
     }
 }

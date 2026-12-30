@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     app::Act,
+    archives,
     background::Task,
     format,
     i18n::{fill, t},
@@ -186,7 +187,14 @@ impl RenamePage {
         let changes: Vec<_> = paths.collect();
         let done = Arc::<AtomicUsize>::default();
         let count = done.clone();
-        let work = move || Ok(rename::apply_anywhere(&*fs, &changes, &count));
+        let work = move || {
+            let places = changes
+                .iter()
+                .map(|(path, _)| Location::new(fs.clone(), path.clone()));
+            let places: Vec<_> = places.collect();
+            archives::let_go(|file| places.iter().any(|place| file.is_in(place)));
+            Ok(rename::apply_anywhere(&*fs, &changes, &count))
+        };
         self.work = Some(Work {
             names,
             task: Task::start(context, work),

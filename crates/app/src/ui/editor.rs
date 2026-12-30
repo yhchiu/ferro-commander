@@ -561,6 +561,10 @@ impl Editor {
 }
 
 impl Page for Editor {
+    fn places(&self) -> Vec<&Location> {
+        vec![&self.place]
+    }
+
     fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         self.poll(&ui.ctx().clone(), acts);
         if !self.is_leaving {

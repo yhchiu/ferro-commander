@@ -36,6 +36,27 @@ struct Listing {
     space: Option<Space>,
 }
 
+/// Why there is no list.
+struct Failure {
+    error: VfsError,
+    /// If the folder is gone, one that is still there, and what leads back from it.
+    instead: Option<Box<(Location, String)>>,
+}
+
+/// The next folder that is still there. If `gone` was in an archive, whoever comes back
+/// wants to see that archive, or that it is missing.
+fn instead_of(gone: &Location) -> Option<(Location, String)> {
+    let first = gone.file().unwrap_or_else(|| gone.clone());
+    let mut next = first.above();
+    while let Some((folder, _)) = &next {
+        if folder.fs.stat(&folder.path).is_ok() {
+            break;
+        }
+        next = folder.above();
+    }
+    next
+}
+
 /// How a loaded folder changes the history.
 #[derive(Clone, Copy)]
 enum Step {
@@ -45,7 +66,7 @@ enum Step {
 }
 
 struct Loading {
-    task: Task<Listing>,
+    task: Task<Result<Listing, Failure>>,
     progress: Arc<Progress>,
     to: Location,
     source: Source,
@@ -65,6 +86,18 @@ impl Drop for Loading {
     fn drop(&mut self) {
         self.progress.stop();
     }
+}
+
+/// Whether there is nothing there anymore, or something else.
+fn is_gone(error: &VfsError) -> bool {
+    matches!(
+        error.kind,
+        ErrorKind::NotFound
+            | ErrorKind::NotADirectory
+            | ErrorKind::IsADirectory
+            | ErrorKind::Damaged
+            | ErrorKind::Unsupported
+    )
 }
 
 struct Visited {
@@ -474,6 +507,30 @@ impl Tab {
         }
     }
 
+    /// Where the user has been is gone, so the same step leads to another folder from now on.
+    fn replace_visited(&mut self, index: usize, folder: Location, name: String) {
+        if index >= self.history.len() || index == self.now {
+            return;
+        }
+        if folder == self.location && !self.is_mixed() {
+            // The user is there already.
+            self.history.remove(index);
+            self.now -= usize::from(index < self.now);
+            return;
+        }
+        self.history[index] = Visited {
+            location: folder,
+            source: Source::Folder,
+            cursor: Some(name),
+        };
+    }
+
+    /// What it shows, and where the user is going.
+    pub fn places(&self) -> impl Iterator<Item = &Location> {
+        let to = self.loading.as_ref().map(|loading| &loading.to);
+        [&self.location].into_iter().chain(to)
+    }
+
     fn travel(&mut self, index: usize, context: &Context) {
         let visited = &self.history[index];
         let (to, source) = (visited.location.clone(), visited.source.clone());
@@ -523,7 +580,7 @@ impl Tab {
         let progress = Arc::new(Progress::default());
         let (order, _) = self.order_for(&to, &source);
         let told = progress.clone();
-        let task = Task::start(context, move || {
+        let read = move || -> ferro_vfs::Result<Listing> {
             let mut items = from.list(&place, &told)?;
             // This takes long for many items, and hardly any time once more.
             sort::sort(&mut items, order.column, order.descending);
@@ -533,6 +590,15 @@ impl Tab {
                 None
             };
             Ok(Listing { items, space })
+        };
+        let (place, is_back) = (to.clone(), matches!(step, Step::To(_)));
+        let task = Task::start(context, move || {
+            Ok(read().map_err(|error| {
+                let is_wanted = is_back && is_gone(&error);
+                let instead = is_wanted.then(|| instead_of(&place)).flatten();
+                let instead = instead.map(Box::new);
+                Failure { error, instead }
+            }))
         });
         // An automatic reload must not lose where the user wants to go.
         if let (Step::Stay, Some(loading)) = (step, &self.loading)
@@ -610,9 +676,15 @@ impl Tab {
         let result = self.loading.as_ref()?.task.poll()?;
         let mut loading = self.loading.take()?;
         self.read = (Instant::now(), loading.started.elapsed());
-        let listing = match result {
+        let instead = None;
+        let result = result.map_err(|error| Failure { error, instead });
+        let listing = match result.and_then(|result| result) {
             Ok(listing) => listing,
-            Err(error) => {
+            Err(Failure { error, instead }) => {
+                if let (Step::To(index), Some(instead)) = (loading.step, instead) {
+                    let (folder, name) = *instead;
+                    self.replace_visited(index, folder, name);
+                }
                 // Somebody else may be writing the archive just now.
                 let is_unfinished = matches!(
                     error.kind,
