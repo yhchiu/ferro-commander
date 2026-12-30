@@ -17,7 +17,7 @@ use egui::{
 };
 use ferro_core::{
     Location,
-    attributes::{ALL_BITS, Attributes, Which},
+    attributes::{self, ALL_BITS, Attributes, Which},
     jobs::Action,
     search::Measure,
 };
@@ -373,7 +373,7 @@ impl Properties {
             ui.set_width(ui.available_width());
             let grid = Grid::new(id.with("mode")).num_columns(4);
             grid.spacing([20.0, 6.0]).show(ui, |ui| {
-                let shown = boxes.value(0o777, inside).map(format::mode);
+                let shown = boxes.value(0o777, inside).map(attributes::permissions);
                 let shown = shown.unwrap_or_default();
                 ui.label(RichText::new(shown).monospace().color(p.dim));
                 for title in [t().read, t().write, t().execute] {

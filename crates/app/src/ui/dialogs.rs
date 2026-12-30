@@ -9,6 +9,7 @@ use super::{
     favorite::FavoriteForm,
     fields,
     links::LinkForm,
+    listing::ListForm,
     note,
     pack::PackForm,
     pane::select,
@@ -72,6 +73,7 @@ pub enum Dialog {
     Pack(PackForm),
     ArchiveOptions(ArchiveOptions),
     /// Asks how to cut files into parts.
+    List(ListForm),
     Split(SplitForm),
     Link(LinkForm),
     Purge(PurgeForm),
@@ -143,6 +145,7 @@ impl Open {
             Dialog::Extract(form) => form.show(context, id, is_new, acts),
             Dialog::Pack(form) => form.show(context, id, is_new, acts),
             Dialog::ArchiveOptions(form) => form.show(context, id, is_new, acts),
+            Dialog::List(form) => form.show(context, id, is_new, acts),
             Dialog::Split(form) => form.show(context, id, is_new, acts),
             Dialog::Link(form) => form.show(context, id, is_new, acts),
             Dialog::Purge(form) => form.show(context, id, is_new, acts),

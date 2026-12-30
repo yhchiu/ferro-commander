@@ -94,6 +94,8 @@ pub enum Action {
     /// Compares files with checksums. [`Job::problems`] tells which ones are different, and
     /// the index of the proof.
     Verify(Vec<Proof>),
+    /// Writes the names of files into a text file.
+    List(Listing),
     /// Cuts files into numbered parts.
     Split {
         fs: Arc<dyn Vfs>,
@@ -171,6 +173,23 @@ impl LinkKind {
     }
 }
 
+/// What a list of files is made of. Nothing is read for it but folders.
+#[derive(Clone)]
+pub struct Listing {
+    pub fs: Arc<dyn Vfs>,
+    /// The folder that all paths start from.
+    pub folder: VPath,
+    /// In the order of the list, with all that is known about them.
+    pub items: Vec<(VPath, Entry)>,
+    /// Whether what is in folders follows them.
+    pub with_subfolders: bool,
+    /// Whether that includes hidden files.
+    pub with_hidden: bool,
+    pub is_detailed: bool,
+    /// The text file.
+    pub to: Location,
+}
+
 /// Where checksums go.
 #[derive(Clone)]
 pub enum Save {
@@ -234,6 +253,10 @@ impl Action {
             Action::Purge(_) => Vec::new(),
             Action::Split { to, .. } | Action::Combine { to, .. } | Action::Link { to, .. } => {
                 vec![to.clone()]
+            }
+            Action::List(list) => {
+                let folder = list.to.above().map(|(folder, _)| folder);
+                folder.into_iter().collect()
             }
             Action::Sum {
                 fs, items, save, ..

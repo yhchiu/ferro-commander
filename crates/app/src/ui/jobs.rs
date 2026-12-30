@@ -106,6 +106,7 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Extract { .. } => (t().extracting, icon::BOX_ARROW_UP),
         Action::Check(_) => (t().testing, icon::SEAL_CHECK),
         Action::Sum { .. } => (t().summing, icon::HASH),
+        Action::List(_) => (t().listing, icon::LIST_DASHES),
         Action::Verify(_) => (t().proving, icon::SHIELD_CHECK),
         Action::Split { .. } => (t().splitting, icon::ARROWS_SPLIT),
         Action::Combine { .. } => (t().combining, icon::ARROWS_MERGE),
@@ -135,9 +136,11 @@ fn done(action: &Action) -> &'static str {
         Action::Restore(_) => t().restored,
         Action::Change { .. } => t().changed,
         // Something else tells how these have ended.
-        Action::Check(_) | Action::Sum { .. } | Action::Verify(_) | Action::Sync { .. } => {
-            kind(action).0
-        }
+        Action::Check(_)
+        | Action::Sum { .. }
+        | Action::Verify(_)
+        | Action::Sync { .. }
+        | Action::List(_) => kind(action).0,
     }
 }
 
@@ -170,6 +173,7 @@ fn items(action: &Action) -> Vec<VPath> {
             items.iter().map(|item| item.original.clone()).collect()
         }
         Action::Sync { .. } => Vec::new(),
+        Action::List(list) => vec![list.to.path.clone()],
         Action::Verify(proofs) => {
             let files = proofs.iter();
             files.map(|proof| proof.file().path.clone()).collect()

@@ -42,6 +42,7 @@ commands! {
     Pack: cmd_pack, icon::BOX_ARROW_DOWN;
     Extract: cmd_extract, icon::BOX_ARROW_UP;
     TestArchive: cmd_test_archive, icon::SEAL_CHECK;
+    ListFiles: cmd_list_files, icon::LIST_DASHES;
     Checksums: cmd_checksums, icon::HASH;
     Verify: cmd_verify, icon::SHIELD_CHECK;
     Split: cmd_split, icon::ARROWS_SPLIT;

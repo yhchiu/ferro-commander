@@ -94,6 +94,7 @@ mod checksums;
 mod comparing;
 mod history;
 mod links;
+mod listing;
 mod parts;
 mod together;
 
@@ -1002,6 +1003,15 @@ impl App {
                 }
                 Action::Change { items, .. } if finished.success => {
                     self.report_changes(items, &finished.problems, finished.items);
+                }
+                Action::List(list) if finished.success => {
+                    // The user may have chosen another name for the file on the way.
+                    let folder = list.to.above().map(|(folder, _)| format::location(&folder));
+                    let text = fill(
+                        t().list_written,
+                        &[&finished.items, &folder.unwrap_or_default()],
+                    );
+                    self.toasts.good(text);
                 }
                 Action::Sum { kind, save, .. } => {
                     self.report_sums(*kind, save, &finished.sums);
@@ -2357,6 +2367,7 @@ impl App {
             Command::Pack => self.ask_how_to_pack(side),
             Command::Extract => self.extract(side),
             Command::TestArchive => self.test_archives(side),
+            Command::ListFiles => self.ask_list(side),
             Command::Checksums => self.ask_sums(side),
             Command::Verify => self.verify(side),
             Command::OpenTrash => self.pages.push(Box::new(TrashPage::new(&context))),

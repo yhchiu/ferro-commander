@@ -3,6 +3,7 @@
 mod attributes;
 mod checksum;
 mod links;
+mod listing;
 mod parts;
 mod sync;
 mod trash;
@@ -90,6 +91,7 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
             save,
         } => runner.sum(fs, items, *kind, save),
         Action::Verify(proofs) => runner.verify(proofs),
+        Action::List(list) => runner.write_names(list),
         Action::Split {
             fs,
             items,

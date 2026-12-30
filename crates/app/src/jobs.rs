@@ -198,7 +198,11 @@ pub fn time(context: &Context) -> f64 {
 fn has_message(action: &Action) -> bool {
     matches!(
         action,
-        Action::Check(_) | Action::Sum { .. } | Action::Verify(_) | Action::Sync { .. }
+        Action::Check(_)
+            | Action::Sum { .. }
+            | Action::Verify(_)
+            | Action::Sync { .. }
+            | Action::List(_)
     )
 }
 

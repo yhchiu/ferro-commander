@@ -631,6 +631,16 @@ texts! {
     sum_kind: "Algorithm", "演算法";
     save_sums: "Save to a file", "存成檔案";
     sums_apart: "One file next to each of them", "每個檔案各存一份，放在旁邊";
+    cmd_list_files: "Write list of files…", "產生檔案清單…";
+    list_title: "Write a list of {0}", "產生{0}的清單";
+    list_brief: "Brief: the names only", "簡潔：只有名稱";
+    list_detailed: "Detailed: time, size and attributes as well", "詳細：另有時間、大小與屬性";
+    list_file: "Text file", "文字檔";
+    list_name: "files", "檔案清單";
+    list_write: "Write list", "產生清單";
+    listing: "Writing {0}", "正在寫入{0}";
+    list_written: "The list is in {1}. Lines: {0}", "清單共 {0} 行，存放在 {1}";
+    nothing_to_list: "There is nothing to list here", "這裡沒有可以列出的項目";
     sums_file: "File for the checksums", "校驗碼檔案";
     sums_name: "checksums", "校驗碼";
     calculate: "Calculate", "計算";

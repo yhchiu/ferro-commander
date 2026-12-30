@@ -5,6 +5,40 @@ use ferro_vfs::{Entry, ErrorKind, Kind, MetaChange, Result, VfsError};
 /// All permission bits, with the special ones.
 pub const ALL_BITS: u32 = 0o7777;
 
+/// Unix permissions like `rwxr-xr-x`.
+pub fn permissions(mode: u32) -> String {
+    (0..9)
+        .rev()
+        .map(|bit| {
+            if mode & (1 << bit) == 0 {
+                '-'
+            } else {
+                ['x', 'w', 'r'][bit % 3]
+            }
+        })
+        .collect()
+}
+
+/// Attributes of Windows, with the letters that its Explorer has for them, like `RHA`.
+pub fn letters(attributes: u32) -> String {
+    const LETTERS: [(u32, char); 12] = [
+        (0x1, 'R'),
+        (0x2, 'H'),
+        (0x4, 'S'),
+        (0x10, 'D'),
+        (0x20, 'A'),
+        (0x100, 'T'),
+        (0x200, 'P'),
+        (0x400, 'L'),
+        (0x800, 'C'),
+        (0x1000, 'O'),
+        (0x2000, 'I'),
+        (0x4000, 'E'),
+    ];
+    let set = LETTERS.iter().filter(|(bit, _)| attributes & bit != 0);
+    set.map(|(_, letter)| letter).collect()
+}
+
 /// Which items something is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
@@ -80,6 +114,14 @@ mod tests {
             modified: Some(1000),
             ..Entry::new("a", kind)
         }
+    }
+
+    #[test]
+    fn permissions_and_attributes_have_letters() {
+        assert_eq!(permissions(0o754), "rwxr-xr--");
+        assert_eq!(permissions(0), "---------");
+        assert_eq!(letters(0x23), "RHA");
+        assert_eq!(letters(0), "");
     }
 
     #[test]

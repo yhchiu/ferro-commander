@@ -10,6 +10,7 @@ pub mod diff;
 pub mod duplicates;
 pub mod encoding;
 pub mod jobs;
+pub mod listing;
 mod location;
 pub mod online;
 pub mod parts;

@@ -271,6 +271,7 @@ const TOOLS: Items = &[
     Some(Command::Compare),
     Some(Command::Sync),
     None,
+    Some(Command::ListFiles),
     Some(Command::Checksums),
     Some(Command::Verify),
     None,

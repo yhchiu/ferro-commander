@@ -71,6 +71,21 @@ pub fn allow_changes(path: &Path) {
     }
 }
 
+/// Whether new files are possible in a folder, as far as it can be told without trying.
+pub fn is_writable(folder: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let Ok(folder) = CString::new(folder.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: the text is NUL-terminated.
+        unsafe { libc::access(folder.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+    }
+    #[cfg(not(unix))]
+    folder.is_dir()
+}
+
 /// Opens a file with the program that the desktop has for it.
 pub fn open(path: &Path) -> io::Result<()> {
     let root = if cfg!(windows) { path } else { Path::new("/") };

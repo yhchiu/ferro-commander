@@ -17,7 +17,7 @@ use egui::{
     text::{LayoutJob, TextWrapping},
     vec2,
 };
-use ferro_core::sort::Listed;
+use ferro_core::{attributes, sort::Listed};
 use ferro_vfs::Entry;
 use std::{borrow::Cow, sync::Arc, time::Duration};
 
@@ -26,8 +26,8 @@ pub const LINE: f32 = 22.0;
 
 /// Permissions as Unix writes them, or the letters that Windows has for attributes.
 pub fn rights(entry: &Entry) -> Option<String> {
-    let letters = || entry.attributes.map(format::attributes);
-    let rights = entry.mode.map(format::mode).or_else(letters);
+    let letters = || entry.attributes.map(attributes::letters);
+    let rights = entry.mode.map(attributes::permissions).or_else(letters);
     rights.filter(|text| !text.is_empty())
 }
 
