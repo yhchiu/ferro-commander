@@ -116,9 +116,11 @@ fn copies_for_other_programs_need_room() {
     open(&mut window);
     let text = window.text();
     assert!(
-        text.contains("3.00 MB are needed, 2.00 MB are free"),
+        text.contains("not enough room for temporary files"),
         "{text}"
     );
+    assert!(text.contains("3.00 MB are needed."), "{text}");
+    assert!(text.contains("may not take more than 2.00 MB"), "{text}");
     window.click_last("Stop");
     window.settle();
     assert!(window.programs.started.lock().unwrap().is_empty());
@@ -127,20 +129,28 @@ fn copies_for_other_programs_need_room() {
     // Whoever wants it nevertheless gets as much as is allowed.
     open(&mut window);
     window.harness_answer("Continue anyway");
-    window.wait("the message", |window| {
-        let text = window.text();
-        text.contains("There is not enough room for temporary files")
-    });
+    window.wait("the message", |window| window.has("Try again"));
+    let text = window.text();
+    assert!(
+        text.contains("There is not enough room for temporary files"),
+        "{text}"
+    );
     assert!(used() <= 2 << 20);
-    window.click_last("Stop");
-    assert!(window.programs.started.lock().unwrap().is_empty());
-    window.wait("the end", |_| (count(folder.path()), used()) == (0, 0));
-
+    // The message leads to the settings, and the question waits until these are closed.
+    window.picture("temporary-full");
+    window.harness_click("Settings for temporary files");
+    window.wait("the settings", |window| {
+        window.text().contains("Never more than")
+    });
+    let text = window.text();
+    assert!(!text.contains("There is not enough room"), "{text}");
     window.app().settings.temporary_limit = 5;
     let choice = window.app().settings.temporary();
     common::temporary().choose(choice);
-    window.press_with(SHIFT, Key::Enter);
-    window.press(Key::Enter);
+    window.queue(Key::Escape);
+    window.wait("the message", |window| window.has("Try again"));
+    window.harness_answer("Try again");
+    window.settle();
     let started = window.programs.started.lock().unwrap().clone();
     let copy = &started[0].1;
     assert!(copy.starts_with(folder.path()), "{copy:?}");

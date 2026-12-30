@@ -14,7 +14,7 @@ use crate::{
     sync::{Plan, Side, Step},
     trash::Trashed,
 };
-use ferro_vfs::{Caps, Entry, LocalFs, VPath, Vfs, VfsError};
+use ferro_vfs::{Caps, Entry, LocalFs, Shortage, VPath, Vfs, VfsError};
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,
@@ -496,8 +496,8 @@ pub enum Question {
     },
     /// A folder cannot be put into itself.
     IntoItself { path: VPath },
-    /// The target has less room than needed.
-    NoSpace { needed: u64, free: u64 },
+    /// There is less room somewhere than is needed.
+    NoSpace(Shortage),
     /// Files that have to be read are only online. Everything goes on with
     /// [`Answer::Retry`], and without these files with [`Answer::Skip`].
     OnlineOnly(Missing),

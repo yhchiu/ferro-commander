@@ -222,7 +222,12 @@ texts! {
     err_no_space: "The disk is full.", "磁碟空間不足。";
     err_no_temporary_space: "There is not enough room for temporary files in {0}", "暫存檔的空間不足，位置在 {0}";
     err_temporary_limit: "Temporary files may not take more than {0}.", "暫存檔最多只能使用 {0}。";
+    err_no_space_in: "There is not enough room in {0}", "{0} 的空間不足";
+    err_no_space_on: "There is not enough room on the server, in {0}", "伺服器的空間不足，位置在 {0}";
     err_needed: "{0} are needed.", "需要 {0}。";
+    err_needed_most: "Up to {0} are needed.", "最多需要 {0}。";
+    err_free_there: "{0} are free.", "可用 {0}。";
+    err_too_large: "The file is too large for that place. Some servers, and disks with FAT32, only take files up to a certain size.", "檔案太大，無法存放在那裡。有些伺服器，以及 FAT32 格式的磁碟，會限制單一檔案的大小。";
     err_free: "{0} are free, and {1} of that stay free.", "可用 {0}，其中 {1} 會保留不用。";
     err_read_only: "The file system is read-only.", "檔案系統是唯讀的。";
     err_in_use: "It is in use by another program.", "正被其他程式使用。";

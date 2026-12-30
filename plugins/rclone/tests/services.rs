@@ -161,6 +161,8 @@ fn somebody_logs_in_to_onedrive() {
     let person = Person::new(Browser::LogsIn, &[]);
     let fs = connect(&internet, "onedrive", &[], &person).unwrap();
     assert_eq!(fs.label(), "onedrive:");
+    // rclone would keep files on this computer whose size it does not know.
+    assert!(fs.caps().has(Caps::DRAFTS));
     assert_eq!(names(&*fs, "/"), ["id of OneDrive.txt"]);
     assert_eq!(locked(&person.pages).len(), 1);
     drop(fs);

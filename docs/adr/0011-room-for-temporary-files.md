@@ -57,6 +57,10 @@ at its end, see [ADR 0003](0003-plugin-abi.md).
 - **Without room it takes longer.** Nobody gets an error because of a file that only saves time.
   The program notices that a plugin asked in vain and went on, and says why below the list or in
   the viewer
+- **Archives that go to a server** are written there directly, except where nobody can go back or
+  the service wants to know the size first. Then they are temporary files until they are complete,
+  which `Caps::DRAFTS` tells, and a job looks for room here as well as there. Otherwise rclone
+  would keep them in the same folder, without anybody asking
 - **Files have no name** wherever that is possible, so they are gone if the program is killed.
   The others are in one folder for each running program, which only the user can open. That
   folder has a file that is locked as long as the program runs. At its start, a program removes

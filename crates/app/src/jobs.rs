@@ -91,6 +91,8 @@ pub struct Jobs {
     queue: Arc<Queue>,
     pub list: Vec<Running>,
     last_id: u64,
+    /// The user changes the settings before answering a question.
+    pub is_put_off: bool,
 }
 
 impl Jobs {
@@ -99,6 +101,7 @@ impl Jobs {
             queue: Queue::new(parallel),
             list: Vec::new(),
             last_id: 0,
+            is_put_off: false,
         }
     }
 

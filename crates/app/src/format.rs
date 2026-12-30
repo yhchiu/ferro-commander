@@ -208,6 +208,7 @@ pub fn error(error: &VfsError) -> String {
         ErrorKind::Other if error.detail.as_deref() == Some(VfsError::ONLINE_ONLY) => {
             return t.err_online_only.to_owned();
         }
+        ErrorKind::Other if error.detail.as_deref() == Some(VfsError::TOO_LARGE) => t.err_too_large,
         ErrorKind::Other if error.message.is_empty() => t.err_other,
         ErrorKind::Other => return error.message.clone(),
     };
@@ -224,21 +225,28 @@ pub fn error(error: &VfsError) -> String {
 }
 
 /// Which place is full, and what would help.
-fn shortage(shortage: &Shortage) -> String {
+pub fn shortage(shortage: &Shortage) -> String {
     let t = t();
-    let mut lines = vec![if shortage.is_temporary {
-        fill(t.err_no_temporary_space, &[&shortage.place])
-    } else {
-        t.err_no_space.to_owned()
-    }];
+    let place = match (shortage.is_temporary, shortage.is_server) {
+        (true, _) => t.err_no_temporary_space,
+        (false, true) => t.err_no_space_on,
+        (false, false) => t.err_no_space_in,
+    };
+    let mut lines = vec![fill(place, &[&shortage.place])];
     let mut numbers = Vec::new();
     if let Some(needed) = shortage.needed {
-        numbers.push(fill(t.err_needed, &[&size(needed)]));
+        let text = match shortage.is_most {
+            true => t.err_needed_most,
+            false => t.err_needed,
+        };
+        numbers.push(fill(text, &[&size(needed)]));
     }
     if let Some(limit) = shortage.limit {
         numbers.push(fill(t.err_temporary_limit, &[&size(limit)]));
     } else if let (Some(free), Some(kept)) = (shortage.free, shortage.kept) {
         numbers.push(fill(t.err_free, &[&size(free), &size(kept)]));
+    } else if let Some(free) = shortage.free {
+        numbers.push(fill(t.err_free_there, &[&size(free)]));
     }
     if !numbers.is_empty() {
         lines.push(numbers.join(" "));
@@ -283,6 +291,85 @@ mod tests {
         assert_eq!(error(&denied), t().err_denied);
         denied.detail = Some(VfsError::NO_RIGHT_TO_LINK.to_owned());
         assert_eq!(error(&denied), t().err_no_right_to_link);
+    }
+
+    #[test]
+    fn full_places_have_a_name() {
+        use crate::i18n::{Language, set_language};
+        let shortage = |is_temporary, is_server, needed, free, kept| Shortage {
+            place: "/a/b".into(),
+            is_temporary,
+            is_server,
+            needed,
+            free,
+            kept,
+            ..Shortage::default()
+        };
+        let (five, one, half) = (Some(5 << 30), Some(1 << 30), Some(512 << 20));
+        let most = Shortage {
+            is_most: true,
+            ..shortage(false, true, five, one, None)
+        };
+        let limited = Shortage {
+            limit: one,
+            ..shortage(true, false, five, one, half)
+        };
+        let cases = [
+            (
+                shortage(false, false, five, one, None),
+                "There is not enough room in /a/b\n5.00 GB are needed. 1.00 GB are free.",
+                "/a/b 的空間不足\n需要 5.00 GB。 可用 1.00 GB。",
+            ),
+            (
+                shortage(false, false, None, None, None),
+                "There is not enough room in /a/b",
+                "/a/b 的空間不足",
+            ),
+            (
+                most,
+                "There is not enough room on the server, in /a/b\n\
+                 Up to 5.00 GB are needed. 1.00 GB are free.",
+                "伺服器的空間不足，位置在 /a/b\n最多需要 5.00 GB。 可用 1.00 GB。",
+            ),
+            (
+                shortage(false, true, None, None, None),
+                "There is not enough room on the server, in /a/b",
+                "伺服器的空間不足，位置在 /a/b",
+            ),
+            (
+                shortage(true, false, five, one, half),
+                "There is not enough room for temporary files in /a/b\n\
+                 5.00 GB are needed. 1.00 GB are free, and 512 MB of that stay free.",
+                "暫存檔的空間不足，位置在 /a/b\n\
+                 需要 5.00 GB。 可用 1.00 GB，其中 512 MB 會保留不用。",
+            ),
+            (
+                shortage(true, false, None, None, None),
+                "There is not enough room for temporary files in /a/b",
+                "暫存檔的空間不足，位置在 /a/b",
+            ),
+            (
+                limited,
+                "There is not enough room for temporary files in /a/b\n\
+                 5.00 GB are needed. Temporary files may not take more than 1.00 GB.",
+                "暫存檔的空間不足，位置在 /a/b\n\
+                 需要 5.00 GB。 暫存檔最多只能使用 1.00 GB。",
+            ),
+        ];
+        for (shortage, english, chinese) in cases {
+            let full = VfsError::from(ErrorKind::NoSpace).with_shortage(shortage);
+            set_language(Language::English);
+            assert_eq!(error(&full), english);
+            set_language(Language::TraditionalChinese);
+            assert_eq!(error(&full), chinese);
+        }
+        // This has nothing to do with the room.
+        let large = VfsError::too_large("413");
+        assert!(error(&large).starts_with("檔案太大"));
+        set_language(Language::English);
+        assert!(error(&large).starts_with("The file is too large"));
+        let large = std::io::Error::from(std::io::ErrorKind::FileTooLarge);
+        assert!(error(&large.into()).starts_with("The file is too large"));
     }
 
     #[test]

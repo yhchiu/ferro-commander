@@ -72,11 +72,12 @@ fn too_little_space_is_noticed_before_overwriting() {
     let mut window = overwrite_on_a_full_server("full-safely");
     window.harness_answer("Overwrite safely");
     window.wait("a complaint", |w| w.has("“a.txt” failed"));
+    let text = window.text();
     assert!(
-        window.text().contains("The disk is full."),
-        "{}",
-        window.text()
+        text.contains("There is not enough room on the server, in mem://full-safely/"),
+        "{text}"
     );
+    assert!(text.contains("12 B are needed. 9 B are free."), "{text}");
     window.harness_answer("Skip");
     window.settle();
     assert_eq!(size_on_the_server(&mut window), 11);

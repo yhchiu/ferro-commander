@@ -159,6 +159,9 @@ impl Caps {
     /// A file gets the time in [`WriteOptions::meta`], even if that of a file which is
     /// already there cannot be changed.
     pub const KEEPS_MODIFIED: Caps = Caps(1 << 10);
+    /// Files whose size is not known are in the folder for temporary files until they are
+    /// complete. In an archive, that is so for everything that goes into it.
+    pub const DRAFTS: Caps = Caps(1 << 11);
 
     pub const fn has(self, other: Caps) -> bool {
         self.0 & other.0 == other.0

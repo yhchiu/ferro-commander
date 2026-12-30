@@ -332,16 +332,14 @@ impl Runner<'_> {
             progress.items_total = count as u64;
             progress.bytes_total = needed;
         }
-        let Some(view) = self.begin_changes(&to.fs, &to.path)? else {
+        let Some(view) = self.begin_changes(&to.fs, &to.path, needed)? else {
             self.shared.lock().progress.skipped += count as u64;
             return Ok(());
         };
-        if let Some(free) = free_space(&*to.fs, &to.path)
-            && free < needed
-        {
-            self.ask(Question::NoSpace { needed, free })?;
-        }
         let into_archive = to.fs.origin().is_some();
+        if !into_archive && let Some(shortage) = room::missing(to, needed, false) {
+            self.ask(Question::NoSpace(shortage))?;
+        }
         // Within an archive, everything has to happen in the same view of it.
         let is_same = into_archive && same_fs(fs, &to.fs);
         let from = if is_same { view.clone() } else { fs.clone() };

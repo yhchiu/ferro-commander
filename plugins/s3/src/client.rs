@@ -230,6 +230,13 @@ fn kind_of(status: u16, code: &str, message: &str) -> ErrorKind {
     }
 }
 
+fn error(kind: ErrorKind, code: &str, message: String) -> VfsError {
+    match code {
+        "EntityTooLarge" => VfsError::too_large(message),
+        _ => VfsError::new(kind, message),
+    }
+}
+
 /// What to do differently the next time.
 #[derive(Default)]
 struct Hints {
@@ -416,8 +423,8 @@ impl Client {
         };
         let refusal = Refusal {
             status: status.as_u16(),
+            error: error(kind, &complaint.code, message),
             code: complaint.code,
-            error: VfsError::new(kind, message),
         };
         (refusal, hints)
     }
@@ -489,8 +496,8 @@ impl Client {
             let kind = kind_of(500, &complaint.code, &complaint.message);
             let refusal = Refusal {
                 status: 200,
+                error: error(kind, &complaint.code, complaint.message),
                 code: complaint.code,
-                error: VfsError::new(kind, complaint.message),
             };
             tries += 1;
             if tries == TRIES || !refusal.is_temporary() {

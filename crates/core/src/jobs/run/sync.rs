@@ -50,7 +50,10 @@ impl Runner<'_> {
     fn sync_side(&mut self, plan: &Plan, side: Side, trash: bool, count: u64) -> Step<()> {
         let place = &plan.places[side];
         let before = self.progress();
-        let Some(view) = self.begin_changes(&place.fs, &place.path)? else {
+        let copies = plan.items().iter();
+        let copies = copies.filter(|item| item.step == Wanted::Copy(side));
+        let bytes = copies.map(Item::bytes).sum();
+        let Some(view) = self.begin_changes(&place.fs, &place.path, bytes)? else {
             self.shared.lock().progress.skipped += count;
             return Ok(());
         };
@@ -330,9 +333,9 @@ impl Runner<'_> {
     /// Asks before starting something that cannot succeed.
     fn check_planned_space(&mut self, plan: &Plan, side: Side) -> Step<()> {
         let place = &plan.places[side];
-        let Some(free) = free_space(&*place.fs, &place.path) else {
+        if place.file().is_some() {
             return Ok(());
-        };
+        }
         let copies = plan.items().iter();
         let copies = copies.filter(|item| item.step == Wanted::Copy(side));
         let (mut needed, mut replaced) = (0, 0);
@@ -342,8 +345,8 @@ impl Runner<'_> {
             replaced += old.map_or(0, |entry| entry.size);
         }
         let needed = needed.saturating_sub(replaced);
-        if free < needed {
-            self.ask(Question::NoSpace { needed, free })?;
+        if let Some(shortage) = room::missing(place, needed, false) {
+            self.ask(Question::NoSpace(shortage))?;
         }
         Ok(())
     }

@@ -2112,6 +2112,7 @@ dependencies = [
  "chardetng",
  "crc32fast",
  "encoding_rs",
+ "ferro-temporary",
  "ferro-vfs",
  "imara-diff",
  "jiff 0.2.46",

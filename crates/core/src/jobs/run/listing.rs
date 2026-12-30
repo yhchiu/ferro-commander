@@ -26,7 +26,7 @@ impl Runner<'_> {
         let text = write(&rows, style);
         let (fs, path) = (&list.to.fs, &list.to.path);
         self.begin(path, 0);
-        let is_written = match self.begin_changes(fs, path)? {
+        let is_written = match self.begin_changes(fs, path, text.len() as u64)? {
             Some(view) => {
                 self.create(&view, path, &text)?
                     && (fs.origin().is_none() || self.complete(&*view, &VPath::root())?)

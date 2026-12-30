@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Remote, Tree, wait_until};
+use common::{Remote, Tree, shortage, wait_until};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
 use std::sync::atomic::Ordering;
@@ -105,7 +105,7 @@ fn the_old_file_is_not_given_up_for_one_that_cannot_fit() {
     // The job as a whole gets a warning first.
     let answers = [Answer::Retry, Answer::Directly];
     let asked = replace(source.local(), to, None, &answers);
-    assert!(matches!(asked[0], Question::NoSpace { needed: 2, free: 1 }));
+    assert_eq!(shortage(&asked[0]), (2, 1));
     assert_eq!(details(&asked[1]), (Some(1), false, Direct::NoSpace));
     target.expect("a=old");
 }
@@ -321,7 +321,7 @@ fn the_first_check_counts_the_room_that_old_files_make() {
     // 5 bytes are free, 10 are needed, 4 of them are those of the old file.
     let (to, _) = Remote::with_disk(&target, 10);
     let asked = replace(source.local(), to, None, &[Answer::Retry, Answer::Skip]);
-    assert!(matches!(asked[0], Question::NoSpace { needed: 6, free: 5 }));
+    assert_eq!(shortage(&asked[0]), (6, 5));
     let (to, _) = Remote::with_disk(&target, 11);
     assert!(replace(source.local(), to, None, &[]).is_empty());
 }

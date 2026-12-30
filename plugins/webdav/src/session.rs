@@ -347,10 +347,11 @@ impl Session {
         let status = response.status();
         let message = self.http.text(response).await.ok();
         let message = message.and_then(|text| xml::message(&text));
-        VfsError::new(
-            kind_of(status.as_u16()),
-            message.unwrap_or_else(|| status.to_string()),
-        )
+        let message = message.unwrap_or_else(|| status.to_string());
+        if status == StatusCode::PAYLOAD_TOO_LARGE {
+            return VfsError::too_large(message);
+        }
+        VfsError::new(kind_of(status.as_u16()), message)
     }
 }
 
@@ -365,7 +366,7 @@ pub fn kind_of(status: u16) -> ErrorKind {
         408 | 504 => ErrorKind::Timeout,
         412 => ErrorKind::AlreadyExists,
         414 => ErrorKind::InvalidName,
-        413 | 507 => ErrorKind::NoSpace,
+        507 => ErrorKind::NoSpace,
         423 => ErrorKind::InUse,
         405 | 501 => ErrorKind::Unsupported,
         _ => ErrorKind::Other,

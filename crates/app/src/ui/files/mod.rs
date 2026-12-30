@@ -14,7 +14,7 @@ pub mod naming;
 pub use icons::{file_icon, large_icon};
 
 use self::about::Hint;
-use super::{line, line_or_cut, text_width};
+use super::{line, line_or_cut, settings_link, text_width};
 use crate::{
     app::{Act, PaneMenu},
     columns::{Columns, Widths},
@@ -360,6 +360,9 @@ fn waiting(
         if ui.button(wish).clicked() {
             acts.push(Act::Activate(side));
             acts.push(Act::Run(Command::Refresh));
+        }
+        if let Waiting::Failed(error) = problem {
+            settings_link(ui, error.shortage.as_deref(), acts);
         }
     });
 }

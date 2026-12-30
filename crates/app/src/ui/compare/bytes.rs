@@ -2,11 +2,12 @@
 
 use super::{File, Mark, write};
 use crate::{
+    app::Act,
     content::Blocks,
     format,
     i18n::{fill, t},
     theme::{Palette, palette},
-    ui::{complaint, scroll::Scroll, zoom::Look},
+    ui::{failure, scroll::Scroll, zoom::Look},
 };
 use egui::{Color32, Context, Rect, Sense, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2};
 use ferro_core::{
@@ -107,12 +108,12 @@ impl ByteView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let mut errors = Side::BOTH.into_iter();
         let error = errors.find_map(|side| self.blocks[side].error.as_ref());
         let error = error.or(self.runs.error.as_ref().map(|(_, error)| error));
         if let Some(error) = error {
-            return complaint(ui, &format::error(error));
+            return failure(ui, error, acts);
         }
         let look = Look::of(ui);
         let (advance, height) = (look.advance, look.row);
@@ -269,7 +270,7 @@ mod tests {
                     screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 600.0))),
                     ..Default::default()
                 };
-                _ = context.run_ui(input, |ui| view.show(ui));
+                _ = context.run_ui(input, |ui| view.show(ui, &mut Vec::new()));
             }
             view.rows.top * view.width
         };

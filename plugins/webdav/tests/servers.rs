@@ -245,6 +245,19 @@ fn a_full_disk_is_noticed() {
 
 #[test]
 #[ignore = "needs servers"]
+fn files_can_be_too_large_for_a_server() {
+    let fs = open("http://127.0.0.1:8480/limited");
+    let file = VPath::new("/large");
+    let error = write(&*fs, &file, WriteMode::CreateNew, &vec![1; 3 << 20]).unwrap_err();
+    // The disk is not full.
+    assert_eq!(error.kind, ErrorKind::Other, "{error:?}");
+    assert_eq!(error.detail.as_deref(), Some(VfsError::TOO_LARGE));
+    write(&*fs, &file, WriteMode::CreateNew, &[1; 1000]).unwrap();
+    fs.remove_file(&file).unwrap();
+}
+
+#[test]
+#[ignore = "needs servers"]
 fn reading_can_start_anywhere() {
     let data: Vec<u8> = (0..1_000_000_u32).map(|i| (i % 251) as u8).collect();
     let file = VPath::new("/anywhere");

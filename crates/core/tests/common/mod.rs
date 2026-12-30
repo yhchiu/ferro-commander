@@ -150,6 +150,8 @@ impl Vfs for Packed {
 /// nobody else knows. Changes are made in a copy of that.
 #[derive(Clone)]
 pub struct Archive {
+    /// Everything is a temporary file first.
+    pub drafts: bool,
     pub file: Location,
     pub content: Arc<Tree>,
     /// A new archive can only get longer.
@@ -168,6 +170,7 @@ impl Archive {
     /// `file` is where the archive seems to be.
     pub fn new(content: &str, file: Location) -> Self {
         Self {
+            drafts: false,
             file,
             content: Arc::new(Tree::new(content)),
             is_new: false,
@@ -203,6 +206,9 @@ impl Vfs for Archive {
         let mut caps = Caps::WRITE | Caps::SET_MODIFIED | Caps::SYMLINK | Caps::APPEARS_COMPLETE;
         if !self.is_new {
             caps |= Caps::RENAME;
+        }
+        if self.drafts {
+            caps |= Caps::DRAFTS;
         }
         caps
     }
@@ -702,4 +708,12 @@ pub fn run_job(action: Action, answers: &[Answer]) -> (Snapshot, Vec<Question>, 
     assert!(end.question.is_none(), "unexpected {:?}", end.question);
     assert_eq!(end.state, State::Finished);
     (end, asked, job)
+}
+
+/// How much is needed and how much is free, if that is what a question is about.
+pub fn shortage(question: &Question) -> (u64, u64) {
+    match question {
+        Question::NoSpace(shortage) => (shortage.needed.unwrap(), shortage.free.unwrap()),
+        other => panic!("{other:?}"),
+    }
 }

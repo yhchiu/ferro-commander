@@ -16,6 +16,7 @@ use crate::{
     Location,
     location::{keeps_links, same_fs},
     online::Missing,
+    room,
     streams::{is_same, read},
     trash::trash,
 };
@@ -55,6 +56,7 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         digest: Xxh3::new(),
         archive: None,
         can_replace: true,
+        goal: None,
         originals: Vec::new(),
         unchecked: Vec::new(),
         open_folders: Vec::new(),
@@ -271,6 +273,8 @@ struct Runner<'a> {
     archive: Option<VPath>,
     /// Whether the target can replace files. A new archive only gets longer.
     can_replace: bool,
+    /// Where everything goes, and how much it can be if that is only known roughly.
+    goal: Option<(Location, Option<u64>)>,
     /// What a move deletes once the archive has everything, and whether it is a folder.
     originals: Vec<(VPath, bool)>,
     /// Files that can only be read again when the archive is complete, with their size and
@@ -421,6 +425,7 @@ impl Runner<'_> {
             };
             // A cancelled transfer ends with an error too.
             self.checkpoint()?;
+            let error = self.explain(error);
             if self.ignored.contains(&error.kind) {
                 return Ok(None);
             }
@@ -436,6 +441,22 @@ impl Runner<'_> {
                 _ => return Ok(None),
             }
         }
+    }
+
+    /// Says which disk is full. Only the job knows where everything goes.
+    fn explain(&self, error: VfsError) -> VfsError {
+        let Some((place, expected)) = &self.goal else {
+            return error;
+        };
+        let needed = match expected {
+            Some(bytes) => Some((*bytes, true)),
+            None => {
+                let progress = &self.shared.lock().progress;
+                let rest = progress.current_size.saturating_sub(self.kept);
+                (rest > 0).then_some((rest, false))
+            }
+        };
+        room::explain(error, place, needed)
     }
 
     // --- Finding out what there is to do ---
@@ -487,18 +508,55 @@ impl Runner<'_> {
 
     /// Returns what to make changes in. All changes of a job in an archive take effect
     /// together, with [`Runner::complete`]. `None` means that the user goes on without it.
-    fn begin_changes(&mut self, fs: &Arc<dyn Vfs>, path: &VPath) -> Step<Option<Arc<dyn Vfs>>> {
-        if fs.origin().is_none() {
+    ///
+    /// The archive is written anew for that, so this asks if there may be no room for it with
+    /// `bytes` more. How many there are going to be is only known after they are packed.
+    fn begin_changes(
+        &mut self,
+        fs: &Arc<dyn Vfs>,
+        path: &VPath,
+        bytes: u64,
+    ) -> Step<Option<Arc<dyn Vfs>>> {
+        let place = Location::new(fs.clone(), path.clone());
+        let Some(file) = place.file() else {
+            self.goal = Some((place, None));
             return Ok(Some(fs.clone()));
-        }
-        self.attempt(path, |runner| {
+        };
+        let old = file.fs.stat(&file.path).map_or(0, |entry| entry.size);
+        let needed = old.saturating_add(bytes);
+        self.goal = Some((place.clone(), Some(needed)));
+        let view = self.attempt(path, |runner| {
             let view = fs.begin(&runner.shared.stop)?;
             let view = view.unwrap_or_else(|| fs.clone());
             match view.caps().has(Caps::WRITE) {
                 true => Ok(view),
                 false => Err(ErrorKind::ReadOnly.into()),
             }
-        })
+        })?;
+        let Some(view) = view else {
+            return Ok(None);
+        };
+        if view.caps().has(Caps::DRAFTS) {
+            let is_all = file.fs.caps().has(Caps::DRAFTS);
+            self.check_temporary_space(if is_all { needed } else { bytes })?;
+        }
+        if let Some(shortage) = room::missing(&place, needed, true) {
+            self.ask(Question::NoSpace(shortage))?;
+        }
+        Ok(Some(view))
+    }
+
+    /// Asks if there may be no room for up to so many bytes in temporary files.
+    fn check_temporary_space(&mut self, bytes: u64) -> Step<()> {
+        let room = ferro_temporary::room();
+        let result = room.folder().and_then(|folder| room.check(&folder, bytes));
+        if let Some(shortage) = result.err().and_then(|error| error.shortage) {
+            self.ask(Question::NoSpace(Shortage {
+                is_most: true,
+                ..*shortage
+            }))?;
+        }
+        Ok(())
     }
 
     /// Waits until the target has everything. Returns whether that worked.
@@ -543,7 +601,7 @@ impl Runner<'_> {
             return Ok(());
         };
         let folder = first.parent().unwrap_or_else(VPath::root);
-        let Some(view) = self.begin_changes(fs, &folder)? else {
+        let Some(view) = self.begin_changes(fs, &folder, 0)? else {
             self.shared.lock().progress.skipped += 1;
             return Ok(());
         };
@@ -914,7 +972,9 @@ impl Runner<'_> {
             return Ok(());
         }
         let to = &transfer.to;
-        let Some(view) = self.begin_changes(&to.fs, &to.path)? else {
+        let progress = self.shared.lock().progress.clone();
+        let left = progress.bytes_total.saturating_sub(progress.bytes_done);
+        let Some(view) = self.begin_changes(&to.fs, &to.path, left)? else {
             nodes.iter().for_each(|(_, node)| self.skip(node));
             return Ok(());
         };
@@ -924,7 +984,7 @@ impl Runner<'_> {
             nodes.iter().for_each(|(_, node)| self.skip(node));
             return Ok(());
         };
-        self.check_space(transfer, &nodes, &listing)?;
+        self.check_space(transfer, &nodes, &listing, left)?;
         let caps = view.caps();
         self.can_replace = caps.has(Caps::RENAME) || !caps.has(Caps::APPEARS_COMPLETE);
         let into_archive = to.fs.origin().is_some();
@@ -977,11 +1037,12 @@ impl Runner<'_> {
         transfer: &Transfer,
         nodes: &[(VPath, Node)],
         listing: &Names,
+        left: u64,
     ) -> Step<()> {
         let to = &transfer.to;
-        let Some(free) = free_space(to.fs.as_ref(), &to.path) else {
+        if to.file().is_some() {
             return Ok(());
-        };
+        }
         let replaced = nodes.iter().filter_map(|(path, node)| {
             let name = new_name(transfer, &node.entry);
             let is_itself = same_fs(&transfer.from, &to.fs) && to.path.child(&name) == *path;
@@ -989,11 +1050,9 @@ impl Runner<'_> {
             (node.entry.kind == Kind::File && old.kind == Kind::File).then_some(old.size)
         });
         let replaced: u64 = replaced.sum();
-        let progress = self.shared.lock().progress.clone();
-        let left = progress.bytes_total.saturating_sub(progress.bytes_done);
         let needed = left.saturating_sub(replaced);
-        if free < needed {
-            self.ask(Question::NoSpace { needed, free })?;
+        if let Some(shortage) = room::missing(to, needed, false) {
+            self.ask(Question::NoSpace(shortage))?;
         }
         Ok(())
     }
@@ -1283,7 +1342,7 @@ impl Runner<'_> {
             .ask_above
             .is_some_and(|limit| source.size > limit);
         loop {
-            let free = free_space(copier.to, &folder);
+            let free = room::free(copier.to, &folder);
             let fits = free.is_none_or(|free| free >= source.size);
             if fits && !is_large {
                 return Ok(Some(Way::Safely));
@@ -1618,7 +1677,7 @@ impl Runner<'_> {
         let is_archive = to.fs.origin().is_some();
         // Files on this computer have the same names on both sides.
         let view = if is_archive { &to.fs } else { &transfer.from };
-        let view = self.begin_changes(view, &to.path)?;
+        let view = self.begin_changes(view, &to.path, 0)?;
         let read = match &view {
             Some(view) => {
                 self.attempt(&to.path, |_| Names::read_or_create(view.as_ref(), &to.path))?
@@ -1740,7 +1799,7 @@ impl Runner<'_> {
     fn delete(&mut self, fs: &Arc<dyn Vfs>, items: &[VPath]) -> Step<()> {
         self.enter(State::Scanning);
         let place = items.first().cloned().unwrap_or_else(VPath::root);
-        let Some(view) = self.begin_changes(fs, &place)? else {
+        let Some(view) = self.begin_changes(fs, &place, 0)? else {
             self.shared.lock().progress.skipped += items.len() as u64;
             return Ok(());
         };
@@ -1928,21 +1987,6 @@ fn is_unchanged(fs: &dyn Vfs, path: &VPath, before: &Entry) -> Result<bool> {
         .iter()
         .find(|entry| Some(&*entry.name) == path.name());
     Ok(now.is_some_and(is_same))
-}
-
-/// Free bytes on the volume of a folder, if the file system knows them.
-fn free_space(fs: &dyn Vfs, folder: &VPath) -> Option<u64> {
-    if !fs.caps().has(Caps::SPACE) {
-        return None;
-    }
-    match fs.space(folder) {
-        // Some file systems that are programs do not know their size.
-        Ok(space) => (space.total > 0).then_some(space.free),
-        Err(error) => {
-            log::info!("free space unknown: {error}");
-            None
-        }
-    }
 }
 
 /// Whether both could be one file that is reached in different ways, such as a

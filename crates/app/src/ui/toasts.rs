@@ -1,10 +1,10 @@
 //! Short messages that go away on their own.
 
-use super::{icon_button, settings::Category};
+use super::{icon_button, settings_link};
 use crate::{app::Act, format, i18n::t, theme::palette};
 use egui::{Align2, Area, Context, Frame, Id, Margin, Order, RichText, Stroke, vec2};
 use egui_phosphor::regular as icon;
-use ferro_vfs::VfsError;
+use ferro_vfs::{Shortage, VfsError};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,7 @@ struct Toast {
     title: String,
     text: String,
     /// Whether the settings for temporary files can help.
-    is_temporary: bool,
+    shortage: Option<Shortage>,
     until: Instant,
 }
 
@@ -27,20 +27,20 @@ pub struct Toasts(Vec<Toast>);
 
 impl Toasts {
     pub fn good(&mut self, title: String) {
-        self.add(Tone::Good, title, String::new(), false);
+        self.add(Tone::Good, title, String::new(), None);
     }
 
     pub fn bad(&mut self, title: String, text: String) {
-        self.add(Tone::Bad, title, text, false);
+        self.add(Tone::Bad, title, text, None);
     }
 
     /// Says why something failed.
     pub fn failed(&mut self, title: String, error: &VfsError) {
-        let is_temporary = error.shortage.as_ref().is_some_and(|s| s.is_temporary);
-        self.add(Tone::Bad, title, format::error(error), is_temporary);
+        let shortage = error.shortage.as_deref().cloned();
+        self.add(Tone::Bad, title, format::error(error), shortage);
     }
 
-    fn add(&mut self, tone: Tone, title: String, text: String, is_temporary: bool) {
+    fn add(&mut self, tone: Tone, title: String, text: String, shortage: Option<Shortage>) {
         // Trying again and again does not fill the screen.
         self.0
             .retain(|toast| (&toast.title, &toast.text) != (&title, &text));
@@ -49,7 +49,7 @@ impl Toasts {
             tone,
             title,
             text,
-            is_temporary,
+            shortage,
             until: Instant::now() + Duration::from_secs(seconds),
         });
     }
@@ -91,8 +91,7 @@ impl Toasts {
                                 if !toast.text.is_empty() {
                                     super::note(ui, &toast.text);
                                 }
-                                if toast.is_temporary && ui.link(t().temporary_change).clicked() {
-                                    acts.push(Act::OpenSettings(Category::Temporary));
+                                if settings_link(ui, toast.shortage.as_ref(), acts) {
                                     closed = Some(index);
                                 }
                             });

@@ -44,8 +44,12 @@ pub struct Shortage {
     pub place: String,
     /// Whether it is the folder for temporary files.
     pub is_temporary: bool,
+    /// Whether it is on another computer.
+    pub is_server: bool,
     /// How many bytes would have to fit.
     pub needed: Option<u64>,
+    /// Whether that is only the most that it can be.
+    pub is_most: bool,
     pub free: Option<u64>,
     /// How much of that has to stay free.
     pub kept: Option<u64>,
@@ -78,6 +82,14 @@ impl VfsError {
             detail: Some(Self::ONLINE_ONLY.into()),
             ..Self::new(ErrorKind::Other, "the file is only online")
         }
+    }
+
+    /// A server or a disk does not take files that are as large as this one, no matter how
+    /// much room there is.
+    pub const TOO_LARGE: &str = "too_large";
+
+    pub fn too_large(message: impl Into<String>) -> Self {
+        Self::other(message).with_detail(Self::TOO_LARGE)
     }
 
     /// Reading takes long, and whoever does it can decide whether to go on. It is the same as
@@ -153,6 +165,9 @@ impl From<io::Error> for VfsError {
         }
         if error.kind() == Io::Interrupted {
             return Self::other("reading takes long").with_detail(Self::INTERRUPTED);
+        }
+        if error.kind() == Io::FileTooLarge {
+            return Self::too_large(error.to_string());
         }
         let kind = match error.kind() {
             Io::NotFound => ErrorKind::NotFound,

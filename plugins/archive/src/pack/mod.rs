@@ -451,12 +451,17 @@ impl Vfs for NewArchive {
     }
 
     fn caps(&self) -> Caps {
-        Caps::WRITE
+        let mut caps = Caps::WRITE
             | Caps::SET_MODIFIED
             | Caps::SET_MODE
             | Caps::SYMLINK
             | Caps::WHOLE_FILES
-            | Caps::APPEARS_COMPLETE
+            | Caps::APPEARS_COMPLETE;
+        let (target, goes_back) = (&self.0.target, self.0.file_type == "7z");
+        if target.drafts() || goes_back && !target.is_near() {
+            caps |= Caps::DRAFTS;
+        }
+        caps
     }
 
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {

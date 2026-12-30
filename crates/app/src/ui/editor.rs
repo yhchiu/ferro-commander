@@ -5,7 +5,7 @@ use super::{
     colored::{Painter, syntaxes},
     complaint,
     dialogs::{Leave, buttons, window},
-    fields,
+    failure, fields,
     find::{FindBar, GoBar, Outcome, Step},
     header::Header,
     icon_button, line, note,
@@ -30,7 +30,7 @@ use egui::{
     vec2,
 };
 use egui_phosphor::regular as icon;
-use ferro_core::Location;
+use ferro_core::{Location, room};
 use ferro_vfs::{Entry, ErrorKind, Need, VfsError};
 use std::{ops::Range, sync::Arc};
 
@@ -181,7 +181,11 @@ impl Editor {
         match document.write() {
             Ok(data) => {
                 let (place, entry) = (self.place.clone(), self.entry.clone());
-                let work = move || content::replace(&place, &entry, &data);
+                let work = move || {
+                    let size = data.len() as u64;
+                    content::replace(&place, &entry, &data)
+                        .map_err(|error| room::explain(error, &place, Some((size, false))))
+                };
                 self.saving = Some((Task::start(context, work), document.text.clone()));
             }
             Err(error) => {
@@ -460,12 +464,11 @@ impl Editor {
 
     fn body(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         if let Some(error) = &self.error {
-            let text = if error.kind == ErrorKind::Unsupported {
-                fill(t().not_editable, &[&(LIMIT >> 20)])
+            return if error.kind == ErrorKind::Unsupported {
+                complaint(ui, &fill(t().not_editable, &[&(LIMIT >> 20)]))
             } else {
-                format::error(error)
+                failure(ui, error, acts)
             };
-            return complaint(ui, &text);
         }
         let Some(document) = &mut self.document else {
             ui.centered_and_justified(|ui| ui.spinner());

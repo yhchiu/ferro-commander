@@ -8,7 +8,6 @@ use super::{
     Page,
     bars::close_button,
     colored::parts,
-    complaint,
     editor::{Farewell, farewell},
     header::Header,
     icon_button, icon_button_with, primary_button,
@@ -555,18 +554,14 @@ impl ComparePage {
     fn body(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         if let Some((side, error)) = &self.failure {
             let name = format::name(&self.files[*side].entry);
-            let text = format!(
-                "{}: {}",
-                fill(t().cannot_open, &[&name]),
-                format::error(error)
-            );
-            return complaint(ui, &text);
+            ui.label(fill(t().cannot_open, &[&name]));
+            return super::failure(ui, error, acts);
         }
         let wheel = zoom::wheel(ui, ui.available_rect_before_wrap());
         acts.extend(wheel.map(Act::ZoomTexts));
         match (self.mode, &mut self.text, &mut self.bytes) {
             (Some(Mode::Text), Some(text), _) => text.show(ui),
-            (Some(Mode::Bytes), _, Some(bytes)) => bytes.show(ui),
+            (Some(Mode::Bytes), _, Some(bytes)) => bytes.show(ui, acts),
             _ => {
                 ui.centered_and_justified(|ui| ui.spinner());
             }

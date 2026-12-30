@@ -536,7 +536,10 @@ impl App {
 
         self.thumbnails.end_frame();
 
-        let is_asking = ui::jobs::question(&context, &mut self.jobs);
+        let is_settings = |open: &Open| matches!(open.dialog, Dialog::Settings(_));
+        self.jobs.is_put_off &= self.dialogs.iter().any(is_settings);
+        let is_asking =
+            !self.jobs.is_put_off && ui::jobs::question(&context, &mut self.jobs, &mut acts);
         let mut dialogs = std::mem::take(&mut self.dialogs);
         if !is_asking {
             let here = &self.panes[self.active].tab().location;

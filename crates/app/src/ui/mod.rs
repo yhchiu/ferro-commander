@@ -64,7 +64,7 @@ use egui::{
 };
 
 use ferro_core::{Location, jobs::Action};
-use ferro_vfs::Shortage;
+use ferro_vfs::{Shortage, VfsError};
 use std::{borrow::Cow, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -352,6 +352,23 @@ impl SlowNote {
             acts.push(Act::OpenSettings(settings::Category::Temporary));
         }
     }
+}
+
+/// Says what went wrong, and leads to the settings if they can help.
+pub fn failure(ui: &mut Ui, error: &VfsError, acts: &mut Vec<Act>) {
+    complaint(ui, &format::error(error));
+    settings_link(ui, error.shortage.as_deref(), acts);
+}
+
+/// Leads to the settings for temporary files if these are the reason. Returns whether the
+/// user goes there.
+pub fn settings_link(ui: &mut Ui, shortage: Option<&Shortage>, acts: &mut Vec<Act>) -> bool {
+    let is_wanted = shortage.is_some_and(|shortage| shortage.is_temporary)
+        && ui.link(t().temporary_change).clicked();
+    if is_wanted {
+        acts.push(Act::OpenSettings(settings::Category::Temporary));
+    }
+    is_wanted
 }
 
 /// Text about something that went wrong.

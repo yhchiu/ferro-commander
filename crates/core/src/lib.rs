@@ -16,6 +16,7 @@ pub mod online;
 pub mod parts;
 pub mod pattern;
 pub mod rename;
+pub mod room;
 pub mod search;
 pub mod seek;
 pub mod sort;

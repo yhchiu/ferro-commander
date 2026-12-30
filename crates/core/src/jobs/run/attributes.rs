@@ -31,7 +31,7 @@ impl Runner<'_> {
     ) -> Step<()> {
         self.enter(State::Scanning);
         let place = items.first().cloned().unwrap_or_else(VPath::root);
-        let Some(view) = self.begin_changes(fs, &place)? else {
+        let Some(view) = self.begin_changes(fs, &place, 0)? else {
             self.shared.lock().progress.skipped += items.len() as u64;
             return Ok(());
         };

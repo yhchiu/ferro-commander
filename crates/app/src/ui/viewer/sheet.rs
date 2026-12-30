@@ -24,7 +24,7 @@ use crate::{
     theme::palette,
     ui::{
         colored::{parts, syntaxes},
-        complaint, name_list,
+        failure, name_list,
         scroll::Scroll,
         zoom::{self, Zoom},
     },
@@ -737,15 +737,15 @@ impl Sheet {
     }
 
     fn contents(&mut self, ui: &mut Ui, wrap: bool, acts: &mut Vec<Act>) {
-        let failure = match (self.mode, &self.text, &self.picture) {
+        let problem = match (self.mode, &self.text, &self.picture) {
             (Some(Mode::Text | Mode::Document), Part::Failed(error), _) => Some(error),
             (Some(Mode::Text), Part::Ready(Reading::Long(long)), _) => long.error(),
             (Some(Mode::Picture), _, Part::Failed(error)) => Some(error),
             (Some(Mode::Bytes), ..) => self.bytes.error(),
             _ => None,
         };
-        if let Some(error) = failure {
-            return complaint(ui, &format::error(error));
+        if let Some(error) = problem {
+            return failure(ui, error, acts);
         }
         let response = match self.mode {
             Some(Mode::Text) => self.show_text(ui, wrap),

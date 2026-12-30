@@ -784,14 +784,7 @@ fn too_little_space_is_noticed_before_the_first_copy() {
     let job = Job::start(action, &Queue::new(1), || {});
     let asking = common::wait_until(&job, |s| s.question.is_some());
     let question = asking.question.unwrap();
-    let is_right = matches!(
-        question,
-        Question::NoSpace {
-            needed: 12,
-            free: 11
-        }
-    );
-    assert!(is_right, "{question:?}");
+    assert_eq!(common::shortage(&question), (12, 11));
     job.cancel();
     common::wait_until(&job, |s| s.state.is_over());
     right.expect("b=1234");

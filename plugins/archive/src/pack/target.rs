@@ -2,7 +2,7 @@
 
 use ferro_plugin::{
     temporary::TemporaryFile,
-    vfs::{NewFile, Result, VPath, Vfs},
+    vfs::{Caps, NewFile, Result, VPath, Vfs, VfsError},
 };
 use std::{
     fs::{File, OpenOptions},
@@ -28,11 +28,37 @@ pub struct Target {
 impl Target {
     /// Writes from the beginning to the end.
     pub fn stream(&self) -> Result<Stream> {
-        let file = NewFile::create(self.around.clone(), self.path.clone(), None)?;
+        let paper = if self.drafts() {
+            Sheet::Draft(TemporaryFile::new()?)
+        } else {
+            let file = NewFile::create(self.around.clone(), self.path.clone(), None)?;
+            Sheet::Final(file)
+        };
         Ok(Stream {
-            file: BufWriter::with_capacity(BUFFER, file),
-            replaces: self.replaces,
+            file: BufWriter::with_capacity(BUFFER, paper),
+            target: self.clone(),
         })
+    }
+
+    /// Whether the size of a file has to be known before it is written there. The archive is
+    /// a temporary file first in any case, and here somebody looks whether there is room.
+    pub fn drafts(&self) -> bool {
+        self.around.caps().has(Caps::DRAFTS)
+    }
+
+    /// Copies what is complete to where it belongs.
+    fn send(self, mut file: TemporaryFile) -> Result<()> {
+        let size = file.seek(SeekFrom::End(0))?;
+        file.rewind()?;
+        let mut new = NewFile::create(self.around, self.path, Some(size))?;
+        let mut buffer = vec![0; 1 << 20];
+        loop {
+            match file.read(&mut buffer)? {
+                0 => break,
+                count => new.write_all(&buffer[..count])?,
+            }
+        }
+        new.finish(self.replaces)
     }
 
     /// Whether going back while writing needs no temporary file.
@@ -66,14 +92,40 @@ impl Target {
 
 /// An archive that is written from the beginning to the end.
 pub struct Stream {
-    file: BufWriter<NewFile>,
-    replaces: bool,
+    file: BufWriter<Sheet>,
+    target: Target,
+}
+
+/// What such an archive is written on.
+enum Sheet {
+    Final(NewFile),
+    /// Copied when it is complete.
+    Draft(TemporaryFile),
+}
+
+impl Write for Sheet {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Final(file) => file.write(data),
+            Self::Draft(file) => file.write(data),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Final(file) => file.flush(),
+            Self::Draft(file) => file.flush(),
+        }
+    }
 }
 
 impl Stream {
     pub fn finish(self) -> Result<()> {
         let file = self.file.into_inner().map_err(|error| error.into_error())?;
-        file.finish(self.replaces)
+        match file {
+            Sheet::Final(file) => file.finish(self.target.replaces),
+            Sheet::Draft(file) => self.target.send(file),
+        }
     }
 }
 
@@ -189,25 +241,16 @@ impl Place {
 
     pub fn finish(mut self) -> Result<()> {
         self.cut()?;
-        let mut file = self.file.into_inner().map_err(|error| error.into_error())?;
-        if let Some(new) = self.new {
-            if let Paper::Final(file) = file {
+        let file = self.file.into_inner().map_err(|error| error.into_error())?;
+        match (file, self.new) {
+            (Paper::Final(file), Some(new)) => {
                 file.sync_all()?;
+                new.finish(self.target.replaces)
             }
-            return new.finish(self.target.replaces);
+            (Paper::Draft(file), None) => self.target.send(file),
+            // They are made together.
+            _ => Err(VfsError::other("the archive is not where it should be")),
         }
-        let Target { around, path, .. } = self.target;
-        let size = file.seek(SeekFrom::End(0))?;
-        file.rewind()?;
-        let mut new = NewFile::create(around, path, Some(size))?;
-        let mut buffer = vec![0; 1 << 20];
-        loop {
-            match file.read(&mut buffer)? {
-                0 => break,
-                count => new.write_all(&buffer[..count])?,
-            }
-        }
-        new.finish(self.target.replaces)
     }
 }
 

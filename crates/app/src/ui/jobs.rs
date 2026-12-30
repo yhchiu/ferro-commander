@@ -2,9 +2,10 @@
 
 use super::{
     dialogs::{Leave, describe, field, window},
-    icon_button, line, note, online, primary_button,
+    icon_button, line, note, online, primary_button, settings_link,
 };
 use crate::{
+    app::Act,
     format,
     i18n::{fill, t},
     jobs::{Jobs, MOST, Running, target, time},
@@ -327,7 +328,7 @@ impl Leave for Reply {
 }
 
 /// Asks what a job wants to know. Returns whether there was a question.
-pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
+pub fn question(context: &Context, jobs: &mut Jobs, acts: &mut Vec<Act>) -> bool {
     let waiting = jobs.list.iter_mut().find_map(|running| {
         let question = running.job.snapshot().question?;
         Some((running, question))
@@ -474,6 +475,8 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
                 &fill(t().failed_title, &[&name]),
                 |ui| {
                     super::complaint(ui, &format::error(error));
+                    let shortage = error.shortage.as_deref();
+                    jobs.is_put_off |= settings_link(ui, shortage, acts);
                     note(ui, ferro_vfs::names::display(path.as_str()));
                     if *done > 0 {
                         note(ui, fill(t().done_so_far, &[&format::size(*done)]));
@@ -510,15 +513,13 @@ pub fn question(context: &Context, jobs: &mut Jobs) -> bool {
                 },
             )
         }
-        Question::NoSpace { needed, free } => {
-            window(context, id, 460.0, t().no_space_title, |ui| {
-                let sizes = [&format::size(*needed), &format::size(*free)];
-                note(ui, fill(t().no_space_note, &[sizes[0], sizes[1]]));
-                buttons(ui, |ui| {
-                    ui.button(t().go_on).clicked().then_some(Answer::Retry)
-                })
+        Question::NoSpace(shortage) => window(context, id, 460.0, t().no_space_title, |ui| {
+            note(ui, format::shortage(shortage));
+            jobs.is_put_off |= settings_link(ui, Some(shortage), acts);
+            buttons(ui, |ui| {
+                ui.button(t().go_on).clicked().then_some(Answer::Retry)
             })
-        }
+        }),
         Question::OnlineOnly(missing) => window(context, id, 480.0, t().online_only_title, |ui| {
             note(ui, online::question(*missing));
             buttons(ui, |ui| {

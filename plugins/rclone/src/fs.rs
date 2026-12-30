@@ -11,7 +11,10 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     io::{self, Read},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -38,6 +41,9 @@ pub struct RcloneFs {
     /// When rclone has forgotten the last time what it knew.
     forgotten: Mutex<Instant>,
     keeping: Keeping,
+    /// Whether the service wants to know the size of a file first. Then rclone puts files
+    /// whose size nobody knows into the folder for temporary files.
+    needs_sizes: AtomicBool,
 }
 
 /// Reads a file of which nobody knows the size, such as a document of Google. If the
@@ -155,6 +161,7 @@ impl RcloneFs {
             habits,
             forgotten: Mutex::new(Instant::now()),
             keeping,
+            needs_sizes: AtomicBool::new(false),
         }
     }
 
@@ -162,8 +169,11 @@ impl RcloneFs {
     pub fn greet(&self) -> Result<()> {
         match self.stat(&VPath::root()) {
             Ok(entry) if entry.kind == Kind::Dir => {
-                // The token may have been replaced already.
-                self.remote.http.wait(self.keeping.update(&self.remote));
+                self.remote.http.wait(async {
+                    // The token may have been replaced already.
+                    self.keeping.update(&self.remote).await;
+                    self.find_out_about_sizes().await;
+                });
                 Ok(())
             }
             Ok(_) => Err(ErrorKind::NotADirectory.into()),
@@ -171,6 +181,18 @@ impl RcloneFs {
                 Err(VfsError::new(ErrorKind::NotFound, &*self.root))
             }
             Err(error) => Err(error),
+        }
+    }
+
+    async fn find_out_about_sizes(&self) {
+        let question = json!({ "fs": ACCOUNT });
+        match self.remote.order("operations/fsinfo", question).await {
+            Ok(answer) => {
+                let takes_any = answer["Features"]["PutStream"].as_bool();
+                let needs_sizes = takes_any == Some(false);
+                self.needs_sizes.store(needs_sizes, Ordering::Relaxed);
+            }
+            Err(error) => log::info!("rclone does not know this service: {error}"),
         }
     }
 
@@ -278,12 +300,16 @@ impl Vfs for RcloneFs {
     }
 
     fn caps(&self) -> Caps {
-        Caps::WRITE
+        let mut caps = Caps::WRITE
             | Caps::RENAME
             | Caps::SPACE
             | Caps::WHOLE_FILES
             | Caps::APPEARS_COMPLETE
-            | Caps::KEEPS_MODIFIED
+            | Caps::KEEPS_MODIFIED;
+        if self.needs_sizes.load(Ordering::Relaxed) {
+            caps |= Caps::DRAFTS;
+        }
+        caps
     }
 
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {

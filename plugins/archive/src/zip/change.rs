@@ -597,13 +597,17 @@ impl Vfs for ZipFs {
         if zip.file.is_split() || zip.has_others {
             return Caps::default();
         }
-        Caps::WRITE
+        let mut caps = Caps::WRITE
             | Caps::RENAME
             | Caps::SET_MODIFIED
             | Caps::SET_MODE
             | Caps::SYMLINK
             | Caps::WHOLE_FILES
-            | Caps::APPEARS_COMPLETE
+            | Caps::APPEARS_COMPLETE;
+        if !self.0.target.is_near() {
+            caps |= Caps::DRAFTS;
+        }
+        caps
     }
 
     fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {

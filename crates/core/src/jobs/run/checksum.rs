@@ -129,7 +129,7 @@ impl Runner<'_> {
                 Location::new(fs.clone(), sums[0].0.clone())
             }
         };
-        let Some(view) = self.begin_changes(&place.fs, &place.path)? else {
+        let Some(view) = self.begin_changes(&place.fs, &place.path, 0)? else {
             self.shared.lock().progress.skipped += 1;
             return Ok(());
         };

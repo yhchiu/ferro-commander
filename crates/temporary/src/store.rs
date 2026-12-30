@@ -322,6 +322,7 @@ impl Store {
             free: Some(disk.free),
             kept: Some(kept),
             limit,
+            ..Shortage::default()
         };
         let error = VfsError::new(ErrorKind::NoSpace, "no room for temporary files");
         Err(error.with_shortage(shortage))
