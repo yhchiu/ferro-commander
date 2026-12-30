@@ -172,3 +172,32 @@ fn keys_of_other_commands_are_only_taken_after_a_question() {
     window.press(Key::F12);
     assert!(window.has("Create"), "{}", window.text());
 }
+
+/// The harness learns about the window in the way of screen readers. Like them, it stops the
+/// program if the keyboard is given to something that is not there.
+#[test]
+fn every_command_can_be_run_from_the_menu() {
+    use ferro_app::ui::bars;
+    let run = |menu: &str, title: &str| {
+        let settings = Settings {
+            // Starts nothing here.
+            terminal: "terminal".into(),
+            ..Settings::default()
+        };
+        let files = [("a.txt", "abc"), ("docs/b.txt", "")];
+        let mut window = Window::with_settings(&files, settings);
+        window.select("a.txt");
+        window.choose(menu, title);
+        window.press(Key::Escape);
+    };
+    // Half a minute on a slow computer, unless several are busy with it.
+    std::thread::scope(|scope| {
+        for (_, menu, commands) in bars::menus() {
+            let commands: Vec<_> = commands.iter().flatten().collect();
+            for part in commands.chunks(8) {
+                let part = part.to_vec();
+                scope.spawn(move || part.iter().for_each(|command| run(menu, command.title())));
+            }
+        }
+    });
+}
