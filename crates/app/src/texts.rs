@@ -684,6 +684,8 @@ texts! {
     token_folder: "Name of the folder", "資料夾名稱";
     token_date: "Date of the last change", "修改日期";
     saved_rules: "Saved rules", "已儲存的規則";
+    last_values: "Values from the last time", "上次使用的值";
+    usual_values: "Usual values", "還原預設值";
     rule_name: "Name of this rule", "這個規則的名稱";
     save_rule: "Save rule", "儲存規則";
     replace_rule: "Replace rule", "取代規則";

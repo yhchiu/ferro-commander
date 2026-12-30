@@ -489,3 +489,118 @@ fn the_page_stays_while_it_works() {
     assert!(!window.has("Rename many"));
     assert_eq!(window.read("left/trip 4"), "x");
 }
+
+/// What the fields for the name and for the text to replace have.
+fn rule(window: &mut Window) -> (String, String) {
+    let last = window.app().settings.last_renaming.clone();
+    let rule = last.unwrap_or_default();
+    (rule.name, rule.find)
+}
+
+#[test]
+fn the_values_of_the_last_time_are_there_again() {
+    let mut window = Window::new(&MANY[..3]);
+    many(&mut window, "trip [C]");
+    assert!(!window.has("Usual values"), "nothing was used so far");
+    // Closing the page without renaming keeps nothing.
+    window.press(Key::Escape);
+    assert_eq!(rule(&mut window).0, "[N]");
+    many(&mut window, "trip [C]");
+    window.click_field("Replace");
+    window.type_text("i");
+    window.click_field("By");
+    window.type_text("a");
+    window.press(Key::Enter);
+    let trap = ["trap 1.jpg", "trap 2.jpg", "trap 3.jpg"];
+    assert_eq!(window.names(0), trap);
+    // They stay in the form, with a way to be rid of them.
+    assert!(window.is_drawn("Values from the last time") && window.is_drawn("trip [C]"));
+    window.press(Key::Enter);
+    std::fs::write(window.path("left/4.jpg"), "4").unwrap();
+
+    // Also after a restart. The counter begins with the same number, and nothing is renamed yet.
+    let mut window = window.restart();
+    window.press_with(CTRL, Key::A);
+    window.app().run(Command::MultiRename);
+    window.settle();
+    let lines_there = lines(&window);
+    assert_eq!(lines_there.len(), 4);
+    assert_eq!(lines_there[0], "→ trap 1.jpg", "{lines_there:?}");
+    assert!(window.path("left/4.jpg").exists());
+    window.picture("renaming-again");
+
+    // Something else that is not used changes nothing for the next time.
+    window.type_text("other [C]");
+    assert!(window.has("→ other 1.jpg") && window.has("Usual values"));
+    window.press(Key::Escape);
+    assert_eq!(rule(&mut window), ("trip [C]".into(), "i".into()));
+
+    // The usual values are only for now as well, and the first field is ready for others.
+    window.app().run(Command::MultiRename);
+    window.settle();
+    window.click("Usual values");
+    assert!(window.has("→ 4.jpg") && !window.has("Usual values"));
+    window.type_text("new [C]");
+    assert!(window.has("→ new 1.jpg"));
+    window.press(Key::Escape);
+    window.app().run(Command::MultiRename);
+    window.settle();
+    assert!(window.has("→ trap 1.jpg"));
+}
+
+#[test]
+fn saved_rules_and_undoing_go_with_the_last_values() {
+    let mut window = Window::new(&MANY[..2]);
+    many(&mut window, "trip [C]");
+    window.click_menu("Saved rules");
+    window.click_field("Name of this rule");
+    window.type_text("Trip");
+    window.click("Save rule");
+    window.click_field("Name");
+    window.press_with(CTRL, Key::A);
+    window.type_text("photo [C]");
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["photo 1.jpg", "photo 2.jpg"]);
+    // Taking it back leaves the values, so that it is easy to correct them.
+    window.click("Undo");
+    assert_eq!(window.names(0), ["1.jpg", "2.jpg"]);
+    assert_eq!(rule(&mut window).0, "photo [C]");
+    window.click_menu("Saved rules");
+    window.click("Trip");
+    assert!(window.has("→ trip 1.jpg") && !window.has("Usual values"));
+    window.press(Key::Escape);
+    window.press_with(CTRL, Key::A);
+    window.app().run(Command::MultiRename);
+    window.settle();
+    assert_eq!(lines(&window), ["→ photo 1.jpg", "→ photo 2.jpg"]);
+    // Once more, now with the saved one.
+    window.click_menu("Saved rules");
+    window.click("Trip");
+    window.click("Rename");
+    assert_eq!(window.names(0), ["trip 1.jpg", "trip 2.jpg"]);
+    assert_eq!(rule(&mut window).0, "trip [C]");
+    let saved = &window.app().settings.renaming;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].rule.name, "trip [C]");
+}
+
+#[test]
+fn last_values_can_be_impossible() {
+    let settings = Settings {
+        last_renaming: Some(ferro_core::rename::Rule {
+            find: "(".into(),
+            regex: true,
+            ..Default::default()
+        }),
+        ..Settings::default()
+    };
+    let mut window = Window::with_settings(&MANY[..2], settings);
+    window.press_with(CTRL, Key::A);
+    window.app().run(Command::MultiRename);
+    window.settle();
+    assert!(lines(&window).is_empty());
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["1.jpg", "2.jpg"]);
+    window.click("Usual values");
+    assert_eq!(lines(&window), ["→ 1.jpg", "→ 2.jpg"]);
+}

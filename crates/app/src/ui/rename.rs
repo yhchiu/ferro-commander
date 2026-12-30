@@ -112,6 +112,8 @@ pub struct RenamePage {
     /// Finds the others.
     look: Option<Task<HashSet<VPath>>>,
     rule: Rule,
+    /// Whether the rule was used before, more or less.
+    has_last: bool,
     saved: Vec<Renaming>,
     /// What the user calls a rule to save.
     title: String,
@@ -131,6 +133,7 @@ impl RenamePage {
         folder: Location,
         items: Vec<(VPath, Entry)>,
         saved: Vec<Renaming>,
+        last: Option<Rule>,
         context: &Context,
     ) -> Self {
         let mut page = Self {
@@ -138,7 +141,8 @@ impl RenamePage {
             look: Some(look_around(&folder, &items, context)),
             folder,
             items,
-            rule: Rule::default(),
+            has_last: last.is_some(),
+            rule: last.unwrap_or_default(),
             saved,
             title: String::new(),
             rows: Ok(Vec::new()),
@@ -302,6 +306,7 @@ impl RenamePage {
                     });
                     if button.inner.clicked() {
                         self.rule = saved.rule.clone();
+                        self.has_last = false;
                         self.title.clone_from(&saved.name);
                         ui.close();
                     }
@@ -352,6 +357,19 @@ impl RenamePage {
         MenuButton::new(format!("{}  {}", icon::BOOKMARK_SIMPLE, t().saved_rules))
             .config(config)
             .ui(ui, |ui| self.rules(ui, acts));
+        if self.has_last {
+            // A part of the form can be out of sight, and with it a text to replace.
+            ui.horizontal(|ui| {
+                note(ui, t().last_values);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(t().usual_values).clicked() {
+                        self.rule = Rule::default();
+                        self.has_last = false;
+                        self.is_new = true;
+                    }
+                });
+            });
+        }
         let rule = &mut self.rule;
         let mut submitted = field(
             ui,
@@ -494,6 +512,8 @@ impl RenamePage {
                     let button =
                         ui.add_enabled_ui(enabled, |ui| primary_button(ui, t().cmd_rename, false));
                     if enabled && (button.inner.clicked() || submitted) {
+                        self.has_last = self.rule != Rule::default();
+                        acts.push(Act::KeepRule(self.rule.clone()));
                         self.start(Kind::Rename, changes, &context);
                     }
                 }

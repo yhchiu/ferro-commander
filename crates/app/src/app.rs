@@ -72,6 +72,7 @@ use ferro_core::{
     compare::compare,
     jobs::{Action, CopyOptions, Transfer},
     pattern::Pattern,
+    rename::Rule,
     search::Measure,
     sort::Column,
     sync::Pair,
@@ -162,6 +163,8 @@ pub enum Act {
     Connected(Session, Option<(VPath, Option<String>)>),
     /// All rules for renaming that shall be there next time.
     SaveRules(Vec<Renaming>),
+    /// The rule for renaming that is there first next time.
+    KeepRule(Rule),
     /// Goes to a place from the history.
     Revisit(Visit),
     /// Whether the history stays until the program is started again.
@@ -1494,6 +1497,9 @@ impl App {
                 }
             }
             Act::SaveRules(rules) => self.settings.renaming = rules,
+            Act::KeepRule(rule) => {
+                self.settings.last_renaming = Some(rule).filter(|rule| *rule != Rule::default());
+            }
             Act::Revisit(visit) => self.revisit(visit),
             Act::ForgetOrders => {
                 self.orders.forget_all();
@@ -2375,13 +2381,14 @@ impl App {
             }
             Command::MultiRename => {
                 let saved = self.settings.renaming.clone();
+                let last = self.settings.last_renaming.clone();
                 let tab = self.tab();
                 let items = tab.chosen().into_iter();
                 let items: Vec<_> = items
                     .map(|item| (tab.holder(item).path, item.clone().into()))
                     .collect();
                 if !items.is_empty() {
-                    let page = RenamePage::new(tab.location.clone(), items, saved, &context);
+                    let page = RenamePage::new(tab.location.clone(), items, saved, last, &context);
                     self.pages.push(Box::new(page));
                 }
             }

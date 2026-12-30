@@ -234,6 +234,9 @@ pub struct Settings {
     /// Rules for renaming many files that were saved, in the order of their names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub renaming: Vec<Renaming>,
+    /// The rule that was used last, if it was not the usual one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_renaming: Option<Rule>,
     /// Plugins that are turned off, by the short names of their files, with the names
     /// they had.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -336,6 +339,7 @@ impl Default for Settings {
             packing: Packing::default(),
             plugins_off: BTreeMap::new(),
             renaming: Vec::new(),
+            last_renaming: None,
             favorites: Vec::new(),
             keep_history: true,
             window: Window::default(),
@@ -660,6 +664,10 @@ mod tests {
             ask_for_large_files: false,
             large_file: 5000,
             favorites: vec![Favorite::connection(1)],
+            last_renaming: Some(Rule {
+                name: "[C]".into(),
+                ..Rule::default()
+            }),
             toolbar: false,
             toolbar_items: Some(vec![
                 Item::command(crate::keys::Command::Copy),
@@ -691,6 +699,10 @@ mod tests {
         fs::write(&file, r#"{"compact": true, "from_the_future": 1}"#).unwrap();
         let settings: Settings = storage.load("s.json");
         assert!(settings.compact && settings.sidebar);
+        assert_eq!(settings.last_renaming, None);
+        // Nothing is written about what was not used so far.
+        storage.save("s.json", &settings).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("last_renaming"));
 
         fs::write(&file, "{broken").unwrap();
         assert_eq!(storage.load::<Settings>("s.json"), Settings::default());
