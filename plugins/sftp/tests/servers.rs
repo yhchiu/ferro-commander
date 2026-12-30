@@ -131,7 +131,7 @@ fn links_are_made_and_followed() {
                 (entry.kind, entry.link_target.as_deref()),
                 (kind, Some(target))
             );
-            assert_eq!(*entry, fs.stat(&folder.child(name)).unwrap());
+            conformance::check_same(entry, fs.stat(&folder.child(name)).unwrap());
         }
         assert_eq!(fs.stat(&folder.child("to-file")).unwrap().size, 5);
         assert_eq!(fs.list(&folder.child("to-dir")).unwrap().len(), 1);

@@ -264,7 +264,7 @@ fn details(fs: &dyn Vfs, root: &VPath) {
     for listed in fs.list(root).unwrap() {
         let single = fs.stat(&root.child(&listed.name)).unwrap();
         let is_same = agree(&listed.created, &single.created)
-            && agree(&listed.accessed, &single.accessed)
+            && (single.accessed.is_none() || is_near(listed.accessed, single.accessed))
             && agree(&listed.owner, &single.owner)
             && agree(&listed.group, &single.group)
             && agree(&listed.attributes, &single.attributes);
@@ -275,6 +275,26 @@ fn details(fs: &dyn Vfs, root: &VPath) {
     }
     fs.remove_file(&file).unwrap();
     fs.remove_dir(&folder).unwrap();
+}
+
+/// Whether these can be the last access to the same item, which changes when somebody looks
+/// at a folder or a link.
+fn is_near(one: Option<i64>, other: Option<i64>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.abs_diff(other) < 60_000,
+        _ => one == other,
+    }
+}
+
+/// Compares what a list and the answer about one item tell.
+///
+/// # Panics
+/// Panics if there is a difference that matters.
+pub fn check_same(listed: &Entry, mut single: Entry) {
+    if is_near(listed.accessed, single.accessed) {
+        single.accessed = listed.accessed;
+    }
+    assert_eq!(*listed, single);
 }
 
 fn abandoned_streams(fs: &dyn Vfs, root: &VPath) {
@@ -338,7 +358,7 @@ pub fn check_reading(fs: &dyn Vfs, root: &VPath) {
     while let Some(folder) = folders.pop() {
         for entry in fs.list(&folder).unwrap() {
             let path = folder.child(&entry.name);
-            assert_eq!(fs.stat(&path).unwrap(), entry, "{path}");
+            check_same(&entry, fs.stat(&path).unwrap());
             if entry.kind == Kind::Dir {
                 folders.push(path.clone());
             }

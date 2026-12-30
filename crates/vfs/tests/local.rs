@@ -70,7 +70,7 @@ fn listing_describes_entries() {
         (entries[1].kind, entries[1].modified),
         (Kind::Dir, Some(1_500_000_000_000))
     );
-    assert_eq!(LocalFs.stat(&dir.child("file.bin")).unwrap(), entries[0]);
+    conformance::check_same(&entries[0], LocalFs.stat(&dir.child("file.bin")).unwrap());
 }
 
 #[test]

@@ -154,7 +154,7 @@ fn links_are_made_and_followed() {
             let entry = listed.iter().find(|entry| entry.name == name).unwrap();
             let found = (entry.kind, entry.link_target.as_deref());
             assert_eq!(found, (kind, Some(target)), "{name}");
-            assert_eq!(*entry, fs.stat(&folder.child(name)).unwrap());
+            conformance::check_same(entry, fs.stat(&folder.child(name)).unwrap());
         }
         assert_eq!(fs.stat(&folder.child("to-file")).unwrap().size, 5);
         assert_eq!(fs.list(&folder.child("to-link")).unwrap().len(), 1);
