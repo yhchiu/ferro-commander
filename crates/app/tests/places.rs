@@ -58,21 +58,23 @@ fn sidebar(window: &Window) -> Vec<String> {
 
 /// The same for the open menu.
 fn menu(window: &Window) -> Vec<String> {
+    // The place of an entry comes last: “/folder”, “C:\folder”, or the end of a long one.
+    let is_place = |word: &str| word.starts_with(['/', '…']) || word.get(1..3) == Some(":\\");
     let text = window.text();
     let lines: Vec<_> = text.lines().map(str::trim).collect();
     let first = lines.iter().rposition(|line| *line == "Label Places");
     let rows = lines[first.unwrap()..].iter();
     let rows = rows.take_while(|line| !line.contains(" New connection…"));
     let names = rows.filter_map(|line| {
-        let name = line.strip_prefix("Button ");
-        // Entries have a symbol first, and the place comes last: “/folder” or “C:\folder”.
-        let name = name.and_then(|name| name.split_once(' ')).map(|(_, name)| {
-            let place = name.find(" /").or(name.find(":\\").map(|colon| colon - 2));
-            &name[..place.unwrap_or(name.len())]
-        });
-        name.or(line.strip_prefix("Label "))
+        let entry = line.strip_prefix("Button ");
+        // There is a symbol first.
+        let entry = entry.and_then(|entry| entry.split_once(' '));
+        let words = entry.map(|(_, name)| name.split_whitespace());
+        let name = words.map(|words| words.take_while(|word| !is_place(word)));
+        let name = name.map(|words| words.collect::<Vec<_>>().join(" "));
+        name.or(line.strip_prefix("Label ").map(str::to_owned))
     });
-    names.map(|name| name.trim().to_owned()).collect()
+    names.collect()
 }
 
 fn connect(window: &mut Window, server: &str) {
