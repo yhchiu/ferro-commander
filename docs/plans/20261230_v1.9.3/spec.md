@@ -35,6 +35,7 @@ As of 1.9.2.
 | Two columns when synchronising folders | Missing. There is one column for the names of both sides | [19](issues/19-both-sides-of-synchronising.md) |
 | Writing a list of files | Missing. Names and paths can only be copied | [20](issues/20-lists-of-files.md) |
 | Long menus in small windows | Four menus are cut off and cannot scroll | [21](issues/21-long-menus.md) |
+| Links to the website and for reporting bugs in *About* | Missing | [22](issues/22-links-in-about.md) |
 
 Tickets 04 to 06 need 03, 06 needs 05, 10 needs 09, and 14 needs 13. The others can be done in
 any order.
