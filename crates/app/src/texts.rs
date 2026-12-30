@@ -150,6 +150,7 @@ texts! {
     free_of: "{0} free of {1}", "可用 {0}，共 {1}";
     path: "Path", "路徑";
     more_folders: "More folders", "更多資料夾";
+    other_places: "Other places", "其他位置";
     not_on_other_side: "There is no folder “{0}” on the other side", "另一側沒有「{0}」資料夾";
     no_longer_together: "The panes do not change folders together anymore.", "已停止兩側同步切換資料夾。";
     cannot_open: "Cannot open {0}", "無法開啟 {0}";

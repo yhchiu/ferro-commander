@@ -1,9 +1,8 @@
 //! A pane: tabs, path, files and what there is to say about them.
 
-use super::{fields, files, icon_button, line, text_width};
+use super::{crumbs, fields, files, icon_button, line, text_width};
 use crate::{
     app::{Act, Shared},
-    dragging::Dragged,
     format,
     i18n::{fill, t},
     keys::Command,
@@ -21,7 +20,7 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
-use ferro_vfs::{Caps, VPath};
+use ferro_vfs::Caps;
 use std::time::Duration;
 
 pub fn filter_id(side: usize) -> Id {
@@ -204,7 +203,7 @@ fn tabs(
         let glyph = Rect::from_min_size(inner.min, vec2(16.0, inner.height()));
         let symbol = if tab.is_locked {
             icon::LOCK_SIMPLE
-        } else if let Some((symbol, _)) = source(tab) {
+        } else if let Some((symbol, _)) = crumbs::source(tab) {
             symbol
         } else if tab.location.fs.caps().has(Caps::LOCAL) {
             icon::FOLDER_SIMPLE
@@ -372,15 +371,6 @@ fn favorites(ui: &mut Ui, side: usize, tab: &Tab, shared: &Shared, acts: &mut Ve
     }
 }
 
-/// Icon and explanation of a list that is not just a folder.
-fn source(tab: &Tab) -> Option<(&'static str, &'static str)> {
-    match tab.source() {
-        Source::Folder => None,
-        Source::Places(_) => Some((icon::MAGNIFYING_GLASS, t().results)),
-        Source::Below => Some((Command::Flat.icon(), Command::Flat.title())),
-    }
-}
-
 pub fn title(tab: &Tab) -> String {
     if tab.label.is_empty() {
         usual_title(tab)
@@ -451,19 +441,23 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
         ui.horizontal(|ui| {
             ui.set_height(28.0);
             ui.spacing_mut().item_spacing.x = 2.0;
+            // The path is more important than buttons, which are also in the menu.
+            const PATH: f32 = 134.0;
+            let room = |ui: &Ui| ((ui.available_width() - PATH) / 30.0).max(0.0) as usize;
             let tab = pane.tab();
-            for (command, enabled) in [
-                (Command::Back, tab.can_go_back()),
-                (Command::Forward, tab.can_go_forward()),
-                (Command::Parent, tab.has_parent()),
+            let for_all = room(ui);
+            for (command, enabled, needed) in [
+                (Command::Back, tab.can_go_back(), 1),
+                (Command::Forward, tab.can_go_forward(), 3),
+                (Command::Parent, tab.has_parent(), 0),
             ] {
-                ui.add_enabled_ui(enabled, |ui| path_button(ui, side, command, acts));
+                if for_all >= needed {
+                    ui.add_enabled_ui(enabled, |ui| path_button(ui, side, command, acts));
+                }
             }
             ui.add_space(4.0);
 
-            // The path is more important than buttons, which are also in the menu.
-            const PATH: f32 = 84.0;
-            let room = ((ui.available_width() - PATH) / 30.0).max(0.0) as usize;
+            let room = room(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if room >= 4 {
                     path_button(ui, side, Command::Refresh, acts);
@@ -506,7 +500,7 @@ fn path_bar(ui: &mut Ui, side: usize, pane: &mut Pane, shared: &Shared, acts: &m
                 if pane.path_edit.is_some() {
                     edit_path(ui, area, side, pane, acts);
                 } else {
-                    crumbs(ui, area, side, pane, acts);
+                    crumbs::show(ui, area, side, pane.tab(), shared, acts);
                 }
             });
         });
@@ -558,152 +552,6 @@ pub fn select(ui: &Ui, id: Id, from: usize, to: usize) {
     let range = CCursorRange::two(CCursor::new(from), CCursor::new(to));
     state.cursor.set_char_range(Some(range));
     state.store(ui.ctx(), id);
-}
-
-/// The folders on the way to a place, with their names. An archive is one of them.
-fn parts(location: &Location) -> Vec<(String, Location)> {
-    let mut place = Location::new(location.fs.clone(), VPath::root());
-    let mut parts = match location.file() {
-        Some(file) => {
-            let mut parts = parts(&file);
-            // Not the file itself, but what is in it.
-            if let Some((name, target)) = parts.last_mut() {
-                *name = format!("{}  {name}", icon::FILE_ZIP);
-                *target = place.clone();
-            }
-            parts
-        }
-        None => {
-            let name = if !location.fs.caps().has(Caps::LOCAL) {
-                format!("{}  {}", icon::GLOBE_SIMPLE, location.fs.label())
-            } else if cfg!(windows) {
-                icon::DESKTOP.to_owned()
-            } else {
-                icon::HARD_DRIVE.to_owned()
-            };
-            vec![(name, place.clone())]
-        }
-    };
-    for segment in location.path.segments() {
-        place = place.child(segment);
-        let name = ferro_vfs::names::display(segment).into_owned();
-        parts.push((name, place.clone()));
-    }
-    parts
-}
-
-fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<Act>) {
-    let p = palette(ui);
-    let location = &pane.tab().location;
-    let background = ui.interact(area, Id::new(("crumbs", side)), Sense::click());
-    let radius = CornerRadius::same(theme::RADIUS);
-    ui.painter().rect_filled(area, radius, p.raised);
-    if background.hovered() {
-        let stroke = Stroke::new(1.0_f32, p.border);
-        ui.painter()
-            .rect_stroke(area, radius, stroke, StrokeKind::Inside);
-    }
-
-    let mut parts = parts(location);
-    let source = source(pane.tab());
-    // The room here is for the path.
-    if let Some((symbol, _)) = source {
-        parts.push((symbol.to_owned(), location.clone()));
-    }
-
-    // The last folders matter most.
-    let font = FontId::proportional(13.0);
-    let strong = theme::medium(13.0);
-    const GAP: f32 = 14.0;
-    const MARGIN: f32 = 6.0;
-    let widths: Vec<_> = parts
-        .iter()
-        .map(|(text, _)| text_width(ui, text, strong.clone()) + 2.0 * MARGIN)
-        .collect();
-    let room = area.width() - 12.0;
-    let mut first = parts.len() - 1;
-    let mut used = widths[first];
-    while first > 0 {
-        let needed = used + GAP + widths[first - 1] + if first > 1 { 26.0 } else { 0.0 };
-        if needed > room {
-            break;
-        }
-        used += GAP + widths[first - 1];
-        first -= 1;
-    }
-
-    let mut left = area.left() + 4.0;
-    let place = |left: f32, width: f32| {
-        Rect::from_min_size(
-            egui::pos2(left, area.top() + 2.0),
-            vec2(width, area.height() - 4.0),
-        )
-    };
-    if first > 0 {
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(place(left, 24.0)).id_salt("more"));
-        let more = icon_button(&mut ui, icon::DOTS_THREE, t().more_folders, 24.0);
-        egui::Popup::menu(&more).show(|ui| {
-            super::bars::long_menu(ui, |ui| {
-                for (text, place) in parts[..first].iter().rev() {
-                    if ui.button(text).clicked() {
-                        acts.push(Act::GoToPlace(side, place.clone()));
-                    }
-                }
-            });
-        });
-        left += 24.0;
-    }
-    for (index, (text, target)) in parts.iter().enumerate().skip(first) {
-        if index > 0 {
-            let caret = place(left, GAP);
-            line(
-                ui,
-                caret,
-                icon::CARET_RIGHT,
-                FontId::proportional(10.0),
-                p.faint,
-                Align::Center,
-            );
-            left += GAP;
-        }
-        let width = widths[index].min(area.right() - left - 2.0);
-        let spot = place(left, width);
-        left += width;
-        let is_last = index + 1 == parts.len();
-        let mut response = ui.interact(spot, Id::new(("crumb", side, index)), Sense::click());
-        let source = source.filter(|_| is_last).map(|(_, name)| name);
-        let label = source.unwrap_or(text);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, label));
-        if let Some(name) = source {
-            response = response.on_hover_text(name);
-        }
-        if response.hovered() {
-            ui.painter().rect_filled(spot, radius, p.hover);
-        }
-        let (font, color) = if is_last {
-            (strong.clone(), p.text)
-        } else {
-            (font.clone(), p.dim)
-        };
-        line(
-            ui,
-            spot.shrink2(vec2(MARGIN, 0.0)),
-            text,
-            font,
-            color,
-            Align::Min,
-        );
-        if response.clicked() && source.is_none() {
-            acts.push(Act::GoToPlace(side, target.clone()));
-        }
-        if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
-            acts.push(Act::Dropped(dragged, target.clone()));
-        }
-    }
-    if background.on_hover_text(t().cmd_go_to).clicked() {
-        acts.push(Act::Activate(side));
-        acts.push(Act::Run(Command::GoTo));
-    }
 }
 
 fn filter_bar(ui: &mut Ui, side: usize, tab: &mut Tab, acts: &mut Vec<Act>) {

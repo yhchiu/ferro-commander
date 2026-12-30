@@ -1,6 +1,10 @@
 //! Places, drives and servers next to the panes.
 
-use super::{icon_button, line, pane::gauge};
+use super::{
+    icon_button, line,
+    pane::gauge,
+    spots::{self, Spot, Target},
+};
 use crate::{
     app::{Act, Shared},
     dragging::Dragged,
@@ -8,7 +12,6 @@ use crate::{
     favorites::{Favorite, Words},
     format,
     i18n::{fill, t},
-    keys::Command,
     network::Site,
     pane::local,
     theme::{self, palette},
@@ -20,8 +23,7 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_vfs::VPath;
-use ferro_volumes::{Kind, Protection};
-use std::sync::Arc;
+use ferro_volumes::{Protection, Volume};
 
 const ROW: f32 = 28.0;
 
@@ -64,42 +66,40 @@ pub fn places() -> Vec<Place> {
 pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        heading(ui, t().places);
-        for place in shared.places {
-            folder(ui, place.icon, (place.name)(), &place.path, shared, acts);
-        }
-        let (trash, _) = item(ui, icon::TRASH, t().trash, ROW, false, false, 0);
-        if trash.clicked() {
-            acts.push(Act::Run(Command::OpenTrash));
-        }
-        if !shared.settings.favorites.is_empty() {
-            heading(ui, t().favorites);
-            show_favorites(ui, shared, acts);
-        }
-        if !shared.drives.list.is_empty() {
-            heading(ui, t().drives);
-            for drive in &shared.drives.list {
-                show_drive(ui, drive, shared, acts);
+        for group in spots::groups(shared) {
+            heading(ui, group.title);
+            let favorites = group.spots.iter().filter_map(|spot| match spot.target {
+                Target::Favorite(index, ..) => Some(index),
+                _ => None,
+            });
+            let favorites: Vec<_> = favorites.collect();
+            if !favorites.is_empty() {
+                drop_favorite(ui, &favorites, acts);
             }
-        }
-        if shared.network.is_available() {
-            heading(ui, t().network);
-            for site in &shared.network.sites {
-                show_site(ui, site, true, shared, acts);
-            }
-            let sites = &shared.network.sites;
-            for session in &shared.network.sessions {
-                if !sites.iter().any(|site| site.id == session.site.id) {
-                    show_site(ui, &session.site, false, shared, acts);
-                }
-            }
-            let (response, _) = item(ui, icon::PLUS, t().new_connection, ROW, false, true, 0);
-            if response.clicked() {
-                acts.push(Act::Run(Command::Connect));
+            for spot in &group.spots {
+                show_spot(ui, spot, shared, acts);
             }
         }
         ui.add_space(8.0);
     });
+}
+
+fn show_spot(ui: &mut Ui, spot: &Spot, shared: &Shared, acts: &mut Vec<Act>) {
+    match &spot.target {
+        Target::Place(place) => {
+            let (response, _) = item(ui, spot, ROW, 0, shared, acts);
+            open_elsewhere(&response, &place.path, acts);
+        }
+        Target::Trash | Target::NewConnection => {
+            item(ui, spot, ROW, 0, shared, acts);
+        }
+        Target::Favorite(index, favorite, words) => {
+            show_favorite(ui, spot, *index, favorite, words, shared, acts);
+        }
+        Target::Drive(drive) => show_drive(ui, spot, drive, shared, acts),
+        Target::Site(site) => show_site(ui, spot, site, true, shared, acts),
+        Target::Guest(site) => show_site(ui, spot, site, false, shared, acts),
+    }
 }
 
 /// What a favourite looks like in lists.
@@ -112,19 +112,6 @@ pub fn favorite_icon(is_on_server: bool) -> &'static str {
 
 /// The place in the list of a favourite that the mouse is moving.
 struct DraggedFavorite(usize);
-
-fn show_favorites(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
-    let favorites = shared.settings.favorites.iter().enumerate();
-    // Those without words are for connections that somebody else has removed.
-    let favorites: Vec<_> = favorites
-        .filter_map(|(index, one)| Some((index, one, one.words(shared.network)?)))
-        .collect();
-    let places: Vec<usize> = favorites.iter().map(|(index, ..)| *index).collect();
-    drop_favorite(ui, &places, acts);
-    for (index, favorite, words) in favorites {
-        show_favorite(ui, index, favorite, words, shared, acts);
-    }
-}
 
 /// Shows where a dragged favourite goes, and puts it there in the end. This is for the rows
 /// that come next, which have these places in the list.
@@ -163,22 +150,18 @@ fn drop_favorite(ui: &Ui, places: &[usize], acts: &mut Vec<Act>) {
 
 fn show_favorite(
     ui: &mut Ui,
+    spot: &Spot,
     index: usize,
     favorite: &Favorite,
-    words: Words,
+    words: &Words,
     shared: &Shared,
     acts: &mut Vec<Act>,
 ) {
-    let symbol = favorite_icon(words.is_on_server);
-    let is_here = favorite.leads_to(&Visit::new(&shared.here, false), shared.network);
-    let is_offline = words.is_offline;
-    let (response, _) = item(ui, symbol, &words.name, ROW, is_here, is_offline, 0);
+    let (response, _) = item(ui, spot, ROW, 0, shared, acts);
     let response = response.interact(Sense::drag());
     response.dnd_set_drag_payload(DraggedFavorite(index));
-    let is_new_tab = response.middle_clicked() && !is_offline;
-    if response.clicked() || is_new_tab {
-        let favorite = favorite.clone();
-        acts.push(Act::OpenFavorite(shared.active, favorite, is_new_tab));
+    if response.middle_clicked() && !words.is_offline {
+        acts.push(Act::OpenFavorite(shared.active, favorite.clone(), true));
     }
     if let Some(folder) = favorite.location(shared.network)
         && let Some(dragged) = response.dnd_release_payload::<Dragged>()
@@ -194,29 +177,30 @@ fn show_favorite(
         }
     });
     if !words.address.is_empty() {
-        response.on_hover_text(words.address);
+        response.on_hover_text(&words.address);
     }
 }
 
 /// A server, whether connected or not.
-fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &mut Vec<Act>) {
+fn show_site(
+    ui: &mut Ui,
+    spot: &Spot,
+    site: &Site,
+    is_saved: bool,
+    shared: &Shared,
+    acts: &mut Vec<Act>,
+) {
     let session = shared.network.session(site.id);
-    let is_here = session.is_some_and(|session| Arc::ptr_eq(&session.fs, &shared.here.fs));
     let is_connected = session.is_some();
-    let name = shared.network.title(site);
-    let symbol = icon::HARD_DRIVES;
     let buttons = usize::from(is_connected);
-    let (response, row) = item(ui, symbol, &name, ROW, is_here, !is_connected, buttons);
+    let (response, row) = item(ui, spot, ROW, buttons, shared, acts);
     if let Some(session) = session {
         let corner = egui::pos2(row.right() - 20.0, row.top() + 2.0);
         let place = Rect::from_min_size(corner, Vec2::splat(24.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(place).id_salt(site.id));
-        let label = format!("{} {name}", t().disconnect);
+        let label = format!("{} {}", t().disconnect, spot.name);
         if icon_button(&mut ui, icon::PLUGS, &label, 24.0).clicked() {
             acts.push(Act::Disconnect(site.id));
-        }
-        if response.clicked() {
-            acts.push(Act::GoHere(session.home()));
         }
         if response.middle_clicked() {
             acts.push(Act::NewTabHere(session.home()));
@@ -224,8 +208,6 @@ fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &m
         if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
             acts.push(Act::Dropped(dragged, session.home()));
         }
-    } else if response.clicked() {
-        acts.push(Act::OpenSite(site.clone()));
     }
     response.context_menu(|ui| {
         if is_connected {
@@ -274,16 +256,17 @@ fn heading(ui: &mut Ui, text: &str) {
     line(ui, area, text, theme::semibold(11.5), color, Align::Min);
 }
 
-/// A row with an icon. Returns the place right of the text for more.
+/// A row with an icon, which a click opens. Returns the place right of the text for more.
 fn item(
     ui: &mut Ui,
-    symbol: &str,
-    label: &str,
+    spot: &Spot,
     height: f32,
-    is_here: bool,
-    is_faded: bool,
     buttons: usize,
+    shared: &Shared,
+    acts: &mut Vec<Act>,
 ) -> (Response, Rect) {
+    let (label, is_faded) = (&spot.name, spot.is_faded);
+    let is_here = spot.is_at(&shared.here, shared);
     let p = palette(ui);
     let size = vec2(ui.available_width(), height);
     let (area, response) = ui.allocate_exact_size(size, Sense::click());
@@ -305,7 +288,7 @@ fn item(
     line(
         ui,
         glyph,
-        symbol,
+        spot.icon,
         FontId::proportional(16.0),
         color,
         Align::Center,
@@ -325,32 +308,14 @@ fn item(
         color,
         Align::Min,
     );
+    if response.clicked() {
+        acts.extend(spot.open(shared.active, shared));
+    }
     (response, row)
 }
 
-/// Whether the active pane shows this folder.
-fn is_here(shared: &Shared, path: &VPath) -> bool {
-    shared.here == local(path.clone())
-}
-
-fn folder(
-    ui: &mut Ui,
-    symbol: &str,
-    label: &str,
-    path: &VPath,
-    shared: &Shared,
-    acts: &mut Vec<Act>,
-) -> Response {
-    let is_here = is_here(shared, path);
-    let (response, _) = item(ui, symbol, label, ROW, is_here, false, 0);
-    open_on_click(&response, path, acts);
-    response
-}
-
-fn open_on_click(response: &Response, path: &VPath, acts: &mut Vec<Act>) {
-    if response.clicked() {
-        acts.push(Act::GoHere(local(path.clone())));
-    }
+/// What else can be done with a row that leads to a folder.
+fn open_elsewhere(response: &Response, path: &VPath, acts: &mut Vec<Act>) {
     if response.middle_clicked() {
         acts.push(Act::NewTabHere(local(path.clone())));
     }
@@ -359,10 +324,14 @@ fn open_on_click(response: &Response, path: &VPath, acts: &mut Vec<Act>) {
     }
 }
 
+/// Whether the system gives this drive a letter instead of a folder.
+pub fn has_letter(volume: &Volume) -> bool {
+    volume.device.len() == 2 && volume.device.ends_with(':')
+}
+
 /// What to call a drive.
 pub fn drive_name(drive: &Drive) -> String {
     let volume = &drive.volume;
-    let is_letter = volume.device.len() == 2 && volume.device.ends_with(':');
     let name = if !volume.label.is_empty() {
         volume.label.clone()
     } else if drive.path.as_ref().is_some_and(VPath::is_root) {
@@ -372,36 +341,21 @@ pub fn drive_name(drive: &Drive) -> String {
     } else {
         volume.device.clone()
     };
-    if is_letter && name != volume.device {
+    if has_letter(volume) && name != volume.device {
         format!("{name} ({})", volume.device)
     } else {
         name
     }
 }
 
-fn show_drive(ui: &mut Ui, drive: &Drive, shared: &Shared, acts: &mut Vec<Act>) {
+fn show_drive(ui: &mut Ui, spot: &Spot, drive: &Drive, shared: &Shared, acts: &mut Vec<Act>) {
     let volume = &drive.volume;
+    let name = &spot.name;
     let is_locked = volume.protection == Protection::Locked;
-    let symbol = match volume.kind {
-        _ if is_locked => icon::LOCK_SIMPLE,
-        Kind::Fixed => icon::HARD_DRIVE,
-        Kind::Removable => icon::USB,
-        Kind::Optical => icon::DISC,
-        Kind::Network => icon::SHARE_NETWORK,
-    };
-    let name = drive_name(drive);
-    let is_mounted = drive.path.is_some();
     let is_busy = shared.drives.is_busy(&volume.id);
-    let is_here = drive.path.as_ref().is_some_and(|path| {
-        shared
-            .drives
-            .holding(&shared.here.path)
-            .is_some_and(|d| d.path.as_ref() == Some(path))
-            && shared.here.fs.caps().has(ferro_vfs::Caps::LOCAL)
-    });
     let height = if drive.space.is_some() { 38.0 } else { ROW };
     let buttons = usize::from(volume.can_eject || is_busy) + usize::from(volume.can_unmount);
-    let (response, row) = item(ui, symbol, &name, height, is_here, !is_mounted, buttons);
+    let (response, row) = item(ui, spot, height, buttons, shared, acts);
     if let Some(space) = drive.space.filter(|space| space.total > 0) {
         let bar = Rect::from_min_max(
             egui::pos2(row.left() + 27.0, row.bottom()),
@@ -439,15 +393,8 @@ fn show_drive(ui: &mut Ui, drive: &Drive, shared: &Shared, acts: &mut Vec<Act>) 
         }
     }
 
-    match &drive.path {
-        Some(path) => open_on_click(&response, path, acts),
-        None if is_locked && response.clicked() => {
-            acts.push(Act::AskUnlock(drive.clone()));
-        }
-        None if volume.can_mount && response.clicked() => {
-            acts.push(Act::Drive(drive.clone(), Wish::Open));
-        }
-        None => {}
+    if let Some(path) = &drive.path {
+        open_elsewhere(&response, path, acts);
     }
     response.context_menu(|ui| {
         let mut wish = |ui: &mut Ui, wish, text: &str| {

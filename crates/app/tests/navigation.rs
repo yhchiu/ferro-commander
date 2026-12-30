@@ -42,6 +42,8 @@ fn folders_are_opened_with_the_keyboard() {
 #[test]
 fn folders_are_opened_with_the_mouse() {
     let mut window = Window::new(FILES);
+    // The whole path has to be in sight.
+    window.resize([1400.0, 800.0]);
     window.click("photos");
     assert_eq!(window.cursor(), "photos");
     window.double_click("photos");
