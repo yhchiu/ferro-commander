@@ -1,3 +1,4 @@
+use crate::VPath;
 use serde::{Deserialize, Serialize};
 use std::{
     ops::{BitOr, BitOrAssign},
@@ -207,6 +208,9 @@ pub struct WriteOptions {
     /// [`Caps::KEEPS_MODIFIED`] get the time only this way.
     #[serde(default)]
     pub meta: MetaChange,
+    /// What the file is going to be once it is complete. Then it is renamed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of: Option<VPath>,
 }
 
 impl WriteOptions {
@@ -215,6 +219,7 @@ impl WriteOptions {
             mode,
             size: None,
             meta: MetaChange::default(),
+            part_of: None,
         }
     }
 }

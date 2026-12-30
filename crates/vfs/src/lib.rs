@@ -12,6 +12,7 @@ pub mod names;
 mod new_file;
 mod path;
 mod types;
+pub mod unfinished;
 
 pub use brake::{Announcement, Brake, Braked};
 pub use error::{ErrorKind, Result, Shortage, VfsError};
@@ -19,6 +20,7 @@ pub use local::LocalFs;
 pub use new_file::{NewFile, part_beside};
 pub use path::VPath;
 pub use types::{Caps, Entry, Kind, MetaChange, Need, Space, WriteMode, WriteOptions};
+pub use unfinished::{Unfinished, watch_unfinished};
 
 use std::{
     io::{Read, Write},

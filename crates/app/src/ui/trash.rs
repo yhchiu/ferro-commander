@@ -185,8 +185,6 @@ impl TrashPage {
     fn row(&self, list: &mut List, ui: &mut Ui, area: Rect, row: usize, acts: &mut Vec<Act>) {
         let p = palette(ui);
         let item = &self.items[row];
-        let (left, right) = (area.left() + 10.0, area.right() - 10.0);
-        let part = |from: f32, to: f32| Rect::from_x_y_ranges(from..=to, area.y_range());
         let response = ui.interact(area, Id::new(("trashed", row)), Sense::click());
         list.draw_row(ui, area, row, &response);
         let name = display(&item.entry.name);
@@ -197,27 +195,20 @@ impl TrashPage {
         response.widget_info(|| {
             WidgetInfo::selected(WidgetType::SelectableLabel, true, is_chosen, &label)
         });
-        let symbol = Rect::from_min_size(pos2(left, area.top()), vec2(18.0, area.height()));
+        let columns = Columns::new(area);
         // Files have other names there.
-        file_icon(ui, symbol, &item.entry, || None);
-        let font = FontId::proportional(13.0);
+        file_icon(ui, columns.icon, &item.entry, || None);
         let write = |area, text: &str, color, align| {
-            line(ui, area, text, font.clone(), color, align);
+            line(ui, area, text, Columns::font(), color, align);
         };
-        let middle = left + 26.0 + (right - left - 26.0 - 230.0) * 0.42;
-        write(part(left + 26.0, middle - 12.0), &name, p.text, Align::Min);
-        write(part(middle, right - 230.0), &folder, p.dim, Align::Min);
+        write(columns.name, &name, p.text, Align::Min);
+        write(columns.folder, &folder, p.dim, Align::Min);
         if item.entry.kind == Kind::File {
             let size = format::size(item.entry.size);
-            write(part(right - 218.0, right - 138.0), &size, p.dim, Align::Max);
+            write(columns.size, &size, p.dim, Align::Max);
         }
         if let Some(time) = item.deleted {
-            write(
-                part(right - 126.0, right),
-                &format::time(time),
-                p.dim,
-                Align::Max,
-            );
+            write(columns.time, &format::time(time), p.dim, Align::Max);
         }
         if response.clicked() {
             list.click(ui, row, false);
@@ -225,6 +216,34 @@ impl TrashPage {
         if response.double_clicked() {
             acts.extend(self.view(row));
         }
+    }
+}
+
+/// Where the parts of a row are that tells about a file and its folder.
+pub struct Columns {
+    pub icon: Rect,
+    pub name: Rect,
+    pub folder: Rect,
+    pub size: Rect,
+    pub time: Rect,
+}
+
+impl Columns {
+    pub fn new(row: Rect) -> Self {
+        let (left, right) = (row.left() + 10.0, row.right() - 10.0);
+        let part = |from: f32, to: f32| Rect::from_x_y_ranges(from..=to, row.y_range());
+        let middle = left + 26.0 + (right - left - 26.0 - 230.0) * 0.42;
+        Self {
+            icon: Rect::from_min_size(pos2(left, row.top()), vec2(18.0, row.height())),
+            name: part(left + 26.0, middle - 12.0),
+            folder: part(middle, right - 230.0),
+            size: part(right - 218.0, right - 138.0),
+            time: part(right - 126.0, right),
+        }
+    }
+
+    pub fn font() -> FontId {
+        FontId::proportional(13.0)
     }
 }
 

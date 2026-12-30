@@ -1,10 +1,11 @@
 //! Decides for the whole program. See `docs/adr/0011-room-for-temporary-files.md`.
 
-use crate::Room;
+use crate::{Room, left};
 use ferro_vfs::{ErrorKind, LocalFs, Result, Shortage, Vfs, VfsError};
 use std::{
     cell::RefCell,
-    fs, io,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -107,6 +108,8 @@ impl State {
 struct Home {
     around: PathBuf,
     path: PathBuf,
+    /// Others leave the folder alone as long as this is open.
+    lock: File,
 }
 
 #[derive(Default)]
@@ -230,8 +233,19 @@ impl Store {
     /// Windows.
     pub fn close(&self) {
         for home in std::mem::take(&mut lock(&self.homes).all) {
-            if let Err(error) = fs::remove_dir_all(&home.path) {
+            if let Err(error) = left::remove(&home.path, Some(home.lock)) {
                 log::warn!("cannot remove {}: {error}", home.path.display());
+            }
+        }
+    }
+
+    /// Removes what programs have left that ended suddenly. That can take some time.
+    pub fn clear_up(&self) {
+        let mut folders: Vec<_> = lock(&self.choice).folder.clone().into_iter().collect();
+        folders.extend_from_slice(&self.usual);
+        for (index, folder) in folders.iter().enumerate() {
+            if folder.is_absolute() && !folders[..index].contains(folder) {
+                left::clear(folder);
             }
         }
     }
@@ -329,7 +343,7 @@ impl Home {
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        let name = format!("ferro-commander-{}", std::process::id());
+        let name = left::name();
         // A program that was killed can have had the same number.
         for number in 0..1000 {
             let path = around.join(match number {
@@ -338,8 +352,11 @@ impl Home {
             });
             match builder.create(&path) {
                 Ok(()) => {
+                    let lock = left::mark(&path).inspect_err(|_| {
+                        let _ = left::remove(&path, None);
+                    })?;
                     let around = around.to_owned();
-                    return Ok(Self { around, path });
+                    return Ok(Self { around, path, lock });
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
@@ -591,7 +608,7 @@ mod tests {
         assert!(!store.state().unwrap().is_other);
 
         // Something else has cleaned up.
-        fs::remove_dir(&other).unwrap();
+        fs::remove_dir_all(&other).unwrap();
         let other = store.folder().unwrap();
         assert!(other.exists());
 

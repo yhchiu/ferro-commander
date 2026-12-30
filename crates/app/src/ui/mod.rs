@@ -45,6 +45,7 @@ pub mod toasts;
 pub mod toolbar;
 mod toolbar_editor;
 pub mod trash;
+pub mod unfinished;
 pub mod unlock;
 pub mod viewer;
 pub mod zoom;

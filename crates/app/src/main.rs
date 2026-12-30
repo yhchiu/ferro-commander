@@ -10,6 +10,7 @@ use ferro_app::{
     secrets::Keyring,
     settings::{Settings, Storage},
     system_menu,
+    unfinished::Notes,
 };
 use lexopt::prelude::*;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -173,6 +174,15 @@ fn main() -> ExitCode {
     }
     let temporary = Arc::new(ferro_temporary::Store::default());
     ferro_temporary::install(temporary.clone());
+    temporary.choose(settings.temporary());
+    let store = temporary.clone();
+    // The program does not wait for it, not even at the end.
+    std::thread::spawn(move || store.clear_up());
+    let unfinished = arguments.storage.folder().map(|folder| {
+        let notes = Arc::new(Notes::new(folder.join("unfinished")));
+        ferro_vfs::watch_unfinished(notes.clone());
+        notes
+    });
     let desktop = placing::desktop();
     let screens = desktop.as_ref().map(|desktop| desktop.screens());
     let start = Start::new(&settings.last_window(), &screens.unwrap_or_default());
@@ -183,6 +193,7 @@ fn main() -> ExitCode {
         drives: Box::new(Drives::of_this_computer),
         plugins,
         temporary: temporary.clone(),
+        unfinished: unfinished.clone(),
         secrets: Arc::new(Keyring),
         programs: Arc::new(Installed),
         // Only the window knows it.
@@ -199,6 +210,9 @@ fn main() -> ExitCode {
     let result = run(renderer, viewport, start, options);
     // The window is gone, and with it everything that has these files open.
     temporary.close();
+    if let Some(notes) = unfinished {
+        notes.close();
+    }
     result
 }
 

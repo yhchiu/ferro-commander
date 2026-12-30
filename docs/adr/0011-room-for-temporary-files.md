@@ -58,7 +58,16 @@ at its end, see [ADR 0003](0003-plugin-abi.md).
   The program notices that a plugin asked in vain and went on, and says why below the list or in
   the viewer
 - **Files have no name** wherever that is possible, so they are gone if the program is killed.
-  The others are in one folder for each running program, which only the user can open
+  The others are in one folder for each running program, which only the user can open. That
+  folder has a file that is locked as long as the program runs. At its start, a program removes
+  the folders of others whose lock is free. Folders of 1.9.3 have no such file, so they go when
+  nobody has written to them for a day
+- **Files next to their targets are not temporary.** They get their real name once they are
+  complete, and may be all that is left of something. So every running program has a list of
+  them in its settings folder, locked in the same way. The file systems keep it, because all of
+  them, also those in plugins, tell in `WriteOptions::part_of` what a file is going to be. The
+  next program that starts asks the user what to do with those that are left, and only names
+  those that are on servers
 - **Programs that work for a plugin**, such as rclone and 7-Zip, are told to use the same folder.
   What they write there does not count, because nobody knows about it. Programs that the user
   starts have nothing to do with it

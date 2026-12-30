@@ -217,7 +217,13 @@ impl Vfs for LocalFs {
             WriteMode::Overwrite => open.write(true).create(true).truncate(true),
             WriteMode::Append => open.append(true),
         };
-        Ok(Box::new(LocalWriter(open.open(native(path)?)?)))
+        let native = native(path)?;
+        unfinished::begins(self, path, options);
+        let file = open.open(native);
+        if file.is_err() {
+            unfinished::ends(self, path);
+        }
+        Ok(Box::new(LocalWriter(file?)))
     }
 
     fn create_dir(&self, path: &VPath) -> Result<()> {
@@ -225,7 +231,8 @@ impl Vfs for LocalFs {
     }
 
     fn remove_file(&self, path: &VPath) -> Result<()> {
-        Ok(os::remove_file(&native(path)?)?)
+        let result = os::remove_file(&native(path)?).map_err(VfsError::from);
+        unfinished::removed(self, path, result)
     }
 
     fn remove_dir(&self, path: &VPath) -> Result<()> {
@@ -233,7 +240,9 @@ impl Vfs for LocalFs {
     }
 
     fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
-        Ok(os::rename(&native(from)?, &native(to)?, overwrite)?)
+        os::rename(&native(from)?, &native(to)?, overwrite)?;
+        unfinished::ends(self, from);
+        Ok(())
     }
 
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {

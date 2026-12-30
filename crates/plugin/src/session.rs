@@ -226,7 +226,12 @@ impl Vfs for SessionFs {
             path: path.clone(),
             options: options.clone(),
         };
-        Ok(Box::new(self.session.open(&request)?))
+        unfinished::begins(self, path, options);
+        let stream = self.session.open(&request);
+        if stream.is_err() {
+            unfinished::ends(self, path);
+        }
+        Ok(Box::new(stream?))
     }
 
     fn create_dir(&self, path: &VPath) -> Result<()> {
@@ -235,8 +240,10 @@ impl Vfs for SessionFs {
     }
 
     fn remove_file(&self, path: &VPath) -> Result<()> {
-        self.session
-            .call(&Request::RemoveFile { path: path.clone() })
+        let result = self
+            .session
+            .call(&Request::RemoveFile { path: path.clone() });
+        unfinished::removed(self, path, result)
     }
 
     fn remove_dir(&self, path: &VPath) -> Result<()> {
@@ -245,11 +252,13 @@ impl Vfs for SessionFs {
     }
 
     fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
-        self.session.call(&Request::Rename {
+        self.session.call::<()>(&Request::Rename {
             from: from.clone(),
             to: to.clone(),
             overwrite,
-        })
+        })?;
+        unfinished::ends(self, from);
+        Ok(())
     }
 
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {

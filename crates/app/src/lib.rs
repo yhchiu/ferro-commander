@@ -46,6 +46,7 @@ pub mod theme;
 pub mod thumbnails;
 pub mod toolbar;
 pub mod ui;
+pub mod unfinished;
 pub mod viewable;
 pub mod visits;
 mod watcher;

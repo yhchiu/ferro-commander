@@ -57,9 +57,10 @@ fn used() -> u64 {
 /// How many folders and files with names there are.
 fn count(folder: &Path) -> usize {
     let homes = folder.read_dir().unwrap();
-    homes
-        .map(|home| home.unwrap().path().read_dir().unwrap().count())
-        .sum()
+    let files = homes.flat_map(|home| home.unwrap().path().read_dir().unwrap());
+    // Every program has a file that tells whether it runs.
+    let files = files.filter(|file| file.as_ref().unwrap().file_name() != "lock");
+    files.count()
 }
 
 #[test]

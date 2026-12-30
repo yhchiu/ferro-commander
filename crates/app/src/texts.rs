@@ -294,6 +294,12 @@ texts! {
     keep_history: "Keep the history when the program ends", "程式結束後保留瀏覽紀錄";
     clear_history: "Clear history", "清除紀錄";
     trash: "Trash", "資源回收筒";
+    unfinished: "Unfinished files", "未完成的檔案";
+    unfinished_note: "The program or the computer stopped while these files were being written. They are incomplete, and nothing needs them. The names are those that they were going to have.", "寫入這些檔案時，程式或電腦突然中斷了。這些檔案並不完整，也沒有任何程式需要它們。這裡顯示的是它們完成後會使用的名稱。";
+    unfinished_none_here: "There are none on this computer", "這台電腦上沒有未完成的檔案";
+    unfinished_on_servers: "There may also be incomplete files on servers. The program does not look for them:", "伺服器上也可能留有不完整的檔案。程式不會自行尋找：";
+    delete_all: "Delete all", "全部刪除";
+    keep_them: "Keep them", "保留";
     trash_is_empty: "The trash is empty", "資源回收筒是空的";
     empty_trash: "Empty trash", "清空資源回收筒";
     empty_trash_title: "Empty the trash?", "清空資源回收筒？";

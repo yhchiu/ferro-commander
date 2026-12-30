@@ -20,6 +20,7 @@ use ferro_app::{
     settings::{Settings, Storage},
     system_menu::SystemMenu,
     theme::{self, Palette},
+    unfinished::Notes,
 };
 use ferro_temporary::Store;
 use ferro_vfs::{ErrorKind, Result};
@@ -646,6 +647,9 @@ impl Window {
                 shipped: vec![plugins],
             },
             temporary: temporary(),
+            unfinished: Some(Arc::new(Notes::new(
+                folder.path().join("config/unfinished"),
+            ))),
             secrets: secrets.clone(),
             programs: programs.clone(),
             drag_out: Some(Box::new(others.clone())),

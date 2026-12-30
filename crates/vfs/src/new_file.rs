@@ -24,7 +24,14 @@ pub fn part_beside(target: &VPath) -> VPath {
     // Every plugin has a counter of its own.
     let counter = (&raw const NUMBER).addr();
     let folder = target.parent().unwrap_or_else(VPath::root);
-    folder.child(&format!(".{process:x}-{counter:x}-{number:x}.ferro-part"))
+    folder.child(&format!(".{process:x}-{counter:x}-{number:x}{PART}"))
+}
+
+const PART: &str = ".ferro-part";
+
+/// Whether this is such a name.
+pub fn is_part(path: &VPath) -> bool {
+    path.name().is_some_and(|name| name.ends_with(PART))
 }
 
 /// The file that a link leads to, or `path` if that is none or leads to nothing.
@@ -81,6 +88,7 @@ impl NewFile {
         };
         let options = WriteOptions {
             size,
+            part_of: (!appears_complete).then(|| target.clone()),
             ..WriteOptions::new(match has_old {
                 true => WriteMode::Overwrite,
                 false => WriteMode::CreateNew,

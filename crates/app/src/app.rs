@@ -57,10 +57,12 @@ use crate::{
         sync::SyncPage,
         toasts::Toasts,
         trash::{PurgeForm, TrashPage},
+        unfinished::UnfinishedPage,
         unlock::UnlockForm,
         viewer::{QuickView, Series, Viewer},
         zoom::{self, Zoom},
     },
+    unfinished::{Found, Notes},
     visits::{Visit, Visits},
     watcher::Watcher,
 };
@@ -268,6 +270,8 @@ pub struct Options {
     pub plugins: plugins::Folders,
     /// Decides about temporary files.
     pub temporary: Arc<Store>,
+    /// Knows which files are not complete. `None` if nobody can remember that.
+    pub unfinished: Option<Arc<Notes>>,
     pub secrets: Arc<dyn Secrets>,
     pub programs: Arc<dyn programs::Provider>,
     /// `None` if files cannot be dragged to other programs.
@@ -358,6 +362,8 @@ pub struct App {
     has_told_of_crash: bool,
     has_told_of_settings: bool,
     temporary: Arc<Store>,
+    /// Finds out whether other programs have left any.
+    unfinished: Option<(Arc<Notes>, Task<Found>)>,
     /// Files that were fetched to be opened. Removed at the end.
     fetched: Vec<Arc<Fetched>>,
     /// Those of them that cannot be changed.
@@ -389,6 +395,11 @@ impl App {
         let orders = Orders::new(settings.usual_order, settings.keep_orders, state);
         options.temporary.choose(settings.temporary());
         let archives = Archives::new(context, options.temporary.clone());
+        let unfinished = options.unfinished.map(|notes| {
+            let found = notes.clone();
+            let look = Task::start(context, move || Ok(found.look()));
+            (notes, look)
+        });
         archives.choose(&settings);
         let pane = |index: usize| {
             let tabs = &window.panes[index];
@@ -469,6 +480,7 @@ impl App {
             fetched: Vec::new(),
             fixed_copies: Vec::new(),
             early: Vec::new(),
+            unfinished,
             context: context.clone(),
             visits: options.storage.load(HISTORY),
             is_history_new: false,
@@ -960,6 +972,17 @@ impl App {
             }
         }
         self.keep_together();
+        // Not in place of something else that the user looks at.
+        if self.pages.is_empty()
+            && let Some((notes, look)) = &self.unfinished
+            && let Some(found) = look.poll()
+        {
+            let notes = notes.clone();
+            self.unfinished = None;
+            if let Some(found) = found.ok().filter(|found| !found.is_empty()) {
+                self.pages.push(Box::new(UnfinishedPage::new(notes, found)));
+            }
+        }
         let tabs = self.panes.iter().flat_map(|pane| &pane.tabs);
         let tabs = tabs.filter(|tab| !tab.is_waiting());
         let places = tabs.flat_map(Tab::places);
@@ -2807,6 +2830,7 @@ impl App {
                 .panes
                 .iter()
                 .any(|pane| pane.tabs.iter().any(is_loading))
+            && self.unfinished.is_none()
             && self.measures.is_empty()
             && self.borrowed.is_idle()
             && self.new_buttons.is_empty()

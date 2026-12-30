@@ -1423,8 +1423,12 @@ impl Runner<'_> {
                     WriteMode::Overwrite
                 };
                 let mut begun = via_part;
+                let options = WriteOptions {
+                    part_of: via_part.then(|| target.clone()),
+                    ..WriteOptions::new(mode)
+                };
                 let result = copier.from.open_read(path, 0).and_then(|mut reader| {
-                    self.copy_contents(copier.to, &mut reader, entry, &place, mode, &mut begun)
+                    self.copy_contents(copier.to, &mut reader, entry, &place, options, &mut begun)
                 });
                 if begun && !appears_complete {
                     // What was never written to is somebody else's.
@@ -1490,8 +1494,9 @@ impl Runner<'_> {
         if !is_beginning {
             return Ok(false);
         }
-        let mode = WriteMode::Append;
-        let more = self.copy_contents(copier.to, &mut original, entry, place, mode, &mut false)?;
+        let options = WriteOptions::new(WriteMode::Append);
+        let more =
+            self.copy_contents(copier.to, &mut original, entry, place, options, &mut false)?;
         // A server that has not noticed yet that a connection is gone can still
         // be writing what came over it.
         let size = copier.to.stat(place)?.size;
@@ -1511,7 +1516,7 @@ impl Runner<'_> {
         reader: &mut ReadStream,
         entry: &Entry,
         target: &VPath,
-        mode: WriteMode,
+        options: WriteOptions,
         begun: &mut bool,
     ) -> Result<u64> {
         let mut buffer = std::mem::take(&mut self.buffer);
@@ -1522,7 +1527,7 @@ impl Runner<'_> {
         // Documents of Google look empty, because they are only made when somebody wants
         // to have them.
         let is_known = count as u64 <= entry.size;
-        let size = (is_known && mode != WriteMode::Append).then_some(entry.size);
+        let size = (is_known && options.mode != WriteMode::Append).then_some(entry.size);
         let mut meta = attributes(to, entry);
         if to.caps().has(Caps::KEEPS_MODIFIED) {
             meta.modified = entry.modified;
@@ -1530,7 +1535,7 @@ impl Runner<'_> {
         let options = WriteOptions {
             size,
             meta,
-            ..WriteOptions::new(mode)
+            ..options
         };
         let mut writer = to.open_write(target, &options)?;
         *begun = true;

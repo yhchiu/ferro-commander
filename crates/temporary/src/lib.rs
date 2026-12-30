@@ -5,6 +5,7 @@
 //! their copy of this crate asks the program: [`install`] tells it how.
 
 mod file;
+mod left;
 mod spare;
 mod store;
 
