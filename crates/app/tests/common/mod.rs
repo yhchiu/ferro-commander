@@ -1016,6 +1016,11 @@ impl Window {
         self.settle();
     }
 
+    /// What the mouse looks like.
+    pub fn mouse(&self) -> egui::CursorIcon {
+        self.harness.output().platform_output.cursor_icon
+    }
+
     /// Clicks somewhere on the screen.
     pub fn click_at(&mut self, at: egui::Pos2) {
         self.click_with_button(egui::PointerButton::Primary, at);

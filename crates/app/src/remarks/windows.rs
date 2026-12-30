@@ -214,7 +214,7 @@ mod tests {
         let place = |name: &str| folder.path().join(name);
         fs::write(place("a.txt"), "some text").unwrap();
         let program = std::env::current_exe().unwrap();
-        crate::icons::windows::shortcut(&place("b.lnk"), &program, None);
+        crate::icons::windows::shortcut(&place("b.lnk"), &program, None, "");
 
         let remarks = ask(&mut explorer, place("a.txt"));
         assert!(!remarks.owner.unwrap().is_empty());

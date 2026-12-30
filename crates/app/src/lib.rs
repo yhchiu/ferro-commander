@@ -19,6 +19,7 @@ pub mod icons;
 pub mod jobs;
 pub mod keeping;
 pub mod keys;
+mod launchers;
 mod long_text;
 pub mod markdown;
 pub mod network;

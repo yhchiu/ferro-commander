@@ -178,6 +178,7 @@ pub struct Shortcut {
     /// With the number of the icon in that file
     icon: Option<(PathBuf, i32)>,
     target: Option<PathBuf>,
+    arguments: String,
 }
 
 impl Shortcut {
@@ -207,11 +208,27 @@ impl Shortcut {
                 });
             text = [0; 1024];
             let target = link.GetPath(&mut text, null_mut(), 0).ok();
+            let target = target.and_then(|()| path(&text));
+            text = [0; 1024];
+            let length = match link.GetArguments(&mut text) {
+                Ok(()) => text.iter().position(|&letter| letter == 0),
+                Err(_) => None,
+            };
             Some(Self {
                 icon: icon.map(|icon| (icon, index)),
-                target: target.and_then(|()| path(&text)),
+                target,
+                arguments: String::from_utf16_lossy(&text[..length.unwrap_or_default()]),
             })
         }
+    }
+
+    /// What it opens. `None` if only the system knows it.
+    pub fn target(&self) -> Option<&Path> {
+        self.target.as_deref()
+    }
+
+    pub fn arguments(&self) -> &str {
+        &self.arguments
     }
 
     /// The files that it needs.
@@ -455,12 +472,13 @@ impl Drop for Canvas {
 
 /// For tests: makes a shortcut. Needs the parts of the system that Explorer consists of.
 #[cfg(test)]
-pub fn shortcut(file: &Path, target: &Path, icon: Option<&Path>) {
+pub fn shortcut(file: &Path, target: &Path, icon: Option<&Path>, arguments: &str) {
     let text = |path: &Path| wide(path.to_str().unwrap());
     // SAFETY: the texts end with zero.
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
         link.SetPath(PCWSTR(text(target).as_ptr())).unwrap();
+        link.SetArguments(PCWSTR(wide(arguments).as_ptr())).unwrap();
         if let Some(icon) = icon {
             link.SetIconLocation(PCWSTR(text(icon).as_ptr()), 0)
                 .unwrap();
@@ -666,8 +684,13 @@ mod tests {
         fs::write(path("red.ico"), icon(RED, false)).unwrap();
         fs::write(path("blue.ico"), icon(BLUE, false)).unwrap();
         // The second one says where its icon is.
-        shortcut(&path("a.lnk"), &path("red.ico"), None);
-        shortcut(&path("b.lnk"), &path("red.ico"), Some(&path("blue.ico")));
+        shortcut(&path("a.lnk"), &path("red.ico"), None, "");
+        shortcut(
+            &path("b.lnk"),
+            &path("red.ico"),
+            Some(&path("blue.ico")),
+            "",
+        );
         for (link, [r, g, b]) in [("a.lnk", RED), ("b.lnk", BLUE)] {
             let name = explorer.of_file(&path(link)).unwrap();
             let image = explorer.draw(&name, style(32)).unwrap();
@@ -691,6 +714,7 @@ mod tests {
             &path("c.lnk"),
             Path::new(r"\\server.example\share\a.exe"),
             None,
+            "",
         );
         assert_eq!(explorer.of_file(&path("c.lnk")), None);
     }

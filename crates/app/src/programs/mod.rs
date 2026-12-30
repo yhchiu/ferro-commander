@@ -87,7 +87,7 @@ impl Provider for Installed {
     fn start(&self, program: &Registered, file: &Path) -> io::Result<()> {
         let mut words = desktop::words(program, file);
         if program.in_terminal {
-            words.splice(0..0, ["x-terminal-emulator".into(), "-e".into()]);
+            words.splice(0..0, desktop::TERMINAL.map(Into::into));
         }
         crate::system::start(&words, file.parent())
     }

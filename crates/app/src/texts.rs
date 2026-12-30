@@ -751,6 +751,8 @@ texts! {
     server_thumbnails_note: "Every picture that is shown has to be fetched completely.", "顯示的每張圖片都必須完整下載。";
     show_toolbar: "Show the toolbar", "顯示工具列";
     change_toolbar: "Change the toolbar", "自訂工具列";
+    no_button: "Cannot put {0} in the toolbar", "無法將{0}放入工具列";
+    only_launchers: "Only folders and programs of this computer can be there.", "工具列只能放這台電腦上的資料夾與程式。";
     hide_toolbar: "Hide the toolbar", "隱藏工具列";
     add_button: "Add", "新增";
     restore_usual: "Restore the usual buttons", "還原預設按鈕";

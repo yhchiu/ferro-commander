@@ -9,6 +9,7 @@ use crate::{
     settings::View,
     theme::palette,
     toolbar::{self, Item},
+    ui::files::Dragged,
 };
 use egui::{
     Button, CursorIcon, DragAndDrop, PointerButton, Popup, Rect, Response, RichText, Sense, Stroke,
@@ -31,7 +32,8 @@ pub fn menu_button(ui: &mut Ui, size: f32, acts: &mut Vec<Act>) {
     menu.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t().menu));
 }
 
-pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
+/// `can_be_button` is whether files that are dragged from a list can be in the bar.
+pub fn show(ui: &mut Ui, shared: &Shared, can_be_button: bool, acts: &mut Vec<Act>) {
     ui.spacing_mut().item_spacing.x = GAP;
     let background = ui.interact(ui.max_rect(), ui.id().with("free"), Sense::click());
     background.context_menu(|ui| own_menu(ui, acts));
@@ -63,7 +65,7 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
                 response.dnd_set_drag_payload(DraggedButton(place));
             }
         }
-        drop_button(ui, &bar, &areas, &places, acts);
+        take_drops(ui, &bar, &areas, &places, can_be_button, acts);
         if count < items.len() {
             let more = icon_button_at(ui, icon::CARET_DOUBLE_RIGHT, t().more, BUTTON, false);
             Popup::menu(&more).show(|ui| {
@@ -81,38 +83,56 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
 /// The place in the settings of an item that the mouse is moving.
 struct DraggedButton(usize);
 
-/// Shows where a dragged button goes, and puts it there in the end. The shown items are in
-/// these areas and have these places in the settings. There can be more places for those that
-/// do not fit.
-fn drop_button(ui: &Ui, bar: &Response, areas: &[Rect], places: &[usize], acts: &mut Vec<Act>) {
-    // Asking for something else than what is dragged would lose it.
-    if !DragAndDrop::has_payload_of_type::<DraggedButton>(ui.ctx()) {
-        return;
-    }
+/// Shows where a dragged button, or one that is made of files, goes, and puts it there in the
+/// end. The shown items are in these areas and have these places in the settings. There can be
+/// more places for those that do not fit. `can_be_button` is about the files.
+fn take_drops(
+    ui: &Ui,
+    bar: &Response,
+    areas: &[Rect],
+    places: &[usize],
+    can_be_button: bool,
+    acts: &mut Vec<Act>,
+) {
     let Some(pointer) = ui.ctx().pointer_latest_pos() else {
         return;
     };
     let gap = nearest_gap(areas, pointer.x);
     let last = places.last().map_or(0, |last| last + 1);
     let to = places.get(gap).copied().unwrap_or(last);
-    // Next to itself is where it is already.
-    let is_change = |from: usize| {
-        let own = places.iter().position(|place| *place == from);
-        own.is_none_or(|own| gap != own && gap != own + 1)
-    };
-    if let Some(from) = bar.dnd_release_payload::<DraggedButton>() {
-        if is_change(from.0) {
-            acts.push(Act::MoveButton(from.0, to));
+    let mut show_line = false;
+    // Asking for something else than what is dragged would lose it.
+    if DragAndDrop::has_payload_of_type::<DraggedButton>(ui.ctx()) {
+        // Next to itself is where it is already.
+        let is_change = |from: usize| {
+            let own = places.iter().position(|place| *place == from);
+            own.is_none_or(|own| gap != own && gap != own + 1)
+        };
+        if let Some(from) = bar.dnd_release_payload::<DraggedButton>() {
+            if is_change(from.0) {
+                acts.push(Act::MoveButton(from.0, to));
+            }
+        } else if let Some(from) = bar.dnd_hover_payload::<DraggedButton>() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            show_line = is_change(from.0);
         }
-    } else if let Some(from) = bar.dnd_hover_payload::<DraggedButton>() {
-        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        if is_change(from.0)
-            && let Some(x) = place_of_gap(areas, gap)
-        {
-            let stroke = Stroke::new(2.0_f32, palette(ui).accent);
-            let height = bar.rect.shrink2(vec2(0.0, 4.0)).y_range();
-            ui.painter().vline(x, height, stroke);
+    } else if DragAndDrop::has_payload_of_type::<Dragged>(ui.ctx()) {
+        if let Some(dragged) = bar.dnd_release_payload::<Dragged>() {
+            if can_be_button {
+                acts.push(Act::AddButtons(dragged.side, to));
+            }
+        } else if bar.dnd_hover_payload::<Dragged>().is_some() {
+            show_line = can_be_button;
+            ui.ctx().set_cursor_icon(match show_line {
+                true => CursorIcon::Copy,
+                false => CursorIcon::NoDrop,
+            });
         }
+    }
+    if show_line && let Some(x) = place_of_gap(areas, gap) {
+        let stroke = Stroke::new(2.0_f32, palette(ui).accent);
+        let height = bar.rect.shrink2(vec2(0.0, 4.0)).y_range();
+        ui.painter().vline(x, height, stroke);
     }
 }
 

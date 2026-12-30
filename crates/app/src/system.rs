@@ -83,6 +83,12 @@ pub fn browse(address: &str) -> io::Result<()> {
 }
 
 /// Opens a file or an address. Whatever that starts is in the folder.
+#[cfg(windows)]
+fn open_in(target: &OsStr, folder: &Path) -> io::Result<()> {
+    ask_shell(target, OsStr::new(""), Some(folder))
+}
+
+/// The same for other systems.
 #[cfg(not(windows))]
 fn open_in(target: &OsStr, folder: &Path) -> io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
@@ -93,20 +99,22 @@ fn open_in(target: &OsStr, folder: &Path) -> io::Result<()> {
     launch(Command::new(opener).arg(target).current_dir(folder))
 }
 
+/// Lets Windows open something, with a line of arguments if it is a program.
 #[cfg(windows)]
-fn open_in(target: &OsStr, folder: &Path) -> io::Result<()> {
+fn ask_shell(target: &OsStr, line: &OsStr, folder: Option<&Path>) -> io::Result<()> {
     use std::{os::windows::ffi::OsStrExt, ptr::null};
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let wide = |text: &OsStr| -> Vec<u16> { text.encode_wide().chain([0]).collect() };
-    let (target, folder) = (wide(target), wide(folder.as_os_str()));
+    let (target, line) = (wide(target), wide(line));
+    let folder = folder.map(|folder| wide(folder.as_os_str()));
     // SAFETY: the strings are NUL-terminated and outlive the call.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             null(),
             target.as_ptr(),
-            null(),
-            folder.as_ptr(),
+            line.as_ptr(),
+            folder.as_ref().map_or(null(), |folder| folder.as_ptr()),
             SW_SHOWNORMAL,
         )
     };
@@ -125,7 +133,50 @@ pub fn start(words: &[OsString], folder: Option<&Path>) -> io::Result<()> {
     if let Some(folder) = folder {
         command.current_dir(folder);
     }
-    launch(command.args(arguments))
+    let result = launch(command.args(arguments));
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        use windows_sys::Win32::Foundation::{ERROR_BAD_EXE_FORMAT, ERROR_ELEVATION_REQUIRED};
+        // Shortcuts are no programs, and some programs need more rights than this one has.
+        // Windows knows what to do, and asks the user if it has to.
+        let code = error.raw_os_error().unwrap_or_default().cast_unsigned();
+        if [ERROR_BAD_EXE_FORMAT, ERROR_ELEVATION_REQUIRED].contains(&code) {
+            return ask_shell(program, &joined(arguments), folder);
+        }
+    }
+    result
+}
+
+/// Arguments as one line, written so that programs find the same words again.
+#[cfg(windows)]
+fn joined(arguments: &[OsString]) -> OsString {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    const QUOTE: u16 = b'"' as u16;
+    const BACKSLASH: u16 = b'\\' as u16;
+    let mut line: Vec<u16> = Vec::new();
+    for word in arguments {
+        if !line.is_empty() {
+            line.push(b' '.into());
+        }
+        line.push(QUOTE);
+        // Backslashes mean something in front of a quotation mark, so there they are doubled.
+        let mut backslashes = 0;
+        for letter in word.encode_wide().chain([QUOTE]) {
+            if letter == QUOTE {
+                line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));
+            }
+            backslashes = if letter == BACKSLASH {
+                backslashes + 1
+            } else {
+                0
+            };
+            line.push(letter);
+        }
+        // The last one is the end of the word.
+        line.truncate(line.len() - 2);
+        line.push(QUOTE);
+    }
+    OsString::from_wide(&line)
 }
 
 /// Starts a program whose arguments are already one line, in the way that this
@@ -209,5 +260,49 @@ mod tests {
         let error = start(&missing, None).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(start(&[], None).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn programs_find_the_same_arguments_in_one_line() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::{Foundation::LocalFree, UI::Shell::CommandLineToArgvW};
+        let words = ["a", "a b", "", r"C:\a b\", r#"say "hi""#, r#"\\"x\"#];
+        let mut line = OsString::from("program ");
+        line.push(joined(&words.map(OsString::from)));
+        let line: Vec<u16> = line.encode_wide().chain([0]).collect();
+        let mut count = 0;
+        // SAFETY: the line ends with zero, and the result has as many texts as it says, which
+        // also end with zero.
+        let found = unsafe {
+            let list = CommandLineToArgvW(line.as_ptr(), &mut count);
+            let texts = (1..count as usize).map(|index| {
+                let text = *list.add(index);
+                let length = (0..).position(|at| *text.add(at) == 0).unwrap();
+                String::from_utf16(std::slice::from_raw_parts(text, length)).unwrap()
+            });
+            let texts: Vec<_> = texts.collect();
+            LocalFree(list.cast());
+            texts
+        };
+        assert_eq!(found, words);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shortcuts_are_started_as_well() {
+        use crate::icons::windows::{Com, shortcut};
+        let _com = Com::start();
+        let dir = tempfile::tempdir().unwrap();
+        let (link, trace) = (dir.path().join("a.lnk"), dir.path().join("trace"));
+        let shell = std::env::var_os("ComSpec").unwrap();
+        let line = format!("/c echo x> \"{}\"", trace.display());
+        shortcut(&link, Path::new(&shell), None, &line);
+        start(&[link.into()], Some(dir.path())).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !trace.exists() {
+            assert!(std::time::Instant::now() < end, "nothing was started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }

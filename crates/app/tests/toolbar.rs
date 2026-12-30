@@ -503,3 +503,112 @@ fn the_usual_bar_can_be_put_in_order() {
     let gap = window.place_of("More").left() - window.place_of("folder 0").right();
     assert!((0.0..4.0).contains(&gap), "{gap}");
 }
+
+/// Makes a program that leaves a file with this name next to itself.
+fn make_program(window: &Window, name: &str, trace: &str) -> String {
+    let (name, text) = match cfg!(windows) {
+        true => (
+            format!("{name}.cmd"),
+            format!("@echo x> \"%~dp0{trace}\"\r\n"),
+        ),
+        false => (
+            name.to_owned(),
+            format!("#!/bin/sh\necho x > \"$(dirname \"$0\")/{trace}\"\n"),
+        ),
+    };
+    let file = window.path("left").join(&name);
+    std::fs::write(&file, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    name
+}
+
+#[test]
+fn folders_and_programs_become_buttons() {
+    let files = [("work/deep/b", "b"), ("notes.txt", "a"), ("other/c", "c")];
+    let mut window = with_items(&files, vec![Item::command(Command::Copy), Item::Space]);
+    let program = make_program(&window, "my tool", "started");
+    window.press_with(CTRL, Key::R);
+    let copy = "Copy  (F5)";
+    let bar_at = |window: &Window, x: f32| window.places_of(copy)[0].center() + egui::vec2(x, 0.0);
+
+    // A line shows where a folder goes.
+    let work = window.place_of("work").center();
+    let left = bar_at(&window, -14.0);
+    window.hold_at(work, left, 1);
+    window.picture("toolbar-new-folder");
+    window.drop_at(left);
+    window.wait("the button", |w| w.app().is_idle());
+    assert_eq!(bar(&mut window), "work Copy _");
+    // The first one is the button.
+    let button = |window: &Window, name: &str| {
+        let mut places = window.places_of(name);
+        places.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        places[0].center()
+    };
+    window.click_at(button(&window, "work"));
+    assert_eq!(window.names(0), ["deep"]);
+    window.press(Key::Backspace);
+
+    // A document cannot be a button.
+    let right = bar_at(&window, 60.0);
+    window.hold_at(window.place_of("notes.txt").center(), right, 1);
+    assert_eq!(window.mouse(), egui::CursorIcon::NoDrop);
+    window.picture("toolbar-no-document");
+    window.drop_at(right);
+    assert_eq!(bar(&mut window), "work Copy _");
+    assert!(!window.text().contains("Cannot"), "{}", window.text());
+
+    // Several items in their order, without the document between them
+    for name in ["other", "work", &program, "notes.txt"] {
+        window.select(name);
+        window.press(Key::Insert);
+    }
+    let from = window.place_of("other").center();
+    window.hold_at(from, right, 1);
+    assert_eq!(window.mouse(), egui::CursorIcon::Copy);
+    window.drop_at(right);
+    window.wait("the buttons", |w| w.app().is_idle());
+    // The one that was there has moved.
+    assert_eq!(bar(&mut window), format!("Copy other work {program} _"));
+    window.picture("toolbar-new-buttons");
+
+    let mut window = window.restart();
+    window.click_at(button(&window, &program));
+    window.wait("the program", |w| w.path("left/started").exists());
+}
+
+#[test]
+fn other_computers_and_archives_have_no_buttons() {
+    let mut window = with_items(&[], vec![Item::command(Command::Copy)]);
+    let archive = common::zip(&[("inner/b.txt", b"b")]);
+    std::fs::write(window.path("left/a.zip"), archive).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.double_click("a.zip");
+    let to = window.places_of("Copy  (F5)")[0].center();
+    window.hold_at(window.place_of("inner").center(), to, 1);
+    assert_eq!(window.mouse(), egui::CursorIcon::NoDrop);
+    window.drop_at(to);
+    assert_eq!(bar(&mut window), "Copy");
+}
+
+#[test]
+fn files_that_only_look_like_programs_are_no_buttons() {
+    if cfg!(windows) {
+        // Names say it all there.
+        return;
+    }
+    let mut window = with_items(&[("a", "text")], vec![Item::command(Command::Copy)]);
+    let program = make_program(&window, "picture.png", "started");
+    std::fs::write(window.path("left").join(&program), "\x7fPNG").unwrap();
+    window.press_with(CTRL, Key::R);
+    let to = window.places_of("Copy  (F5)")[0].center();
+    window.drag_at(window.place_of("picture.png").center(), to);
+    let title = "Cannot put “picture.png” in the toolbar";
+    window.wait("the notice", |w| w.has(title));
+    window.picture("toolbar-no-program");
+    assert_eq!(bar(&mut window), "Copy");
+}

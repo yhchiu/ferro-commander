@@ -92,6 +92,44 @@ impl Item {
             Self::Separator | Self::Space | Self::Unknown(_) => String::new(),
         }
     }
+
+    /// Whether both open the same folder, or start the same with the same arguments.
+    fn leads_where(&self, other: &Self) -> bool {
+        let is_same = |a: &str, b: &str| match cfg!(windows) {
+            true => a.eq_ignore_ascii_case(b),
+            false => a == b,
+        };
+        match (self, other) {
+            (Self::Folder { path: a, .. }, Self::Folder { path: b, .. }) => {
+                is_same(folder(a).as_str(), folder(b).as_str())
+            }
+            (Self::Program { line: a, .. }, Self::Program { line: b, .. }) => {
+                words(a).is_some_and(|a| {
+                    let b = words(b).unwrap_or_default();
+                    a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| is_same(a, b))
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Puts new items in front of the one at this place, or at the end. What is in the bar already
+/// moves there and stays as it is.
+pub fn add(items: &mut Vec<Item>, new: Vec<Item>, to: usize) {
+    let mut to = to.min(items.len());
+    for item in new {
+        let known = items.iter().position(|known| known.leads_where(&item));
+        let item = match known {
+            Some(known) => {
+                to -= usize::from(known < to);
+                items.remove(known)
+            }
+            None => item,
+        };
+        items.insert(to, item);
+        to += 1;
+    }
 }
 
 /// The folder that a text means.
@@ -195,6 +233,29 @@ pub fn words(line: &str) -> Option<Vec<String>> {
     }
     words.extend(word);
     open.is_none().then_some(words)
+}
+
+/// Writes a word so that [`words`] finds it again. `None` if there is no way.
+pub fn quoted(word: &str) -> Option<String> {
+    let is_special = |letter: char| letter.is_whitespace() || letter == '"' || letter == '\'';
+    if !word.is_empty() && !word.contains(is_special) {
+        return Some(word.to_owned());
+    }
+    if cfg!(windows) && word.contains('"') {
+        return None;
+    }
+    // Parts next to each other are one word, so every sort of quotation mark has the other one
+    // around it.
+    let parts = word.split('"').map(|part| match part.is_empty() {
+        true => String::new(),
+        false => format!("\"{part}\""),
+    });
+    let line = parts.collect::<Vec<_>>().join("'\"'");
+    Some(if line.is_empty() {
+        "\"\"".to_owned()
+    } else {
+        line
+    })
 }
 
 /// What a program can be told about the panes. On servers there are no paths
@@ -316,6 +377,59 @@ mod tests {
                 ["sh", "-c", r#"echo "a b""#]
             );
         }
+    }
+
+    #[test]
+    fn quoted_words_are_found_again() {
+        assert_eq!(quoted("/usr/bin/gimp").as_deref(), Some("/usr/bin/gimp"));
+        assert_eq!(quoted("/a b").as_deref(), Some("\"/a b\""));
+        for word in ["a", "a b", "it's", "", "\"", "a \"b\" c's", "\"\"'"] {
+            let Some(line) = quoted(word) else {
+                assert!(cfg!(windows) && word.contains('"'), "{word}");
+                continue;
+            };
+            assert_eq!(words(&line).unwrap(), [word], "{line}");
+            assert_eq!(words(&format!("x {line} y")).unwrap().len(), 3);
+        }
+    }
+
+    #[test]
+    fn new_items_go_between_others() {
+        let folder = |path: &str, title: &str| Item::Folder {
+            path: path.into(),
+            title: title.into(),
+            icon: String::new(),
+        };
+        let program = |line: &str| Item::Program {
+            line: line.into(),
+            title: String::new(),
+            icon: String::new(),
+        };
+        let names = |items: &[Item]| {
+            let names = items.iter().map(Item::title);
+            names.collect::<Vec<_>>().join(" ")
+        };
+        let old = [folder("/a", "A"), program("b"), folder("/c", "C")];
+        let after = |new: Vec<Item>, to: usize| {
+            let mut items = old.to_vec();
+            add(&mut items, new, to);
+            names(&items)
+        };
+        assert_eq!(after(vec![program("x"), folder("/y", "")], 1), "A x y b C");
+        assert_eq!(after(vec![program("x")], 0), "x A b C");
+        // The bar has become shorter meanwhile.
+        assert_eq!(after(vec![program("x")], 9), "A b C x");
+        // These are there already, and keep the names from the user.
+        assert_eq!(after(vec![folder("/c", ""), program("x")], 0), "C x A b");
+        assert_eq!(after(vec![folder("/a/", ""), program("x")], 3), "b C A x");
+        assert_eq!(after(vec![program("  b ")], 1), "A b C");
+        assert_eq!(after(vec![program("b")], 2), "A b C");
+        assert_eq!(after(vec![program("b -x")], 3), "A b C b");
+        assert_eq!(after(vec![program("x"), program("x")], 3), "A b C x");
+        // Something without an address is never the same.
+        let mut lines = vec![Item::Separator];
+        add(&mut lines, vec![Item::Separator], 1);
+        assert_eq!(lines.len(), 2);
     }
 
     #[test]

@@ -417,13 +417,54 @@ fn programs(dirs: &Dirs, languages: &[String], kinds: &[String]) -> Vec<Register
 
 /// The program and its arguments for a file.
 pub fn words(program: &Registered, file: &Path) -> Vec<OsString> {
+    let (mut words, has_file) = fill(&program.line, &program.name, Some(file));
+    if !has_file {
+        words.push(file.into());
+    }
+    words
+}
+
+/// Name, program and arguments from the file of a program, without those for files. `None` if
+/// there is nothing to start.
+pub fn launcher(text: &str, languages: &[String]) -> Option<(String, Vec<String>)> {
+    let mut groups = groups(text);
+    let values = groups.remove("Desktop Entry")?;
+    let get = |key: &str| values.get(key).map(String::as_str);
+    let translated = |language: &String| get(&format!("Name[{language}]"));
+    let name = languages.iter().find_map(translated).or(get("Name"));
+    let name = unescape(name.unwrap_or_default());
+    let mut words: Vec<String> = match get("Type") {
+        Some("Application") => {
+            let (words, _) = fill(&unescape(get("Exec")?), &name, None);
+            let words = words.into_iter().map(OsString::into_string);
+            words.collect::<Result<_, _>>().ok()?
+        }
+        // Mostly a page
+        Some("Link") => vec!["xdg-open".to_owned(), unescape(get("URL")?)],
+        _ => return None,
+    };
+    if words.is_empty() {
+        return None;
+    }
+    if get("Terminal") == Some("true") {
+        words.splice(0..0, TERMINAL.map(str::to_owned));
+    }
+    Some((name, words))
+}
+
+/// What starts a program in a terminal.
+pub const TERMINAL: [&str; 2] = ["x-terminal-emulator", "-e"];
+
+/// Splits the line of a program with this name into words, and fills in the file. Also returns
+/// whether there was a place for one. Without a file, words with such a place are left out.
+fn fill(line: &str, name: &str, file: Option<&Path>) -> (Vec<OsString>, bool) {
     let mut words = Vec::new();
     let mut has_file = false;
-    for word in split(&program.line) {
+    for word in split(line) {
         match word.as_str() {
             "%f" | "%F" | "%u" | "%U" => {
                 has_file = true;
-                words.push(file.into());
+                words.extend(file.map(OsString::from));
                 continue;
             }
             // Its icon, and codes that were in use once.
@@ -431,6 +472,7 @@ pub fn words(program: &Registered, file: &Path) -> Vec<OsString> {
             _ => {}
         }
         let mut filled = OsString::new();
+        let mut is_complete = true;
         let mut rest = word.chars();
         while let Some(character) = rest.next() {
             if character != '%' {
@@ -440,19 +482,19 @@ pub fn words(program: &Registered, file: &Path) -> Vec<OsString> {
             match rest.next() {
                 Some('f' | 'F' | 'u' | 'U') => {
                     has_file = true;
-                    filled.push(file);
+                    is_complete &= file.is_some();
+                    filled.push(file.unwrap_or(Path::new("")));
                 }
-                Some('c') => filled.push(&program.name),
+                Some('c') => filled.push(name),
                 Some('%') => filled.push("%"),
                 _ => {}
             }
         }
-        words.push(filled);
+        if is_complete {
+            words.push(filled);
+        }
     }
-    if !has_file {
-        words.push(file.into());
-    }
-    words
+    (words, has_file)
 }
 
 /// Splits a line at spaces outside of quotation marks. In these, a backslash
@@ -765,5 +807,35 @@ Exec=gedit --new
             words(r#"sh -c "echo \\$1 \\\\ \\"x\\"" "" %f"#),
             r#"sh|-c|echo $1 \ "x"||/a b.txt"#
         );
+    }
+
+    #[test]
+    fn files_of_programs_say_how_to_start_them() {
+        let read = |lines: &str| {
+            let text = format!("[Desktop Entry]\n{lines}\n[Desktop Action new]\nExec=other\n");
+            let (name, words) = launcher(&text, &["de".to_owned()])?;
+            Some(format!("{name}: {}", words.join("|")))
+        };
+        let app = "Type=Application\nName=Paint\nName[de]=Malen\n";
+        let read_app = |lines: &str| read(&format!("{app}{lines}"));
+        assert_eq!(read_app("Exec=paint %F").unwrap(), "Malen: paint");
+        assert_eq!(
+            read_app("Exec=\"/opt/my paint/run\" --icon %i --name=%c --open=%f 100%% %U").unwrap(),
+            "Malen: /opt/my paint/run|--icon|--name=Malen|100%"
+        );
+        assert_eq!(
+            read_app("Exec=top\nTerminal=true").unwrap(),
+            "Malen: x-terminal-emulator|-e|top"
+        );
+        assert_eq!(
+            read("Type=Link\nName=Page\nURL=https://page.example/a b").unwrap(),
+            "Page: xdg-open|https://page.example/a b"
+        );
+        assert_eq!(read("Type=Application\nExec=run").unwrap(), ": run");
+        for nothing in ["", "Exec=%U"] {
+            assert_eq!(read_app(nothing), None, "{nothing}");
+        }
+        assert_eq!(read("Type=Directory\nName=Games"), None);
+        assert_eq!(launcher("Name=x", &[]), None);
     }
 }

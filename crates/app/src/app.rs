@@ -15,6 +15,7 @@ use crate::{
     icons::{self, Icons},
     jobs::{self, Jobs, Program, Then},
     keys::{self, Command, Keymap, Keys},
+    launchers::{self, Made},
     network::{Network, Secret, Session, Site},
     orders::Orders,
     pane::{self, Pane},
@@ -108,6 +109,8 @@ pub enum Act {
     GoHere(Location),
     /// Puts an item of the toolbar in front of another one, or at the end.
     MoveButton(usize, usize),
+    /// Makes buttons of what is chosen in a pane, in front of an item of the toolbar.
+    AddButtons(usize, usize),
     /// Starts another program, see [`toolbar::arguments`].
     StartProgram(String),
     NewTabHere(Location),
@@ -311,6 +314,8 @@ pub struct App {
     measures: Vec<(usize, Location, String, Measure)>,
     /// Files for which the system asks the user for a program.
     choices: Vec<(PathBuf, Task<()>)>,
+    /// Files that become buttons, with the place of these in the toolbar.
+    new_buttons: Vec<(usize, Task<Made>)>,
     borrowed: Borrowed,
     keymap: Arc<Keymap>,
     /// What it was made of.
@@ -411,6 +416,7 @@ impl App {
             has_menu: false,
             measures: Vec::new(),
             choices: Vec::new(),
+            new_buttons: Vec::new(),
             borrowed: Borrowed::default(),
             keymap: Arc::default(),
             keymap_changes: keys::Changes::new(),
@@ -576,7 +582,9 @@ impl App {
                 .exact_size(44.0)
                 .show_separator_line(false)
                 .frame(bar(Margin::symmetric(8, 4)))
-                .show_inside(ui, |ui| ui::toolbar::show(ui, &self.shared(), acts));
+                .show_inside(ui, |ui| {
+                    ui::toolbar::show(ui, &self.shared(), self.can_be_button(), acts)
+                });
         } else {
             ui.add_space(8.0);
         }
@@ -1011,6 +1019,7 @@ impl App {
         }
         self.poll_measures();
         self.poll_choices();
+        self.poll_buttons();
         self.watch();
     }
 
@@ -1209,6 +1218,58 @@ impl App {
         self.reload_where(|tab| tab.location.fs.caps().has(Caps::LOCAL));
     }
 
+    /// Whether something that is being dragged from a list can be in the toolbar.
+    fn can_be_button(&self) -> bool {
+        let Some(dragged) = DragAndDrop::payload::<ui::files::Dragged>(&self.context) else {
+            return false;
+        };
+        let tab = self.panes[dragged.side].tab();
+        let can_be = |item: &&Item| launchers::is_possible(item);
+        let mut chosen = tab.chosen().into_iter().filter(can_be);
+        // Other computers and archives are the same for all items.
+        chosen
+            .next()
+            .is_some_and(|item| tab.is_known_to_others(Some(item)))
+    }
+
+    /// Turns files from a list into buttons.
+    fn add_buttons(&mut self, side: usize, to: usize) {
+        let tab = self.panes[side].tab();
+        let chosen = tab.chosen().into_iter();
+        let files = chosen.filter(|item| launchers::is_possible(item));
+        let files = files.map(|item| tab.place(item));
+        let files: Vec<_> = files
+            .filter_map(|place| place.fs.native_path(&place.path))
+            .collect();
+        self.make_buttons(files, to);
+    }
+
+    fn make_buttons(&mut self, files: Vec<PathBuf>, to: usize) {
+        let work = Task::start(&self.context, move || Ok(launchers::make(&files)));
+        self.new_buttons.push((to, work));
+    }
+
+    fn poll_buttons(&mut self) {
+        let mut all = Vec::new();
+        self.new_buttons.retain(|(to, work)| {
+            let made = work.poll();
+            let is_waiting = made.is_none();
+            all.extend(made.and_then(Result::ok).map(|made| (*to, made)));
+            is_waiting
+        });
+        for (to, made) in all {
+            if !made.buttons.is_empty() {
+                let mut items = self.settings.toolbar_items().to_vec();
+                toolbar::add(&mut items, made.buttons, to);
+                self.settings.set_toolbar_items(items);
+            }
+            if !made.others.is_empty() {
+                let title = fill(t().no_button, &[&describe(&made.others)]);
+                self.toasts.bad(title, t().only_launchers.to_owned());
+            }
+        }
+    }
+
     fn poll_choices(&mut self) {
         let mut failures = Vec::new();
         self.choices.retain(|(file, choice)| match choice.poll() {
@@ -1378,6 +1439,7 @@ impl App {
                 favorites::shift(&mut items, from, to);
                 self.settings.set_toolbar_items(items);
             }
+            Act::AddButtons(side, to) => self.add_buttons(side, to),
             Act::EditFavorite(favorite) => {
                 self.open_dialog(Dialog::Favorite(FavoriteForm::new(favorite)));
             }
@@ -2678,6 +2740,7 @@ impl App {
                 .any(|pane| pane.tabs.iter().any(is_loading))
             && self.measures.is_empty()
             && self.borrowed.is_idle()
+            && self.new_buttons.is_empty()
             && self.dialogs.iter().all(Open::is_idle)
             && self.network.is_idle()
             && self.fonts.is_idle()
