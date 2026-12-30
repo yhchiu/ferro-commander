@@ -1,4 +1,4 @@
-# 04. Sorting by several columns
+# 03. Sorting by several columns
 
 - Ctrl and a click on a title adds that column to the order, or turns it around if it is there
   already. A click without Ctrl sorts by that column alone, as before

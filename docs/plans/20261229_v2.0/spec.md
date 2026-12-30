@@ -11,15 +11,17 @@ As of 1.9.2.
 
 | Wish | Today | Ticket |
 |------|-------|--------|
-| Other columns | Missing. There are four: name, extension, size and time of the last change | [01](issues/01-more-about-files.md), [02](issues/02-choosing-columns.md), [03](issues/03-columns-with-the-mouse.md) |
-| Sorting by several columns | Missing. Equal items are sorted by name | [04](issues/04-several-columns.md) |
-| Panes above each other | Missing. They are always side by side | [05](issues/05-panes-above-each-other.md) |
-| A tree of folders | Missing | [06](issues/06-folders-of-the-tree.md), [07](issues/07-tree-in-the-sidebar.md) |
-| Colours for kinds of files | Partly. Icons have fixed colours, names have none | [08](issues/08-colours-of-files.md) |
-| Own colours of the interface | Missing. There is a light and a dark theme | [09](issues/09-colours-of-the-interface.md) |
-| Never showing some files | Partly. Only hidden files can be left out | [10](issues/10-files-to-ignore.md) |
+| Other columns | Missing. There are four: name, extension, size and time of the last change | [01](issues/01-choosing-columns.md), [02](issues/02-columns-with-the-mouse.md) |
+| Sorting by several columns | Missing. Equal items are sorted by name | [03](issues/03-several-columns.md) |
+| Panes above each other | Missing. They are always side by side | [04](issues/04-panes-above-each-other.md) |
+| A tree of folders | Missing | [05](issues/05-folders-of-the-tree.md), [06](issues/06-tree-in-the-sidebar.md) |
+| Colours for kinds of files | Partly. Icons have fixed colours, names have none | [07](issues/07-colours-of-files.md) |
+| Own colours of the interface | Missing. There is a light and a dark theme | [08](issues/08-colours-of-the-interface.md) |
+| Never showing some files | Partly. Only hidden files can be left out | [09](issues/09-files-to-ignore.md) |
 
-Tickets 02 to 04 need 01, and 07 needs 06. The others can be done in any order.
+Tickets 01 to 03 need what lists learn about files in
+[v1.9.3](../20261230_v1.9.3/issues/03-more-about-files.md). 02 and 03 need 01, and 06 needs 05.
+The others can be done in any order.
 
 ## Decisions
 

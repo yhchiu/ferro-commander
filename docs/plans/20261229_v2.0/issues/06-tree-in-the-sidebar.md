@@ -1,4 +1,4 @@
-# 07. Tree in the sidebar
+# 06. Tree in the sidebar
 
 - Two buttons at the top of the sidebar choose between the places, as now, and the tree. A
   command does the same, and the choice stays after a new start

@@ -1,4 +1,4 @@
-# 05. Panes above each other
+# 04. Panes above each other
 
 - A command puts the panes above each other, and side by side again. It is in the menu, can be
   put into the toolbar and get a key

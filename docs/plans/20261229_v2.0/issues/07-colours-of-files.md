@@ -1,4 +1,4 @@
-# 08. Colours of files
+# 07. Colours of files
 
 The names of files can have colours, by rules that the user makes.
 

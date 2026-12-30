@@ -1,4 +1,4 @@
-# 09. Colours of the interface
+# 08. Colours of the interface
 
 - The settings have the accent colour, with eight to choose from and one of the user's own.
   Orange stays the usual one
@@ -11,7 +11,7 @@
 - Changes are seen at once, and there is a way back to the usual colours
 
 Tests
-- The contrast of every pair of text and background, for all accents, backgrounds and both
-  themes, with 200 random colours as well
+- The contrast of every pair of text and background, and of scroll bars, for all accents,
+  backgrounds and both themes, with 200 random colours as well
 - In the window: choosing, the way back, a new start. Pictures of a few combinations
 - The usual colours look exactly as before

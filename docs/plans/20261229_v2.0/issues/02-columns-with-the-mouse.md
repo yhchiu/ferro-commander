@@ -1,4 +1,4 @@
-# 03. Columns with the mouse
+# 02. Columns with the mouse
 
 - A right click on the titles opens a menu with all columns, those that are shown with a tick,
   and the usual ones again

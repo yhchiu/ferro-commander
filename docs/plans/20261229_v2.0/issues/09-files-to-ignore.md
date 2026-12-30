@@ -1,4 +1,4 @@
-# 10. Files to ignore
+# 09. Files to ignore
 
 - The settings have a list of patterns for files and folders that lists leave out, such as
   `Thumbs.db desktop.ini .DS_Store`. It is empty and switched off at first, and these three are

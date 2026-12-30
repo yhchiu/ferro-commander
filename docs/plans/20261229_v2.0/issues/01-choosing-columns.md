@@ -1,8 +1,8 @@
-# 02. Choosing columns
+# 01. Choosing columns
 
 The settings have the columns of the detailed view: extension, size, changed, created, last
-read, permissions, owner, group and target of links. Each one can be switched on and off and
-moved up and down. The name always comes first.
+read, permissions or the attributes of Windows, owner, group and target of links. Each one can
+be switched on and off and moved up and down. The name always comes first.
 
 - The usual ones are extension, size and changed, as now
 - All lists use the same choice, and change at once

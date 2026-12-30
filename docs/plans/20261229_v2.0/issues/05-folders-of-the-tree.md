@@ -1,4 +1,4 @@
-# 06. Folders of the tree
+# 05. Folders of the tree
 
 What the tree knows, without its look.
 
