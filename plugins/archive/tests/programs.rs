@@ -134,6 +134,7 @@ fn archives_of_the_usual_programs_can_be_read() {
     });
 }
 
+#[cfg(unix)]
 #[test]
 #[ignore = "needs programs"]
 fn owners_and_more_times_are_read() {
