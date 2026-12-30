@@ -165,6 +165,8 @@ pub enum Act {
     SaveRules(Vec<Renaming>),
     /// The rule for renaming that is there first next time.
     KeepRule(Rule),
+    /// Whether both sides are next to each other when folders are synchronised.
+    ShowSides(bool),
     /// Goes to a place from the history.
     Revisit(Visit),
     /// Whether the history stays until the program is started again.
@@ -1500,6 +1502,7 @@ impl App {
             Act::KeepRule(rule) => {
                 self.settings.last_renaming = Some(rule).filter(|rule| *rule != Rule::default());
             }
+            Act::ShowSides(on) => self.settings.sync_sides = on,
             Act::Revisit(visit) => self.revisit(visit),
             Act::ForgetOrders => {
                 self.orders.forget_all();
@@ -2491,7 +2494,8 @@ impl App {
                     [0, 1].map(|side: usize| self.panes[side].tab().location.clone());
                 let hidden = self.settings.show_hidden;
                 let options = self.settings.copying();
-                let page = SyncPage::new(Pair::new(left, right), hidden, options, &context);
+                let mut page = SyncPage::new(Pair::new(left, right), hidden, options, &context);
+                page.has_sides = self.settings.sync_sides;
                 self.pages.push(Box::new(page));
             }
             Command::Sizes => {

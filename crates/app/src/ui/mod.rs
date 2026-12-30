@@ -143,6 +143,16 @@ pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
 /// A text without a part of its middle if it needs more room, so that its beginning and its end
 /// stay. Names end with what kind of file they are, and paths with the file.
 pub fn shortened<'a>(ui: &Ui, text: &'a str, font: FontId, room: f32) -> Cow<'a, str> {
+    with_gap(ui, text, font, room, 0.5)
+}
+
+/// The same without a part of its beginning. The last folders of a path matter most.
+pub fn ending<'a>(ui: &Ui, text: &'a str, font: FontId, room: f32) -> Cow<'a, str> {
+    with_gap(ui, text, font, room, 0.0)
+}
+
+/// `share` is how much of the room the beginning gets.
+fn with_gap<'a>(ui: &Ui, text: &'a str, font: FontId, room: f32, share: f32) -> Cow<'a, str> {
     const GAP: &str = "…";
     let gap = text_width(ui, GAP, font.clone());
     let layout = ui
@@ -155,7 +165,7 @@ pub fn shortened<'a>(ui: &Ui, text: &'a str, font: FontId, room: f32) -> Cow<'a,
     // Where each character begins. Some letters are several of them.
     let glyphs = layout.rows.iter().flat_map(|row| &row.glyphs);
     let starts: Vec<f32> = glyphs.map(|glyph| glyph.pos.x).collect();
-    let (start, end) = around_gap(text, &starts, width, room - gap);
+    let (start, end) = around_gap(text, &starts, width, room - gap, share);
     format!(
         "{}{GAP}{}",
         text[..start].trim_end(),
@@ -166,7 +176,7 @@ pub fn shortened<'a>(ui: &Ui, text: &'a str, font: FontId, room: f32) -> Cow<'a,
 
 /// How much of the beginning and of the end of a text fit into the room together, in bytes.
 /// `starts` tells where each character begins.
-fn around_gap(text: &str, starts: &[f32], width: f32, room: f32) -> (usize, usize) {
+fn around_gap(text: &str, starts: &[f32], width: f32, room: f32, share: f32) -> (usize, usize) {
     let mut count = 0;
     let letters: Vec<(usize, f32)> = text
         .grapheme_indices(true)
@@ -176,7 +186,10 @@ fn around_gap(text: &str, starts: &[f32], width: f32, room: f32) -> (usize, usiz
             (at, start)
         })
         .collect();
-    let first = letters.iter().rev().find(|(_, start)| *start <= room / 2.0);
+    let first = letters
+        .iter()
+        .rev()
+        .find(|(_, start)| *start <= room * share);
     let (start, used) = first.copied().unwrap_or_default();
     let last = letters
         .iter()
@@ -296,6 +309,10 @@ mod tests {
     /// Shortens a text whose characters are all ten points wide, except for those that belong
     /// to the letter before them.
     fn cut(text: &str, room: f32) -> String {
+        cut_with(text, room, 0.5)
+    }
+
+    fn cut_with(text: &str, room: f32, share: f32) -> String {
         let mut width = 0.0;
         let starts = text.chars().map(|c| {
             let start = width;
@@ -307,7 +324,7 @@ mod tests {
             start
         });
         let starts: Vec<_> = starts.collect();
-        let (start, end) = around_gap(text, &starts, width, room - 10.0);
+        let (start, end) = around_gap(text, &starts, width, room - 10.0, share);
         format!("{}…{}", &text[..start], &text[end..])
     }
 
@@ -321,6 +338,9 @@ mod tests {
         assert_eq!(cut("abc", 10.0), "…");
         assert_eq!(cut("abc", 0.0), "…");
         assert_eq!(cut("", 0.0), "…");
+        // Or only the end is left.
+        assert_eq!(cut_with("one/two/three", 90.0, 0.0), "…wo/three");
+        assert_eq!(cut_with("one/two/three", 10.0, 0.0), "…");
     }
 
     #[test]

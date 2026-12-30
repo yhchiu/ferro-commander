@@ -5,12 +5,12 @@ use super::{
     bars::{close_button, entry},
     complaint,
     dialogs::{Choice, field_with_hint, footer, window},
-    dropdown,
+    dropdown, ending,
     files::file_icon,
     header::form_row,
-    line,
+    icon_button_at, line,
     list::List,
-    note, online, primary_button, text_width,
+    note, online, primary_button, shortened, text_width,
 };
 use crate::{
     app::Act,
@@ -21,14 +21,16 @@ use crate::{
 };
 use egui::{
     Align, CentralPanel, Color32, Context, CornerRadius, FontId, Frame, Id, Key, Label, Layout,
-    Margin, Modifiers, Panel, Rect, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Margin, Modifiers, Panel, Rect, RichText, Sense, Ui, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{
     Location,
     jobs::{Action, CopyOptions},
     pattern::Pattern,
-    sync::{Comparison, Failure, Item, Mode, Pair, Plan, Relation, Rules, Side, Status, Step},
+    sync::{
+        Comparison, Failure, Item, Mode, Pair, Plan, Relation, Rules, Side, Status, Step, Totals,
+    },
 };
 use ferro_vfs::{Caps, ErrorKind, VfsError};
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
@@ -39,6 +41,10 @@ const TIME: f32 = 122.0;
 const STEP: f32 = 92.0;
 /// What names get at least. Otherwise the times are left out.
 const NAME: f32 = 160.0;
+/// For the symbol of a file.
+const ICON: f32 = 26.0;
+/// At the left and at the right of a row.
+const MARGIN: f32 = 10.0;
 
 /// What the user can set.
 struct Form {
@@ -58,10 +64,14 @@ pub struct SyncPage {
     comparison: Option<Comparison>,
     status: Status,
     plan: Option<Plan>,
+    /// What the plan does. There can be too many items to count them for each frame.
+    totals: Totals,
     failure: Option<Failure>,
     /// The items that are shown, by their index in the plan.
     rows: Vec<usize>,
     list: List,
+    /// Whether there is a column for the files of each side, and not one for both.
+    pub has_sides: bool,
     /// The last question before something happens, and whether files go to the trash.
     confirming: Option<bool>,
     is_new: bool,
@@ -87,9 +97,11 @@ impl SyncPage {
             comparison: None,
             status: Status::default(),
             plan: None,
+            totals: Totals::default(),
             failure: None,
             rows: Vec::new(),
             list: List::new("differences"),
+            has_sides: false,
             confirming: None,
             is_new: true,
         };
@@ -125,11 +137,16 @@ impl SyncPage {
             Some(Ok(mut plan)) => {
                 plan.suggest(self.form.mode);
                 self.plan = Some(plan);
+                self.count();
                 self.list();
             }
             Some(Err(failure)) => self.failure = Some(failure),
         }
         self.comparison = None;
+    }
+
+    fn count(&mut self) {
+        self.totals = self.plan.as_ref().map(Plan::totals).unwrap_or_default();
     }
 
     /// Finds out which items to show.
@@ -152,6 +169,7 @@ impl SyncPage {
                 plan.set(index, step);
             }
         }
+        self.count();
     }
 
     /// Goes on to the next thing that can be done with rows, beginning with what is
@@ -242,8 +260,7 @@ impl SyncPage {
 
     /// Opens the last question.
     fn ask(&mut self) {
-        let totals = self.plan.as_ref().map(Plan::totals);
-        if totals.is_some_and(|totals| !totals.is_nothing()) {
+        if self.plan.is_some() && !self.totals.is_nothing() {
             self.confirming = Some(true);
         }
     }
@@ -257,6 +274,19 @@ impl SyncPage {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if close_button(ui) {
                     acts.push(Act::ClosePage);
+                }
+                ui.add_space(8.0);
+                for (has_sides, symbol, title) in [
+                    (true, icon::COLUMNS, t().sync_sides),
+                    (false, icon::ROWS, t().sync_list),
+                ] {
+                    let is_on = self.has_sides == has_sides;
+                    if icon_button_at(ui, symbol, title, 28.0, is_on).clicked() {
+                        self.has_sides = has_sides;
+                        acts.push(Act::ShowSides(has_sides));
+                        // The keys go on where they were.
+                        self.list.take_keyboard(ui);
+                    }
                 }
                 ui.add_space(8.0);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -331,6 +361,7 @@ impl SyncPage {
             && let Some(plan) = &mut self.plan
         {
             plan.suggest(self.form.mode);
+            self.count();
         }
         if self.form.same != same {
             self.list();
@@ -339,8 +370,8 @@ impl SyncPage {
 
     fn state(&mut self, ui: &mut Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let totals = self.plan.as_ref().map(Plan::totals).unwrap_or_default();
-            let is_ready = !totals.is_nothing();
+            let totals = self.totals;
+            let is_ready = self.plan.is_some() && !totals.is_nothing();
             let go = ui.add_enabled_ui(is_ready, |ui| primary_button(ui, t().sync_go, false));
             if go.inner.clicked() {
                 self.ask();
@@ -422,13 +453,28 @@ impl SyncPage {
     }
 
     fn heads(&self, ui: &Ui, area: Rect) {
-        let columns = Columns::new(area);
+        let columns = Columns::new(area, self.has_sides);
         let color = palette(ui).faint;
         let font = || FontId::proportional(12.0);
-        line(ui, columns.name, t().col_name, font(), color, Align::Min);
-        for (side, title) in [(Side::Left, t().left_side), (Side::Right, t().right_side)] {
-            let area = columns.sizes[side].union(columns.times[side]);
-            line(ui, area, title, font(), color, Align::Center);
+        if self.has_sides {
+            for side in Side::BOTH {
+                let area = columns.icons[side].union(columns.times[side]);
+                let place = format::location(&self.places[side]);
+                let shown = ending(ui, &place, font(), area.width());
+                line(ui, area, &shown, font(), palette(ui).dim, Align::Min);
+                if shown != place {
+                    let heading =
+                        ui.interact(area, Id::new(("sync-heading", side)), Sense::hover());
+                    heading.on_hover_text(place);
+                }
+            }
+        } else {
+            let area = columns.names.left;
+            line(ui, area, t().col_name, font(), color, Align::Min);
+            for (side, title) in [(Side::Left, t().left_side), (Side::Right, t().right_side)] {
+                let area = columns.sizes[side].union(columns.times[side]);
+                line(ui, area, title, font(), color, Align::Center);
+            }
         }
         line(
             ui,
@@ -447,8 +493,12 @@ impl SyncPage {
         let item = &plan.items()[index];
         let there = Side::BOTH.into_iter().find(|&s| item.entries[s].is_some());
         let there = there.unwrap_or(Side::Left);
-        let path = item.paths[there].relative_to(&plan.places[there].path);
-        let path = ferro_vfs::names::display(path.unwrap_or_default()).into_owned();
+        let path = |side: Side| {
+            let path = item.paths[side].relative_to(&plan.places[side].path);
+            ferro_vfs::names::display(path.unwrap_or_default()).into_owned()
+        };
+        let paths = Pair::new(path(Side::Left), path(Side::Right));
+        let path = &paths[there];
         let (step, relation) = (item.step, explain(&item.relation));
         let response = ui.interact(area, Id::new(("difference", index)), Sense::click());
         let is_chosen = list.chosen().contains(&row);
@@ -458,25 +508,28 @@ impl SyncPage {
         });
         list.draw_row(ui, area, row, &response);
 
-        let columns = Columns::new(area);
-        if let Some(entry) = &item.entries[there] {
-            let place = || {
-                let path = item.paths[there].clone();
-                Some(Location::new(plan.places[there].fs.clone(), path))
-            };
-            file_icon(ui, columns.icon, entry, place);
-        }
-        write_path(ui, columns.name, &path);
+        let columns = Columns::new(area, self.has_sides);
         for side in Side::BOTH {
             let Some(entry) = &item.entries[side] else {
                 continue;
             };
+            if self.has_sides || side == there {
+                let place = || {
+                    let path = item.paths[side].clone();
+                    Some(Location::new(plan.places[side].fs.clone(), path))
+                };
+                file_icon(ui, columns.icons[side], entry, place);
+                let goes = self.has_sides && step == Step::Delete(side);
+                let color = if goes { p.danger } else { p.text };
+                write_path(ui, columns.names[side], &paths[side], color);
+            }
             let is_newer = item.relation == Relation::Newer(side);
             let color = if is_newer { p.text } else { p.dim };
             let font = || FontId::proportional(12.5);
-            if !entry.kind.is_dir_like() {
+            let place = columns.sizes[side];
+            if !entry.kind.is_dir_like() && place.width() > 0.0 {
                 let size = format::size(entry.size);
-                line(ui, columns.sizes[side], &size, font(), color, Align::Max);
+                line(ui, place, &size, font(), color, Align::Max);
             }
             let place = columns.times[side];
             if let Some(time) = entry.modified
@@ -559,7 +612,7 @@ impl SyncPage {
         let (Some(plan), Some(trash)) = (&self.plan, &mut self.confirming) else {
             return;
         };
-        let totals = plan.totals();
+        let totals = self.totals;
         let deletes = Side::BOTH.map(|side| totals.deleted[side] > 0);
         let choice = window(context, Id::new("sync now"), 520.0, t().sync_ask, |ui| {
             for side in Side::BOTH {
@@ -622,55 +675,97 @@ impl SyncPage {
 
 /// Where things are in a row.
 struct Columns {
-    icon: Rect,
-    name: Rect,
+    /// Both are the same if there is one column for the names of both sides.
+    icons: Pair<Rect>,
+    names: Pair<Rect>,
+    /// Times have no room in narrow windows, and at last sizes have none, too.
     sizes: Pair<Rect>,
     times: Pair<Rect>,
     step: Rect,
 }
 
 impl Columns {
-    fn new(area: Rect) -> Self {
+    fn new(area: Rect, has_sides: bool) -> Self {
+        let area = area.shrink2(vec2(MARGIN, 0.0));
+        if has_sides {
+            Self::with_sides(area)
+        } else {
+            Self::with_list(area)
+        }
+    }
+
+    fn with_list(area: Rect) -> Self {
         // Names are more important than times.
-        let names = area.width() - 54.0 - STEP - 2.0 * (SIZE + TIME);
+        let names = area.width() - ICON - 8.0 - STEP - 2.0 * (SIZE + TIME);
         let time = if names < NAME { 0.0 } else { TIME };
-        let mut right = area.right() - 10.0;
-        let mut take = |width: f32| {
-            let column = Rect::from_x_y_ranges(right - width..=right, area.y_range());
-            right -= width;
-            column
-        };
-        let right_time = take(time);
-        let right_size = take(SIZE);
-        let step = take(STEP);
-        let left_time = take(time);
-        let left_size = take(SIZE);
-        let left = area.left() + 10.0;
-        let icon = Rect::from_min_size(pos2(left, area.top()), vec2(18.0, area.height()));
+        let (rest, right_time) = cut_off(area, time);
+        let (rest, right_size) = cut_off(rest, SIZE);
+        let (rest, step) = cut_off(rest, STEP);
+        let (rest, left_time) = cut_off(rest, time);
+        let (rest, left_size) = cut_off(rest, SIZE);
+        let (icon, name) = icon_and_name(rest);
         Self {
-            icon,
-            name: Rect::from_x_y_ranges(left + 26.0..=right - 8.0, area.y_range()),
+            icons: Pair::new(icon, icon),
+            names: Pair::new(name, name),
             sizes: Pair::new(left_size, right_size),
             times: Pair::new(left_time, right_time),
             step,
         }
     }
+
+    fn with_sides(area: Rect) -> Self {
+        let half = (area.width() - STEP) / 2.0;
+        // Names get half of it.
+        let room = half / 2.0 - ICON;
+        let size = if room >= SIZE { SIZE } else { 0.0 };
+        let time = if room >= SIZE + TIME { TIME } else { 0.0 };
+        let columns = |area: Rect| {
+            let (rest, time) = cut_off(area, time);
+            let (rest, size) = cut_off(rest, size);
+            let (icon, name) = icon_and_name(rest);
+            [icon, name, size, time]
+        };
+        let left = columns(area.with_max_x(area.left() + half));
+        let right = columns(area.with_min_x(area.right() - half));
+        let pair = |index: usize| Pair::new(left[index], right[index]);
+        Self {
+            icons: pair(0),
+            names: pair(1),
+            sizes: pair(2),
+            times: pair(3),
+            step: area.shrink2(vec2(half, 0.0)),
+        }
+    }
 }
 
-/// The name of a file is more important than the folders that it is in.
-fn write_path(ui: &Ui, area: Rect, path: &str) {
-    let p = palette(ui);
+/// What is left of an area, and its right end with this width.
+fn cut_off(area: Rect, width: f32) -> (Rect, Rect) {
+    area.split_left_right_at_x(area.right() - width)
+}
+
+fn icon_and_name(area: Rect) -> (Rect, Rect) {
+    let icon = Rect::from_min_size(area.min, vec2(18.0, area.height()));
+    let name = area.left() + ICON..=(area.right() - 8.0).max(area.left() + ICON);
+    (icon, Rect::from_x_y_ranges(name, area.y_range()))
+}
+
+/// The name of a file is more important than the folders that it is in, and of these, the last
+/// ones are.
+fn write_path(ui: &Ui, area: Rect, path: &str, color: Color32) {
     let font = || FontId::proportional(13.0);
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    if folder.is_empty() {
-        line(ui, area, name, font(), p.text, Align::Min);
-        return;
-    }
-    let width = text_width(ui, name, font());
-    let room = area.with_max_x((area.right() - width).max(area.left()));
-    let folder = line(ui, room, &format!("{folder}/"), font(), p.faint, Align::Min);
+    // There is always a sign that the file is in a folder.
+    let (folder, sign) = match folder {
+        "" => (String::new(), 0.0),
+        folder => (format!("{folder}/"), text_width(ui, "…/", font())),
+    };
+    let name = shortened(ui, name, font(), area.width() - sign);
+    let room = area.width() - text_width(ui, &name, font());
+    let folder = ending(ui, &folder, font(), room);
+    let faint = palette(ui).faint;
+    let folder = line(ui, area, &folder, font(), faint, Align::Min);
     let rest = area.with_min_x(folder.right());
-    line(ui, rest, name, font(), p.text, Align::Min);
+    line(ui, rest, &name, font(), color, Align::Min);
 }
 
 fn explain(relation: &Relation) -> &'static str {
@@ -764,5 +859,79 @@ impl Page for SyncPage {
 
     fn is_idle(&self) -> bool {
         self.comparison.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::pos2;
+
+    fn columns(width: f32, has_sides: bool) -> Columns {
+        let area = Rect::from_min_size(pos2(14.0, 100.0), vec2(width, 26.0));
+        let columns = Columns::new(area, has_sides);
+        // Nothing covers anything else.
+        let mut end = area.left();
+        let mut check = |column: Rect| {
+            assert!(
+                column.left() >= end && column.width() >= 0.0,
+                "{width}: {column}"
+            );
+            end = column.right();
+        };
+        for side in Side::BOTH {
+            if has_sides || side == Side::Left {
+                check(columns.icons[side]);
+                check(columns.names[side]);
+            }
+            check(columns.sizes[side]);
+            check(columns.times[side]);
+            if side == Side::Left {
+                check(columns.step);
+            }
+        }
+        assert!(end <= area.right());
+        columns
+    }
+
+    #[test]
+    fn names_get_half_of_each_side() {
+        // The width of the window, without the margins of the page
+        for (width, has_size, has_time) in [
+            (1920.0, true, true),
+            (1184.0, true, true),
+            (1050.0, true, true),
+            (1000.0, true, false),
+            (640.0, true, false),
+            (584.0, true, false),
+            (480.0, false, false),
+            (300.0, false, false),
+        ] {
+            let columns = columns(width - 28.0, true);
+            for side in Side::BOTH {
+                assert_eq!(columns.sizes[side].width() > 0.0, has_size, "{width}");
+                assert_eq!(columns.times[side].width() > 0.0, has_time, "{width}");
+                let half = (width - 28.0 - 2.0 * MARGIN - STEP) / 2.0;
+                let name = columns.names[side].width();
+                assert!(name + 8.01 >= half / 2.0, "{width}: {name}");
+            }
+            let widths = [columns.names.left, columns.names.right].map(|name| name.width());
+            assert!((widths[0] - widths[1]).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_list_has_one_column_for_names() {
+        for (width, has_time) in [
+            (1184.0, true),
+            (900.0, true),
+            (640.0, false),
+            (584.0, false),
+        ] {
+            let columns = columns(width - 28.0, false);
+            assert_eq!(columns.names.left, columns.names.right);
+            assert_eq!(columns.times.left.width() > 0.0, has_time, "{width}");
+            assert!(columns.names.left.width() >= NAME, "{width}");
+        }
     }
 }

@@ -541,6 +541,8 @@ texts! {
     archives_to_pane: "Files in archives are represented by the archive", "壓縮檔內的檔案會以壓縮檔代表";
 
     // Synchronising folders
+    sync_list: "One column", "單欄檢視";
+    sync_sides: "Two columns", "雙欄檢視";
     sync_title: "Synchronise folders", "同步資料夾";
     sync_mode: "Direction", "方向";
     sync_both: "Both ways", "雙向";

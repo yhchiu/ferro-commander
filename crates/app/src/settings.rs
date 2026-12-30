@@ -242,6 +242,8 @@ pub struct Settings {
     /// The rule that was used last, if it was not the usual one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_renaming: Option<Rule>,
+    /// Whether both sides are next to each other when folders are synchronised.
+    pub sync_sides: bool,
     /// Plugins that are turned off, by the short names of their files, with the names
     /// they had.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -347,6 +349,7 @@ impl Default for Settings {
             plugins_off: BTreeMap::new(),
             renaming: Vec::new(),
             last_renaming: None,
+            sync_sides: false,
             favorites: Vec::new(),
             keep_history: true,
             window: Window::default(),
