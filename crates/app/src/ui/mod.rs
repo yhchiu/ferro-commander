@@ -11,6 +11,7 @@ pub mod dialogs;
 pub mod duplicates;
 pub mod editor;
 pub mod extract;
+pub mod favorite;
 pub mod fields;
 pub mod files;
 pub mod find;

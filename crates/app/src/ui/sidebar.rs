@@ -186,6 +186,9 @@ fn show_favorite(
         acts.push(Act::Dropped(dragged.side, folder));
     }
     response.context_menu(|ui| {
+        if ui.button(t().edit).clicked() {
+            acts.push(Act::EditFavorite(favorite.clone()));
+        }
         if ui.button(t().cmd_unfavorite).clicked() {
             acts.push(Act::RemoveFavorite(index));
         }
@@ -236,12 +239,12 @@ fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &m
             Some(session) if !is_saved => {
                 let mut home = Visit::new(&session.home(), false);
                 home.site = Some(site.id);
-                Favorite::Folder(home)
+                Favorite::folder(home)
             }
-            _ => Favorite::Connection(site.id),
+            _ => Favorite::connection(site.id),
         };
         let mut favorites = shared.settings.favorites.iter();
-        if let Some(index) = favorites.position(|known| *known == favorite) {
+        if let Some(index) = favorites.position(|known| known.way == favorite.way) {
             if ui.button(t().cmd_unfavorite).clicked() {
                 acts.push(Act::RemoveFavorite(index));
             }
@@ -249,7 +252,7 @@ fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &m
             acts.push(Act::AddFavorite(favorite));
         }
         if is_saved {
-            if ui.button(t().edit_connection).clicked() {
+            if ui.button(t().edit).clicked() {
                 acts.push(Act::EditSite(site.clone()));
             }
             if ui.button(t().remove).clicked() {

@@ -8,7 +8,7 @@ use crate::{
     crash,
     dragging::{DragOut, Dragging},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
-    favorites::{self, Favorite},
+    favorites::{self, Favorite, Way},
     fonts::{self, Fonts},
     format,
     i18n::{self, fill, t},
@@ -41,6 +41,7 @@ use crate::{
         duplicates::DuplicatesPage,
         editor::Editor,
         extract::{Chosen, ExtractForm},
+        favorite::FavoriteForm,
         files::naming::Naming,
         open_with::OpenWith,
         pack::{How, Order, PackForm},
@@ -133,6 +134,10 @@ pub enum Act {
     RemoveFavorite(usize),
     /// Puts one in front of another one.
     MoveFavorite(usize, usize),
+    /// Asks for its name and its folder.
+    EditFavorite(Favorite),
+    /// Puts the second one in place of the first one.
+    ChangeFavorite(Favorite, Favorite),
     Drive(Drive, Wish),
     AskUnlock(Drive),
     /// With the password.
@@ -1366,6 +1371,15 @@ impl App {
             Act::MoveFavorite(from, to) => {
                 favorites::shift(&mut self.settings.favorites, from, to);
             }
+            Act::EditFavorite(favorite) => {
+                self.open_dialog(Dialog::Favorite(FavoriteForm::new(favorite)));
+            }
+            Act::ChangeFavorite(old, new) => {
+                let mut favorites = self.settings.favorites.iter_mut();
+                if let Some(favorite) = favorites.find(|known| **known == old) {
+                    *favorite = new;
+                }
+            }
             Act::Drive(drive, wish) => self.start_drive(&drive, wish),
             Act::AskUnlock(drive) => {
                 self.open_dialog(Dialog::Unlock(UnlockForm::new(drive, false)));
@@ -1381,8 +1395,8 @@ impl App {
             Act::EditSite(site) => self.open_connect(ConnectForm::edit(site)),
             Act::AskForget(site) => self.open_dialog(Dialog::Forget(site)),
             Act::ForgetSite(site) => {
-                let gone = Favorite::Connection(site);
-                self.settings.favorites.retain(|known| *known != gone);
+                let gone = Way::Connection(site);
+                self.settings.favorites.retain(|known| known.way != gone);
                 let result = self.network.forget(site, &context);
                 self.report(result);
             }
@@ -2420,7 +2434,7 @@ impl App {
                 let count = favorites.len();
                 favorites.retain(|known| !known.leads_to(&here, network));
                 if favorites.len() == count {
-                    favorites.push(Favorite::Folder(here));
+                    favorites.push(Favorite::folder(here));
                 }
             }
 

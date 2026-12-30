@@ -651,7 +651,7 @@ mod tests {
             }),
             ask_for_large_files: false,
             large_file: 5000,
-            favorites: vec![Favorite::Connection(1)],
+            favorites: vec![Favorite::connection(1)],
             toolbar: false,
             toolbar_items: Some(vec![
                 Item::command(crate::keys::Command::Copy),

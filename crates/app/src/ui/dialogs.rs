@@ -6,6 +6,7 @@ use super::{
     complaint,
     connect::{self, ConnectForm},
     extract::ExtractForm,
+    favorite::FavoriteForm,
     fields,
     links::LinkForm,
     note,
@@ -66,6 +67,7 @@ pub enum Dialog {
     Properties(Properties),
     OpenWith(Box<OpenWith>),
     History(History),
+    Favorite(FavoriteForm),
     Extract(ExtractForm),
     Pack(PackForm),
     ArchiveOptions(ArchiveOptions),
@@ -122,6 +124,7 @@ impl Open {
             Dialog::Connect(form) => form.is_idle(),
             Dialog::OpenWith(form) => form.is_idle(),
             Dialog::Pack(form) => form.is_idle(),
+            Dialog::Favorite(form) => form.is_idle(),
             _ => true,
         }
     }
@@ -185,6 +188,7 @@ impl Open {
                 choice.is_none()
             }
             Dialog::Connect(form) => form.show(context, id, is_new, sources.network, acts),
+            Dialog::Favorite(form) => form.show(context, id, is_new, sources, acts),
             Dialog::Forget(site) => {
                 let title = fill(t().forget_title, &[&sources.network.title(site)]);
                 connect::forget(context, id, site, &title, acts)

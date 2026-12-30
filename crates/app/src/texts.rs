@@ -162,6 +162,13 @@ texts! {
     places: "Places", "位置";
     favorites: "Favourites", "我的最愛";
     no_favorites: "No favourites yet", "還沒有我的最愛";
+    edit_favorite: "Edit the favourite", "編輯我的最愛";
+    folder_on: "Folder on {0}", "{0} 上的資料夾";
+    favorite_connection_note: "The connection itself can be changed under “Network”.", "連線本身請在「網路」中修改。";
+    favorite_already: "This folder is a favourite already.", "這個資料夾已經在我的最愛中。";
+    no_folder_now: "There is no such folder at the moment. The favourite can be kept like this anyway, for example for a drive that is not there.", "目前沒有這個資料夾，但仍可這樣儲存，例如磁碟暫時沒有接上時。";
+    only_on_this_computer: "Only a folder on this computer can be used here. To add one on a server, go there and use “Add to favourites”.", "這裡只能填這台電腦上的資料夾。要加入伺服器上的資料夾，請先開啟它，再選「加入我的最愛」。";
+    only_on_this_server: "Only a folder on the same server can be used here.", "這裡只能填同一台伺服器上的資料夾。";
     drives: "Drives", "磁碟";
     network: "Network", "網路";
     home: "Home", "家目錄";
@@ -496,7 +503,7 @@ texts! {
     kept_password: "kept by the system", "由系統保存";
     fingerprint_note: "Continue only if the administrator of the server confirms this fingerprint:", "請先向伺服器管理者確認以下指紋，再繼續：";
     trust: "Trust and connect", "信任並連線";
-    edit_connection: "Edit…", "編輯…";
+    edit: "Edit…", "編輯…";
     remove: "Remove", "移除";
     forget_title: "Remove {0} from the list?", "要從清單移除 {0} 嗎？";
     no_plugin: "The plugin “{0}” is not installed or is turned off.", "外掛「{0}」未安裝或已停用。";

@@ -52,16 +52,16 @@ impl App {
 
     pub(super) fn open_favorite(&mut self, side: usize, favorite: Favorite, is_new: bool) {
         self.activate(side);
-        let to = match &favorite {
-            Favorite::Folder(visit) => self.locate(visit),
-            Favorite::Connection(site) => self.network.session(*site).map(Session::home),
+        let to = match &favorite.way {
+            Way::Folder(visit) => self.locate(visit),
+            Way::Connection(site) => self.network.session(*site).map(Session::home),
         };
-        match (to, favorite) {
+        match (to, favorite.way) {
             (Some(to), _) if is_new => self.new_tab(side, to),
             (Some(to), _) => self.go(side, to),
             // Nobody wants an empty tab if there is no connection in the end.
-            (None, Favorite::Folder(visit)) => self.revisit(visit),
-            (None, Favorite::Connection(site)) => {
+            (None, Way::Folder(visit)) => self.revisit(visit),
+            (None, Way::Connection(site)) => {
                 if let Some(site) = self.network.site(Some(site)) {
                     self.act(Act::OpenSite(site));
                 }
