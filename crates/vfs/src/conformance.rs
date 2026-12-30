@@ -54,6 +54,7 @@ pub fn check(fs: &dyn Vfs, root: &VPath) {
     renaming(fs, root);
     missing_items(fs, root);
     attributes(fs, root);
+    details(fs, root);
     abandoned_streams(fs, root);
     parallel_use(fs, root);
     assert_eq!(names(fs, root), [""; 0], "the checks must clean up");
@@ -249,6 +250,31 @@ fn marks(fs: &dyn Vfs, root: &VPath) {
         assert_eq!(found.modified, before.modified, "{change:?}");
     }
     fs.remove_file(&file).unwrap();
+}
+
+/// A list and a question about one item do not contradict each other. As with permissions,
+/// the question may leave something out.
+fn details(fs: &dyn Vfs, root: &VPath) {
+    fn agree<T: PartialEq>(listed: &Option<T>, single: &Option<T>) -> bool {
+        single.is_none() || listed == single
+    }
+    let (file, folder) = (root.child("details.txt"), root.child("details"));
+    write(fs, &file, WriteMode::CreateNew, b"x").unwrap();
+    fs.create_dir(&folder).unwrap();
+    for listed in fs.list(root).unwrap() {
+        let single = fs.stat(&root.child(&listed.name)).unwrap();
+        let is_same = agree(&listed.created, &single.created)
+            && agree(&listed.accessed, &single.accessed)
+            && agree(&listed.owner, &single.owner)
+            && agree(&listed.group, &single.group)
+            && agree(&listed.attributes, &single.attributes);
+        assert!(is_same, "{listed:?} instead of {single:?}");
+        for name in [&listed.owner, &listed.group].into_iter().flatten() {
+            assert!(!name.is_empty(), "{listed:?}");
+        }
+    }
+    fs.remove_file(&file).unwrap();
+    fs.remove_dir(&folder).unwrap();
 }
 
 fn abandoned_streams(fs: &dyn Vfs, root: &VPath) {

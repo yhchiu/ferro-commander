@@ -21,6 +21,7 @@ ferro-net = { workspace = true, features = ["http"] }
 ferro-plugin.workspace = true
 futures-util = { version = "0.3", default-features = false }
 httpdate = "1"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
 log.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["stream"] }
 roxmltree = "0.21"

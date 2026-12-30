@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::ops::{BitOr, BitOrAssign};
+use std::{
+    ops::{BitOr, BitOrAssign},
+    sync::Arc,
+};
 
 /// What an [`Entry`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,6 +55,22 @@ pub struct Entry {
     /// such as in the cloud, and reading them fetches them first.
     #[serde(default)]
     pub online_only: bool,
+    /// When it was created, in milliseconds since the Unix epoch. This and all that follows
+    /// is there only if it comes with a list anyway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<i64>,
+    /// When its contents were last read, in milliseconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accessed: Option<i64>,
+    /// The name of the user it belongs to, or a number if nobody knows the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Arc<str>>,
+    /// The group it belongs to, also by name or number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Arc<str>>,
+    /// The attributes of Windows, with the numbers that it has for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attributes: Option<u32>,
 }
 
 impl Entry {
@@ -67,6 +86,11 @@ impl Entry {
             readonly: false,
             link_target: None,
             online_only: false,
+            created: None,
+            accessed: None,
+            owner: None,
+            group: None,
+            attributes: None,
         }
     }
 
@@ -226,6 +250,37 @@ mod tests {
             ("trailing.".into(), "".into())
         );
         assert_eq!(split("v1.2", Kind::Dir), ("v1.2".into(), "".into()));
+    }
+
+    #[test]
+    fn details_travel_as_text_and_can_be_missing() {
+        // What older plugins send, and what older programs get.
+        let old = r#"{"name":"a","kind":"file","size":3}"#;
+        let entry: Entry = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            entry,
+            Entry {
+                size: 3,
+                ..Entry::new("a", Kind::File)
+            }
+        );
+        let text = serde_json::to_string(&entry).unwrap();
+        for name in ["created", "accessed", "owner", "group", "attributes"] {
+            assert!(!text.contains(name), "{text}");
+        }
+        let entry = Entry {
+            created: Some(-1),
+            accessed: Some(1),
+            owner: Some("許".into()),
+            group: Some("1000".into()),
+            attributes: Some(0x20),
+            ..entry
+        };
+        let text = serde_json::to_string(&entry).unwrap();
+        assert_eq!(serde_json::from_str::<Entry>(&text).unwrap(), entry);
+        // Whatever comes later is left out.
+        let new = old.replace("}", r#","color":"red"}"#);
+        assert!(serde_json::from_str::<Entry>(&new).is_ok());
     }
 
     #[test]

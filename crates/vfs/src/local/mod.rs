@@ -93,7 +93,7 @@ fn from_millis(millis: i64) -> SystemTime {
 }
 
 /// Describes `path`, whose metadata was read without following links.
-fn describe(name: String, path: &Path, meta: &fs::Metadata) -> Entry {
+fn describe(name: String, path: &Path, meta: &fs::Metadata, owners: &mut os::Owners) -> Entry {
     let file_type = meta.file_type();
     // On Windows this includes junctions.
     let is_link = file_type.is_symlink();
@@ -118,6 +118,7 @@ fn describe(name: String, path: &Path, meta: &fs::Metadata) -> Entry {
     } else {
         Kind::Other
     };
+    let [owner, group] = owners.of(shown);
     Entry {
         hidden: os::is_hidden(&name, meta),
         readonly: shown.permissions().readonly(),
@@ -132,6 +133,11 @@ fn describe(name: String, path: &Path, meta: &fs::Metadata) -> Entry {
         } else {
             None
         },
+        created: os::created(shown),
+        accessed: os::accessed(shown),
+        owner,
+        group,
+        attributes: os::attributes(meta),
         kind,
         name,
     }
@@ -155,11 +161,14 @@ impl Vfs for LocalFs {
             return os::list_virtual(dir);
         };
         let mut entries = Vec::new();
+        let mut owners = os::Owners::default();
         for item in fs::read_dir(&native).map_err(|error| not_listed(&native, error))? {
             let item = item?;
             let name = names::from_os(&item.file_name());
             match item.metadata() {
-                Ok(meta) => entries.push(describe(name, &item.path(), &meta)),
+                Ok(meta) => {
+                    entries.push(describe(name, &item.path(), &meta, &mut owners));
+                }
                 // Deleted since the folder was read.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 // Unreadable items are still listed, so the user can see them.
@@ -180,7 +189,8 @@ impl Vfs for LocalFs {
             return Ok(Entry::new(name, Kind::Dir));
         };
         let meta = fs::symlink_metadata(&native)?;
-        Ok(describe(name.to_owned(), &native, &meta))
+        let owners = &mut os::Owners::default();
+        Ok(describe(name.to_owned(), &native, &meta, owners))
     }
 
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {

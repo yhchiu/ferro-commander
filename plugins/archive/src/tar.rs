@@ -235,6 +235,13 @@ struct Notes {
     target: Option<Vec<u8>>,
     size: Option<u64>,
     modified: Option<i64>,
+    accessed: Option<i64>,
+    created: Option<i64>,
+    /// Names, or numbers that did not fit into the header.
+    owner: Option<Arc<str>>,
+    group: Option<Arc<str>>,
+    owner_number: Option<u64>,
+    group_number: Option<u64>,
     /// Whether there were any in the newest format.
     is_pax: bool,
     real_size: Option<u64>,
@@ -254,6 +261,14 @@ impl Notes {
                 b"linkpath" => self.target = Some(value.to_vec()),
                 b"size" => self.size = number(),
                 b"mtime" => self.modified = note.value().ok().and_then(milliseconds),
+                b"atime" => self.accessed = note.value().ok().and_then(milliseconds),
+                b"LIBARCHIVE.creationtime" => {
+                    self.created = note.value().ok().and_then(milliseconds);
+                }
+                b"uname" => self.owner = label(value),
+                b"gname" => self.group = label(value),
+                b"uid" => self.owner_number = number(),
+                b"gid" => self.group_number = number(),
                 // Four ways to write down where holes are, all by GNU tar.
                 b"GNU.sparse.name" => self.name = Some(value.to_vec()),
                 b"GNU.sparse.realsize" | b"GNU.sparse.size" => self.real_size = number(),
@@ -282,6 +297,11 @@ impl Notes {
 fn pieces(numbers: &[u64]) -> Vec<Piece> {
     let pairs = numbers.as_chunks::<2>().0.iter();
     pairs.map(|&[offset, len]| Piece { offset, len }).collect()
+}
+
+/// `None` if it is empty.
+fn label(bytes: &[u8]) -> Option<Arc<str>> {
+    (!bytes.is_empty()).then(|| String::from_utf8_lossy(bytes).into())
 }
 
 fn milliseconds(seconds: &str) -> Option<i64> {
@@ -414,11 +434,20 @@ impl Found {
         }
 
         let rough = || i64::try_from(header.mtime().ok()?).ok()?.checked_mul(1000);
+        let owner = || header.username_bytes().and_then(label);
+        let group = || header.groupname_bytes().and_then(label);
+        let number = |id: Option<u64>| Some(id?.to_string().into());
+        let owner_number = || number(notes.owner_number.or_else(|| header.uid().ok()));
+        let group_number = || number(notes.group_number.or_else(|| header.gid().ok()));
         let mut item = Item {
             content,
             size: 0,
             modified: notes.modified.or_else(rough),
             mode: header.mode().ok().map(|mode| mode & 0o777),
+            created: notes.created,
+            accessed: notes.accessed,
+            owner: notes.owner.or_else(owner).or_else(owner_number),
+            group: notes.group.or_else(group).or_else(group_number),
             ..Item::default()
         };
         if let Content::File(_) = item.content {

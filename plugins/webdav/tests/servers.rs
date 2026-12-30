@@ -84,6 +84,20 @@ fn kind<T>(result: Result<T>) -> ErrorKind {
 
 #[test]
 #[ignore = "needs servers"]
+fn the_time_of_creation_comes_with_a_list() {
+    in_folder(BASIC, "details", |fs, folder| {
+        let file = folder.child("a");
+        write(fs, &file, WriteMode::CreateNew, b"x").unwrap();
+        let entry = fs.list(folder).unwrap().remove(0);
+        println!("{entry:?}");
+        assert!(entry.created.unwrap().abs_diff(entry.modified.unwrap()) < 60_000);
+        assert_eq!((entry.owner, entry.accessed), (None, None));
+        fs.remove_file(&file).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "needs servers"]
 fn plain_passwords_and_the_promises() {
     in_folder(BASIC, "promises", conformance::check);
 }

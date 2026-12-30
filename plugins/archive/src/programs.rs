@@ -20,7 +20,10 @@ use crate::{
 };
 use ferro_plugin::{FileRequest, User, vfs::*};
 use find::{Kind, Program};
-use jiff::tz::{Offset, TimeZone};
+use jiff::{
+    civil::DateTime,
+    tz::{Offset, TimeZone},
+};
 use listing::{Found, Listed, What};
 use local::Local;
 use run::Process;
@@ -730,8 +733,8 @@ impl Clock {
     }
 
     /// Milliseconds since the Unix epoch.
-    fn read(&self, found: &Found) -> Option<i64> {
-        let time = found.modified?;
+    fn read(&self, found: &Found, time: Option<DateTime>) -> Option<i64> {
+        let time = time?;
         let time = if self.is_local && !found.is_utc {
             time.to_zoned(TimeZone::system()).ok()?.timestamp()
         } else {
@@ -889,10 +892,15 @@ pub fn open(
                 0
             },
             content,
-            modified: clock.read(found),
+            modified: clock.read(found, found.modified),
             mode: found.mode,
-            is_hidden: found.is_hidden,
-            is_readonly: found.is_readonly,
+            is_hidden: found.attributes.is_some_and(|all| all & 2 != 0),
+            is_readonly: found.attributes.is_some_and(|all| all & 1 != 0),
+            created: clock.read(found, found.created),
+            accessed: clock.read(found, found.accessed),
+            owner: found.owner.clone(),
+            group: found.group.clone(),
+            attributes: found.attributes.filter(|all| *all != 0),
         };
         let name = found.name.as_deref().map(path_of);
         let name = name.map(|name| repair(&listed.format, name));

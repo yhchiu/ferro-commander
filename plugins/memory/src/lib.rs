@@ -322,6 +322,8 @@ fn entry(path: &VPath, node: &Node) -> Entry {
             modified: *modified,
             readonly: *readonly,
             hidden: *hidden,
+            owner: Some("memory".into()),
+            attributes: Some(u32::from(*readonly) | u32::from(*hidden) << 1),
             ..Entry::new(name, Kind::File)
         },
     }

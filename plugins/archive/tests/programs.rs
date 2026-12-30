@@ -136,6 +136,55 @@ fn archives_of_the_usual_programs_can_be_read() {
 
 #[test]
 #[ignore = "needs programs"]
+fn owners_and_more_times_are_read() {
+    let place = Place::new();
+    let folder = place.folder.path().join("owners");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a"), "a").unwrap();
+    let detail = |archive: &str, line: &str| {
+        let line = format!("touch -a -d '2020-02-03 04:05:06 UTC' a\n{line}");
+        place.run(&folder, archive, &line);
+        let fs = place.open(archive, "");
+        fs.stat(&VPath::new("a")).unwrap()
+    };
+    let owners = |entry: &Entry| [&entry.owner, &entry.group].map(|name| name.clone().unwrap());
+
+    let named = detail(
+        "named.tar",
+        "tar -cf {} --owner=alice:1234 --group=staff:20 a",
+    );
+    assert_eq!(
+        owners(&named).each_ref().map(|name| &**name),
+        ["alice", "staff"]
+    );
+    assert_eq!(named.accessed, None);
+    let line = "tar -cf {} --format=pax --numeric-owner --owner=5000000 --group=20 a";
+    let numbers = detail("numbers.tar", line);
+    assert_eq!(
+        owners(&numbers).each_ref().map(|name| &**name),
+        ["5000000", "20"]
+    );
+    assert_eq!(numbers.accessed, Some(1_580_702_706_000));
+
+    let zip = detail("a.zip", "zip -q {} a");
+    let meta = LocalFs
+        .stat(&LocalFs::from_native(&folder).child("a"))
+        .unwrap();
+    let id = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(folder.join("a")).unwrap());
+    assert_eq!(zip.owner, Some(id.to_string().into()));
+    assert_eq!(
+        (zip.modified, zip.attributes),
+        (meta.modified.map(|time| time / 1000 * 1000), None)
+    );
+
+    let line = "7z a -mtc=on -mta=on {} a >&2";
+    let sevenz = detail("a.7z", line);
+    assert_eq!(sevenz.accessed, Some(1_580_702_706_000));
+    assert_eq!((sevenz.owner, sevenz.attributes), (None, None));
+}
+
+#[test]
+#[ignore = "needs programs"]
 fn times_and_links_are_read() {
     let place = Place::new();
     let folder = place.folder.path().join("links");

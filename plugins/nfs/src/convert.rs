@@ -108,6 +108,11 @@ pub fn found(resolution: PathResolution) -> Result<ObjRes> {
     Err(kind.into())
 }
 
+/// Numbers that version 4 has for some of the attributes, from RFC 8881.
+const OWNER: u32 = 36;
+const GROUP: u32 = 37;
+const ACCESSED: u32 = 47;
+
 /// Describes an item from its own attributes, not those of what it links to.
 pub fn entry(name: String, attributes: &Attr) -> Entry {
     let kind = match attributes.type_ {
@@ -117,17 +122,35 @@ pub fn entry(name: String, attributes: &Attr) -> Entry {
         _ => Kind::Other,
     };
     let mode = attributes.file_mode & 0o7777;
-    let Time { seconds, nseconds } = attributes.mtime;
+    // Version 4 has names and may leave things out, version 3 always has numbers.
+    let is_there = |number: u32| match attributes.nfs4_attributes {
+        Some(there) => there[number as usize / 32] & 1 << (number % 32) != 0,
+        None => true,
+    };
+    let owner = |number, name: &str, id: u32| {
+        let name = match name {
+            "" => id.to_string().into(),
+            name => name.into(),
+        };
+        is_there(number).then_some(name)
+    };
     Entry {
         size: match kind {
             Kind::File => attributes.filesize,
             _ => 0,
         },
-        modified: Some(i64::from(seconds) * 1000 + i64::from(nseconds / 1_000_000)),
+        modified: Some(milliseconds(attributes.mtime)),
         readonly: mode & 0o222 == 0,
         mode: Some(mode),
+        accessed: is_there(ACCESSED).then_some(milliseconds(attributes.atime)),
+        owner: owner(OWNER, &attributes.owner, attributes.uid),
+        group: owner(GROUP, &attributes.owner_group, attributes.gid),
         ..Entry::new(name, kind)
     }
+}
+
+fn milliseconds(time: Time) -> i64 {
+    i64::from(time.seconds) * 1000 + i64::from(time.nseconds / 1_000_000)
 }
 
 /// `None` if the protocol has no such time.
@@ -164,8 +187,33 @@ mod tests {
             (Kind::File, 7, Some(0o444))
         );
         assert!(entry.readonly);
+        assert_eq!(entry.accessed, Some(0));
+        assert_eq!(entry.owner.as_deref(), Some("0"));
         assert_eq!(super::time(-1), None);
         assert_eq!(super::time(1 << 50), None);
+    }
+
+    #[test]
+    fn version_4_has_names_and_may_leave_them_out() {
+        let mut attributes = Attr {
+            nfs4_attributes: Some([0, 1 << 4 | 1 << 5 | 1 << 15]),
+            owner: "alice@files.example".into(),
+            owner_group: "100".into(),
+            uid: 65_534,
+            atime: time(5000).unwrap(),
+            ..Attr::default()
+        };
+        let named = entry("a".into(), &attributes);
+        assert_eq!(named.owner.as_deref(), Some("alice@files.example"));
+        assert_eq!(named.group.as_deref(), Some("100"));
+        assert_eq!(named.accessed, Some(5000));
+        attributes = Attr {
+            nfs4_attributes: Some([0, 0]),
+            ..Attr::default()
+        };
+        let nothing = entry("a".into(), &attributes);
+        assert_eq!((nothing.owner, nothing.group), (None, None));
+        assert_eq!(nothing.accessed, None);
     }
 
     #[test]

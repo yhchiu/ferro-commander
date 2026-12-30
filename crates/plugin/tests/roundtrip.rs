@@ -136,6 +136,8 @@ fn whole_surface_works_through_the_abi() {
     let entries = fs.list(&VPath::new("/文件")).unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!((entries[0].size, entries[0].modified), (11, Some(42_000)));
+    assert_eq!(entries[0].owner.as_deref(), Some("memory"));
+    assert_eq!((entries[0].attributes, entries[0].created), (Some(0), None));
 
     fs.rename(&VPath::new("/文件"), &VPath::new("/docs"), false)
         .unwrap();

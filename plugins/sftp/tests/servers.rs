@@ -85,6 +85,21 @@ fn openssh_keeps_the_promises() {
 
 #[test]
 #[ignore = "needs servers"]
+fn owners_and_the_last_access_come_with_a_list() {
+    in_folder(PLAIN, "", "details", |fs, folder| {
+        let file = folder.child("a");
+        write(fs, &file, WriteMode::CreateNew, b"x").unwrap();
+        let entry = fs.list(folder).unwrap().remove(0);
+        println!("{entry:?}");
+        let owners = [&entry.owner, &entry.group].map(|id| id.as_ref().unwrap().parse::<u32>());
+        assert!(owners.iter().all(Result::is_ok), "{entry:?}");
+        assert!(entry.accessed.unwrap().abs_diff(entry.modified.unwrap()) < 60_000);
+        fs.remove_file(&file).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "needs servers"]
 fn other_servers_keep_the_promises() {
     in_folder(PLAIN, "", "promises", |fs, folder| {
         assert!(!fs.caps().has(Caps::SPACE));

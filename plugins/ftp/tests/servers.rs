@@ -70,6 +70,22 @@ fn unencrypted_with_list() {
 
 #[test]
 #[ignore = "needs servers"]
+fn owners_come_with_every_kind_of_list() {
+    for port in [VSFTPD, MLSD] {
+        let fs = try_connect(port, &[("security", "none")]).unwrap();
+        with_folder(&*fs, "owners", |folder| {
+            let inside = folder.child("a");
+            fs.create_dir(&inside).unwrap();
+            let entry = fs.list(folder).unwrap().remove(0);
+            println!("{entry:?}");
+            assert!(entry.owner.is_some() && entry.group.is_some(), "{entry:?}");
+            fs.remove_dir(&inside).unwrap();
+        });
+    }
+}
+
+#[test]
+#[ignore = "needs servers"]
 fn explicit_tls_with_session_reuse() {
     let fs = connect_tls(VSFTPD, "explicit");
     assert_eq!(fs.label(), "ftps://tester@127.0.0.1:2121");

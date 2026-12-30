@@ -2297,6 +2297,7 @@ dependencies = [
  "ferro-vfs",
  "futures-util",
  "httpdate",
+ "jiff 0.2.46",
  "log",
  "reqwest",
  "roxmltree",
@@ -2310,6 +2311,7 @@ dependencies = [
  "ferro-vfs",
  "libc",
  "serde",
+ "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
 ]

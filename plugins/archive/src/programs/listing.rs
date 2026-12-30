@@ -3,7 +3,10 @@
 use super::find::Kind;
 use crate::tree::ITEMS;
 use jiff::civil::DateTime;
-use std::io::{self, BufRead};
+use std::{
+    io::{self, BufRead},
+    sync::Arc,
+};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum What {
@@ -24,11 +27,15 @@ pub struct Found {
     pub what: What,
     pub size: Option<u64>,
     pub modified: Option<DateTime>,
+    pub created: Option<DateTime>,
+    pub accessed: Option<DateTime>,
     /// Whether the time is in UTC, although others of this format are not.
     pub is_utc: bool,
     pub mode: Option<u32>,
-    pub is_hidden: bool,
-    pub is_readonly: bool,
+    /// Those of Windows.
+    pub attributes: Option<u32>,
+    pub owner: Option<Arc<str>>,
+    pub group: Option<Arc<str>>,
     pub is_encrypted: bool,
     pub checksum: Option<u32>,
     /// It is not certain what comes out for it if everything is unpacked at once.
@@ -92,14 +99,31 @@ fn mode(text: &str) -> Option<(char, u32)> {
     Some((kind.chars().next()?, mode))
 }
 
+/// The letters that both programs have for attributes of Windows, and their numbers.
+const LETTERS: [(char, u32); 12] = [
+    ('R', 0x1),
+    ('H', 0x2),
+    ('S', 0x4),
+    ('D', 0x10),
+    ('A', 0x20),
+    ('N', 0x80),
+    ('T', 0x100),
+    ('L', 0x400),
+    ('C', 0x800),
+    ('O', 0x1000),
+    ('I', 0x2000),
+    ('E', 0x4000),
+];
+
 impl Found {
     /// Attributes of Windows have one letter each.
     fn set_attributes(&mut self, text: &str) -> Option<char> {
         let mode = mode(text);
         self.mode = mode.map(|(_, mode)| mode);
         if mode.is_none() {
-            self.is_hidden = text.contains('H');
-            self.is_readonly = text.contains('R');
+            let known = |letter| LETTERS.iter().find(|(known, _)| *known == letter);
+            let bits = text.chars().filter_map(known).map(|(_, bit)| bit);
+            self.attributes = Some(bits.fold(0, |all, bit| all | bit));
         }
         mode.map(|(kind, _)| kind)
     }
@@ -139,6 +163,10 @@ impl Lines {
                 found.is_utc = value.ends_with('Z');
                 found.modified = time(value.trim_end_matches('Z'));
             }
+            "Created" => found.created = time(value.trim_end_matches('Z')),
+            "Accessed" => found.accessed = time(value.trim_end_matches('Z')),
+            "User" if !value.is_empty() => found.owner = Some(value.into()),
+            "Group" if !value.is_empty() => found.group = Some(value.into()),
             "Attributes" | "Mode" if !value.is_empty() => {
                 self.kind = found.set_attributes(value);
                 let windows = value.split(' ').next().unwrap_or_default();
@@ -311,6 +339,13 @@ fn read_unrar(source: impl BufRead) -> io::Result<Listed> {
                 "Size" => found.size = value.parse().ok(),
                 "Ratio" => goes_on = matches!(value, "-->" | "<->"),
                 "mtime" => found.modified = time(value),
+                "ctime" => found.created = time(value),
+                "atime" => found.accessed = time(value),
+                "Unix owner" => {
+                    let (user, group) = value.split_once(':').unwrap_or((value, ""));
+                    let text = |text: &str| (!text.is_empty()).then(|| text.into());
+                    (found.owner, found.group) = (text(user), text(group));
+                }
                 "Attributes" => {
                     found.set_attributes(value);
                 }
@@ -366,6 +401,10 @@ Path = 資料/a = b.txt
 Folder = -
 Size = 6
 Modified = 2026-12-23 23:11:25.272549655
+Created = 2026-12-01 10:00:00
+Accessed = 
+User = alice
+Group = 
 Attributes =  -rwSr-x--t
 Encrypted = +
 CRC = B61F1169
@@ -403,12 +442,20 @@ Errors: 1
         assert!(file.is_encrypted && file.what == What::File && !file.is_odd);
         let time = file.modified.unwrap().to_string();
         assert_eq!(time, "2026-12-23T23:11:25.272549655");
+        let time = file.created.unwrap().to_string();
+        assert_eq!(
+            (time.as_str(), file.accessed),
+            ("2026-12-01T10:00:00", None)
+        );
+        assert_eq!((file.owner.as_deref(), &file.group), (Some("alice"), &None));
+        assert_eq!(file.attributes, None);
         let link = &listed.items[1];
         assert_eq!(link.what, What::Link(Some("a.txt".into())));
         assert!(link.is_odd);
         let again = &listed.items[2];
         assert_eq!(again.what, What::Same("資料/a = b.txt".into()));
-        assert!(again.is_hidden && again.is_readonly && again.is_odd);
+        assert_eq!(again.attributes, Some(0x23));
+        assert!(again.is_odd);
         assert_eq!(listed.items[3].what, What::Folder);
         assert_eq!(listed.items[3].mode, Some(0o755));
     }
@@ -435,7 +482,10 @@ second line
  Packed size: 102310
        Ratio: -->
        mtime: 2016-05-24 11:42:37,000000000
+       ctime: 2016-05-23 11:42:37,000000000
+       atime: 2016-05-25 11:42:37,000000000
   Attributes: -rw-rw-r--
+  Unix owner: alice:staff
   Pack-CRC32: 11111111
      Host OS: Unix
  Compression: RAR 5.0(v50) -m0 -md=128k
@@ -485,9 +535,13 @@ second line
         assert_eq!((file.size, file.mode), (Some(205_000), Some(0o664)));
         assert_eq!(file.checksum, Some(0x860D_67D3));
         assert!(file.is_encrypted);
+        let times = [file.created, file.accessed].map(|time| time.unwrap().day());
+        assert_eq!(times, [23, 25]);
+        let owners = [&file.owner, &file.group].map(|name| name.as_deref().unwrap());
+        assert_eq!(owners, ["alice", "staff"]);
         let same = &listed.items[1];
         assert_eq!(same.what, What::Same("other.txt".into()));
-        assert!(same.is_hidden && same.is_readonly);
+        assert_eq!(same.attributes, Some(0x23));
         assert_eq!(listed.items[2].what, What::Link(Some("/??/C:/x".into())));
         assert_eq!(listed.items[3].what, What::Folder);
     }

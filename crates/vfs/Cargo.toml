@@ -29,4 +29,5 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 ferro-vfs = { path = ".", features = ["conformance"] }
+serde_json.workspace = true
 tempfile.workspace = true

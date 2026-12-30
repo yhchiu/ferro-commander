@@ -146,6 +146,7 @@ fn arrange(zip: &Zip) -> Result<(Tree, Vec<usize>)> {
         };
         let attributes = entry.external_attributes();
         let mode = (attributes >> 16) & 0o777;
+        let extra = extra(entry, &mut headers).unwrap_or_default();
         let item = Item {
             size: if matches!(content, Content::File(_)) {
                 entry.size()
@@ -153,10 +154,15 @@ fn arrange(zip: &Zip) -> Result<(Tree, Vec<usize>)> {
                 0
             },
             content,
-            modified: modified(entry, &mut headers),
+            modified: extra.modified.or_else(|| rough_time(entry)),
             mode: Some(mode).filter(|mode| *mode != 0 && !is_dos(entry)),
             is_readonly: is_dos(entry) && attributes & 1 != 0,
             is_hidden: is_dos(entry) && attributes & 2 != 0,
+            created: extra.created,
+            accessed: extra.accessed,
+            owner: extra.owner,
+            group: extra.group,
+            attributes: Some(attributes & 0xFFFF).filter(|all| is_dos(entry) && *all != 0),
         };
         places.push(tree.add(&path, item)?);
     }
@@ -164,29 +170,38 @@ fn arrange(zip: &Zip) -> Result<(Tree, Vec<usize>)> {
     Ok((tree, places))
 }
 
-/// The time in the archive proper is local time in some place, so another one is used
-/// if there is any.
-fn modified(entry: &OwnedZipFileEntry, headers: &mut Source) -> Option<i64> {
-    precise_time(entry, headers).ok().flatten().or_else(|| {
-        let time = entry.last_modified()?;
-        let date = civil::Date::new(
-            time.year().try_into().ok()?,
-            time.month().try_into().ok()?,
-            time.day().try_into().ok()?,
-        );
-        let clock = civil::Time::new(
-            time.hour().try_into().ok()?,
-            time.minute().try_into().ok()?,
-            time.second().try_into().ok()?,
-            0,
-        );
-        let time = date.ok()?.to_datetime(clock.ok()?);
-        let time = time.to_zoned(TimeZone::system()).ok()?;
-        Some(time.timestamp().as_millisecond())
-    })
+/// The time in the archive proper. It is local time in some place, so another one is
+/// better if there is any.
+fn rough_time(entry: &OwnedZipFileEntry) -> Option<i64> {
+    let time = entry.last_modified()?;
+    let date = civil::Date::new(
+        time.year().try_into().ok()?,
+        time.month().try_into().ok()?,
+        time.day().try_into().ok()?,
+    );
+    let clock = civil::Time::new(
+        time.hour().try_into().ok()?,
+        time.minute().try_into().ok()?,
+        time.second().try_into().ok()?,
+        0,
+    );
+    let time = date.ok()?.to_datetime(clock.ok()?);
+    let time = time.to_zoned(TimeZone::system()).ok()?;
+    Some(time.timestamp().as_millisecond())
 }
 
-fn precise_time(entry: &OwnedZipFileEntry, headers: &mut Source) -> io::Result<Option<i64>> {
+/// What some programs add to the list of files. The times are milliseconds since the Unix
+/// epoch.
+#[derive(Default)]
+struct Extra {
+    modified: Option<i64>,
+    created: Option<i64>,
+    accessed: Option<i64>,
+    owner: Option<Arc<str>>,
+    group: Option<Arc<str>>,
+}
+
+fn extra(entry: &OwnedZipFileEntry, headers: &mut Source) -> io::Result<Extra> {
     let number = |bytes: &[u8]| {
         bytes
             .iter()
@@ -200,7 +215,7 @@ fn precise_time(entry: &OwnedZipFileEntry, headers: &mut Source) -> io::Result<O
     let mut extra = vec![0; number(&header[30..32]) as usize];
     headers.read_exact(&mut extra)?;
     let mut rest = extra.as_slice();
-    let mut found = None;
+    let mut found = Extra::default();
     while let Some((head, tail)) = rest.split_at_checked(4) {
         let Some((data, tail)) = tail.split_at_checked(number(&head[2..]) as usize) else {
             break;
@@ -210,12 +225,30 @@ fn precise_time(entry: &OwnedZipFileEntry, headers: &mut Source) -> io::Result<O
             // Seconds since 1970, if the first bit says so.
             (0x5455, [flags, time @ ..]) if flags & 1 != 0 && time.len() >= 4 => {
                 let seconds = number(&time[..4]) as u32 as i32;
-                found = found.or(Some(i64::from(seconds) * 1000));
+                found.modified = found.modified.or(Some(i64::from(seconds) * 1000));
             }
             // 100 nanoseconds since 1601.
             (0x000A, [_, _, _, _, 1, 0, 24, 0, time @ ..]) if time.len() >= 8 => {
-                let time = number(&time[..8]) / 10_000;
-                found = time.checked_signed_diff(11_644_473_600_000);
+                let mut times = time.chunks_exact(8).map(|time| {
+                    let time = number(time) / 10_000;
+                    time.checked_signed_diff(11_644_473_600_000)
+                        .filter(|_| time != 0)
+                });
+                found.modified = times.next().flatten();
+                found.accessed = times.next().flatten();
+                found.created = times.next().flatten();
+            }
+            // The numbers of the user and the group, each with its length in front.
+            (0x7875, [1, len, rest @ ..]) => {
+                let Some((user, rest)) = rest.split_at_checked(*len as usize) else {
+                    continue;
+                };
+                let group = rest.split_first();
+                let group = group.and_then(|(len, rest)| rest.get(..*len as usize));
+                let id = |bytes: &[u8]| (bytes.len() <= 8).then(|| number(bytes));
+                let known = |id: u64| Some(id.to_string().into());
+                found.owner = id(user).and_then(known);
+                found.group = group.and_then(id).and_then(known);
             }
             _ => {}
         }

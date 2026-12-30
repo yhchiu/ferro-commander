@@ -32,6 +32,14 @@ impl Place {
         self.folder.child("文件.mem")
     }
 
+    /// What there is to know about the file, except for when it was last read.
+    fn look(&self) -> Entry {
+        Entry {
+            accessed: None,
+            ..LocalFs.stat(&self.file()).unwrap()
+        }
+    }
+
     fn names(&self) -> Vec<String> {
         let entries = LocalFs.list(&self.folder).unwrap();
         entries.into_iter().map(|entry| entry.name).collect()
@@ -116,7 +124,7 @@ fn changes_can_take_effect_together() {
     let place = place();
     let fs = open(place.file(), FileMode::Create).unwrap();
     write(&fs, "/old", b"old").unwrap();
-    let before = LocalFs.stat(&place.file()).unwrap();
+    let before = place.look();
 
     let changes = fs.begin(&Arc::default()).unwrap().unwrap();
     write(&*changes, "/new", b"new").unwrap();
@@ -131,7 +139,7 @@ fn changes_can_take_effect_together() {
         assert_eq!(kind(waiting.join().unwrap()), ErrorKind::Cancelled);
     });
     assert_eq!(fs.list(&VPath::root()).unwrap()[0].name, "old");
-    assert_eq!(LocalFs.stat(&place.file()).unwrap(), before);
+    assert_eq!(place.look(), before);
     changes.sync(&VPath::root()).unwrap();
     assert_eq!(fs.list(&VPath::root()).unwrap()[0].name, "new");
     drop(changes);
@@ -276,7 +284,7 @@ fn new_files_in_an_archive_change_it_only_once() {
     let place = place();
     let outer: Arc<dyn Vfs> = Arc::new(open(place.file(), FileMode::Create).unwrap());
     write(&*outer, "/old", b"old").unwrap();
-    let before = LocalFs.stat(&place.file()).unwrap();
+    let before = place.look();
     let begin = |name| {
         let mut new = NewFile::create(outer.clone(), VPath::new(name), None).unwrap();
         new.write_all(b"data").unwrap();
@@ -286,7 +294,7 @@ fn new_files_in_an_archive_change_it_only_once() {
     drop(begin("/given up"));
     let refused = begin("/old").finish(false);
     assert_eq!(kind(refused), ErrorKind::AlreadyExists);
-    assert_eq!(LocalFs.stat(&place.file()).unwrap(), before);
+    assert_eq!(place.look(), before);
     begin("/old").finish(true).unwrap();
     begin("/new").finish(false).unwrap();
     assert_eq!(read(&*outer, "/old"), b"data");

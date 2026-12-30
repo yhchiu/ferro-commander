@@ -93,6 +93,8 @@ fn header(kind: EntryType, size: usize) -> Header {
     header.set_size(size as u64);
     header.set_mode(0o640);
     header.set_mtime(TIME);
+    header.set_uid(1000);
+    header.set_gid(100);
     header
 }
 
@@ -149,6 +151,8 @@ fn sample_7z(is_solid: bool, password: Option<&str>, has_hidden_names: bool) -> 
         };
         entry.has_last_modified_date = true;
         entry.last_modified_date = ((TIME + 11_644_473_600) * 10_000_000).into();
+        entry.has_creation_date = true;
+        entry.creation_date = ((TIME + 11_644_473_600 - 60) * 10_000_000).into();
         entry.has_windows_attributes = true;
         entry.windows_attributes = 0o640 << 16 | 0x8000;
         match contents.filter(|contents| !contents.is_empty()) {
@@ -195,9 +199,68 @@ fn every_type_keeps_the_promises_of_the_trait() {
                     let expected = (Some(TIME as i64 * 1000), Some(0o640));
                     assert_eq!((entry.modified, entry.mode), expected);
                 }
+                let created = (ending == "7z").then_some((TIME as i64 - 60) * 1000);
+                assert_eq!((entry.created, entry.accessed), (created, None));
+                let owner = ending.starts_with("tar").then_some("1000");
+                assert_eq!(entry.owner.as_deref(), owner, "{ending}");
+                // Those of Unix have permissions instead.
+                assert_eq!(entry.attributes, None);
             });
         }
     });
+}
+
+#[test]
+fn details_in_the_list_of_a_zip_archive_are_read() {
+    /// All three times as Windows writes them, a second apart.
+    fn times() -> Vec<u8> {
+        let mut extra = vec![0, 0, 0, 0, 1, 0, 24, 0];
+        for later in 0..3 {
+            let time = (TIME + later + 11_644_473_600) * 10_000_000;
+            extra.extend(time.to_le_bytes());
+        }
+        extra
+    }
+    let owners = [1, 4, 0xE8, 3, 0, 0, 2, 0x64, 0];
+    let add = |system, extra: &[(u16, &[u8])]| {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut options = zip::write::SimpleFileOptions::default()
+            .system(system)
+            .into_full_options();
+        for (number, data) in extra {
+            options.add_extra_field(*number, data, true).unwrap();
+        }
+        zip.start_file("a", options).unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let place = Place::new();
+    let stat = |data: &[u8]| {
+        let fs = place.open("a.zip", data).unwrap();
+        fs.stat(&VPath::new("a")).unwrap()
+    };
+
+    let mut data = add(zip::System::Dos, &[(0x000A, &times())]);
+    // The attributes are 38 bytes after the beginning of the record.
+    let record = data.windows(4).rposition(|bytes| bytes == b"PK\x01\x02");
+    let record = record.unwrap();
+    data[record + 38..record + 42].copy_from_slice(&0x23_u32.to_le_bytes());
+    let entry = stat(&data);
+    let time = TIME as i64 * 1000;
+    assert_eq!(entry.modified, Some(time));
+    assert_eq!(entry.accessed, Some(time + 1000));
+    assert_eq!(entry.created, Some(time + 2000));
+    assert_eq!((entry.attributes, entry.mode), (Some(0x23), None));
+    assert!(entry.hidden && entry.readonly);
+    assert_eq!((entry.owner, entry.group), (None, None));
+
+    let entry = stat(&add(zip::System::Unix, &[(0x7875, &owners)]));
+    assert_eq!(entry.owner.as_deref(), Some("1000"));
+    assert_eq!(entry.group.as_deref(), Some("100"));
+    assert_eq!((entry.attributes, entry.created), (None, None));
+    // Lengths that are not true.
+    for damaged in [&owners[..3], &[1], &[1, 9], &[1, 200, 1], &[1, 1, 5, 3, 1]] {
+        stat(&add(zip::System::Unix, &[(0x7875, damaged)]));
+    }
 }
 
 #[test]

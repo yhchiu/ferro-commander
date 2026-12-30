@@ -2,6 +2,7 @@
 
 use ferro_plugin::vfs::{Entry, ErrorKind, Kind, Result, VPath, VfsError};
 use indexmap::IndexMap;
+use std::sync::Arc;
 
 /// Links that are followed at most, in case that they lead in a circle.
 const LINKS: u32 = 40;
@@ -34,6 +35,14 @@ pub struct Item {
     pub mode: Option<u32>,
     pub is_hidden: bool,
     pub is_readonly: bool,
+    /// These two are milliseconds since the Unix epoch as well.
+    pub created: Option<i64>,
+    pub accessed: Option<i64>,
+    /// Names, or numbers if there are no names.
+    pub owner: Option<Arc<str>>,
+    pub group: Option<Arc<str>>,
+    /// Those of Windows.
+    pub attributes: Option<u32>,
 }
 
 #[derive(Default)]
@@ -265,6 +274,11 @@ impl Tree {
             hidden: item.is_hidden || entry.hidden,
             readonly: item.is_readonly,
             link_target,
+            created: item.created,
+            accessed: item.accessed,
+            owner: item.owner.clone(),
+            group: item.group.clone(),
+            attributes: item.attributes,
             ..entry
         }
     }

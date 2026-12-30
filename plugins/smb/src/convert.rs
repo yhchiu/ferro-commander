@@ -82,6 +82,7 @@ pub struct Item {
     pub name: String,
     pub size: u64,
     pub modified: FileTime,
+    pub created: FileTime,
     pub attributes: FileAttributes,
     pub is_directory: bool,
     pub is_link: bool,
@@ -102,6 +103,8 @@ impl From<Item> for Entry {
             hidden: entry.hidden || item.attributes.is_hidden(),
             // On folders Windows uses the attribute for something else.
             readonly: !item.is_directory && item.attributes.is_readonly(),
+            created: to_millis(item.created),
+            attributes: Some(item.attributes.0),
             ..entry
         }
     }

@@ -11,7 +11,7 @@ const OWNCLOUD: &str = "http://owncloud.org/ns";
 /// Asks for everything that is shown in a list.
 pub const LIST: &str = concat!(
     r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop>"#,
-    "<d:resourcetype/><d:getcontentlength/><d:getlastmodified/>",
+    "<d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:creationdate/>",
     "</d:prop></d:propfind>"
 );
 /// Asks for what the server can do.
@@ -39,6 +39,7 @@ pub struct Item {
     pub is_folder: bool,
     size: u64,
     modified: Option<i64>,
+    created: Option<i64>,
     pub quota_available: Option<i64>,
     pub quota_used: Option<i64>,
     pub is_owncloud: bool,
@@ -63,6 +64,7 @@ impl Item {
         Entry {
             size: self.size,
             modified: self.modified,
+            created: self.created,
             ..Entry::new(name, kind)
         }
     }
@@ -149,6 +151,7 @@ pub fn items(text: &str) -> Result<Vec<Item>, roxmltree::Error> {
                     }
                     (Some(DAV), "getcontentlength") => item.size = text.parse().unwrap_or(0),
                     (Some(DAV), "getlastmodified") => item.modified = milliseconds(text),
+                    (Some(DAV), "creationdate") => item.created = created(text),
                     (Some(DAV), "quota-available-bytes") => {
                         item.quota_available = text.parse().ok()
                     }
@@ -181,6 +184,13 @@ fn milliseconds(date: &str) -> Option<i64> {
     let time = httpdate::parse_http_date(date).ok()?;
     let since = time.duration_since(UNIX_EPOCH).ok()?;
     since.as_millis().try_into().ok()
+}
+
+/// This date has another format than the one of the last change. Nextcloud sends the
+/// beginning of 1970 if it does not know.
+fn created(date: &str) -> Option<i64> {
+    let time: jiff::Timestamp = date.parse().ok()?;
+    Some(time.as_millisecond()).filter(|time| *time != 0)
 }
 
 /// The reason that servers with SabreDAV give, such as Nextcloud.
@@ -224,7 +234,22 @@ mod tests {
             (&*entry.name, entry.kind, entry.size),
             ("中#.txt", Kind::File, 42)
         );
-        assert_eq!(entry.modified, None);
+        assert_eq!((entry.modified, entry.created), (None, None));
+    }
+
+    #[test]
+    fn dates_of_creation_have_their_own_format() {
+        assert_eq!(created("1994-11-06T08:49:37Z"), Some(784_111_777_000));
+        let elsewhere = created("1994-11-06T00:49:37-08:00");
+        assert_eq!(elsewhere, Some(784_111_777_000));
+        assert_eq!(created("1970-01-01T00:00:00+00:00"), None);
+        assert_eq!(created("Sun, 06 Nov 1994 08:49:37 GMT"), None);
+        let text = APACHE.replace(
+            "<lp1:resourcetype/>",
+            "<lp1:creationdate>1994-11-06T08:49:37Z</lp1:creationdate><lp1:resourcetype/>",
+        );
+        let (_, items) = split(super::items(&text).unwrap());
+        assert_eq!(items[0].entry(None).created, Some(784_111_777_000));
     }
 
     #[test]

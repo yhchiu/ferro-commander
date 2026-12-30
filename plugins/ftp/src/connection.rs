@@ -1,6 +1,6 @@
 //! One logged-in connection to a server.
 
-use crate::{encoding::NameEncoding, listing::with_mode, tls::Tls};
+use crate::{encoding::NameEncoding, listing::with_more, tls::Tls};
 use ferro_net::proxy::{self, Proxy};
 use ferro_plugin::vfs::{ErrorKind, Result, VfsError};
 use std::{collections::HashSet, net::TcpStream, time::Duration};
@@ -127,7 +127,7 @@ impl Connection {
         let facts = features
             .iter()
             .find(|(name, _)| name.trim().eq_ignore_ascii_case("MLST"));
-        if let Some(facts) = facts.and_then(|(_, facts)| with_mode(facts.as_deref()?)) {
+        if let Some(facts) = facts.and_then(|(_, facts)| with_more(facts.as_deref()?)) {
             let _ = ftp.opts("MLST", Some(facts));
         }
         let features: HashSet<String> = features

@@ -118,6 +118,7 @@ impl Vfs for SmbFs {
                     name: entry.name,
                     size: entry.size,
                     modified: entry.modified,
+                    created: entry.created,
                     attributes: entry.attributes,
                     is_directory: entry.is_directory,
                 })
@@ -141,6 +142,7 @@ impl Vfs for SmbFs {
             name: name.to_owned(),
             size: info.size,
             modified: info.modified,
+            created: info.created,
             attributes: info.attributes,
             is_directory: info.is_directory,
             is_link: info.is_link(),

@@ -48,6 +48,23 @@ fn ordinary_share() {
 
 #[test]
 #[ignore = "needs servers"]
+fn the_time_of_creation_and_attributes_come_with_a_list() {
+    let fs = connect(&TESTER).unwrap();
+    let folder = VPath::new("/files/smb-details");
+    fs.create_dir(&folder).unwrap();
+    let entries = fs.list(&VPath::new("/files")).unwrap();
+    let entry = entries.iter().find(|entry| entry.name == "smb-details");
+    let entry = entry.unwrap();
+    println!("{entry:?}");
+    assert!(entry.created.unwrap().abs_diff(entry.modified.unwrap()) < 60_000);
+    // It is a folder for Windows as well.
+    assert_eq!(entry.attributes.unwrap() & 0x10, 0x10);
+    assert_eq!((entry.owner.clone(), entry.accessed), (None, None));
+    fs.remove_dir(&folder).unwrap();
+}
+
+#[test]
+#[ignore = "needs servers"]
 fn encrypted_share() {
     check_share("encrypted", "smb-encrypted");
 }

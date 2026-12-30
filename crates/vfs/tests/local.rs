@@ -2,6 +2,7 @@ use ferro_vfs::*;
 use std::{
     io::{Read, Write},
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 fn setup() -> (tempfile::TempDir, VPath) {
@@ -73,6 +74,27 @@ fn listing_describes_entries() {
 }
 
 #[test]
+fn times_come_with_a_list() {
+    let (_dir, root) = setup();
+    let now = |time: SystemTime| time.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+    let before = now(SystemTime::now()) - 5000;
+    write(&root.child("a"), WriteMode::CreateNew, b"x").unwrap();
+    let change = MetaChange {
+        modified: Some(1_000_000_000_000),
+        ..MetaChange::default()
+    };
+    LocalFs.set_meta(&root.child("a"), &change).unwrap();
+    let entry = &LocalFs.list(&root).unwrap()[0];
+    assert_eq!(entry.modified, change.modified);
+    // Neither of them follows the time of the last change, except for the first one in Wine.
+    let is_new = |time: i64| (before..before + 60_000).contains(&time);
+    assert!(is_new(entry.accessed.unwrap()), "{entry:?}");
+    let is_possible = |time| is_new(time) || cfg!(windows) && Some(time) == change.modified;
+    assert!(entry.created.is_none_or(is_possible), "{entry:?}");
+    assert!(cfg!(unix) || entry.created.is_some(), "{entry:?}");
+}
+
+#[test]
 fn rename_refuses_to_overwrite_unless_asked() {
     let (_guard, dir) = setup();
     let (a, b) = (dir.child("a"), dir.child("b"));
@@ -139,6 +161,33 @@ mod unix {
             std::fs::read(guard.path().join("中文.txt")).unwrap(),
             b"data"
         );
+    }
+
+    #[test]
+    fn owners_have_names() {
+        use std::os::unix::fs::MetadataExt;
+        let (guard, dir) = setup();
+        std::fs::write(guard.path().join("a"), b"x").unwrap();
+        let entry = &LocalFs.list(&dir).unwrap()[0];
+        // A program that everybody has gives the names as well.
+        let expected = |option| {
+            let output = std::process::Command::new("id").arg(option).output();
+            String::from_utf8(output.unwrap().stdout).unwrap()
+        };
+        assert_eq!(entry.owner.as_deref(), Some(expected("-un").trim()));
+        let id = std::fs::metadata(guard.path().join("a")).unwrap().gid();
+        if expected("-g").trim() == id.to_string() {
+            assert_eq!(entry.group.as_deref(), Some(expected("-gn").trim()));
+        }
+        assert_eq!(entry.attributes, None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn not_every_drive_keeps_the_time_of_creation() {
+        let entry = LocalFs.stat(&VPath::new("/proc/version")).unwrap();
+        assert_eq!(entry.created, None);
+        assert_eq!(entry.owner.as_deref(), Some("root"));
     }
 
     #[test]

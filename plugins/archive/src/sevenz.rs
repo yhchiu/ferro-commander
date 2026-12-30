@@ -241,15 +241,22 @@ pub fn open(file: File, request: &FileRequest, user: &dyn User) -> Result<Listin
             Content::File(index)
         };
         let is_file = matches!(content, Content::File(_));
-        let time = u64::from(entry.last_modified_date) / 10_000;
-        let time = time.checked_signed_diff(11_644_473_600_000);
+        let time = |time, is_there: bool| {
+            let time = u64::from(time) / 10_000;
+            let time = time.checked_signed_diff(11_644_473_600_000);
+            time.filter(|_| is_there)
+        };
         let item = Item {
             size: if is_file { place.size } else { 0 },
             content,
-            modified: time.filter(|_| entry.has_last_modified_date),
+            modified: time(entry.last_modified_date, entry.has_last_modified_date),
             mode: mode.map(|mode| mode & 0o777),
             is_readonly: mode.is_none() && attributes & 1 != 0,
             is_hidden: attributes & 2 != 0,
+            created: time(entry.creation_date, entry.has_creation_date),
+            accessed: time(entry.access_date, entry.has_access_date),
+            attributes: Some(attributes).filter(|all| mode.is_none() && *all != 0),
+            ..Item::default()
         };
         tree.add(&entry.name, item)?;
     }

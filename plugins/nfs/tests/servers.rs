@@ -77,6 +77,20 @@ fn names(fs: &dyn Vfs, dir: &str) -> Vec<String> {
 
 #[test]
 #[ignore = "needs servers"]
+fn owners_and_the_last_access_come_with_a_list() {
+    in_folder("details", |fs, folder| {
+        let file = folder.child("a");
+        write(fs, &file, WriteMode::CreateNew, b"x").unwrap();
+        let entry = fs.list(folder).unwrap().remove(0);
+        println!("{entry:?}");
+        assert!(entry.owner.is_some() && entry.group.is_some(), "{entry:?}");
+        assert!(entry.accessed.unwrap().abs_diff(entry.modified.unwrap()) < 60_000);
+        fs.remove_file(&file).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "needs servers"]
 fn every_version_keeps_the_promises() {
     in_folder("promises", conformance::check);
 }

@@ -1,3 +1,4 @@
+use super::to_millis;
 use crate::{Caps, Entry, ErrorKind, Kind, ReadStream, Result, Space, VPath, VfsError, names};
 use std::{
     borrow::Cow,
@@ -10,6 +11,7 @@ use std::{
         io::AsRawHandle,
     },
     path::{Component, Path, PathBuf, Prefix},
+    sync::Arc,
     time::SystemTime,
 };
 use windows_sys::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD;
@@ -163,6 +165,31 @@ pub fn is_hidden(_name: &str, meta: &Metadata) -> bool {
 
 pub fn mode(_meta: &Metadata) -> Option<u32> {
     None
+}
+
+/// Drives that do not keep a time have zero there.
+pub fn created(meta: &Metadata) -> Option<i64> {
+    let time = meta.created().ok().filter(|_| meta.creation_time() != 0);
+    time.map(to_millis)
+}
+
+pub fn accessed(meta: &Metadata) -> Option<i64> {
+    let time = meta.accessed().ok();
+    time.filter(|_| meta.last_access_time() != 0).map(to_millis)
+}
+
+pub fn attributes(meta: &Metadata) -> Option<u32> {
+    Some(meta.file_attributes())
+}
+
+/// The owner does not come with a list, and asking for it takes longer than everything else.
+#[derive(Default)]
+pub struct Owners {}
+
+impl Owners {
+    pub fn of(&mut self, _meta: &Metadata) -> [Option<Arc<str>>; 2] {
+        [None, None]
+    }
 }
 
 pub fn is_online_only(meta: &Metadata) -> bool {
@@ -441,6 +468,7 @@ impl Read for Uncached {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{LocalFs, Vfs as _};
     use std::os::windows::ffi::OsStringExt;
 
     #[test]
@@ -523,6 +551,21 @@ mod tests {
             (denied.kind, denied.detail),
             (ErrorKind::PermissionDenied, None)
         );
+    }
+
+    #[test]
+    fn attributes_come_with_a_list() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a"), b"x").unwrap();
+        let entry = &LocalFs.list(&from_native(dir.path())).unwrap()[0];
+        let attributes = entry.attributes.unwrap();
+        assert_ne!(attributes, 0);
+        assert_eq!(attributes & FILE_ATTRIBUTE_DIRECTORY, 0);
+        assert_eq!(
+            (entry.owner.as_deref(), entry.group.as_deref()),
+            (None, None)
+        );
+        assert!(entry.created.is_some() && entry.accessed.is_some());
     }
 
     #[test]

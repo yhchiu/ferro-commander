@@ -1,5 +1,7 @@
+use super::to_millis;
 use crate::{Caps, Entry, ErrorKind, ReadStream, Result, Space, VPath, VfsError, names};
 use std::{
+    collections::BTreeMap,
     ffi::{CStr, CString},
     fs::{self, File, Metadata},
     io,
@@ -8,6 +10,8 @@ use std::{
         fs::{MetadataExt, PermissionsExt},
     },
     path::{Path, PathBuf},
+    ptr,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -45,6 +49,91 @@ pub fn is_hidden(name: &str, _meta: &Metadata) -> bool {
 
 pub fn mode(meta: &Metadata) -> Option<u32> {
     Some(meta.mode() & 0o7777)
+}
+
+/// Not every drive keeps this.
+pub fn created(meta: &Metadata) -> Option<i64> {
+    meta.created().ok().map(to_millis)
+}
+
+pub fn accessed(meta: &Metadata) -> Option<i64> {
+    meta.accessed().ok().map(to_millis)
+}
+
+pub fn attributes(_meta: &Metadata) -> Option<u32> {
+    None
+}
+
+/// The names of users and groups. Each of them is asked for only once, since the answer
+/// can come from a server.
+#[derive(Default)]
+pub struct Owners {
+    users: BTreeMap<u32, Arc<str>>,
+    groups: BTreeMap<u32, Arc<str>>,
+}
+
+impl Owners {
+    /// The user and the group.
+    pub fn of(&mut self, meta: &Metadata) -> [Option<Arc<str>>; 2] {
+        let (user, group) = (meta.uid(), meta.gid());
+        let known = |name: Option<String>, id: u32| name.unwrap_or_else(|| id.to_string()).into();
+        let user = self.users.entry(user);
+        let user = user.or_insert_with_key(|id| known(user_name(*id), *id));
+        let group = self.groups.entry(group);
+        let group = group.or_insert_with_key(|id| known(group_name(*id), *id));
+        [Some(user.clone()), Some(group.clone())]
+    }
+}
+
+/// `None` if the system does not know the user, or nobody answers.
+fn user_name(id: u32) -> Option<String> {
+    // SAFETY: an empty record is fine, since the function fills it in.
+    let mut record: libc::passwd = unsafe { std::mem::zeroed() };
+    with_space(|space| {
+        let mut found = ptr::null_mut();
+        // SAFETY: all pointers are valid, and the length is that of the space.
+        let code = unsafe {
+            let (start, len) = (space.as_mut_ptr().cast(), space.len());
+            libc::getpwuid_r(id, &mut record, start, len, &mut found)
+        };
+        // SAFETY: if something was found, the name is in the space and ends with a zero.
+        let name = || unsafe { CStr::from_ptr((*found).pw_name) };
+        (
+            code,
+            (!found.is_null()).then(|| name().to_string_lossy().into_owned()),
+        )
+    })
+}
+
+fn group_name(id: u32) -> Option<String> {
+    // SAFETY: an empty record is fine, since the function fills it in.
+    let mut record: libc::group = unsafe { std::mem::zeroed() };
+    with_space(|space| {
+        let mut found = ptr::null_mut();
+        // SAFETY: all pointers are valid, and the length is that of the space.
+        let code = unsafe {
+            let (start, len) = (space.as_mut_ptr().cast(), space.len());
+            libc::getgrgid_r(id, &mut record, start, len, &mut found)
+        };
+        // SAFETY: if something was found, the name is in the space and ends with a zero.
+        let name = || unsafe { CStr::from_ptr((*found).gr_name) };
+        (
+            code,
+            (!found.is_null()).then(|| name().to_string_lossy().into_owned()),
+        )
+    })
+}
+
+/// Gives more and more space to `ask` until the answer fits. A group with thousands of
+/// members needs a lot.
+fn with_space(mut ask: impl FnMut(&mut [u8]) -> (i32, Option<String>)) -> Option<String> {
+    let mut space = vec![0; 1024];
+    loop {
+        match ask(&mut space) {
+            (libc::ERANGE, _) if space.len() < 1 << 24 => space.resize(space.len() * 4, 0),
+            (_, name) => return name,
+        }
+    }
 }
 
 /// Nothing tells on these systems.
@@ -283,4 +372,42 @@ pub fn open_uncached(path: &Path) -> Result<ReadStream> {
         }
     }
     Ok(Box::new(file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owners_without_a_name_are_numbers() {
+        assert_eq!(user_name(0).as_deref(), Some("root"));
+        assert!(group_name(0).is_some());
+        // Nobody has these, not even a user that an answer of a server made up.
+        assert_eq!(user_name(3_999_999_999), None);
+        assert_eq!(group_name(3_999_999_999), None);
+        let mut owners = Owners::default();
+        let meta = fs::metadata("/").unwrap();
+        let [user, _] = owners.of(&meta);
+        assert_eq!(user.as_deref(), Some("root"));
+        // The second time, nobody is asked.
+        owners.users.insert(0, "somebody".into());
+        let [user, _] = owners.of(&meta);
+        assert_eq!(user.as_deref(), Some("somebody"));
+    }
+
+    #[test]
+    fn answers_get_as_much_space_as_they_need() {
+        let mut lengths = Vec::new();
+        let name = with_space(|space| {
+            lengths.push(space.len());
+            match space.len() > 5000 {
+                true => (0, Some("many".to_owned())),
+                false => (libc::ERANGE, None),
+            }
+        });
+        assert_eq!(name.as_deref(), Some("many"));
+        assert_eq!(lengths, [1024, 4096, 16_384]);
+        assert_eq!(with_space(|_| (libc::ERANGE, None)), None);
+        assert_eq!(with_space(|_| (libc::EIO, None)), None);
+    }
 }
