@@ -34,6 +34,7 @@ As of 1.9.2.
 | Double clicks that open files in the viewer | Missing. They always start the program of the system | [18](issues/18-opening-in-the-viewer.md) |
 | Two columns when synchronising folders | Missing. There is one column for the names of both sides | [19](issues/19-both-sides-of-synchronising.md) |
 | Writing a list of files | Missing. Names and paths can only be copied | [20](issues/20-lists-of-files.md) |
+| Long menus in small windows | Four menus are cut off and cannot scroll | [21](issues/21-long-menus.md) |
 
 Tickets 04 to 06 need 03, 06 needs 05, 10 needs 09, and 14 needs 13. The others can be done in
 any order.
@@ -110,5 +111,10 @@ Looked up in its source, commit `5fdd7d6`.
   1.1 : 1. In folders with many files the handle also needs a smallest length, or it is a dot.
   The same change was tried on the pages for synchronising and renaming, and all three bars can
   be seen there in both themes
+- **All other places that scroll.** They were looked up in the source. The lists, pages, dialogs
+  and menus take the look of their bars from the theme, and nothing changes it later. Only the
+  viewer and the comparison draw their own
+- **Menus without a scroll bar.** In a window of 900 × 600 points, the menu *Go* for new buttons
+  of the toolbar would need 791 points, 30 saved rules 963 and 30 hidden folders 1043
 - **The line for the file.** One line for everything was tried in the usual window. The name
   had no room at all, and the size was cut
