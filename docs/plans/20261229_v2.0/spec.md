@@ -18,10 +18,11 @@ As of 1.9.2.
 | Colours for kinds of files | Partly. Icons have fixed colours, names have none | [07](issues/07-colours-of-files.md) |
 | Own colours of the interface | Missing. There is a light and a dark theme | [08](issues/08-colours-of-the-interface.md) |
 | Never showing some files | Partly. Only hidden files can be left out | [09](issues/09-files-to-ignore.md) |
+| Folders and archives with a million files | They work, but need 568 MiB, and 785 MiB while they are copied | [10](issues/10-smaller-lists.md) |
 
 Tickets 01 to 03 need what lists learn about files in
 [v1.9.3](../20261230_v1.9.3/issues/03-more-about-files.md). 02 and 03 need 01, and 06 needs 05.
-The others can be done in any order.
+Ticket 10 changes how lists are kept, so it comes first. The others can be done in any order.
 
 ## Decisions
 
