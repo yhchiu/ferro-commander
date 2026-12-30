@@ -65,10 +65,10 @@ fn menu(window: &Window) -> Vec<String> {
     let rows = rows.take_while(|line| !line.contains(" New connection…"));
     let names = rows.filter_map(|line| {
         let name = line.strip_prefix("Button ");
-        // Entries have a symbol first, and what is there to say about them comes last.
+        // Entries have a symbol first, and the place comes last: “/folder” or “C:\folder”.
         let name = name.and_then(|name| name.split_once(' ')).map(|(_, name)| {
-            let name = name.trim_start();
-            name.split_once(" /").map_or(name, |(name, _)| name)
+            let place = name.find(" /").or(name.find(":\\").map(|colon| colon - 2));
+            &name[..place.unwrap_or(name.len())]
         });
         name.or(line.strip_prefix("Label "))
     });
@@ -243,10 +243,11 @@ fn the_beginning_of_a_long_path_stays() {
         window.press(Key::Escape);
     }
     window.resize([1184.0, 500.0]);
-    let more = window.place_of("More folders");
+    // The other pane has one too if the folder for the test is deep.
+    let more = window.places_of("More folders")[0];
     let arrow = window.places_of("Other places")[0];
     assert!(arrow.right() <= more.left(), "{arrow} {more}");
-    window.click("More folders");
+    window.click_at(more.center());
     window.click("one folder");
     assert_eq!(window.names(0), ["another folder"]);
 }
