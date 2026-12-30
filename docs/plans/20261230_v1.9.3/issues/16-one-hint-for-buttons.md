@@ -3,7 +3,7 @@
 Folders and programs in the toolbar have two hints below each other, one with the name and one
 with the path.
 
-- There is one hint in one line: `rlogg (z:\tool\rlogg.exe)`. Programs show their whole command
+- There is one hint in one line: `Notes (C:\Tools\notes.exe)`. Programs show their whole command
   line, because two buttons can differ only in that
 - If the name is the path, it is there once
 - What does not fit into the window is shortened in the middle, so that the name and the end of
