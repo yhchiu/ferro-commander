@@ -320,12 +320,14 @@ fn tab_menu(ui: &mut Ui, side: usize, index: usize, pane: &Pane, acts: &mut Vec<
 
 /// The favourites, to show one of them in the active tab, which is this one.
 fn favorites(ui: &mut Ui, side: usize, tab: &Tab, shared: &Shared, acts: &mut Vec<Act>) {
-    use super::bars::{entry, long_menu};
+    use super::bars::{entry, long_menu_above};
+    /// For the last entry and the line above it.
+    const REST: f32 = 44.0;
     /// More letters would make the menu too wide.
     const MOST: usize = 40;
     ui.spacing_mut().item_spacing.y = 2.0;
     let here = tab.visit();
-    long_menu(ui, |ui| {
+    long_menu_above(ui, REST, |ui| {
         let mut is_empty = true;
         for favorite in &shared.settings.favorites {
             let Some(words) = favorite.words(shared.network) else {
@@ -627,11 +629,13 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
         let mut ui = ui.new_child(UiBuilder::new().max_rect(place(left, 24.0)).id_salt("more"));
         let more = icon_button(&mut ui, icon::DOTS_THREE, t().more_folders, 24.0);
         egui::Popup::menu(&more).show(|ui| {
-            for (text, place) in parts[..first].iter().rev() {
-                if ui.button(text).clicked() {
-                    acts.push(Act::GoToPlace(side, place.clone()));
+            super::bars::long_menu(ui, |ui| {
+                for (text, place) in parts[..first].iter().rev() {
+                    if ui.button(text).clicked() {
+                        acts.push(Act::GoToPlace(side, place.clone()));
+                    }
                 }
-            }
+            });
         });
         left += 24.0;
     }

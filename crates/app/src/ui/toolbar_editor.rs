@@ -50,7 +50,9 @@ pub fn show(ui: &mut Ui, id: Id, settings: &mut Settings, here: Option<&str>) {
     ui.horizontal(|ui| {
         let add = ui.button(format!("{}  {}", icon::PLUS, t().add_button));
         Popup::menu(&add).show(|ui| {
-            if let Some(item) = add_menu(ui, here) {
+            let mut added = None;
+            bars::long_menu(ui, |ui| added = add_menu(ui, here));
+            if let Some(item) = added {
                 // Behind the chosen one, or at the end
                 let at = state.chosen.map_or(items.len(), |chosen| chosen + 1);
                 items.insert(at.min(items.len()), item);
@@ -109,9 +111,12 @@ fn add_menu(ui: &mut Ui, here: Option<&str>) -> Option<Item> {
     for (symbol, title, commands) in bars::menus() {
         let label = (RichText::new(symbol).size(16.0), format!(" {title}"));
         ui.menu_button(label, |ui| {
-            for &command in commands.iter().flatten() {
-                added = add_command(ui, command).or(added.take());
-            }
+            bars::long_menu(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for &command in commands.iter().flatten() {
+                    added = add_command(ui, command).or(added.take());
+                }
+            });
         });
     }
     for command in bars::PROGRAM {
@@ -466,20 +471,22 @@ fn choose_icon(ui: &mut Ui, chosen: &mut String, usual: &'static str, shown: &'s
         let label = (RichText::new(shown).size(18.0), t().choose_icon);
         let button = ui.add(Button::new(label));
         Popup::menu(&button).show(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(2.0);
-            if bars::entry(ui, usual, t().usual_icon, "").clicked() {
-                chosen.clear();
-            }
-            for icons in ICONS.chunks(PER_ROW) {
-                ui.horizontal(|ui| {
-                    for (name, symbol) in icons {
-                        if icon_button(ui, symbol, name, 32.0).clicked() {
-                            *chosen = (*name).to_owned();
-                            ui.close();
+            bars::long_menu(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(2.0);
+                if bars::entry(ui, usual, t().usual_icon, "").clicked() {
+                    chosen.clear();
+                }
+                for icons in ICONS.chunks(PER_ROW) {
+                    ui.horizontal(|ui| {
+                        for (name, symbol) in icons {
+                            if icon_button(ui, symbol, name, 32.0).clicked() {
+                                *chosen = (*name).to_owned();
+                                ui.close();
+                            }
                         }
-                    }
-                });
-            }
+                    });
+                }
+            });
         });
     });
 }

@@ -1,6 +1,6 @@
 //! The bars above and below the panes, and the menus.
 
-use super::{icon_button, line};
+use super::{dialogs::follow_focus, icon_button, line};
 use crate::{
     app::{Act, PaneMenu},
     i18n::t,
@@ -8,8 +8,8 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, Button, CornerRadius, FontId, Rect, Response, RichText, ScrollArea, Sense, Ui,
-    WidgetInfo, WidgetType, vec2,
+    Align, Button, CornerRadius, FontId, Rect, Response, RichText, ScrollArea, Sense, TextWrapMode,
+    Ui, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 
@@ -89,10 +89,22 @@ pub fn menu_items(ui: &mut Ui, menu: PaneMenu, acts: &mut Vec<Act>) {
 
 /// Long menus do not fit into small windows.
 pub fn long_menu(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    long_menu_above(ui, 0.0, content);
+}
+
+/// The same if something with this height stays in sight below it.
+pub fn long_menu_above(ui: &mut Ui, rest: f32, content: impl FnOnce(&mut Ui)) {
     let height = ui.ctx().content_rect().height() - 32.0;
     // Menus have a smaller limit of their own.
     ui.set_max_height(height);
-    ScrollArea::vertical().max_height(height).show(ui, content);
+    // The bar takes room, but does not break names in two.
+    ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+    let id = ui.id().with("long menu");
+    let area = ScrollArea::vertical().max_height(height - rest);
+    area.show(ui, |ui| {
+        content(ui);
+        follow_focus(ui, id);
+    });
 }
 
 fn items(ui: &mut Ui, items: Items, acts: &mut Vec<Act>) {
@@ -240,15 +252,17 @@ pub const PROGRAM: [Command; 4] = [
 ];
 
 pub fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
-    ui.spacing_mut().item_spacing.y = 2.0;
-    for (symbol, title, entries) in menus() {
-        let label = (RichText::new(symbol).size(16.0), format!(" {title}"));
-        ui.menu_button(label, |ui| long_menu(ui, |ui| items(ui, entries, acts)));
-    }
-    ui.separator();
-    for command in PROGRAM {
-        command_item(ui, command, acts);
-    }
+    long_menu(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (symbol, title, entries) in menus() {
+            let label = (RichText::new(symbol).size(16.0), format!(" {title}"));
+            ui.menu_button(label, |ui| long_menu(ui, |ui| items(ui, entries, acts)));
+        }
+        ui.separator();
+        for command in PROGRAM {
+            command_item(ui, command, acts);
+        }
+    });
 }
 
 /// Name of a command and its keys.

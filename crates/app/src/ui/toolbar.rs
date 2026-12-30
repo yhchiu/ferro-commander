@@ -58,10 +58,12 @@ pub fn show(ui: &mut Ui, shared: &Shared, acts: &mut Vec<Act>) {
         if count < items.len() {
             let more = icon_button_at(ui, icon::CARET_DOUBLE_RIGHT, t().more, BUTTON, false);
             Popup::menu(&more).show(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for item in &items[count..] {
-                    entry(ui, item, acts);
-                }
+                bars::long_menu(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for item in &items[count..] {
+                        entry(ui, item, acts);
+                    }
+                });
             });
         }
     });

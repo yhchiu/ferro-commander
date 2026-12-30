@@ -324,7 +324,7 @@ where
 }
 
 /// Brings into sight what gets the keyboard next, such as with the Tab key.
-fn follow_focus(ui: &mut Ui, id: Id) {
+pub fn follow_focus(ui: &mut Ui, id: Id) {
     let id = id.with("focused");
     let is_here = |focused: Id| {
         let ctx = ui.ctx();

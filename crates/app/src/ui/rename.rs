@@ -1,7 +1,12 @@
 //! Renames many files by a rule, showing the result beforehand.
 
 use super::{
-    Page, bars::close_button, complaint, dialogs::field, dropdown, fields, files::file_icon,
+    Page,
+    bars::{self, close_button},
+    complaint,
+    dialogs::field,
+    dropdown, fields,
+    files::file_icon,
     icon_button, line, note, primary_button,
 };
 use crate::{
@@ -189,28 +194,32 @@ impl RenamePage {
     /// The saved rules, and a way to save this one.
     fn rules(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         const WIDTH: f32 = 288.0;
+        /// For the field and the button below the rules.
+        const REST: f32 = 110.0;
         ui.set_width(WIDTH);
         ui.spacing_mut().item_spacing.y = 4.0;
         let mut removed = None;
-        for (index, saved) in self.saved.iter().enumerate() {
-            ui.horizontal(|ui| {
-                let width = WIDTH - 28.0 - ui.spacing().item_spacing.x;
-                let left = Layout::top_down_justified(Align::Min);
-                let button = ui.allocate_ui_with_layout(vec2(width, 28.0), left, |ui| {
-                    let button = Button::selectable(self.rule == saved.rule, &saved.name);
-                    ui.add(button.truncate().min_size(vec2(0.0, 28.0)))
+        bars::long_menu_above(ui, REST, |ui| {
+            for (index, saved) in self.saved.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let width = ui.available_width() - 28.0 - ui.spacing().item_spacing.x;
+                    let left = Layout::top_down_justified(Align::Min);
+                    let button = ui.allocate_ui_with_layout(vec2(width, 28.0), left, |ui| {
+                        let button = Button::selectable(self.rule == saved.rule, &saved.name);
+                        ui.add(button.truncate().min_size(vec2(0.0, 28.0)))
+                    });
+                    if button.inner.clicked() {
+                        self.rule = saved.rule.clone();
+                        self.title.clone_from(&saved.name);
+                        ui.close();
+                    }
+                    let label = fill(t().forget_rule, &[&saved.name]);
+                    if icon_button(ui, icon::TRASH, &label, 28.0).clicked() {
+                        removed = Some(index);
+                    }
                 });
-                if button.inner.clicked() {
-                    self.rule = saved.rule.clone();
-                    self.title.clone_from(&saved.name);
-                    ui.close();
-                }
-                let label = fill(t().forget_rule, &[&saved.name]);
-                if icon_button(ui, icon::TRASH, &label, 28.0).clicked() {
-                    removed = Some(index);
-                }
-            });
-        }
+            }
+        });
         if let Some(index) = removed {
             self.saved.remove(index);
             acts.push(Act::SaveRules(self.saved.clone()));
