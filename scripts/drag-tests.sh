@@ -16,7 +16,8 @@ python=${PYTHON:-python3}
 work=$(realpath "$(mktemp -d)")
 pids=
 trap 'kill $pids 2>/dev/null || true; rm -rf "$work"' EXIT
-mkdir "$work/from" "$work/from/sub" "$work/to" "$work/other" "$work/config" "$work/run"
+mkdir "$work/from" "$work/from/sub" "$work/to" "$work/config" "$work/run"
+mkdir -p "$work/other/my projects"
 chmod 700 "$work/run"
 export XDG_RUNTIME_DIR="$work/run" LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1 FERRO_LOG=info
 echo dragged > "$work/from/ä b.txt"
@@ -127,18 +128,31 @@ point 540,340 541,346 0.2 down up 1
 [ "$(cat "$work/from/sub/ä b.txt")" = dragged ] || fail 'the file was not copied into the folder'
 [ -e "$work/from/ä b.txt" ] || fail 'the file is gone'
 
-# From the other program.
+# From the other program: a file into the pane that is not the active one.
+give() {
+    "$python" "$helpers/other.py" "other-$1" "$work/log" "$2" &
+    giver=$!
+    pids="$pids $giver"
+    arrange "other-$1" 640
+    sleep 1
+}
 kill "$taker"
-"$python" "$helpers/other.py" other-giver "$work/log" "$work/other/given.txt" &
-pids="$pids $!"
-arrange other-giver 640
-sleep 1
-point 900,250 0.3 down 0.3 890,250 860,255 700,260 600,260 300,260 290,265 0.5
+give giver "$work/other/given.txt"
+point 900,250 0.3 down 0.3 890,250 860,255 700,260 600,260 470,260 460,265 0.5
 photograph receiving
 point up 1
 photograph received
 point 540,340 541,346 0.2 down up 1
-[ "$(cat "$work/from/given.txt")" = given ] || fail 'the file of the other program did not arrive'
+[ "$(cat "$work/to/given.txt")" = given ] || fail 'the file of the other program did not arrive'
+
+# A folder onto the toolbar.
+kill "$giver"
+give folder "$work/other/my projects"
+point 900,250 0.3 down 0.3 890,250 860,255 700,100 600,30 450,25 400,22 0.5
+photograph button
+point up 2
+photograph buttons
+grep -q 'my projects' "$work/config/settings.json" || fail 'there is no button for the folder'
 
 # Closing the window ends everything that dragging needs.
 if [ "$system" = wayland ]; then

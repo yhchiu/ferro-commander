@@ -217,6 +217,17 @@ pub struct FakeOthers {
     pub taken: Arc<Mutex<Vec<Vec<PathBuf>>>>,
     /// Files for the menu of the system. Without it, there is a failure.
     pub menus: Arc<Mutex<Option<Vec<Vec<PathBuf>>>>>,
+    /// Where the mouse is, as only the system knows it.
+    mouse: Arc<Mutex<Option<egui::Pos2>>>,
+}
+
+/// Who tells about files that other programs drag across the window.
+#[derive(Debug, Clone, Copy)]
+pub enum Way {
+    /// The library for windows. The place is asked from the system.
+    Library,
+    /// The system tells everything.
+    System,
 }
 
 impl DragOut for FakeOthers {
@@ -544,6 +555,7 @@ impl Window {
             end: Arc::new(Mutex::new(End::Elsewhere)),
             taken: Arc::default(),
             menus: Arc::new(Mutex::new(Some(Vec::new()))),
+            mouse: Arc::default(),
         };
         let icons = FakeIcons::default();
         let remarks = FakeRemarks::default();
@@ -574,6 +586,10 @@ impl Window {
             secrets: secrets.clone(),
             programs: programs.clone(),
             drag_out: Some(Box::new(others.clone())),
+            pointer: Some({
+                let mouse = others.mouse.clone();
+                Box::new(move || mouse.lock().unwrap().map(Into::into))
+            }),
             system_menu: Some(Box::new(others.clone())),
             icons: Some(icons.start()),
             remarks: Some(remarks.start()),
@@ -1136,10 +1152,45 @@ impl Window {
         self.settle();
     }
 
-    /// The same if the library for windows does not see them.
-    pub fn drop_through_the_system(&mut self, names: &[&str]) {
-        let files = names.iter().map(|name| self.path(name)).collect();
-        Dragging::receive(&self.harness.ctx, files);
+    /// Files that another program drags to some place. For the program, no button is down.
+    pub fn drag_from_outside(&mut self, way: Way, names: &[&str], at: egui::Pos2) {
+        match way {
+            Way::Library => {
+                let files = names.iter().map(|name| egui::HoveredFile {
+                    path: Some(self.path(name)),
+                    ..Default::default()
+                });
+                self.harness.input_mut().hovered_files = files.collect();
+                *self.others.mouse.lock().unwrap() = Some(at);
+            }
+            Way::System => Dragging::hover(&self.harness.ctx, at.into()),
+        }
+        self.pass(0.1);
+    }
+
+    /// It drops them there.
+    pub fn drop_from_outside_at(&mut self, way: Way, names: &[&str], at: egui::Pos2) {
+        self.drag_from_outside(way, names, at);
+        match way {
+            Way::Library => {
+                self.harness.input_mut().hovered_files.clear();
+                self.drop_from_outside(names);
+                *self.others.mouse.lock().unwrap() = None;
+            }
+            Way::System => {
+                let files = names.iter().map(|name| self.path(name)).collect();
+                Dragging::receive(&self.harness.ctx, files, Some(at.into()));
+                self.settle();
+            }
+        }
+    }
+
+    /// It drags them out of the window.
+    pub fn leave_from_outside(&mut self, way: Way) {
+        match way {
+            Way::Library => self.harness.input_mut().hovered_files.clear(),
+            Way::System => Dragging::leave(&self.harness.ctx),
+        }
         self.settle();
     }
 

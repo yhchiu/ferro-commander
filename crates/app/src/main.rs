@@ -184,6 +184,7 @@ fn main() -> ExitCode {
         programs: Arc::new(Installed),
         // Only the window knows it.
         drag_out: None,
+        pointer: None,
         system_menu: system_menu::of_the_system(),
         icons: ferro_app::icons::of_the_system(),
         remarks: ferro_app::remarks::of_the_system(),
@@ -205,6 +206,7 @@ fn main() -> ExitCode {
         let window = display.ok().zip(window.ok());
         let options = Options {
             drag_out: dragging::of_the_system(window, &creation.egui_ctx),
+            pointer: dragging::pointer(window),
             ..options
         };
         let app = App::new(&creation.egui_ctx, options);
@@ -259,6 +261,7 @@ fn software(viewport: egui::ViewportBuilder, start: Start, options: Options) -> 
     let create = |context: egui::Context| {
         let mut options = options.take().expect("there is one window");
         options.drag_out = dragging::of_the_system(None, &context);
+        options.pointer = dragging::pointer(None);
         let app = App::new(&context, options);
         Window { app, start }
     };

@@ -17,6 +17,7 @@ use super::{line, line_or_cut, text_width};
 use crate::{
     app::{Act, PaneMenu},
     columns::{Columns, Widths},
+    dragging::Dragged,
     format,
     grid::Flow,
     i18n::{fill, t},
@@ -35,11 +36,6 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_core::sort::Column;
-
-/// What is being dragged: the chosen items of this pane.
-pub struct Dragged {
-    pub side: usize,
-}
 
 const PADDING: f32 = 10.0;
 /// The height of the titles.
@@ -309,8 +305,7 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
         });
     // Dropping between the items means this folder.
     if let Some(dragged) = background.dnd_release_payload::<Dragged>() {
-        list.acts
-            .push(Act::Dropped(dragged.side, tab.location.clone()));
+        list.acts.push(Act::Dropped(dragged, tab.location.clone()));
     }
 }
 
@@ -424,7 +419,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
             .rect_stroke(shape, radius, stroke, StrokeKind::Inside);
     }
     if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
-        acts.push(Act::Dropped(dragged.side, target.clone()));
+        acts.push(Act::Dropped(dragged, target.clone()));
     }
 
     // Mouse
@@ -432,7 +427,7 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
     if response.drag_started_by(PointerButton::Primary) && row != Row::Parent {
         acts.push(Act::Activate(side));
         tab.press(index);
-        response.dnd_set_drag_payload(Dragged { side });
+        response.dnd_set_drag_payload(Dragged::Side(side));
     }
     if response.dragged() && response.dnd_hover_payload::<Dragged>().is_none() {
         drag_hint(ui, tab);

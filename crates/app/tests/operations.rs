@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::{CTRL, SHIFT, Window};
-use egui::{Key, pos2};
+use common::{CTRL, SHIFT, Way, Window};
+use egui::{Key, pos2, vec2};
 use ferro_app::{dragging::End, keys::Command};
 use std::path::PathBuf;
 
@@ -492,13 +492,53 @@ fn files_are_dragged_to_other_programs() {
 
 #[test]
 fn files_of_other_programs_are_dropped() {
-    // The second way is that of 32-bit Windows.
-    for drop in [Window::drop_from_outside, Window::drop_through_the_system] {
-        let mut window = Window::new(&[("a.txt", "a")]);
-        window.press(Key::Tab);
-        drop(&mut window, &["left/a.txt"]);
+    // Not every system tells where. Then, it is the pane that the user works with.
+    let mut window = Window::new(&[("a.txt", "a")]);
+    window.press(Key::Tab);
+    window.drop_from_outside(&["left/a.txt"]);
+    window.answer("Copy");
+    assert_eq!(window.read("right/a.txt"), "a");
+}
+
+#[test]
+fn files_of_other_programs_go_where_they_are_dropped() {
+    for way in [Way::Library, Way::System] {
+        let mut window = Window::new(&[("folder/in.txt", "in"), ("a.txt", "a")]);
+        std::fs::create_dir(window.path("others")).unwrap();
+        for name in ["one.txt", "two.txt", "three.txt"] {
+            std::fs::write(window.path("others").join(name), name).unwrap();
+        }
+        let folder = window.place_of("folder").center();
+        let [left, right] = [folder + vec2(0.0, 200.0), folder + vec2(500.0, 200.0)];
+        window.drag_from_outside(way, &["others/one.txt"], left);
+        assert!(!window.has("Copy to"), "{}", window.text());
+
+        // The left side is the one that the user works with.
+        window.drop_from_outside_at(way, &["others/one.txt"], right);
         window.answer("Copy");
-        assert_eq!(window.read("right/a.txt"), "a");
+        assert_eq!(window.read("right/one.txt"), "one.txt", "{way:?}");
+        window.press(Key::Tab);
+        window.drop_from_outside_at(way, &["others/one.txt", "others/two.txt"], left);
+        window.answer("Copy");
+        assert_eq!(window.read("left/two.txt"), "two.txt", "{way:?}");
+        window.drop_from_outside_at(way, &["others/three.txt"], folder);
+        window.answer("Copy");
+        assert_eq!(window.read("left/folder/three.txt"), "three.txt", "{way:?}");
+
+        // Nothing takes them there. The mouse is free after that.
+        let nowhere = window.screen().center_bottom() - vec2(0.0, 5.0);
+        window.drop_from_outside_at(way, &["others/one.txt"], nowhere);
+        assert!(!window.has("Copy to"), "{}", window.text());
+        window.drag_from_outside(way, &["others/one.txt"], folder);
+        window.leave_from_outside(way);
+        window.click("a.txt");
+        assert!(!window.has("Copy to"), "{}", window.text());
+        assert_eq!(window.cursor(), "a.txt", "{way:?}");
+
+        // Something else is in front of the lists.
+        window.press(Key::F7);
+        window.drop_from_outside_at(way, &["others/one.txt"], left);
+        assert!(!window.has("Copy to"), "{}", window.text());
     }
 }
 

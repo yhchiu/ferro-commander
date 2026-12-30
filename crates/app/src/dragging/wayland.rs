@@ -281,8 +281,10 @@ impl Worker {
         let is_own = self.is_own();
         if let Some(above) = &mut self.above {
             above.place = place;
-            if is_own && above.is_above_window {
-                Dragging::moved(&self.context, place);
+            match (above.is_above_window, is_own) {
+                (true, true) => Dragging::moved(&self.context, place),
+                (true, false) => Dragging::hover(&self.context, place),
+                (false, _) => {}
             }
         }
     }
@@ -304,6 +306,7 @@ impl Worker {
             return self.ended(End::Here { place, shift });
         }
         let Ok((read, write)) = std::io::pipe() else {
+            Dragging::leave(&self.context);
             return offer.destroy();
         };
         offer.receive(uris::FORMAT.into(), write.as_fd());
@@ -313,11 +316,11 @@ impl Worker {
         let (context, connection) = (self.context.clone(), connection.clone());
         thread::spawn(move || {
             let mut list = Vec::new();
-            if read.take(MAX_LIST).read_to_end(&mut list).is_ok() {
-                let files = uris::read(&list);
-                if !files.is_empty() {
-                    Dragging::receive(&context, files);
-                }
+            let is_read = read.take(MAX_LIST).read_to_end(&mut list).is_ok();
+            let files = is_read.then(|| uris::read(&list));
+            match files.filter(|files| !files.is_empty()) {
+                Some(files) => Dragging::receive(&context, files, Some(place)),
+                None => Dragging::leave(&context),
             }
             offer.finish();
             offer.destroy();
@@ -353,6 +356,9 @@ impl Dispatch<WlDataDevice, ()> for Worker {
             wl_data_device::Event::Leave => {
                 if let Some(above) = worker.above.take() {
                     above.offer.destroy();
+                    if above.is_above_window && !worker.is_own() {
+                        Dragging::leave(&worker.context);
+                    }
                 }
             }
             wl_data_device::Event::Drop => worker.dropped(connection),

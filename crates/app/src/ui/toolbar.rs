@@ -3,13 +3,13 @@
 use super::{bars, icon_button_at, icon_button_with, settings::Category, shortened, text_width};
 use crate::{
     app::{Act, Shared},
+    dragging::Dragged,
     i18n::t,
     keys::Command,
     pane,
     settings::View,
     theme::palette,
     toolbar::{self, Item},
-    ui::files::Dragged,
 };
 use egui::{
     Button, CursorIcon, DragAndDrop, PointerButton, Popup, Rect, Response, RichText, Sense, Stroke,
@@ -119,7 +119,7 @@ fn take_drops(
     } else if DragAndDrop::has_payload_of_type::<Dragged>(ui.ctx()) {
         if let Some(dragged) = bar.dnd_release_payload::<Dragged>() {
             if can_be_button {
-                acts.push(Act::AddButtons(dragged.side, to));
+                acts.push(Act::AddButtons(dragged, to));
             }
         } else if bar.dnd_hover_payload::<Dragged>().is_some() {
             show_line = can_be_button;

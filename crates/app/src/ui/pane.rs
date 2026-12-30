@@ -3,6 +3,7 @@
 use super::{fields, files, icon_button, line, text_width};
 use crate::{
     app::{Act, Shared},
+    dragging::Dragged,
     format,
     i18n::{fill, t},
     keys::Command,
@@ -695,8 +696,8 @@ fn crumbs(ui: &mut Ui, area: Rect, side: usize, pane: &mut Pane, acts: &mut Vec<
         if response.clicked() && source.is_none() {
             acts.push(Act::GoToPlace(side, target.clone()));
         }
-        if let Some(dragged) = response.dnd_release_payload::<files::Dragged>() {
-            acts.push(Act::Dropped(dragged.side, target.clone()));
+        if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+            acts.push(Act::Dropped(dragged, target.clone()));
         }
     }
     if background.on_hover_text(t().cmd_go_to).clicked() {

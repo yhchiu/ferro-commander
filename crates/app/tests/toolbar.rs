@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, Window};
+use common::{ALT, CTRL, Way, Window};
 use egui::Key;
 use ferro_app::{
     keys::Command,
@@ -579,6 +579,30 @@ fn folders_and_programs_become_buttons() {
     let mut window = window.restart();
     window.click_at(button(&window, &program));
     window.wait("the program", |w| w.path("left/started").exists());
+}
+
+#[test]
+fn other_programs_drop_new_buttons() {
+    let mut window = with_items(&[], vec![Item::command(Command::Copy), Item::Space]);
+    std::fs::create_dir_all(window.path("others/work")).unwrap();
+    std::fs::write(window.path("others/notes.txt"), "a").unwrap();
+    let copy = window.places_of("Copy  (F5)")[0].center();
+    let (before, after) = (copy - egui::vec2(14.0, 0.0), copy + egui::vec2(60.0, 0.0));
+    for (way, at, expected) in [
+        (Way::Library, before, "work Copy _"),
+        (Way::System, after, "Copy work _"),
+    ] {
+        window.drag_from_outside(way, &["others/work"], at);
+        assert_eq!(window.mouse(), egui::CursorIcon::Copy);
+        window.picture(&format!("toolbar-from-outside-{way:?}"));
+        window.drop_from_outside_at(way, &["others/work"], at);
+        window.wait("the button", |w| w.app().is_idle());
+        assert_eq!(bar(&mut window), expected);
+    }
+    // What it is becomes known when it is dropped.
+    window.drop_from_outside_at(Way::System, &["others/notes.txt"], after);
+    window.wait("the answer", |w| w.text().contains("“notes.txt”"));
+    assert_eq!(bar(&mut window), "Copy work _");
 }
 
 #[test]

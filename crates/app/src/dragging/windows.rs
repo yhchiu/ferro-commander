@@ -271,28 +271,24 @@ impl IDataObjectAsyncCapability_Impl for Files_Impl {
 }
 
 pub fn take_files(context: &Context) {
-    unsafe extern "system" fn replace(window: HWND, target: LPARAM) -> BOOL {
-        // SAFETY: the target outlives the call. Only the window that takes files
+    unsafe extern "system" fn replace(window: HWND, context: LPARAM) -> BOOL {
+        // SAFETY: the context outlives the call. Only the window that takes files
         // has something to revoke.
         unsafe {
-            let target = &*(target.0 as *const IDropTarget);
+            let context = &*(context.0 as *const Context);
+            let target: IDropTarget = Target::of(context, window).into();
             if RevokeDragDrop(window).is_ok()
-                && let Err(error) = RegisterDragDrop(window, target)
+                && let Err(error) = RegisterDragDrop(window, &target)
             {
                 log::warn!("nothing can be dropped on the window: {error}");
             }
         }
         true.into()
     }
-    let target: IDropTarget = Target {
-        context: context.clone(),
-        effect: Cell::new(DROPEFFECT_NONE),
-    }
-    .into();
     // SAFETY: the function gets what it expects, on this thread.
     unsafe {
-        let target = LPARAM(&raw const target as isize);
-        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(replace), target);
+        let context = LPARAM(&raw const *context as isize);
+        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(replace), context);
     }
 }
 
@@ -300,6 +296,7 @@ pub fn take_files(context: &Context) {
 #[implement(IDropTarget, Agile = false)]
 struct Target {
     context: Context,
+    window: HWND,
     /// What dropping would do.
     effect: Cell<DROPEFFECT>,
 }
@@ -309,7 +306,7 @@ impl IDropTarget_Impl for Target_Impl {
         &self,
         data: Ref<IDataObject>,
         _: MODIFIERKEYS_FLAGS,
-        _: &POINTL,
+        place: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
         let has_files = data.as_ref().is_some_and(|data| {
@@ -321,14 +318,22 @@ impl IDropTarget_Impl for Target_Impl {
         } else {
             DROPEFFECT_NONE
         });
+        self.follow(place);
         self.answer(effect)
     }
 
-    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+    fn DragOver(
+        &self,
+        _: MODIFIERKEYS_FLAGS,
+        place: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        self.follow(place);
         self.answer(effect)
     }
 
     fn DragLeave(&self) -> Result<()> {
+        Dragging::leave(&self.context);
         Ok(())
     }
 
@@ -336,9 +341,11 @@ impl IDropTarget_Impl for Target_Impl {
         &self,
         data: Ref<IDataObject>,
         _: MODIFIERKEYS_FLAGS,
-        _: &POINTL,
+        place: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
+        // It goes on elsewhere if the files cannot be read.
+        Dragging::leave(&self.context);
         // SAFETY: the format outlives the call, and what it gives is released
         // after the names were read.
         let files = unsafe {
@@ -347,12 +354,38 @@ impl IDropTarget_Impl for Target_Impl {
             ReleaseStgMedium(&mut medium);
             files
         };
-        Dragging::receive(&self.context, files);
+        Dragging::receive(&self.context, files, self.place(place));
         self.answer(effect)
     }
 }
 
 impl Target {
+    fn of(context: &Context, window: HWND) -> Self {
+        Self {
+            context: context.clone(),
+            window,
+            effect: Cell::new(DROPEFFECT_NONE),
+        }
+    }
+
+    /// The system tells the place on the screen.
+    fn place(&self, on_screen: &POINTL) -> Option<[f32; 2]> {
+        let POINTL { x, y } = *on_screen;
+        let mut place = POINT { x, y };
+        // SAFETY: the point outlives the call.
+        let is_known = unsafe { ScreenToClient(self.window, &mut place) }.as_bool();
+        is_known.then_some([place.x as f32, place.y as f32])
+    }
+
+    fn follow(&self, place: &POINTL) {
+        let place = self
+            .place(place)
+            .filter(|_| self.effect.get() == DROPEFFECT_COPY);
+        if let Some(place) = place {
+            Dragging::hover(&self.context, place);
+        }
+    }
+
     fn answer(&self, effect: *mut DROPEFFECT) -> Result<()> {
         if effect.is_null() {
             return Err(E_POINTER.into());
@@ -366,13 +399,18 @@ impl Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dragging::Dragged;
+    use egui::DragAndDrop;
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows::{
         Win32::{
             System::{Memory::GlobalSize, Ole::CF_UNICODETEXT},
-            UI::Shell::{DragQueryFileW, HDROP},
+            UI::{
+                Shell::{DragQueryFileW, HDROP},
+                WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP},
+            },
         },
-        core::Interface,
+        core::{Interface, w},
     };
 
     #[test]
@@ -417,15 +455,42 @@ mod tests {
         }
     }
 
+    /// Whether the window knows that there are files above it.
+    fn is_above(context: &Context) -> bool {
+        let mut has_files = false;
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            has_files = DragAndDrop::has_payload_of_type::<Dragged>(ui.ctx());
+        });
+        has_files
+    }
+
     #[test]
     fn files_from_others_are_taken() {
         let context = Context::default();
-        Dragging::install(&context);
-        let target: IDropTarget = Target {
-            context: context.clone(),
-            effect: Cell::new(DROPEFFECT_NONE),
-        }
-        .into();
+        Dragging::install(&context, None);
+        // As on a screen at 150 %.
+        context.set_pixels_per_point(1.5);
+        assert!(!is_above(&context));
+        let (style, more) = (WS_POPUP, WINDOW_EX_STYLE(0));
+        // SAFETY: the kind of window is there on every system.
+        let window = unsafe {
+            CreateWindowExW(
+                more,
+                w!("STATIC"),
+                None,
+                style,
+                100,
+                50,
+                300,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        let window = window.unwrap();
+        let target: IDropTarget = Target::of(&context, window).into();
         let files = vec![PathBuf::from(r"C:\a b\文件.txt")];
         let data: IDataObject = Files::new(&files).into();
         let nothing: IDataObject = Files {
@@ -434,7 +499,7 @@ mod tests {
             is_busy: AtomicBool::new(false),
         }
         .into();
-        let place = POINTL { x: 10, y: 20 };
+        let place = POINTL { x: 115, y: 80 };
         let all = DROPEFFECT_COPY | DROPEFFECT_MOVE;
         // SAFETY: all pointers are valid.
         unsafe {
@@ -443,6 +508,7 @@ mod tests {
                 .DragEnter(&nothing, MK_LBUTTON, place, &mut effect)
                 .unwrap();
             assert_eq!(effect, DROPEFFECT_NONE, "not files");
+            assert!(!is_above(&context), "not files");
             target.DragLeave().unwrap();
 
             effect = all;
@@ -450,6 +516,7 @@ mod tests {
                 .DragEnter(&data, MK_LBUTTON, place, &mut effect)
                 .unwrap();
             assert_eq!(effect, DROPEFFECT_COPY);
+            assert!(is_above(&context));
             effect = all;
             target.DragOver(MK_LBUTTON, place, &mut effect).unwrap();
             assert_eq!(effect, DROPEFFECT_COPY);
@@ -457,8 +524,18 @@ mod tests {
                 .Drop(&data, MODIFIERKEYS_FLAGS(0), place, &mut effect)
                 .unwrap();
         }
-        let received = context.with_plugin(|dragging: &mut Dragging| dragging.received.clone());
-        assert_eq!(received, Some(files));
+        // SAFETY: it is from above.
+        unsafe { DestroyWindow(window) }.unwrap();
+        let mut received = None;
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            let is_released = |input: &egui::InputState| input.pointer.any_released();
+            assert!(ui.input(is_released));
+            let place = ui.input(|input| input.pointer.latest_pos());
+            received = DragAndDrop::payload::<Dragged>(ui.ctx()).zip(place);
+        });
+        let (files_there, there) = received.unwrap();
+        assert_eq!(*files_there, Dragged::Others(files));
+        assert_eq!(there, egui::pos2(10.0, 20.0));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use super::{icon_button, line, pane::gauge};
 use crate::{
     app::{Act, Shared},
+    dragging::Dragged,
     drives::{Drive, Wish},
     favorites::{Favorite, Words},
     format,
@@ -11,7 +12,6 @@ use crate::{
     network::Site,
     pane::local,
     theme::{self, palette},
-    ui::files::Dragged,
     visits::Visit,
 };
 use egui::{
@@ -183,7 +183,7 @@ fn show_favorite(
     if let Some(folder) = favorite.location(shared.network)
         && let Some(dragged) = response.dnd_release_payload::<Dragged>()
     {
-        acts.push(Act::Dropped(dragged.side, folder));
+        acts.push(Act::Dropped(dragged, folder));
     }
     response.context_menu(|ui| {
         if ui.button(t().edit).clicked() {
@@ -222,7 +222,7 @@ fn show_site(ui: &mut Ui, site: &Site, is_saved: bool, shared: &Shared, acts: &m
             acts.push(Act::NewTabHere(session.home()));
         }
         if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
-            acts.push(Act::Dropped(dragged.side, session.home()));
+            acts.push(Act::Dropped(dragged, session.home()));
         }
     } else if response.clicked() {
         acts.push(Act::OpenSite(site.clone()));
@@ -355,7 +355,7 @@ fn open_on_click(response: &Response, path: &VPath, acts: &mut Vec<Act>) {
         acts.push(Act::NewTabHere(local(path.clone())));
     }
     if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
-        acts.push(Act::Dropped(dragged.side, local(path.clone())));
+        acts.push(Act::Dropped(dragged, local(path.clone())));
     }
 }
 

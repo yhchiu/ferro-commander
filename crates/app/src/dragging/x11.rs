@@ -4,7 +4,7 @@
 //! The library for windows has no part in this. It still hears of the pointer and that the
 //! button was released, so everything here happens on the side, with a connection of its own.
 
-use super::{DragOut, Dragging, uris};
+use super::{DragOut, Dragging, Pointer, uris};
 use egui::Context;
 use std::{
     path::PathBuf,
@@ -72,6 +72,21 @@ impl DragOut for System {
             Dragging::asked(&context, None);
         });
     }
+}
+
+/// Where the pointer is in a window. If nobody has told which one it is, the window manager
+/// may know it.
+pub fn pointer(window: Option<Window>) -> Pointer {
+    let mut known = None;
+    Box::new(move || {
+        if known.is_none() {
+            let window = window.or_else(|| crate::placing::window()?.try_into().ok())?;
+            known = Some((x11rb::connect(None).ok()?.0, window));
+        }
+        let (connection, window) = known.as_ref()?;
+        let place = connection.query_pointer(*window).ok()?.reply().ok()?;
+        Some([place.win_x.into(), place.win_y.into()])
+    })
 }
 
 type Result<T, E = ReplyOrIdError> = std::result::Result<T, E>;

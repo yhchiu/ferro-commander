@@ -6,7 +6,7 @@ use crate::{
     borrowed::Borrowed,
     clipboard::{self, Clipboard, Paste},
     crash,
-    dragging::{DragOut, Dragging},
+    dragging::{DragOut, Dragged, Dragging, Pointer},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
     favorites::{self, Favorite, Way},
     fonts::{self, Fonts},
@@ -109,8 +109,8 @@ pub enum Act {
     GoHere(Location),
     /// Puts an item of the toolbar in front of another one, or at the end.
     MoveButton(usize, usize),
-    /// Makes buttons of what is chosen in a pane, in front of an item of the toolbar.
-    AddButtons(usize, usize),
+    /// Makes buttons of files that were dropped in front of an item of the toolbar.
+    AddButtons(Arc<Dragged>, usize),
     /// Starts another program, see [`toolbar::arguments`].
     StartProgram(String),
     NewTabHere(Location),
@@ -147,8 +147,8 @@ pub enum Act {
     AskUnlock(Drive),
     /// With the password.
     Unlock(Drive, String),
-    /// The chosen items of a pane were dragged somewhere.
-    Dropped(usize, Location),
+    /// Files were dropped somewhere.
+    Dropped(Arc<Dragged>, Location),
     MarkPattern(Pattern, bool),
     /// Connects to a saved server.
     OpenSite(Site),
@@ -260,6 +260,8 @@ pub struct Options {
     pub programs: Arc<dyn programs::Provider>,
     /// `None` if files cannot be dragged to other programs.
     pub drag_out: Option<Box<dyn DragOut>>,
+    /// Knows where the mouse is while other programs drag files.
+    pub pointer: Option<Pointer>,
     /// `None` if the system has no menu for files.
     pub system_menu: Option<Box<dyn SystemMenu>>,
     /// `None` if the system has no icons for files.
@@ -354,7 +356,7 @@ impl App {
         let mut settings: Settings = options.storage.load(SETTINGS);
         i18n::set_language(settings.language);
         theme::install(context);
-        Dragging::install(context);
+        Dragging::install(context, options.pointer);
         context.set_theme(egui::ThemePreference::from(settings.theme));
         // Its steps would be others.
         context.options_mut(|options| options.zoom_with_keyboard = false);
@@ -858,7 +860,8 @@ impl App {
             context.input(|input| (input.pointer.primary_down(), input.pointer.latest_pos()));
         // Others may already know about the files while the window goes on.
         self.has_left &= is_down;
-        let Some(dragged) = DragAndDrop::payload::<ui::files::Dragged>(context) else {
+        let dragged = DragAndDrop::payload::<Dragged>(context);
+        let Some(Dragged::Side(side)) = dragged.as_deref() else {
             return;
         };
         let is_outside = pointer.is_some_and(|place| !context.content_rect().contains(place));
@@ -871,7 +874,7 @@ impl App {
             self.is_leaving = true;
             return context.request_repaint();
         }
-        let tab = self.panes[dragged.side].tab();
+        let tab = self.panes[*side].tab();
         let paths = tab.chosen_paths().into_iter();
         let native = paths.map(|path| tab.location.fs.native_path(&path));
         // Other programs cannot reach files on servers.
@@ -881,7 +884,8 @@ impl App {
         }
     }
 
-    /// Files dragged here from other programs.
+    /// Files that other programs dropped somewhere in the window. If it is known where, they
+    /// are dragged across it like those of the panes.
     fn dropped_files(&mut self, ui: &Ui) {
         let files: Vec<PathBuf> = ui.input(|input| {
             let dropped = input.raw.dropped_files.iter();
@@ -890,13 +894,12 @@ impl App {
         if files.is_empty() || self.is_covered() {
             return;
         }
-        self.receive(files);
+        self.receive(&files, self.panes[self.active].tab().location.clone());
     }
 
-    fn receive(&mut self, files: Vec<PathBuf>) {
-        let items = clipboard::from_native(&files);
+    fn receive(&mut self, files: &[PathBuf], to: Location) {
+        let items = clipboard::from_native(files);
         let from = pane::local(items[0].parent().unwrap_or_else(VPath::root));
-        let to = self.panes[self.active].tab().location.clone();
         if self.is_fixed_place(&to) {
             return;
         }
@@ -1220,10 +1223,12 @@ impl App {
 
     /// Whether something that is being dragged from a list can be in the toolbar.
     fn can_be_button(&self) -> bool {
-        let Some(dragged) = DragAndDrop::payload::<ui::files::Dragged>(&self.context) else {
-            return false;
+        let dragged = DragAndDrop::payload(&self.context);
+        let Some(Dragged::Side(side)) = dragged.as_deref() else {
+            // What others drag is known when they drop it.
+            return dragged.is_some();
         };
-        let tab = self.panes[dragged.side].tab();
+        let tab = self.panes[*side].tab();
         let can_be = |item: &&Item| launchers::is_possible(item);
         let mut chosen = tab.chosen().into_iter().filter(can_be);
         // Other computers and archives are the same for all items.
@@ -1232,8 +1237,12 @@ impl App {
             .is_some_and(|item| tab.is_known_to_others(Some(item)))
     }
 
-    /// Turns files from a list into buttons.
-    fn add_buttons(&mut self, side: usize, to: usize) {
+    /// Turns dropped files into buttons.
+    fn add_buttons(&mut self, dragged: &Dragged, to: usize) {
+        let side = match dragged {
+            Dragged::Side(side) => *side,
+            Dragged::Others(files) => return self.make_buttons(files.clone(), to),
+        };
         let tab = self.panes[side].tab();
         let chosen = tab.chosen().into_iter();
         let files = chosen.filter(|item| launchers::is_possible(item));
@@ -1439,7 +1448,7 @@ impl App {
                 favorites::shift(&mut items, from, to);
                 self.settings.set_toolbar_items(items);
             }
-            Act::AddButtons(side, to) => self.add_buttons(side, to),
+            Act::AddButtons(dragged, to) => self.add_buttons(&dragged, to),
             Act::EditFavorite(favorite) => {
                 self.open_dialog(Dialog::Favorite(FavoriteForm::new(favorite)));
             }
@@ -1513,7 +1522,12 @@ impl App {
                 }
             }
             Act::Disconnect(site) => self.disconnect(site),
-            Act::Dropped(side, to) => self.transfer(side, to, context.input(|i| i.modifiers.shift)),
+            Act::Dropped(dragged, to) => match &*dragged {
+                Dragged::Side(side) => {
+                    self.transfer(*side, to, context.input(|input| input.modifiers.shift));
+                }
+                Dragged::Others(files) => self.receive(files, to),
+            },
             Act::MarkPattern(pattern, set) => self.tab().mark_pattern(&pattern, set),
             Act::Start(action) => {
                 self.tab().unmark_all();
@@ -2241,7 +2255,9 @@ impl App {
             None => self
                 .toasts
                 .bad(t().nothing_to_paste.to_owned(), String::new()),
-            Some(Paste::Files(files)) => self.receive(files),
+            Some(Paste::Files(files)) => {
+                self.receive(&files, self.panes[self.active].tab().location.clone());
+            }
             Some(Paste::Own { cut }) => {
                 let to = self.tab().location.clone();
                 let Some(clip) = self.clipboard.take() else {
