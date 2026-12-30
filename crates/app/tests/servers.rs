@@ -218,8 +218,11 @@ fn the_dialog_of_the_system_gets_a_copy() {
 #[test]
 #[cfg(unix)]
 fn changes_of_other_programs_go_back_to_the_server() {
+    let notes = tempfile::tempdir().unwrap();
+    let note = notes.path().join("file");
+    let script = r#"printf " more" >> "$1"; printf %s "$1" > "$0""#;
     let settings = Settings {
-        editor: r#"sh -c 'printf " more" >> "$1"' sh"#.into(),
+        editor: format!("sh -c '{script}' {}", note.display()),
         ..Settings::default()
     };
     let mut window = Window::with_settings(&[("a.txt", "text")], settings);
@@ -245,8 +248,8 @@ fn changes_of_other_programs_go_back_to_the_server() {
     assert!(!window.has(QUESTION));
 
     // It is still at work.
-    let folder = std::env::temp_dir().join(format!("ferro-commander-{}", std::process::id()));
-    let copy = folder.join("0/a.txt");
+    let copy = std::path::PathBuf::from(fs::read_to_string(note).unwrap());
+    assert!(copy.ends_with("a.txt"));
     assert_eq!(fs::read_to_string(&copy).unwrap(), "text more");
     fs::write(&copy, "text more and more").unwrap();
     window.wait("a question", |w| w.has(QUESTION));

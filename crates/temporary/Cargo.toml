@@ -1,0 +1,20 @@
+[package]
+name = "ferro-temporary"
+description = "Where Ferro Commander and its plugins write temporary files, and how much"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ferro-vfs.workspace = true
+log.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }

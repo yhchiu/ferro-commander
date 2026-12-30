@@ -45,6 +45,11 @@ secrets for the next connection, also later as long as the session exists. See
 Version 1.3 added `open_file`, with which a plugin opens a file, such as an archive,
 instead of connecting to something. See [ADR 0006](0006-archives-as-file-systems.md).
 
+Version 1.9.4 added members to the table that the plugin gets from the host. With them, a
+plugin asks where temporary files go, and whether there is room for them, before it writes any.
+In an older host it decides on its own. See
+[ADR 0011](0011-room-for-temporary-files.md).
+
 The table also names the version of the interface. It only changes if older members
 change their meaning, and then a host refuses the plugin and says which side is too
 old. Before a library is loaded, which runs code, the host reads its headers: it must be

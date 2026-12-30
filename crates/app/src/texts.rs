@@ -209,6 +209,10 @@ texts! {
     err_no_right_to_link: "Windows lets only administrators create symbolic links, unless the developer mode is on, which Windows 10 and later have. For files, a hard link needs no special right.", "Windows 只讓系統管理員建立符號連結，除非開啟開發人員模式（Windows 10 以後才有）。檔案可以改用硬連結，不需要特別的權限。";
     err_not_empty: "The folder is not empty.", "資料夾不是空的。";
     err_no_space: "The disk is full.", "磁碟空間不足。";
+    err_no_temporary_space: "There is not enough room for temporary files in {0}", "暫存檔的空間不足，位置在 {0}";
+    err_temporary_limit: "Temporary files may not take more than {0}.", "暫存檔最多只能使用 {0}。";
+    err_needed: "{0} are needed.", "需要 {0}。";
+    err_free: "{0} are free, and {1} of that stay free.", "可用 {0}，其中 {1} 會保留不用。";
     err_read_only: "The file system is read-only.", "檔案系統是唯讀的。";
     err_in_use: "It is in use by another program.", "正被其他程式使用。";
     err_connection: "The connection failed.", "連線失敗。";
@@ -794,6 +798,14 @@ texts! {
     settings_folder: "The settings are kept in {0}", "設定存放在 {0}";
     settings_problem: "The settings cannot be kept in {0}", "設定無法存到 {0}";
     show_function_keys: "Buttons of the function keys", "顯示功能鍵按鈕列";
+    temporary_files: "Temporary files", "暫存檔";
+    temporary_note: "These files hold what comes out of some archives, copies of archives on servers, and files that other programs open from there.", "用來存放某些壓縮檔解開的內容、伺服器上壓縮檔的複本，以及交給其他程式開啟的檔案複本。";
+    temporary_folder: "Folder, or empty for the usual one", "資料夾，留空則使用預設位置";
+    temporary_place: "Now in {0}", "目前放在 {0}";
+    temporary_other: "The folder above cannot be used. Temporary files go to {0}", "無法使用上方的資料夾，暫存檔會放在 {0}";
+    temporary_memory: "This folder is in memory, so they get at most a quarter of what is free there.", "這個資料夾位於記憶體中，因此最多使用其可用空間的四分之一。";
+    temporary_limit: "Never more than", "最多使用";
+    temporary_use: "{0} are in use. {1} are free there, and {2} of that stay free.", "已使用 {0}。該處可用 {1}，其中 {2} 會保留不用。";
     parallel_jobs: "Jobs at the same time", "同時執行的工作數";
     ask_for_large_files: "Ask how to overwrite files larger than", "覆寫大檔案前先詢問方式，門檻為";
     verify_copies: "Verify copies", "複製後驗證";

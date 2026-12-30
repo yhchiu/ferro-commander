@@ -5,9 +5,11 @@
 //! unpacked for a third time.
 
 use crate::{error::unpacking_failed, idle::Idle};
-use ferro_plugin::vfs::{ErrorKind, ReadStream, Result, VfsError};
+use ferro_plugin::{
+    temporary::TemporaryFile,
+    vfs::{ErrorKind, ReadStream, Result, VfsError},
+};
 use std::{
-    fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -51,7 +53,7 @@ enum Kept {
     /// All of it.
     Memory(Arc<[u8]>),
     /// The beginning, up to where the unpacker is.
-    File(File, Option<Reached>),
+    File(TemporaryFile, Option<Reached>),
     /// There is no room.
     Impossible,
 }
@@ -148,7 +150,7 @@ impl Solid {
             state.furthest = state.furthest.max(end.unwrap_or(u64::MAX));
         }
         if entry == 0 && state.repeated > REPEATED && matches!(state.kept, Kept::Nothing) {
-            state.kept = match tempfile::tempfile() {
+            state.kept = match TemporaryFile::new() {
                 Ok(file) => Kept::File(file, Some(self.start(0)?)),
                 Err(error) => {
                     log::warn!("no temporary file: {error}");
@@ -192,8 +194,7 @@ impl Solid {
                 let there = reached.position.saturating_sub(position);
                 *unpacker = Some(reached);
                 let len = data.len().min(there.try_into().unwrap_or(usize::MAX));
-                file.seek(SeekFrom::Start(position))?;
-                file.read(&mut data[..len]).map(Some)
+                file.read_at(&mut data[..len], position).map(Some)
             }
             Err(Failure::Unpacking(error)) => {
                 // The next one starts again, and gets the same error if it is no accident.
@@ -215,7 +216,7 @@ enum Failure {
 }
 
 /// Unpacks into the file until there is something at `wanted`, or everything is there.
-fn fill(file: &mut File, mut reached: Reached, wanted: u64) -> Result<Reached, Failure> {
+fn fill(file: &mut TemporaryFile, mut reached: Reached, wanted: u64) -> Result<Reached, Failure> {
     if reached.position >= wanted {
         return Ok(reached);
     }

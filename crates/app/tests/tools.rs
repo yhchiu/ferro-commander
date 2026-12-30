@@ -374,6 +374,8 @@ fn settings_are_sorted_into_categories() {
     window.picture("settings-operations");
     assert!(window.has("Jobs at the same time"));
     window.press(Key::ArrowDown);
+    assert!(window.has("Never more than"));
+    window.press(Key::ArrowDown);
     assert!(window.has("Terminal program"));
     window.click_field("Terminal program");
     window.type_text("xterm");

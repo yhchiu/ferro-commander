@@ -12,6 +12,7 @@ use crate::{
 };
 use ferro_core::{jobs::CopyOptions, pattern::Pattern, rename::Rule};
 use ferro_plugin::{Field, FieldKind, FileType, Text};
+use ferro_temporary::Choice;
 use ferro_vfs::{Entry, VPath};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -216,6 +217,11 @@ pub struct Settings {
     pub large_file: u64,
     /// Reads every copy again to compare it with the original.
     pub verify_copies: bool,
+    /// Where temporary files are. Empty for the usual folder.
+    pub temporary_folder: String,
+    pub limit_temporary: bool,
+    /// The most that temporary files can take, in megabytes.
+    pub temporary_limit: u64,
     pub thumbnail_size: ThumbnailSize,
     /// Megabytes of thumbnails to keep on the disk.
     pub thumbnail_cache: u64,
@@ -335,6 +341,9 @@ impl Default for Settings {
             ask_for_large_files: true,
             large_file: 100,
             verify_copies: false,
+            temporary_folder: String::new(),
+            limit_temporary: false,
+            temporary_limit: 10_000,
             thumbnail_size: ThumbnailSize::default(),
             thumbnail_cache: 200,
             server_thumbnails: false,
@@ -377,6 +386,17 @@ impl Settings {
             verify: self.verify_copies,
             follow_links: false,
             overwrite: false,
+        }
+    }
+
+    /// Where temporary files are, and how large they can become.
+    pub fn temporary(&self) -> Choice {
+        let folder = self.temporary_folder.trim();
+        Choice {
+            folder: (!folder.is_empty()).then(|| folder.into()),
+            limit: self
+                .limit_temporary
+                .then(|| self.temporary_limit.saturating_mul(1 << 20)),
         }
     }
 

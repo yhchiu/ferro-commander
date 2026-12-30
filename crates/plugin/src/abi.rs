@@ -85,6 +85,54 @@ pub struct HostTable {
     pub abi_version: u32,
     /// Writes to the program's log. Levels run from 1 (error) to 5 (trace).
     pub log: unsafe extern "C" fn(level: u32, message: Slice),
+
+    /// Returns a [`ferro_vfs::VPath`] on this computer: the folder in which the plugin puts
+    /// its temporary files, which only the user can open. Exists since version 1.9.4, and
+    /// so does everything after it.
+    pub temporary_folder: Option<unsafe extern "C" fn(result: *mut Buffer) -> Status>,
+
+    /// Asks before so many bytes are written to such a folder. They count until
+    /// `give_room_back`. With `is_question`, it only says whether they would fit. Fails with
+    /// [`ferro_vfs::ErrorKind::NoSpace`].
+    pub take_room: Option<
+        unsafe extern "C" fn(
+            folder: Slice,
+            bytes: u64,
+            is_question: u8,
+            error: *mut Buffer,
+        ) -> Status,
+    >,
+
+    pub give_room_back: Option<unsafe extern "C" fn(bytes: u64)>,
+
+    /// Releases what the other functions returned.
+    pub free: Option<unsafe extern "C" fn(buffer: Buffer)>,
+}
+
+impl HostTable {
+    /// The size without members that were added later. Those are all optional.
+    pub const MIN_SIZE: usize = offset_of!(HostTable, temporary_folder);
+
+    /// Copies the table of a host, which can be an older or newer one. Returns nothing if
+    /// the versions do not fit.
+    ///
+    /// # Safety
+    /// `table` must be null or point to a table with the size it claims.
+    pub unsafe fn read(table: *const HostTable) -> Option<HostTable> {
+        if table.is_null() {
+            return None;
+        }
+        // SAFETY: these members exist in every version.
+        let (size, version) = unsafe {
+            (
+                (&raw const (*table).size).read() as usize,
+                (&raw const (*table).abi_version).read(),
+            )
+        };
+        let is_known = size >= Self::MIN_SIZE && version == ABI_VERSION;
+        // SAFETY: promised by the caller, and what stays zero is optional.
+        is_known.then(|| unsafe { copy(table, size) })
+    }
 }
 
 /// Returns 0 as long as a plugin has to wait for something.
@@ -407,6 +455,41 @@ mod tests {
         assert_eq!(refusal(old - 8, ABI_VERSION), None);
         // SAFETY: null is allowed.
         assert!(unsafe { PluginTable::read(std::ptr::null()) }.is_err());
+    }
+
+    #[test]
+    fn older_hosts_have_no_room() {
+        unsafe extern "C" fn log(_: u32, _: Slice) {}
+        unsafe extern "C" fn give_back(_: u64) {}
+        let now = size_of::<HostTable>();
+        let read = |size: usize, abi_version| {
+            let table = HostTable {
+                size: size as u32,
+                abi_version,
+                log,
+                temporary_folder: None,
+                take_room: None,
+                give_room_back: Some(give_back),
+                free: Some(free),
+            };
+            let mut memory = vec![0u64; size.div_ceil(8)];
+            // SAFETY: both sides have that many bytes, and the copy says how many.
+            unsafe {
+                let from = (&raw const table).cast::<u8>();
+                let len = size.min(now);
+                std::ptr::copy_nonoverlapping(from, memory.as_mut_ptr().cast(), len);
+                HostTable::read(memory.as_ptr().cast())
+            }
+        };
+        let old = read(HostTable::MIN_SIZE, ABI_VERSION).unwrap();
+        assert!(old.give_room_back.is_none() && old.free.is_none());
+        for size in [now, now + 64] {
+            let host = read(size, ABI_VERSION).unwrap();
+            assert!(host.give_room_back.is_some() && host.free.is_some());
+        }
+        assert!(read(now, ABI_VERSION + 1).is_none());
+        // SAFETY: null is allowed.
+        assert!(unsafe { HostTable::read(std::ptr::null()) }.is_none());
     }
 
     #[test]

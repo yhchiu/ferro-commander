@@ -1,6 +1,6 @@
 //! Copying, moving and deleting that is under way.
 
-use crate::{format, programs::Registered, tab::Tab};
+use crate::{fetched::Fetched, format, programs::Registered, tab::Tab};
 use egui::Context;
 use ferro_core::{
     Location,
@@ -36,6 +36,7 @@ pub enum Then {
     /// Opens a file that was fetched from a server.
     Open {
         copy: PathBuf,
+        folder: Arc<Fetched>,
         place: Location,
         program: Program,
     },
@@ -327,6 +328,7 @@ mod tests {
         // Files for other programs come with these.
         let then = Then::Open {
             copy: Path::new("a").to_owned(),
+            folder: Arc::new(Fetched::new(Arc::default()).unwrap()),
             place: local(VPath::root()),
             program: Program::Usual,
         };

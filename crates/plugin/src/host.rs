@@ -17,6 +17,7 @@ use std::{
     error::Error,
     ffi::c_void,
     fs::File,
+    panic::catch_unwind,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -25,6 +26,10 @@ static HOST: HostTable = HostTable {
     size: size_of::<HostTable>() as u32,
     abi_version: abi::ABI_VERSION,
     log,
+    temporary_folder: Some(temporary_folder),
+    take_room: Some(take_room),
+    give_room_back: Some(give_room_back),
+    free: Some(ffi::free),
 };
 
 /// For the file systems that the host hands over.
@@ -41,6 +46,42 @@ unsafe extern "C" fn log(level: u32, message: Slice) {
     // SAFETY: the plugin passes memory that is valid for the call.
     let message = String::from_utf8_lossy(unsafe { message.as_bytes() });
     log::log!(target: "plugin", level, "{message}");
+}
+
+unsafe extern "C" fn temporary_folder(result: *mut Buffer) -> Status {
+    // SAFETY: the plugin passes a valid result pointer.
+    unsafe {
+        ffi::guard(result, || {
+            let folder = ferro_temporary::room().folder()?;
+            result.write(ffi::respond(&LocalFs::from_native(&folder))?);
+            Ok(())
+        })
+    }
+}
+
+unsafe extern "C" fn take_room(
+    folder: Slice,
+    bytes: u64,
+    is_question: u8,
+    error: *mut Buffer,
+) -> Status {
+    // SAFETY: the plugin passes pointers that are valid for the call.
+    unsafe {
+        ffi::guard(error, || {
+            let folder: VPath = ffi::parse(folder)?;
+            let folder = LocalFs::to_native(&folder).ok_or(ErrorKind::InvalidName)?;
+            let room = ferro_temporary::room();
+            match is_question {
+                0 => room.take(&folder, bytes),
+                _ => room.check(&folder, bytes),
+            }
+        })
+    }
+}
+
+unsafe extern "C" fn give_room_back(bytes: u64) {
+    // There is nobody to tell about a panic, and it must not reach the plugin.
+    let _ = catch_unwind(|| ferro_temporary::room().give_back(bytes));
 }
 
 /// Passes a question on to the [`User`] that `context` points to.

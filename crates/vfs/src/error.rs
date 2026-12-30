@@ -15,6 +15,7 @@ pub enum ErrorKind {
     NotADirectory,
     IsADirectory,
     CrossDevice,
+    /// `VfsError::shortage` can tell more.
     NoSpace,
     ReadOnly,
     InUse,
@@ -35,6 +36,23 @@ pub enum ErrorKind {
     Other,
 }
 
+/// What is known about a place that is full.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortage {
+    /// The folder or server, for people to read.
+    pub place: String,
+    /// Whether it is the folder for temporary files.
+    pub is_temporary: bool,
+    /// How many bytes would have to fit.
+    pub needed: Option<u64>,
+    pub free: Option<u64>,
+    /// How much of that has to stay free.
+    pub kept: Option<u64>,
+    /// How much temporary files may take, if that is the reason.
+    pub limit: Option<u64>,
+}
+
 /// An error from a file system.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VfsError {
@@ -45,6 +63,8 @@ pub struct VfsError {
     /// Machine-readable extra, documented on the kinds that use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortage: Option<Box<Shortage>>,
 }
 
 impl VfsError {
@@ -65,6 +85,7 @@ impl VfsError {
             kind,
             message: message.into(),
             detail: None,
+            shortage: None,
         }
     }
 
@@ -74,6 +95,11 @@ impl VfsError {
 
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn with_shortage(mut self, shortage: Shortage) -> Self {
+        self.shortage = Some(Box::new(shortage));
         self
     }
 }

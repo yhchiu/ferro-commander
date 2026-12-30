@@ -14,7 +14,7 @@ mod path;
 mod types;
 
 pub use brake::{Announcement, Brake, Braked};
-pub use error::{ErrorKind, Result, VfsError};
+pub use error::{ErrorKind, Result, Shortage, VfsError};
 pub use local::LocalFs;
 pub use new_file::{NewFile, part_beside};
 pub use path::VPath;

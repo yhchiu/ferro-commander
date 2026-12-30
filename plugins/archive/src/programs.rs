@@ -18,7 +18,7 @@ use crate::{
     tree::{Content, Item, Tree},
     verified,
 };
-use ferro_plugin::{FileRequest, User, vfs::*};
+use ferro_plugin::{FileRequest, User, temporary, vfs::*};
 use find::{Kind, Program};
 use jiff::{
     civil::DateTime,
@@ -197,7 +197,7 @@ impl Source {
                 let places = self.places[files.clone()].iter();
                 let names = places.filter(|place| place.can_be_named);
                 let names: Vec<_> = names.map(|place| &*place.name).collect();
-                let mut file = tempfile::NamedTempFile::new()?;
+                let mut file = tempfile::NamedTempFile::new_in(temporary::room().folder()?)?;
                 file.write_all(names.join("\n").as_bytes())?;
                 file.write_all(b"\n")?;
                 Some(file.into_temp_path())

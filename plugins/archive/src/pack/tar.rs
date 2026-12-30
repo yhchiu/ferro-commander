@@ -2,7 +2,10 @@
 
 use super::{Data, Item, Level, Options, Packer, strength::Strength, target::*};
 use bzip2::write::BzEncoder;
-use ferro_plugin::vfs::{ErrorKind, Result, VfsError, names};
+use ferro_plugin::{
+    temporary::TemporaryFile,
+    vfs::{ErrorKind, Result, VfsError, names},
+};
 use flate2::write::GzEncoder;
 use lzma_rust2::{XzOptions, XzWriterMt};
 use std::{
@@ -158,7 +161,7 @@ impl Packer for TarPacker {
             Some(size) => size,
             None => {
                 // The size comes before the contents, so somebody has to find it out.
-                let file = spare.insert(tempfile::tempfile()?);
+                let file = spare.insert(TemporaryFile::new()?);
                 if let Err(error) = io::copy(&mut data, file) {
                     return if data.is_broken() {
                         Ok(())

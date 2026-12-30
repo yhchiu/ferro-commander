@@ -17,6 +17,7 @@ ferro-vfs = { path = "crates/vfs" }
 ferro-plugin = { path = "crates/plugin", default-features = false }
 ferro-core = { path = "crates/core" }
 ferro-net = { path = "crates/net" }
+ferro-temporary = { path = "crates/temporary" }
 ferro-volumes = { path = "crates/volumes" }
 
 log = "0.4"

@@ -2,19 +2,20 @@
 
 use super::find::{Kind, Program};
 use crate::source::File;
-use ferro_plugin::vfs::{ErrorKind, Result, VPath, Vfs, VfsError, names};
+use ferro_plugin::{
+    temporary::Folder,
+    vfs::{ErrorKind, Result, VPath, Vfs, VfsError, names},
+};
 use std::{
-    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-use tempfile::TempDir;
 
 /// The first file of an archive, with the others beside it.
 pub struct Local {
     pub path: PathBuf,
     /// What is in there goes away together with this.
-    _folder: Option<TempDir>,
+    _folder: Option<Folder>,
 }
 
 /// The name of every file of an archive, beginning with the first one.
@@ -57,8 +58,7 @@ fn is_plain(path: &Path) -> bool {
     path.to_str().is_some_and(|path| !path.contains(['*', '?']))
 }
 
-fn copy(source: &mut dyn Read, to: &Path) -> Result<()> {
-    let mut file = fs::File::create_new(to)?;
+fn copy(source: &mut dyn Read, mut file: impl Write) -> Result<()> {
     let mut buffer = vec![0; 256 << 10];
     loop {
         match source.read(&mut buffer) {
@@ -99,7 +99,7 @@ impl Local {
             });
         }
 
-        let folder = tempfile::Builder::new().prefix("ferro-archive").tempdir()?;
+        let folder = Folder::new()?;
         let name = parts[0].name().unwrap_or_default();
         let mut stem = name
             .rsplit_once('.')
@@ -110,34 +110,45 @@ impl Local {
             let inner = inner.filter(|(_, ending)| ending.to_ascii_lowercase().starts_with("part"));
             stem = inner.map_or(stem, |(stem, _)| stem.len());
         }
-        let new_path = |name: &str| {
+        let new_name = |name: &str| {
             let ending = name.get(stem..).unwrap_or_default();
             let is_usual = ending.len() < 20 && ending.bytes().all(|b| b.is_ascii_graphic());
             let ending = ending.replace(['/', '\\', '*', '?', ':'], "_");
             let ending = if is_usual { &*ending } else { "" };
-            folder.path().join(format!("archive{ending}"))
+            format!("archive{ending}")
         };
         let first = if is_joined {
             // Only the beginning of the name without the number is of interest.
-            let first = folder.path().join("archive.rar");
-            copy(&mut file.slice(0, file.len()), &first)?;
-            first
+            let first = "archive.rar";
+            folder.expect(file.len())?;
+            copy(&mut file.slice(0, file.len()), folder.create(first)?)?;
+            first.to_owned()
         } else {
+            let mut copied = Vec::new();
             for (index, part) in parts.iter().enumerate() {
-                let to = new_path(part.name().unwrap_or_default());
+                let to = new_name(part.name().unwrap_or_default());
                 let native = native.as_ref().map(|native| &native[index]);
                 let is_linked = match native {
-                    Some(native) => link(native, &to)?,
+                    Some(native) => link(native, &folder.path().join(&to))?,
                     None => false,
                 };
                 if !is_linked {
-                    copy(&mut around.open_read(part, 0)?, &to)?;
+                    copied.push((part, to));
                 }
             }
-            new_path(name)
+            let mut size = 0;
+            for (part, _) in &copied {
+                size += around.stat(part)?.size;
+            }
+            folder.expect(size)?;
+            for (part, to) in copied {
+                copy(&mut around.open_read(part, 0)?, folder.create(&to)?)?;
+            }
+            new_name(name)
         };
+        folder.settle();
         Ok(Self {
-            path: first,
+            path: folder.path().join(first),
             _folder: Some(folder),
         })
     }
@@ -149,6 +160,7 @@ mod tests {
     use ferro_plugin::vfs::{
         Caps, Entry, LocalFs, MetaChange, ReadStream, WriteOptions, WriteStream,
     };
+    use std::fs;
 
     /// Files that no other program can see.
     struct Remote;

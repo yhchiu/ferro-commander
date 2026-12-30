@@ -1,6 +1,9 @@
 //! Programs that run in the background.
 
-use ferro_plugin::vfs::{Result, VfsError};
+use ferro_plugin::{
+    temporary,
+    vfs::{Result, VfsError},
+};
 use std::{
     ffi::OsStr,
     fs::File,
@@ -15,6 +18,7 @@ fn command(program: &Path) -> Command {
     // Everything is in English and UTF-8 this way, and so are the times in UTC, at least
     // on Linux.
     command.env("LC_ALL", "C.UTF-8").env("TZ", "UTC");
+    temporary::lend(&mut command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -69,7 +73,7 @@ impl Process {
         typed: Option<&str>,
         names: Option<TempPath>,
     ) -> Result<Self> {
-        let complaints = NamedTempFile::new()?;
+        let complaints = NamedTempFile::new_in(temporary::room().folder()?)?;
         let mut child = command(program)
             .args(arguments)
             .stdin(match typed {

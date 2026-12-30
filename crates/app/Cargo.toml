@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 ferro-core.workspace = true
 ferro-plugin = { workspace = true, features = ["host"] }
+ferro-temporary.workspace = true
 ferro-vfs.workspace = true
 ferro-volumes.workspace = true
 dirs = "6"

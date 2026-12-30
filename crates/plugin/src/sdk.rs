@@ -8,12 +8,14 @@ use crate::{
     session::{Session, SessionFs},
 };
 use abi::{Buffer, HostTable, PluginTable, Slice, Status, UserTable};
-use ferro_vfs::{ErrorKind, Result, Vfs};
+use ferro_temporary::Room;
+use ferro_vfs::{ErrorKind, LocalFs, Result, VPath, Vfs};
 use std::{
     collections::BTreeMap,
     ffi::c_void,
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock, PoisonError, RwLock},
 };
 
@@ -74,14 +76,69 @@ macro_rules! export_plugin {
 /// `host` must be null or point to a table that is valid forever.
 pub unsafe fn entry<P: Plugin>(host: *const HostTable) -> *const PluginTable {
     // SAFETY: promised by the caller.
-    let Some(host) = (unsafe { host.as_ref() }) else {
+    if host.is_null() {
         return std::ptr::null();
-    };
+    }
     // Another host does not use the table, but tells the user which version it has.
-    if host.abi_version == abi::ABI_VERSION {
-        HostLogger::install(host);
+    // SAFETY: promised by the caller.
+    if let Some(host) = unsafe { HostTable::read(host) } {
+        HostLogger::install(&host);
+        if let Some(room) = HostRoom::of(&host) {
+            ferro_temporary::install(Arc::new(room));
+        }
     }
     &Exports::<P>::TABLE
+}
+
+/// The program decides about temporary files.
+struct HostRoom {
+    folder: unsafe extern "C" fn(*mut Buffer) -> Status,
+    take: unsafe extern "C" fn(Slice, u64, u8, *mut Buffer) -> Status,
+    give_back: unsafe extern "C" fn(u64),
+    free: unsafe extern "C" fn(Buffer),
+}
+
+impl HostRoom {
+    fn of(host: &HostTable) -> Option<Self> {
+        Some(Self {
+            folder: host.temporary_folder?,
+            take: host.take_room?,
+            give_back: host.give_room_back?,
+            free: host.free?,
+        })
+    }
+
+    fn ask(&self, folder: &Path, bytes: u64, is_question: bool) -> Result<()> {
+        let folder = ffi::to_json(&LocalFs::from_native(folder))?;
+        let mut error = Buffer::EMPTY;
+        // SAFETY: all pointers are valid for the call.
+        let status =
+            unsafe { (self.take)(Slice::new(&folder), bytes, is_question.into(), &mut error) };
+        ffi::check(self.free, status, error)
+    }
+}
+
+impl Room for HostRoom {
+    fn folder(&self) -> Result<PathBuf> {
+        let mut result = Buffer::EMPTY;
+        // SAFETY: the result pointer is valid.
+        let status = unsafe { (self.folder)(&mut result) };
+        let folder: VPath = ffi::take_result(self.free, status, result)?;
+        LocalFs::to_native(&folder).ok_or(ErrorKind::InvalidName.into())
+    }
+
+    fn take(&self, folder: &Path, bytes: u64) -> Result<()> {
+        self.ask(folder, bytes, false)
+    }
+
+    fn check(&self, folder: &Path, bytes: u64) -> Result<()> {
+        self.ask(folder, bytes, true)
+    }
+
+    fn give_back(&self, bytes: u64) {
+        // SAFETY: the host allows this at any time.
+        unsafe { (self.give_back)(bytes) }
+    }
 }
 
 /// Sends log messages of the plugin to the log of the program.

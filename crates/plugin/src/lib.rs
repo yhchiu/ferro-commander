@@ -29,6 +29,9 @@
 //! ferro_plugin::export_plugin!(MyPlugin);
 //! # fn main() {}
 //! ```
+//!
+//! Plugins that need temporary files make them with [`temporary`]. The program then decides
+//! where they are, and whether there is room for them.
 
 pub mod abi;
 mod ffi;
@@ -45,6 +48,7 @@ pub mod sdk;
 mod serve;
 mod session;
 
+pub use ferro_temporary as temporary;
 pub use ferro_vfs as vfs;
 pub use manifest::{Choice, ConnectRequest, Field, FieldKind, FileType, Manifest, Text, keys};
 pub use protocol::{FileMode, FileRequest, Info, OpenRequest, Request};

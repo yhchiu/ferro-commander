@@ -21,6 +21,7 @@ use ferro_app::{
     system_menu::SystemMenu,
     theme::{self, Palette},
 };
+use ferro_temporary::Store;
 use ferro_vfs::{ErrorKind, Result};
 use ferro_volumes::{Kind, Protection, Volume};
 use std::{
@@ -29,7 +30,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
@@ -39,6 +40,17 @@ pub const ALT: Modifiers = Modifiers::ALT;
 pub const SHIFT: Modifiers = Modifiers::SHIFT;
 pub const CTRL_SHIFT: Modifiers = CTRL.plus(SHIFT);
 pub const ALT_SHIFT: Modifiers = ALT.plus(SHIFT);
+
+/// Decides about temporary files for all windows of a test program, because their plugins
+/// cannot have different ones.
+pub fn temporary() -> Arc<Store> {
+    static STORE: LazyLock<Arc<Store>> = LazyLock::new(|| {
+        let store = Arc::<Store>::default();
+        ferro_temporary::install(store.clone());
+        store
+    });
+    STORE.clone()
+}
 
 /// Drives that exist only here.
 #[derive(Default)]
@@ -601,6 +613,7 @@ impl Window {
                 own: Some(own),
                 shipped: vec![plugins],
             },
+            temporary: temporary(),
             secrets: secrets.clone(),
             programs: programs.clone(),
             drag_out: Some(Box::new(others.clone())),

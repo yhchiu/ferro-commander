@@ -3,7 +3,7 @@
 use crate::i18n::{fill, t};
 use ferro_core::Location;
 use ferro_plugin::{abi::ABI_VERSION, host::LoadError};
-use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, VfsError};
+use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, Shortage, VPath, VfsError};
 use jiff::{
     Timestamp,
     civil::{Date, Time},
@@ -174,6 +174,9 @@ pub fn load_error(reason: &LoadError) -> String {
 /// they say more.
 pub fn error(error: &VfsError) -> String {
     let t = t();
+    if let Some(shortage) = &error.shortage {
+        return self::shortage(shortage);
+    }
     let text = match error.kind {
         ErrorKind::NotFound => t.err_not_found,
         ErrorKind::PermissionDenied
@@ -215,6 +218,29 @@ pub fn error(error: &VfsError) -> String {
     } else {
         format!("{text}\n{}", error.message)
     }
+}
+
+/// Which place is full, and what would help.
+fn shortage(shortage: &Shortage) -> String {
+    let t = t();
+    let mut lines = vec![if shortage.is_temporary {
+        fill(t.err_no_temporary_space, &[&shortage.place])
+    } else {
+        t.err_no_space.to_owned()
+    }];
+    let mut numbers = Vec::new();
+    if let Some(needed) = shortage.needed {
+        numbers.push(fill(t.err_needed, &[&size(needed)]));
+    }
+    if let Some(limit) = shortage.limit {
+        numbers.push(fill(t.err_temporary_limit, &[&size(limit)]));
+    } else if let (Some(free), Some(kept)) = (shortage.free, shortage.kept) {
+        numbers.push(fill(t.err_free, &[&size(free), &size(kept)]));
+    }
+    if !numbers.is_empty() {
+        lines.push(numbers.join(" "));
+    }
+    lines.join("\n")
 }
 
 /// A size as the user writes it, such as `10 MB`, `1.5g` or `300`.

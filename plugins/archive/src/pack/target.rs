@@ -1,9 +1,12 @@
 //! Where a new archive is written.
 
-use ferro_plugin::vfs::{NewFile, Result, VPath, Vfs};
+use ferro_plugin::{
+    temporary::TemporaryFile,
+    vfs::{NewFile, Result, VPath, Vfs},
+};
 use std::{
-    fs::{self, OpenOptions},
-    io::{self, BufWriter, Seek, SeekFrom, Write},
+    fs::{File, OpenOptions},
+    io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -46,9 +49,10 @@ impl Target {
             let native = self.around.native_path(file.place());
             let native = native.ok_or(ferro_plugin::vfs::ErrorKind::Unsupported)?;
             new = Some(file);
-            OpenOptions::new().read(true).write(true).open(native)?
+            let file = OpenOptions::new().read(true).write(true).open(native)?;
+            Paper::Final(file)
         } else {
-            tempfile::tempfile()?
+            Paper::Draft(TemporaryFile::new()?)
         };
         Ok(Place {
             file: BufWriter::with_capacity(BUFFER, file),
@@ -94,9 +98,57 @@ impl Scissors {
     }
 }
 
+/// What an archive is written on, if the writer can go back.
+pub enum Paper {
+    /// Next to where the archive is going to be.
+    Final(File),
+    /// Copied when it is complete.
+    Draft(TemporaryFile),
+}
+
+impl Paper {
+    fn set_len(&mut self, len: u64) -> io::Result<()> {
+        match self {
+            Self::Final(file) => file.set_len(len),
+            Self::Draft(file) => file.set_len(len),
+        }
+    }
+}
+
+impl Read for Paper {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Final(file) => file.read(data),
+            Self::Draft(file) => file.read(data),
+        }
+    }
+}
+
+impl Write for Paper {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Final(file) => file.write(data),
+            Self::Draft(file) => file.write(data),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for Paper {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        match self {
+            Self::Final(file) => file.seek(to),
+            Self::Draft(file) => file.seek(to),
+        }
+    }
+}
+
 /// An archive in which the writer can go back.
 pub struct Place {
-    file: BufWriter<fs::File>,
+    file: BufWriter<Paper>,
     position: u64,
     scissors: Scissors,
     /// This is dropped last, and removes the file if it was not finished.
@@ -122,7 +174,7 @@ impl Place {
     }
 
     /// Everything that was written so far.
-    pub fn written(&mut self) -> io::Result<&mut fs::File> {
+    pub fn written(&mut self) -> io::Result<&mut Paper> {
         self.file.flush()?;
         Ok(self.file.get_mut())
     }
@@ -130,7 +182,7 @@ impl Place {
     fn cut(&mut self) -> io::Result<()> {
         if self.scissors.0.swap(false, Ordering::Relaxed) {
             self.file.flush()?;
-            self.file.get_ref().set_len(self.position)?;
+            self.file.get_mut().set_len(self.position)?;
         }
         Ok(())
     }
@@ -139,8 +191,9 @@ impl Place {
         self.cut()?;
         let mut file = self.file.into_inner().map_err(|error| error.into_error())?;
         if let Some(new) = self.new {
-            file.sync_all()?;
-            drop(file);
+            if let Paper::Final(file) = file {
+                file.sync_all()?;
+            }
             return new.finish(self.target.replaces);
         }
         let Target { around, path, .. } = self.target;
@@ -149,7 +202,7 @@ impl Place {
         let mut new = NewFile::create(around, path, Some(size))?;
         let mut buffer = vec![0; 1 << 20];
         loop {
-            match io::Read::read(&mut file, &mut buffer)? {
+            match file.read(&mut buffer)? {
                 0 => break,
                 count => new.write_all(&buffer[..count])?,
             }

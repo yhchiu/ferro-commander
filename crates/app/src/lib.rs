@@ -11,6 +11,7 @@ pub mod crash;
 pub mod dragging;
 pub mod drives;
 pub mod favorites;
+mod fetched;
 pub mod fonts;
 mod format;
 pub mod grid;

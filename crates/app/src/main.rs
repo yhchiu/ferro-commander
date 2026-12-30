@@ -171,6 +171,8 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
+    let temporary = Arc::new(ferro_temporary::Store::default());
+    ferro_temporary::install(temporary.clone());
     let desktop = placing::desktop();
     let screens = desktop.as_ref().map(|desktop| desktop.screens());
     let start = Start::new(&settings.last_window(), &screens.unwrap_or_default());
@@ -180,6 +182,7 @@ fn main() -> ExitCode {
         folders: arguments.folders,
         drives: Box::new(Drives::of_this_computer),
         plugins,
+        temporary: temporary.clone(),
         secrets: Arc::new(Keyring),
         programs: Arc::new(Installed),
         // Only the window knows it.
@@ -192,7 +195,20 @@ fn main() -> ExitCode {
         desktop: true,
         fonts: ferro_app::fonts::Place::System,
     };
-    if arguments.renderer == Renderer::Software {
+    let renderer = arguments.renderer;
+    let result = run(renderer, viewport, start, options);
+    // The window is gone, and with it everything that has these files open.
+    temporary.close();
+    result
+}
+
+fn run(
+    renderer: Renderer,
+    viewport: egui::ViewportBuilder,
+    start: Start,
+    options: Options,
+) -> ExitCode {
+    if renderer == Renderer::Software {
         return software(viewport, start, options);
     }
     let native = eframe::NativeOptions {
@@ -212,12 +228,12 @@ fn main() -> ExitCode {
         let app = App::new(&creation.egui_ctx, options);
         Ok(Box::new(Window { app, start }) as Box<dyn eframe::App>)
     });
-    if arguments.renderer == Renderer::Auto {
+    if renderer == Renderer::Auto {
         restart_if_opening_panics();
     }
     match eframe::run_native(TITLE, native, create) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) if arguments.renderer == Renderer::Auto => {
+        Err(error) if renderer == Renderer::Auto => {
             if restart_with_software(&error) {
                 ExitCode::SUCCESS
             } else {

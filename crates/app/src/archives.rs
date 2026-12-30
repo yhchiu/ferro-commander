@@ -14,10 +14,10 @@ use ferro_plugin::{
     host::{LoadedPlugin, OpenedFile},
     keys,
 };
+use ferro_temporary::TemporaryFile;
 use ferro_vfs::*;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs::File,
     io::{self, Read, Write},
     path::PathBuf,
     sync::{
@@ -597,7 +597,7 @@ impl Vfs for Archive {
 }
 
 /// A copy of an archive that is in another one, and the size and time of the original.
-type Copied = (Arc<File>, (u64, Option<i64>));
+type Copied = (Arc<TemporaryFile>, (u64, Option<i64>));
 
 /// The file system with the archive, as the plugin sees it.
 struct Around {
@@ -610,7 +610,7 @@ struct Around {
 
 impl Around {
     /// Copies the archive to a file that the system removes as soon as nobody has it open.
-    fn copied(&self, copy: &Mutex<Option<Copied>>) -> Result<Arc<File>> {
+    fn copied(&self, copy: &Mutex<Option<Copied>>) -> Result<Arc<TemporaryFile>> {
         let fs = &self.file.fs;
         let entry = fs.stat(&self.file.path)?;
         let version = (entry.size, entry.modified);
@@ -621,7 +621,8 @@ impl Around {
             return Ok(file.clone());
         }
         *copy = None;
-        let mut file = tempfile::tempfile()?;
+        let mut file = TemporaryFile::new()?;
+        file.expect(entry.size)?;
         let mut reader = fs.open_read(&self.file.path, 0)?;
         let mut buffer = vec![0; 256 << 10];
         loop {
@@ -633,6 +634,7 @@ impl Around {
                 Err(error) => return Err(error.into()),
             }
         }
+        file.settle();
         let file = Arc::new(file);
         *copy = Some((file.clone(), version));
         Ok(file)
@@ -641,16 +643,13 @@ impl Around {
 
 /// Reads a file that others read at the same time.
 struct Shared {
-    file: Arc<File>,
+    file: Arc<TemporaryFile>,
     position: u64,
 }
 
 impl Read for Shared {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
-        #[cfg(unix)]
-        let count = std::os::unix::fs::FileExt::read_at(&*self.file, data, self.position)?;
-        #[cfg(windows)]
-        let count = std::os::windows::fs::FileExt::seek_read(&*self.file, data, self.position)?;
+        let count = self.file.read_at(data, self.position)?;
         self.position += count as u64;
         Ok(count)
     }

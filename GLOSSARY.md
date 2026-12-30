@@ -53,4 +53,6 @@
 | **Duplicates** | Files with the same contents that take up space more than once. Other names of one file (hard links) are none |
 | **Part** | One of several files, numbered from `.001`, that together are a larger one |
 | **Drawing** | A picture that is made of shapes (SVG) instead of pixels, and is drawn in the size that is needed |
+| **Temporary file** | What the program or a plugin writes for itself, and removes when it is not needed anymore. The settings tell where they are |
+| **Room** | How much temporary files may still take. Whoever writes one asks for it first. See [ADR 0011](docs/adr/0011-room-for-temporary-files.md) |
 | **Portable** | Keeping everything that the program writes for itself in a folder next to it, because there is a file `portable.txt` |

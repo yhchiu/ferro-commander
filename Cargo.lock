@@ -2065,6 +2065,7 @@ dependencies = [
  "ferro-plugin",
  "ferro-plugin-archive",
  "ferro-plugin-memory",
+ "ferro-temporary",
  "ferro-vfs",
  "ferro-volumes",
  "flate2",
@@ -2151,6 +2152,7 @@ version = "1.9.3"
 dependencies = [
  "ferro-plugin",
  "ferro-plugin-memory",
+ "ferro-temporary",
  "ferro-vfs",
  "libloading 0.9.1",
  "log",
@@ -2168,6 +2170,7 @@ dependencies = [
  "crc32fast",
  "encoding_rs",
  "ferro-plugin",
+ "ferro-temporary",
  "ferro-vfs",
  "flate2",
  "indexmap",
@@ -2302,6 +2305,16 @@ dependencies = [
  "reqwest",
  "roxmltree",
  "tokio",
+]
+
+[[package]]
+name = "ferro-temporary"
+version = "1.9.3"
+dependencies = [
+ "ferro-vfs",
+ "log",
+ "rustix 1.1.7",
+ "tempfile",
 ]
 
 [[package]]

@@ -196,6 +196,7 @@ makes one that is only for testing.
 | [`crates/volumes`](crates/volumes) | Drives: listing, mounting, ejecting |
 | [`crates/app`](crates/app) | The window |
 | [`crates/net`](crates/net) | What several network plugins need: certificates and proxy servers |
+| [`crates/temporary`](crates/temporary) | Temporary files of the program and its plugins, and the room for them |
 | [`plugins`](plugins) | The plugins that come with it, and an example |
 
 [`docs/adr`](docs/adr) explains the larger decisions and

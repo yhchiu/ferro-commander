@@ -40,6 +40,7 @@ pub mod sidebar;
 pub mod spots;
 pub mod symbol;
 pub mod sync;
+pub mod temporary;
 pub mod toasts;
 pub mod toolbar;
 mod toolbar_editor;

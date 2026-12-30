@@ -33,6 +33,8 @@ fn command(program: &Path) -> Command {
     }
     // This name means that the settings are only in memory.
     command.env("RCLONE_CONFIG", "/notfound");
+    // Some services want to know the size of a file first, so rclone keeps a copy.
+    ferro_plugin::temporary::lend(&mut command);
     #[cfg(unix)]
     {
         use rustix::process::{Signal, getppid, set_parent_process_death_signal, setsid};

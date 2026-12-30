@@ -9,6 +9,7 @@ use crate::{
     dragging::{DragOut, Dragged, Dragging, Pointer},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
     favorites::{self, Favorite, Way},
+    fetched::Fetched,
     fonts::{self, Fonts},
     format,
     i18n::{self, fill, t},
@@ -78,6 +79,7 @@ use ferro_core::{
     sync::Pair,
 };
 use ferro_plugin::{FileMode, host};
+use ferro_temporary::Store;
 use ferro_vfs::{Caps, Entry, ErrorKind, LocalFs, VPath, Vfs, VfsError};
 use ferro_volumes::Protection;
 use std::{
@@ -262,6 +264,8 @@ pub struct Options {
     pub folders: Vec<PathBuf>,
     pub drives: Box<dyn FnOnce(Notify) -> Arc<dyn Provider>>,
     pub plugins: plugins::Folders,
+    /// Decides about temporary files.
+    pub temporary: Arc<Store>,
     pub secrets: Arc<dyn Secrets>,
     pub programs: Arc<dyn programs::Provider>,
     /// `None` if files cannot be dragged to other programs.
@@ -351,8 +355,9 @@ pub struct App {
     /// Whether the user knows about crashes of the last run.
     has_told_of_crash: bool,
     has_told_of_settings: bool,
-    /// For files that are fetched to be opened. Removed at the end.
-    scratch: Option<PathBuf>,
+    temporary: Arc<Store>,
+    /// Files that were fetched to be opened. Removed at the end.
+    fetched: Vec<Arc<Fetched>>,
     /// Those of them that cannot be changed.
     fixed_copies: Vec<PathBuf>,
     /// Files that somebody wanted to look into before the plugins were there, with the pane
@@ -380,6 +385,7 @@ impl App {
         let window = settings.last_window();
         let state = options.storage.load(STATE);
         let orders = Orders::new(settings.usual_order, settings.keep_orders, state);
+        options.temporary.choose(settings.temporary());
         let pane = |index: usize| {
             let tabs = &window.panes[index];
             let start = options.folders.get(index).map(|folder| {
@@ -455,7 +461,8 @@ impl App {
             may_quit: false,
             has_told_of_crash: false,
             has_told_of_settings: false,
-            scratch: None,
+            temporary: options.temporary,
+            fetched: Vec::new(),
             fixed_copies: Vec::new(),
             early: Vec::new(),
             context: context.clone(),
@@ -511,6 +518,7 @@ impl App {
             let sources = Sources {
                 here: here.as_deref(),
                 kept_in: self.storage.folder(),
+                temporary: &self.temporary,
                 settings: &self.settings,
                 orders: &self.orders,
                 network: &self.network,
@@ -558,14 +566,12 @@ impl App {
         self.jobs.cancel_all();
         // It uses the window, which is closed after this.
         self.drag_out = None;
-        if let Some(scratch) = self.scratch.take() {
-            #[cfg(windows)]
-            for copy in &self.fixed_copies {
-                system::allow_changes(copy);
-            }
-            // Fails on Windows as long as a program shows one of the files.
-            let _ = std::fs::remove_dir_all(scratch);
+        #[cfg(windows)]
+        for copy in &self.fixed_copies {
+            system::allow_changes(copy);
         }
+        // Fails on Windows as long as a program shows one of the files.
+        self.fetched.clear();
     }
 
     // Drawing
@@ -1021,9 +1027,11 @@ impl App {
             match finished.then {
                 Then::Open {
                     copy,
+                    folder,
                     place,
                     program,
                 } if finished.success => {
+                    self.fetched.push(folder);
                     if place.fs.caps().has(Caps::WRITE) {
                         self.borrowed.add(place, copy.clone(), &context);
                     } else {
@@ -1709,6 +1717,7 @@ impl App {
         self.fonts
             .set(&self.context, [&new.interface_font, &new.text_font]);
         self.jobs.set_parallel(new.parallel_jobs);
+        self.temporary.choose(new.temporary());
         self.network.proxy = new.proxy.clone();
         let off = new.plugins_off.keys().cloned().collect();
         self.network.files.set_off(off, &self.context);
@@ -1806,6 +1815,7 @@ impl App {
         self.open_dialog(Dialog::Settings(SettingsPage {
             category,
             plugin: plugin.unwrap_or_default(),
+            ..SettingsPage::default()
         }));
     }
 
@@ -2225,14 +2235,17 @@ impl App {
     /// Other programs cannot read from servers, so they get a copy.
     fn fetch_and_open(&mut self, place: Location, program: Program) {
         let name = place.path.name().unwrap_or_default().to_owned();
-        let folder = match self.scratch_folder() {
-            Ok(folder) => folder,
+        let folder = match Fetched::new(self.temporary.clone()) {
+            Ok(folder) => Arc::new(folder),
             Err(error) => {
                 let title = fill(t().cannot_open, &[&name]);
-                return self.toasts.bad(title, format::error(&error.into()));
+                return self.toasts.bad(title, format::error(&error));
             }
         };
-        let to = pane::local(LocalFs::from_native(&folder));
+        let to = Location {
+            fs: folder.clone(),
+            path: LocalFs::from_native(folder.path()),
+        };
         let target = LocalFs::to_native(&to.path.child(&name));
         let action = Action::Copy(Transfer {
             from: place.fs.clone(),
@@ -2243,40 +2256,11 @@ impl App {
         });
         let then = target.map_or(Then::Nothing, |copy| Then::Open {
             copy,
+            folder,
             place,
             program,
         });
         self.jobs.start(action, then, &self.context);
-    }
-
-    /// A new folder that nobody else can look into.
-    fn scratch_folder(&mut self) -> std::io::Result<PathBuf> {
-        let root = match &self.scratch {
-            Some(root) => root.clone(),
-            None => {
-                #[cfg_attr(windows, expect(unused_mut))]
-                let mut builder = std::fs::DirBuilder::new();
-                #[cfg(unix)]
-                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-                let name = format!("ferro-commander-{}", std::process::id());
-                let mut root = std::env::temp_dir().join(&name);
-                let mut number = 0;
-                // A program that crashed can have had the same number.
-                while let Err(error) = builder.create(&root) {
-                    number += 1;
-                    if error.kind() != std::io::ErrorKind::AlreadyExists || number > 1000 {
-                        return Err(error);
-                    }
-                    root.set_file_name(format!("{name}-{number}"));
-                }
-                self.scratch = Some(root.clone());
-                root
-            }
-        };
-        let number = std::fs::read_dir(&root)?.count();
-        let folder = root.join(number.to_string());
-        std::fs::create_dir(&folder)?;
-        Ok(folder)
     }
 
     fn paste(&mut self) {

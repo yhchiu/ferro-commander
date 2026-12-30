@@ -54,4 +54,5 @@ rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
 ferro-plugin = { workspace = true, features = ["host"] }
+ferro-temporary.workspace = true
 ferro-vfs = { workspace = true, features = ["conformance"] }

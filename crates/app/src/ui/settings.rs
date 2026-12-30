@@ -5,7 +5,9 @@ use super::{
     dialogs::{Choice, buttons, field, field_with_hint, password_field, window},
     dropdown,
     files::column_title,
-    font_list, icon_button, line, note, toolbar_editor,
+    font_list, icon_button, line, note,
+    temporary::{self, Look},
+    toolbar_editor,
     zoom::{self, INTERFACE},
 };
 use crate::{
@@ -27,9 +29,11 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_plugin::Text;
+use ferro_temporary::Store;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// What is needed to draw the dialog.
@@ -47,6 +51,7 @@ pub struct Sources<'a> {
     pub has_remarks: bool,
     /// The folder with the settings.
     pub kept_in: Option<&'a Path>,
+    pub temporary: &'a Arc<Store>,
 }
 
 /// Settings that are shown together.
@@ -57,17 +62,19 @@ pub enum Category {
     List,
     Toolbar,
     Operations,
+    Temporary,
     Programs,
     Network,
     Plugins,
 }
 
 impl Category {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Appearance,
         Self::List,
         Self::Toolbar,
         Self::Operations,
+        Self::Temporary,
         Self::Programs,
         Self::Network,
         Self::Plugins,
@@ -79,6 +86,7 @@ impl Category {
             Self::List => t().file_list,
             Self::Toolbar => t().cmd_toolbar,
             Self::Operations => t().file_operations,
+            Self::Temporary => t().temporary_files,
             Self::Programs => t().external_programs,
             Self::Network => t().network,
             Self::Plugins => t().plugins,
@@ -91,6 +99,7 @@ impl Category {
             Self::List => icon::LIST_BULLETS,
             Self::Toolbar => icon::SQUARE_SPLIT_VERTICAL,
             Self::Operations => icon::COPY,
+            Self::Temporary => icon::HOURGLASS,
             Self::Programs => icon::TERMINAL_WINDOW,
             Self::Network => icon::GLOBE,
             Self::Plugins => icon::PLUGS,
@@ -104,6 +113,7 @@ pub struct SettingsPage {
     pub category: Category,
     /// The file of a plugin to install.
     pub plugin: String,
+    pub temporary: Look,
 }
 
 const WIDTH: f32 = 720.0;
@@ -113,7 +123,7 @@ const SIDE: f32 = 176.0;
 /// Dialogs that are narrower have a list to choose from above the settings.
 const NARROW: f32 = 500.0;
 /// Fields do not get wider than this.
-const FIELD: f32 = 300.0;
+pub const FIELD: f32 = 300.0;
 
 /// Returns whether the dialog stays. `is_new` gives the keyboard to the categories.
 pub fn show(
@@ -258,6 +268,9 @@ fn content(
                 Category::List => list(ui, id, settings, sources, acts),
                 Category::Toolbar => {}
                 Category::Operations => operations(ui, id, settings),
+                Category::Temporary => {
+                    temporary::show(ui, id, &mut page.temporary, settings, sources.temporary);
+                }
                 Category::Programs => programs(ui, id, settings),
                 Category::Network => connections(ui, id, settings, sources.network, acts),
                 Category::Plugins => plugins(ui, id, &mut page.plugin, settings, sources, acts),
