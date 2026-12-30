@@ -21,20 +21,87 @@ use crate::{
 use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{
     Align, Button, CentralPanel, Context, DragValue, FontId, Frame, Id, Key, Label, Layout, Margin,
-    Modifiers, Panel, PopupCloseBehavior, Rect, RichText, ScrollArea, Sense, Ui, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Modifiers, Panel, PopupCloseBehavior, Rect, RichText, ScrollArea, Sense, Spinner, Ui,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{
     Location,
-    rename::{self, Case, Problem, Row, Rule},
+    rename::{self, Case, Failure, Outcome, Problem, Row, Rule},
     sort::natural,
 };
-use ferro_vfs::{Entry, VPath, VfsError};
-use std::collections::{HashMap, HashSet};
+use ferro_vfs::{Entry, VPath};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 /// New names of items, which are given by their numbers.
 type Names = Vec<(usize, String)>;
+
+/// What happened to one item, with the names it had and should have.
+struct Change {
+    old: String,
+    new: String,
+    failure: Option<Failure>,
+}
+
+/// What the last change has done. It is shown until the user changes the rule, so that nobody
+/// renames twice by accident.
+struct Report {
+    changes: HashMap<usize, Change>,
+    /// All items. Those that failed come first.
+    order: Vec<usize>,
+    is_undo: bool,
+}
+
+impl Report {
+    fn failed(&self) -> usize {
+        let failures = self
+            .changes
+            .values()
+            .filter_map(|change| change.failure.as_ref());
+        failures.count()
+    }
+
+    /// `count` is that of all items.
+    fn sort(&mut self, count: usize) {
+        self.order = (0..count).collect();
+        let is_fine = |index: &usize| {
+            let change = self.changes.get(index);
+            change.is_none_or(|change| change.failure.is_none())
+        };
+        self.order.sort_by_key(is_fine);
+    }
+}
+
+/// Names that are being changed in the background.
+struct Work {
+    names: Names,
+    task: Task<Vec<Outcome>>,
+    /// How many are done.
+    done: Arc<AtomicUsize>,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Rename,
+    Undo,
+    /// Again those that failed the last time.
+    Retry,
+}
+
+/// What a row of the list says about its item.
+enum State {
+    /// The new name is a proposal, perhaps an impossible one.
+    Planned(Option<Problem>),
+    Renamed,
+    Failed(String),
+}
 
 pub struct RenamePage {
     folder: Location,
@@ -50,12 +117,10 @@ pub struct RenamePage {
     title: String,
     /// What the rule does, or what is wrong with it.
     rows: Result<Vec<Row>, String>,
-    /// Why items kept their names.
-    errors: HashMap<usize, VfsError>,
-    work: Option<(Names, Task<Vec<ferro_vfs::Result<()>>>)>,
-    /// The last change, to take it back: the rule and the old names.
-    done: Option<(Rule, Names)>,
-    is_undoing: bool,
+    work: Option<Work>,
+    report: Option<Report>,
+    /// The old names, to take the last change back.
+    before: Names,
     is_new: bool,
 }
 
@@ -77,10 +142,9 @@ impl RenamePage {
             saved,
             title: String::new(),
             rows: Ok(Vec::new()),
-            errors: HashMap::new(),
             work: None,
-            done: None,
-            is_undoing: false,
+            report: None,
+            before: Vec::new(),
             is_new: true,
         };
         page.preview();
@@ -106,26 +170,37 @@ impl RenamePage {
             .collect()
     }
 
-    fn start(&mut self, names: Names, context: &Context) {
+    fn start(&mut self, kind: Kind, names: Names, context: &Context) {
         if names.is_empty() || self.work.is_some() {
             return;
         }
-        self.errors.clear();
         let fs = self.folder.fs.clone();
         let paths = names.iter().map(|(index, new)| {
             let (dir, entry) = &self.items[*index];
             (dir.child(&entry.name), new.clone())
         });
         let changes: Vec<_> = paths.collect();
-        let work = move || Ok(rename::apply_anywhere(&*fs, &changes));
-        self.work = Some((names, Task::start(context, work)));
+        let done = Arc::<AtomicUsize>::default();
+        let count = done.clone();
+        let work = move || Ok(rename::apply_anywhere(&*fs, &changes, &count));
+        self.work = Some(Work {
+            names,
+            task: Task::start(context, work),
+            done,
+            kind,
+        });
     }
 
-    fn undo(&mut self, context: &Context) {
-        if let Some((_, names)) = &self.done {
-            self.is_undoing = true;
-            self.start(names.clone(), context);
-        }
+    /// Takes those that failed once more.
+    fn retry(&mut self, context: &Context) {
+        let Some(report) = &self.report else { return };
+        let failed = report.order.iter().filter_map(|index| {
+            let change = &report.changes[index];
+            change.failure.as_ref()?;
+            Some((*index, change.new.clone()))
+        });
+        let names = failed.collect();
+        self.start(Kind::Retry, names, context);
     }
 
     fn poll(&mut self, acts: &mut Vec<Act>) {
@@ -134,21 +209,37 @@ impl RenamePage {
             self.others = result.unwrap_or_default();
             self.preview();
         }
-        let result = self.work.as_ref().and_then(|(_, task)| task.poll());
+        let result = self.work.as_ref().and_then(|work| work.task.poll());
         let Some(result) = result else { return };
-        let names = self.work.take().map_or(Vec::new(), |(names, _)| names);
-        let mut old_names = Vec::new();
+        let Some(Work { names, kind, .. }) = self.work.take() else {
+            return;
+        };
+        let last = self.report.take().filter(|_| kind == Kind::Retry);
+        let mut report = last.unwrap_or_else(|| Report {
+            changes: HashMap::new(),
+            order: Vec::new(),
+            is_undo: kind == Kind::Undo,
+        });
+        let mut before = Vec::new();
         let mut moves = Vec::new();
-        for ((index, new), result) in names.into_iter().zip(result.unwrap_or_default()) {
+        for ((index, new), outcome) in names.into_iter().zip(result.unwrap_or_default()) {
             let (dir, entry) = &mut self.items[index];
-            match result {
-                Ok(()) => {
-                    moves.push((dir.child(&entry.name), dir.child(&new)));
-                    old_names.push((index, std::mem::replace(&mut entry.name, new)));
+            let change = report.changes.entry(index).or_insert_with(|| Change {
+                old: entry.name.clone(),
+                new: new.clone(),
+                failure: None,
+            });
+            change.failure = outcome.err();
+            let name = match &change.failure {
+                None => {
+                    before.push((index, change.old.clone()));
+                    Some(new)
                 }
-                Err(error) => {
-                    self.errors.insert(index, error);
-                }
+                Some(failure) => failure.left_as.clone(),
+            };
+            if let Some(name) = name {
+                moves.push((dir.child(&entry.name), dir.child(&name)));
+                entry.name = name;
             }
         }
         // Folders can have been renamed too. What was in them comes first.
@@ -158,15 +249,15 @@ impl RenamePage {
         }
         let others = std::mem::take(&mut self.others).into_iter();
         self.others = others.map(|path| follow(path, &moves)).collect();
-        if std::mem::take(&mut self.is_undoing) {
-            if let Some((rule, _)) = self.done.take() {
-                self.rule = rule;
-            }
-        } else if !old_names.is_empty() {
-            // The same rule once more would change the new names again.
-            let rule = std::mem::take(&mut self.rule);
-            self.done = Some((rule, old_names));
+        match kind {
+            _ if report.is_undo => self.before.clear(),
+            Kind::Retry => self.before.extend(before),
+            // Otherwise the change before that can still be taken back.
+            _ if before.is_empty() => {}
+            _ => self.before = before,
         }
+        report.sort(self.items.len());
+        self.report = Some(report);
         self.is_new = true;
         self.preview();
         acts.push(Act::Renamed(self.folder.clone(), moves));
@@ -178,7 +269,8 @@ impl RenamePage {
             ui.label(RichText::new(icon::TEXT_AA).size(18.0).color(color));
             ui.label(RichText::new(t().cmd_multi_rename).font(theme::semibold(14.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if close_button(ui) {
+                let is_free = self.work.is_none();
+                if ui.add_enabled_ui(is_free, close_button).inner {
                     acts.push(Act::ClosePage);
                 }
                 ui.add_space(8.0);
@@ -336,48 +428,118 @@ impl RenamePage {
             wide_number(ui, DragValue::new(digits).range(1..=12));
         });
         if self.rule != before {
+            // This is about the names that the files have now.
+            self.report = None;
             self.preview();
         }
         submitted
     }
 
-    fn footer(&mut self, ui: &mut Ui, submitted: bool) {
+    /// The lines that tell what the last change has done.
+    fn result(&self, ui: &mut Ui, report: &Report) {
+        let p = palette(ui);
+        let failed = report.failed();
+        let renamed = report.changes.len() - failed;
+        let good = match report.is_undo {
+            true => t().have_old_names,
+            false => t().have_new_names,
+        };
+        let lines = [
+            (renamed, good, icon::CHECK_CIRCLE, p.success),
+            (failed, t().not_renamed, icon::WARNING_CIRCLE, p.danger),
+        ];
+        for (count, text, sign, color) in lines {
+            if count > 0 {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(sign).size(16.0).color(color));
+                    let text = fill(text, &[&count]);
+                    ui.label(RichText::new(text).color(color));
+                });
+            }
+        }
+    }
+
+    fn footer(&mut self, ui: &mut Ui, submitted: bool, acts: &mut Vec<Act>) {
         let context = ui.ctx().clone();
         let changes = self.changes();
         ui.horizontal_centered(|ui| {
+            if let Some(work) = &self.work {
+                note(ui, self.progress(work));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(Spinner::new().size(20.0))
+                });
+                return;
+            }
             let problems = self.rows.as_ref().map_or(0, |rows| {
                 rows.iter().filter(|row| row.problem.is_some()).count()
             });
-            if !self.errors.is_empty() {
-                complaint(ui, &fill(t().not_renamed, &[&self.errors.len()]));
+            if self.report.is_some() {
+                // The result has more room above.
             } else if problems > 0 {
                 complaint(ui, &fill(t().names_impossible, &[&problems]));
             } else {
                 note(ui, fill(t().names_change, &[&changes.len()]));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.work.is_some() {
-                    ui.spinner();
-                    return;
+                if let Some(report) = &self.report {
+                    let has_failed = report.failed() > 0;
+                    if primary_button(ui, t().close, false).clicked() || submitted {
+                        acts.push(Act::ClosePage);
+                    }
+                    if has_failed && ui.button(t().retry).clicked() {
+                        self.retry(&context);
+                    }
+                } else {
+                    let enabled = !changes.is_empty();
+                    let button =
+                        ui.add_enabled_ui(enabled, |ui| primary_button(ui, t().cmd_rename, false));
+                    if enabled && (button.inner.clicked() || submitted) {
+                        self.start(Kind::Rename, changes, &context);
+                    }
                 }
-                let enabled = !changes.is_empty();
-                let button =
-                    ui.add_enabled_ui(enabled, |ui| primary_button(ui, t().cmd_rename, false));
-                if enabled && (button.inner.clicked() || submitted) {
-                    self.start(changes, &context);
-                }
-                if self.done.is_some() && ui.button(t().undo).clicked() {
-                    self.undo(&context);
+                if !self.before.is_empty() && ui.button(t().undo).clicked() {
+                    self.start(Kind::Undo, self.before.clone(), &context);
                 }
             });
         });
     }
 
+    fn progress(&self, work: &Work) -> String {
+        let (done, count) = (work.done.load(Ordering::Relaxed), work.names.len());
+        if done == count && self.folder.file().is_some() {
+            // Only now, the changes take effect.
+            return t().writing_archive.to_owned();
+        }
+        fill(t().names_changed, &[&done, &count])
+    }
+
+    /// The item in a row of the list, with its old and new name.
+    fn row(&self, row: usize) -> Option<(usize, &str, &str, State)> {
+        let Some(report) = &self.report else {
+            let row_there = self.rows.as_ref().ok()?.get(row)?;
+            let state = State::Planned(row_there.problem);
+            return Some((row, &row_there.old, &row_there.new, state));
+        };
+        let index = *report.order.get(row)?;
+        let Some(change) = report.changes.get(&index) else {
+            let name = &self.items[index].1.name;
+            return Some((index, name, name, State::Planned(None)));
+        };
+        let state = match &change.failure {
+            None => State::Renamed,
+            Some(failure) => State::Failed(reason(failure)),
+        };
+        Some((index, &change.old, &change.new, state))
+    }
+
     fn table(&self, ui: &mut Ui) {
         const HEIGHT: f32 = 26.0;
         let p = palette(ui);
-        let empty = Vec::new();
-        let rows = self.rows.as_ref().unwrap_or(&empty);
+        let count = match (&self.report, &self.rows) {
+            (Some(report), _) => report.order.len(),
+            (None, Ok(rows)) => rows.len(),
+            (None, Err(_)) => 0,
+        };
         let font = FontId::proportional(13.0);
         let halves = |area: Rect| {
             let middle = area.center().x;
@@ -394,24 +556,38 @@ impl RenamePage {
         line(ui, new, t().new_name, small, p.faint, Align::Min);
         let scroll = ScrollArea::vertical().auto_shrink(false);
         scroll.show_viewport(ui, |ui, viewport| {
-            ui.set_height(HEIGHT * rows.len() as f32);
+            ui.set_height(HEIGHT * count as f32);
             let start = ui.max_rect().min;
             let width = ui.max_rect().width();
             let first = (viewport.top() / HEIGHT).max(0.0) as usize;
-            let last = ((viewport.bottom() / HEIGHT).ceil() as usize).min(rows.len());
-            let visible = rows.iter().zip(&self.items).enumerate();
-            for (index, (row, (dir, entry))) in visible.take(last).skip(first) {
-                let min = pos2(start.x, start.y + HEIGHT * index as f32);
+            let last = ((viewport.bottom() / HEIGHT).ceil() as usize).min(count);
+            for number in first..last {
+                let Some((index, old_name, new_name, state)) = self.row(number) else {
+                    continue;
+                };
+                let (dir, entry) = &self.items[index];
+                let min = pos2(start.x, start.y + HEIGHT * number as f32);
                 let area = Rect::from_min_size(min, vec2(width, HEIGHT));
-                let error = self.errors.get(&index).map(format::error);
-                let problem = error.or_else(|| row.problem.map(explain));
-                let new_name = ferro_vfs::names::display(&row.new);
+                let is_same = old_name == new_name;
+                let [old_name, new_name] = [old_name, new_name].map(ferro_vfs::names::display);
+                let (sign, sign_color, color) = match &state {
+                    State::Planned(Some(_)) => (icon::ARROW_RIGHT, p.faint, p.danger),
+                    State::Planned(None) if is_same => (icon::ARROW_RIGHT, p.faint, p.faint),
+                    State::Planned(None) => (icon::ARROW_RIGHT, p.faint, p.text),
+                    State::Renamed => (icon::CHECK_CIRCLE, p.success, p.text),
+                    State::Failed(_) => (icon::WARNING_CIRCLE, p.danger, p.danger),
+                };
+                let (told, problem) = match state {
+                    State::Planned(problem) => ("→", problem.map(explain)),
+                    State::Renamed => ("✓", None),
+                    State::Failed(reason) => ("✗", Some(reason)),
+                };
 
-                let response = ui.interact(area, Id::new(("renamed", index)), Sense::hover());
+                let response = ui.interact(area, Id::new(("renamed", number)), Sense::hover());
                 response.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Label, true, format!("→ {new_name}"))
+                    WidgetInfo::labeled(WidgetType::Label, true, format!("{told} {new_name}"))
                 });
-                if index % 2 == 1 {
+                if number % 2 == 1 {
                     let fill = p.raised.gamma_multiply(0.5);
                     ui.painter().rect_filled(area, theme::RADIUS as f32, fill);
                 }
@@ -423,7 +599,6 @@ impl RenamePage {
                 };
                 file_icon(ui, symbol, entry, place);
                 let old = old.with_min_x(old.left() + 26.0);
-                let old_name = ferro_vfs::names::display(&row.old);
                 let place = line(ui, old, &old_name, font.clone(), p.dim, Align::Min);
                 if let Some(folder) = dir.relative_to(&self.folder.path) {
                     let rest = old.with_min_x(place.right() + 12.0);
@@ -431,14 +606,10 @@ impl RenamePage {
                     let small = FontId::proportional(12.0);
                     line(ui, rest, &folder, small, p.faint, Align::Min);
                 }
-                let color = match (&problem, row.old == row.new) {
-                    (Some(_), _) => p.danger,
-                    (None, true) => p.faint,
-                    (None, false) => p.text,
-                };
-                let middle = Rect::from_center_size(area.center(), vec2(20.0, HEIGHT));
-                let arrow = icon::ARROW_RIGHT;
-                line(ui, middle, arrow, font.clone(), p.faint, Align::Center);
+                let middle = area.center() - vec2(5.0, 0.0);
+                let middle = Rect::from_center_size(middle, vec2(20.0, HEIGHT));
+                let glyph = FontId::proportional(14.0);
+                line(ui, middle, sign, glyph, sign_color, Align::Center);
                 let place = line(ui, new, &new_name, font.clone(), color, Align::Min);
                 if let Some(problem) = problem {
                     let rest = new.with_min_x(place.right() + 12.0);
@@ -449,6 +620,18 @@ impl RenamePage {
                 }
             }
         });
+    }
+}
+
+/// Why an item does not have its new name, and which one it has if that is not the old one.
+fn reason(failure: &Failure) -> String {
+    let error = format::error(&failure.error);
+    match &failure.left_as {
+        Some(name) => {
+            let name = ferro_vfs::names::display(name);
+            format!("{} {error}", fill(t().is_called, &[&name]))
+        }
+        None => error,
     }
 }
 
@@ -523,7 +706,22 @@ impl Page for RenamePage {
         Panel::bottom("rename-footer")
             .exact_size(48.0)
             .frame(frame(4))
-            .show_inside(ui, |ui| self.footer(ui, submitted));
+            .show_inside(ui, |ui| self.footer(ui, submitted, acts));
+        if let Some(report) = &self.report {
+            let lines = match report.failed() {
+                0 => 1,
+                failed if failed == report.changes.len() => 1,
+                _ => 2,
+            };
+            Panel::bottom("rename-result")
+                .exact_size(12.0 + 24.0 * lines as f32)
+                .frame(frame(6))
+                .show_inside(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 24.0;
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    self.result(ui, report);
+                });
+        }
         CentralPanel::default()
             .frame(frame(8))
             .show_inside(ui, |ui| self.table(ui));
@@ -531,5 +729,16 @@ impl Page for RenamePage {
 
     fn is_idle(&self) -> bool {
         self.work.is_none() && self.look.is_none()
+    }
+
+    fn is_working(&self) -> bool {
+        self.work.is_some()
+    }
+
+    fn want_to_leave(&mut self, acts: &mut Vec<Act>) {
+        // Nobody would learn otherwise what has failed.
+        if self.work.is_none() {
+            acts.push(Act::ClosePage);
+        }
     }
 }

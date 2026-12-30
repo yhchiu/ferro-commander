@@ -703,7 +703,12 @@ texts! {
     old_name: "Old name", "原檔名";
     names_change: "{0} names change", "將變更 {0} 個名稱";
     names_impossible: "{0} names are not possible", "{0} 個名稱無法使用";
-    not_renamed: "{0} items kept their names", "{0} 個項目未能重新命名";
+    names_changed: "{0} of {1} names changed", "已變更 {1} 個名稱中的 {0} 個";
+    writing_archive: "Writing the archive…", "正在寫入壓縮檔…";
+    have_new_names: "Renamed: {0}", "已重新命名：{0} 個";
+    have_old_names: "Old names again: {0}", "已恢復原檔名：{0} 個";
+    not_renamed: "Not renamed: {0}", "未能重新命名：{0} 個";
+    is_called: "It is called “{0}” now.", "目前的檔名是「{0}」。";
     name_twice: "Several items would have this name.", "會有多個項目同名。";
     redo: "Redo", "重做";
     undo: "Undo", "復原";

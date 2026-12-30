@@ -1,12 +1,15 @@
 //! Renaming one or many items.
 
-use ferro_vfs::{Entry, ErrorKind, Result, VPath, Vfs};
+use ferro_vfs::{Entry, ErrorKind, Result, VPath, Vfs, VfsError};
 use jiff::{Timestamp, tz::TimeZone};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -279,6 +282,43 @@ fn part(text: &str, range: &str) -> Option<String> {
 
 /// Renames one item, never replacing another one.
 pub fn rename(fs: &dyn Vfs, dir: &VPath, old: &str, new: &str) -> Result<()> {
+    change(fs, dir, old, new).map_err(|failure| failure.error)
+}
+
+/// Why an item does not have its new name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub error: VfsError,
+    /// The name that it has now if it did not get the old one back either.
+    pub left_as: Option<String>,
+}
+
+impl From<VfsError> for Failure {
+    fn from(error: VfsError) -> Self {
+        Self {
+            error,
+            left_as: None,
+        }
+    }
+}
+
+impl From<ErrorKind> for Failure {
+    fn from(kind: ErrorKind) -> Self {
+        VfsError::from(kind).into()
+    }
+}
+
+/// Gives an item its old name back after it could not get the new one.
+fn go_back(fs: &dyn Vfs, dir: &VPath, between: String, old: &str, error: VfsError) -> Failure {
+    let result = fs.rename(&dir.child(&between), &dir.child(old), false);
+    if let Err(error) = &result {
+        log::error!("{old} is now called {between}: {error}");
+    }
+    let left_as = result.is_err().then_some(between);
+    Failure { error, left_as }
+}
+
+fn change(fs: &dyn Vfs, dir: &VPath, old: &str, new: &str) -> Outcome {
     if old == new {
         return Ok(());
     }
@@ -295,12 +335,9 @@ pub fn rename(fs: &dyn Vfs, dir: &VPath, old: &str, new: &str) -> Result<()> {
             let between = temporary(old);
             fs.rename(&dir.child(old), &dir.child(&between), false)?;
             let result = fs.rename(&dir.child(&between), &dir.child(new), false);
-            if result.is_err() {
-                fs.rename(&dir.child(&between), &dir.child(old), false)?;
-            }
-            result
+            result.map_err(|error| go_back(fs, dir, between, old, error))
         }
-        result => result,
+        result => Ok(result?),
     }
 }
 
@@ -310,25 +347,34 @@ fn temporary(name: &str) -> String {
     name
 }
 
-/// What happened to one item in [`apply`].
+/// What happened to one item of many.
+pub type Outcome = std::result::Result<(), Failure>;
+
+/// The same with its names, see [`apply`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renamed {
     pub old: String,
     pub new: String,
-    pub result: Result<()>,
+    pub result: Outcome,
 }
 
 /// Renames many items of a folder, given as pairs of old and new names. New
 /// names have to differ from each other, but may be old names of other items.
-/// Passing the successful pairs again, swapped, undoes the operation.
+/// Passing the successful pairs again, swapped, undoes the operation. `done` counts the items
+/// that need no more work, whatever happened to them.
 pub fn apply(
     fs: &dyn Vfs,
     dir: &VPath,
     pairs: impl IntoIterator<Item = (String, String)>,
+    done: &AtomicUsize,
 ) -> Vec<Renamed> {
     let pairs: Vec<_> = pairs.into_iter().filter(|(old, new)| old != new).collect();
     let mut waiting: HashMap<String, String> = pairs.iter().cloned().collect();
     let mut results = Vec::new();
+    let mut tell = |old, new, result| {
+        done.fetch_add(1, Ordering::Relaxed);
+        results.push(Renamed { old, new, result });
+    };
     for (old, _) in pairs {
         // Names that are still taken by another item have to become free first.
         // Since new names are unique, this is a chain or a circle.
@@ -342,46 +388,54 @@ pub fn apply(
         if chain.len() > 1 && next == old {
             let (old, new) = chain.remove(0);
             let between = temporary(&old);
-            match rename(fs, dir, &old, &between) {
+            match change(fs, dir, &old, &between) {
                 Ok(()) => parked = Some((between, old, new)),
-                result => results.push(Renamed { old, new, result }),
+                result => tell(old, new, result),
             }
         }
         for (old, new) in chain.into_iter().rev() {
-            let result = rename(fs, dir, &old, &new);
-            results.push(Renamed { old, new, result });
+            let result = change(fs, dir, &old, &new);
+            tell(old, new, result);
         }
         if let Some((between, old, new)) = parked {
-            let result = rename(fs, dir, &between, &new);
-            if result.is_err()
-                && let Err(error) = rename(fs, dir, &between, &old)
-            {
-                log::error!("{old} is now called {between}: {error}");
-            }
-            results.push(Renamed { old, new, result });
+            let result = change(fs, dir, &between, &new);
+            let result = result.map_err(|failure| {
+                // It could have got stuck on the way there.
+                let between = failure.left_as.unwrap_or(between);
+                go_back(fs, dir, between, &old, failure.error)
+            });
+            tell(old, new, result);
         }
     }
     results
 }
 
 /// Renames items of any folders, given as paths and new names. Returns what
-/// happened to each of them.
-pub fn apply_anywhere(fs: &dyn Vfs, changes: &[(VPath, String)]) -> Vec<Result<()>> {
+/// happened to each of them, and counts them like [`apply`].
+pub fn apply_anywhere(
+    fs: &dyn Vfs,
+    changes: &[(VPath, String)],
+    done: &AtomicUsize,
+) -> Vec<Outcome> {
     let view = match fs.begin(&Arc::default()) {
-        Ok(None) => return apply_in(fs, changes),
+        Ok(None) => return apply_in(fs, changes, done),
         Ok(Some(view)) => view,
-        Err(error) => return vec![Err(error); changes.len()],
+        Err(error) => return vec![Err(error.into()); changes.len()],
     };
-    let mut results = apply_in(&*view, changes);
+    let mut results = apply_in(&*view, changes, done);
     if let Err(error) = view.sync(&VPath::root()) {
         // Then nothing has happened at all.
-        let renamed = results.iter_mut().filter(|result| result.is_ok());
-        renamed.for_each(|result| *result = Err(error.clone()));
+        for result in &mut results {
+            match result {
+                Ok(()) => *result = Err(error.clone().into()),
+                Err(failure) => failure.left_as = None,
+            }
+        }
     }
     results
 }
 
-fn apply_in(fs: &dyn Vfs, changes: &[(VPath, String)]) -> Vec<Result<()>> {
+fn apply_in(fs: &dyn Vfs, changes: &[(VPath, String)], done: &AtomicUsize) -> Vec<Outcome> {
     let mut results: Vec<_> = changes.iter().map(|_| Ok(())).collect();
     let mut folders: BTreeMap<VPath, BTreeMap<String, usize>> = BTreeMap::new();
     for (index, (path, _)) in changes.iter().enumerate() {
@@ -399,7 +453,7 @@ fn apply_in(fs: &dyn Vfs, changes: &[(VPath, String)]) -> Vec<Result<()>> {
         let pairs = items
             .iter()
             .map(|(old, &index)| (old.clone(), changes[index].1.clone()));
-        for renamed in apply(fs, dir, pairs) {
+        for renamed in apply(fs, dir, pairs, done) {
             results[items[&renamed.old]] = renamed.result;
         }
     }

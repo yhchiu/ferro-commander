@@ -220,7 +220,7 @@ fn many_files_are_renamed_and_back() {
     window.press(Key::Enter);
     assert_eq!(window.read("left/photo 1.jpeg"), "a");
     assert_eq!(window.read("left/photo 2.jpeg"), "b");
-    assert!(window.has("→ photo 1.jpeg"), "{}", window.text());
+    assert!(window.has("✓ photo 1.jpeg"), "{}", window.text());
 
     window.click("Undo");
     assert_eq!(window.read("left/b.JPG"), "b");

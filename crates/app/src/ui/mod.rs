@@ -81,6 +81,11 @@ pub trait Page {
         false
     }
 
+    /// Whether it is changing files. Then it does not close.
+    fn is_working(&self) -> bool {
+        false
+    }
+
     /// What to keep of the page when it closes.
     fn keep(self: Box<Self>) -> Option<Box<search::SearchPage>> {
         None

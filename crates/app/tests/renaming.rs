@@ -1,13 +1,16 @@
-//! Clicks that change names in the list.
+//! Clicks that change names in the list, and what renaming many files has done.
 
 mod common;
 
-use common::{Window, zip};
+use common::{CTRL, Window, zip};
 use egui::{Event, Key, Modifiers, Pos2, vec2};
 use ferro_app::{
     keys::Command,
     settings::{Settings, View},
 };
+use ferro_core::Location;
+use ferro_vfs::*;
+use std::sync::{Arc, Mutex};
 
 const FILES: &[(&str, &str)] = &[("a.txt", "1"), ("b.txt", "2"), ("folder/c.txt", "3")];
 
@@ -284,4 +287,205 @@ fn nothing_happens_where_nothing_can_change() {
         "{}",
         window.text()
     );
+}
+
+const MANY: &[(&str, &str)] = &[("1.jpg", "1"), ("2.jpg", "2"), ("3.jpg", "3"), ("x", "x")];
+
+/// Opens the page for all pictures with this template for the names.
+fn many(window: &mut Window, template: &str) {
+    window.press_with(CTRL, Key::A);
+    window.app().run(Command::MultiRename);
+    window.settle();
+    window.press_with(CTRL, Key::A);
+    window.type_text(template);
+}
+
+/// The lines of the list with their signs.
+fn lines(window: &Window) -> Vec<String> {
+    let text = window.text();
+    let lines = text.lines().filter_map(|line| {
+        let line = line.trim_start().strip_prefix("Label ")?;
+        line.starts_with(['→', '✓', '✗']).then(|| line.to_owned())
+    });
+    lines.collect()
+}
+
+#[test]
+fn the_page_tells_that_all_have_new_names() {
+    let mut window = Window::new(&MANY[..3]);
+    many(&mut window, "trip [C]");
+    window.press(Key::Enter);
+    assert_eq!(
+        lines(&window),
+        ["✓ trip 1.jpg", "✓ trip 2.jpg", "✓ trip 3.jpg"]
+    );
+    // The old names are still there.
+    assert!(window.is_drawn("1.jpg") && window.is_drawn("Renamed: 3"));
+    assert!(!window.has("Rename") && !window.has("Try again"));
+    window.picture("renamed");
+    // Once more closes the page and renames nothing.
+    window.press(Key::Enter);
+    assert!(!window.has("Rename many"));
+    assert_eq!(window.names(0), ["trip 1.jpg", "trip 2.jpg", "trip 3.jpg"]);
+}
+
+#[test]
+fn a_change_in_the_form_goes_on_with_the_new_names() {
+    let mut window = Window::new(&MANY[..3]);
+    many(&mut window, "trip [C]");
+    window.press(Key::Enter);
+    window.press_with(CTRL, Key::A);
+    window.type_text("[N]!");
+    let next = ["→ trip 1!.jpg", "→ trip 2!.jpg", "→ trip 3!.jpg"];
+    assert_eq!(lines(&window), next);
+    assert!(window.is_drawn("3 names change") && !window.is_drawn("Renamed: 3"));
+    // The change before can still be taken back.
+    window.click("Undo");
+    assert_eq!(lines(&window), ["✓ 1.jpg", "✓ 2.jpg", "✓ 3.jpg"]);
+    assert!(window.is_drawn("Old names again: 3"));
+    assert!(!window.has("Undo"));
+    window.picture("renamed-back");
+    window.answer("Close");
+    assert_eq!(window.names(0), ["1.jpg", "2.jpg", "3.jpg"]);
+}
+
+#[test]
+fn items_that_fail_come_first_and_can_be_tried_again() {
+    let mut window = Window::new(MANY);
+    window.app().panes[0].tab_mut().select("1.jpg");
+    many(&mut window, "[N]-[C]");
+    let hide = |window: &Window| {
+        std::fs::rename(window.path("left/2.jpg"), window.path("right/2.jpg")).unwrap();
+    };
+    hide(&window);
+    window.press(Key::Enter);
+    let order = ["✗ 2-2.jpg", "✓ 1-1.jpg", "✓ 3-3.jpg", "✓ x-4"];
+    assert_eq!(lines(&window), order);
+    assert!(window.is_drawn("Renamed: 3"));
+    assert!(window.is_drawn("Not renamed: 1"));
+    window.picture("renamed-partly");
+    // Nothing has changed.
+    window.click("Try again");
+    assert_eq!(lines(&window), order);
+    std::fs::rename(window.path("right/2.jpg"), window.path("left/2.jpg")).unwrap();
+    window.click("Try again");
+    assert_eq!(
+        lines(&window),
+        ["✓ 1-1.jpg", "✓ 2-2.jpg", "✓ 3-3.jpg", "✓ x-4"]
+    );
+    assert!(window.is_drawn("Renamed: 4"));
+    assert!(!window.has("Try again"));
+
+    // Both together are taken back, as far as it is possible.
+    std::fs::write(window.path("left/3.jpg"), "another one").unwrap();
+    window.click("Undo");
+    assert_eq!(lines(&window), ["✗ 3.jpg", "✓ 1.jpg", "✓ 2.jpg", "✓ x"]);
+    assert!(window.is_drawn("Old names again: 3"));
+    assert!(window.is_drawn("Not renamed: 1"));
+    std::fs::remove_file(window.path("left/3.jpg")).unwrap();
+    window.click("Try again");
+    assert!(window.is_drawn("Old names again: 4"));
+    window.press(Key::Enter);
+    assert_eq!(window.names(0), ["1.jpg", "2.jpg", "3.jpg", "x"]);
+}
+
+#[test]
+fn nothing_can_be_taken_back_if_all_have_failed() {
+    let mut window = Window::new(&MANY[..2]);
+    many(&mut window, "trip [C]");
+    for name in ["1.jpg", "2.jpg"] {
+        std::fs::remove_file(window.path("left").join(name)).unwrap();
+    }
+    window.press(Key::Enter);
+    assert_eq!(lines(&window), ["✗ trip 1.jpg", "✗ trip 2.jpg"]);
+    assert!(window.is_drawn("Not renamed: 2"));
+    assert!(!window.text().contains("Renamed: "));
+    assert!(!window.has("Undo") && window.has("Try again"));
+    window.press(Key::Escape);
+    assert!(!window.has("Rename many"));
+}
+
+/// Files on a server whose names change only when a test wants it.
+struct Slow {
+    folder: VPath,
+    may_go_on: Arc<Mutex<()>>,
+}
+
+impl Vfs for Slow {
+    fn label(&self) -> String {
+        "slow://server.example".into()
+    }
+    fn caps(&self) -> Caps {
+        Caps::WRITE | Caps::RENAME
+    }
+    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
+        LocalFs.list(&self.place(dir))
+    }
+    fn stat(&self, path: &VPath) -> Result<Entry> {
+        LocalFs.stat(&self.place(path))
+    }
+    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        LocalFs.open_read(&self.place(path), offset)
+    }
+    fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    fn create_dir(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    fn remove_file(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    fn remove_dir(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
+        if from.name() != Some("1.jpg") {
+            drop(self.may_go_on.lock().unwrap());
+        }
+        LocalFs.rename(&self.place(from), &self.place(to), overwrite)
+    }
+}
+
+impl Slow {
+    fn place(&self, path: &VPath) -> VPath {
+        let inside = path.relative_to(&VPath::root()).unwrap_or_default();
+        inside
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .fold(self.folder.clone(), |folder, name| folder.child(name))
+    }
+}
+
+#[test]
+fn the_page_stays_while_it_works() {
+    let mut window = Window::new(MANY);
+    let gate = Arc::new(Mutex::new(()));
+    let slow = Slow {
+        folder: LocalFs::from_native(&window.path("left")),
+        may_go_on: gate.clone(),
+    };
+    let context = egui::Context::default();
+    let place = Location::new(Arc::new(slow), VPath::root());
+    window.app().panes[0].tab_mut().go(place, None, &context);
+    window.settle();
+    many(&mut window, "trip [C]");
+    let held = gate.lock().unwrap();
+    window.harness_press(Key::Enter);
+    window.wait("the first one", |w| w.is_drawn("1 of 4 names changed"));
+    window.picture("renaming");
+    // Nothing closes the page, and the window asks first.
+    window.harness_press(Key::Escape);
+    window.harness_click("Close");
+    window.pass(0.5);
+    assert!(window.has("Rename many"));
+    window.close();
+    assert!(!window.is_closed);
+    assert!(window.has("Quit while files are being processed?"));
+    window.harness_answer("Cancel");
+    drop(held);
+    window.wait("the result", |w| w.is_drawn("Renamed: 4"));
+    window.press(Key::Escape);
+    assert!(!window.has("Rename many"));
+    assert_eq!(window.read("left/trip 4"), "x");
 }

@@ -2691,7 +2691,8 @@ impl App {
             self.stay();
             return;
         }
-        if !self.jobs.is_busy() && self.borrowed.is_idle() {
+        let is_working = self.pages.iter().any(|page| page.is_working());
+        if !self.jobs.is_busy() && !is_working && self.borrowed.is_idle() {
             return;
         }
         self.stay();

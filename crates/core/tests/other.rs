@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Archive, Packed, Tree};
+use common::{Archive, Packed, Remote, Tree};
 use ferro_core::{
     Location,
     pattern::{Names, Pattern},
@@ -8,7 +8,11 @@ use ferro_core::{
     search::*,
 };
 use ferro_vfs::*;
-use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
 
 fn finish(place: Location, query: Query, open: Option<OpenArchive>) -> Search {
     let (over, wait) = mpsc::channel();
@@ -314,22 +318,32 @@ fn pairs(text: &str) -> Vec<(String, String)> {
 #[test]
 fn names_can_be_swapped_and_shifted() {
     let tree = Tree::new("1=a\n2=b\n3=c\nx=x\ny=y");
-    let results = rename::apply(&LocalFs, &tree.path(""), pairs("1>2 2>3 3>4 x>y y>x"));
+    let results = rename::apply(
+        &LocalFs,
+        &tree.path(""),
+        pairs("1>2 2>3 3>4 x>y y>x"),
+        &AtomicUsize::new(0),
+    );
     assert!(results.iter().all(|r| r.result.is_ok()), "{results:?}");
     tree.expect("2=a\n3=b\n4=c\nx=y\ny=x");
     let undo = results.into_iter().map(|r| (r.new, r.old));
-    rename::apply(&LocalFs, &tree.path(""), undo);
+    rename::apply(&LocalFs, &tree.path(""), undo, &AtomicUsize::new(0));
     tree.expect("1=a\n2=b\n3=c\nx=x\ny=y");
 }
 
 #[test]
 fn renaming_never_replaces() {
     let tree = Tree::new("a=a\nb=b\nc=c");
-    let results = rename::apply(&LocalFs, &tree.path(""), pairs("a>b c>d"));
+    let results = rename::apply(
+        &LocalFs,
+        &tree.path(""),
+        pairs("a>b c>d"),
+        &AtomicUsize::new(0),
+    );
     let failed: Vec<_> = results.iter().filter(|r| r.result.is_err()).collect();
     assert_eq!(failed.len(), 1);
     assert_eq!(
-        failed[0].result.as_ref().unwrap_err().kind,
+        failed[0].result.as_ref().unwrap_err().error.kind,
         ErrorKind::AlreadyExists
     );
     tree.expect("a=a\nb=b\nd=c");
@@ -346,14 +360,16 @@ fn items_of_many_folders_are_renamed() {
         changes.collect::<Vec<_>>()
     };
     let changes_there = changes("a>x a/b>y a/b/c>d a/b/d>c a/e>z f>g");
-    let results = rename::apply_anywhere(&LocalFs, &changes_there);
+    let done = AtomicUsize::new(0);
+    let results = rename::apply_anywhere(&LocalFs, &changes_there, &done);
     let failed: Vec<_> = (0..results.len())
         .filter(|&i| results[i].is_err())
         .collect();
     assert_eq!(failed, [5], "{results:?}");
+    assert_eq!(done.load(Ordering::Relaxed), 6, "whatever happened to them");
     tree.expect("x/y/d=1\nx/y/c=2\nx/z=3\nf=4\ng=5");
     let changes_back = changes("x>a x/y>b x/y/d>c x/y/c>d x/z>e");
-    let results = rename::apply_anywhere(&LocalFs, &changes_back);
+    let results = rename::apply_anywhere(&LocalFs, &changes_back, &done);
     assert!(results.iter().all(|result| result.is_ok()), "{results:?}");
     tree.expect("a/b/c=1\na/b/d=2\na/e=3\nf=4\ng=5");
 }
@@ -367,15 +383,48 @@ fn items_in_an_archive_are_renamed_all_at_once() {
         let changes = pairs.map(|(path, name)| (VPath::new(&path), name));
         changes.collect::<Vec<_>>()
     };
-    let results = rename::apply_anywhere(&archive, &changes("a>x a/b>c a/c>b"));
+    let done = AtomicUsize::new(0);
+    let results = rename::apply_anywhere(&archive, &changes("a>x a/b>c a/c>b"), &done);
     assert!(results.iter().all(|result| result.is_ok()), "{results:?}");
     archive.content.expect("d=3\nx/b=2\nx/c=1");
     assert_eq!(archive.syncs.load(Ordering::Relaxed), 1);
+    assert_eq!(done.load(Ordering::Relaxed), 3);
 
     // If that does not work, nothing was renamed.
     archive.failures.lock().unwrap().push(ErrorKind::NoSpace);
-    let results = rename::apply_anywhere(&archive, &changes("x/b>e d>x"));
-    let results: Vec<_> = results.into_iter().map(|r| r.unwrap_err().kind).collect();
+    let results = rename::apply_anywhere(&archive, &changes("x/b>e d>x"), &done);
+    let results: Vec<_> = results
+        .into_iter()
+        .map(|r| r.unwrap_err().error.kind)
+        .collect();
     assert_eq!(results, [ErrorKind::NoSpace, ErrorKind::AlreadyExists]);
     archive.content.expect("d=3\nx/b=2\nx/c=1");
+}
+
+#[test]
+fn items_that_are_left_with_another_name_are_told() {
+    // The one that has to make room cannot be renamed again.
+    let refuse = |operation: &str, path: &VPath| {
+        let is_between = path
+            .name()
+            .is_some_and(|name| name.ends_with(".ferro-rename"));
+        (operation == "rename" && is_between).then_some(ErrorKind::PermissionDenied)
+    };
+    let remote = Remote::refusing(refuse);
+    let tree = Tree::new("a=1\nb=2\nc=3");
+    let changes = pairs("a>b b>a c>d").into_iter();
+    let changes: Vec<_> = changes.map(|(old, new)| (tree.path(&old), new)).collect();
+    let done = AtomicUsize::new(0);
+    let results = rename::apply_anywhere(&*remote, &changes, &done);
+    let failure = results[0].clone().unwrap_err();
+    assert_eq!(failure.error.kind, ErrorKind::PermissionDenied);
+    assert_eq!(failure.left_as.as_deref(), Some("a.ferro-rename"));
+    assert_eq!(results[1..], [Ok(()), Ok(())]);
+    assert_eq!(done.load(Ordering::Relaxed), 3);
+    tree.expect("a.ferro-rename=1\na=2\nd=3");
+
+    // An item that only fails has the old name.
+    let changes = [(tree.path("a.ferro-rename"), "x".to_owned())];
+    let results = rename::apply_anywhere(&*remote, &changes, &done);
+    assert_eq!(results[0].clone().unwrap_err().left_as, None);
 }
