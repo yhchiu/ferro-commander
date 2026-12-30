@@ -38,7 +38,9 @@
 | **Own icon** | One that is in the file itself, or in the program that a shortcut leads to. Only on Windows |
 | **Cursor** | The highlighted entry, moved by the arrow keys |
 | **Marked** | Chosen for the next operation, independent of the cursor. Without marks, operations apply to the cursor |
-| **Favourite** | A place that the user wants to reach quickly: a folder anywhere, also on servers and in archives, or a site |
+| **Favourite** | A place that the user wants to reach quickly: a folder anywhere, also on servers and in archives, or a site. It is called like its folder unless the user gives it a name |
+| **Hint** | What appears next to the mouse when it rests on something. About files, it comes from the list, and on Windows also from the programs that Explorer asks |
+| **List of files** | A text file with the names of files, one in each line. A **detailed** one also has times, sizes and permissions, a **brief** one has not |
 | **Menu of the system** | The one that Windows Explorer has for files, with the commands of other programs. The file managers of Linux only have their own ones |
 | **Portal** | What shows dialogs of the desktop for programs on Linux, such as the one to choose a program |
 | **Visit** | A folder that the user went to, or a file that they looked at, changed or opened. The history lists them |

@@ -2,6 +2,48 @@
 
 What is new for people who use Ferro Commander. The first version with downloads is 1.9.0.
 
+## 1.9.3 (2026-12-30)
+
+More about files:
+
+- A hint tells what is known about the file that the mouse rests on: size, times, permissions or
+  attributes, owner, and where a link leads. On Windows, also what Explorer knows, such as the
+  author of a document or the length of a song. The settings can turn it off
+- The brief view tells the size, time and permissions of the file under the cursor
+- "Write list of files…" in the menu for tools writes the names of files into a text file, with
+  their time, size and permissions if you like, and with everything in subfolders
+
+Changing things where they are:
+
+- A second click on the name of a file renames it, as in Explorer. The settings can turn it off
+- Favourites can be edited: give them names of their own, or another folder
+- Drag the buttons of the toolbar to another place. Drag folders and programs there to make
+  buttons of them, from the lists or from other programs. Programs have their own icon there
+- Files from other programs go where you drop them: into a folder, the other pane, or a place at
+  the side
+- Renaming many files says what has worked and what has not, can try again or undo it, and
+  begins with the values of the last time
+
+Getting around:
+
+- The arrow at the beginning of a path leads to all that is at the side: places, favourites,
+  drives and servers
+- Double clicks can open files in the viewer if it can show them. Turn that on in the settings
+  under External programs
+- Synchronising folders can show both sides next to each other
+- "Open with…" works for folders too
+- About has links to the website and for reporting bugs
+
+Fixed:
+
+- Scroll bars were so thin and dark that they seemed to be missing
+- Copies of small files were over before anything could be seen of them
+- Some long menus were cut off in small windows
+- Buttons for folders and programs had two hints
+- On Windows, the toolbar could not start shortcuts and programs that need the rights of an
+  administrator
+- Opening the filter with Ctrl+S could end the program while a screen reader was running
+
 ## 1.9.2 (2026-12-28)
 
 - Lists can show the icons of the system: those of Windows Explorer, or those of the theme of

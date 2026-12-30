@@ -12,8 +12,9 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
 - **Two panes** with tabs, a path bar, a quick filter, a list of visited
   folders and files that can be searched, and the keys that Commander users know.
   <kbd>F1</kbd> lists them all. If you like, both change folders together.
-- **Favourites**: folders of this computer, on servers and in archives, in the order that
-  you drag them to. A double click on a tab lists them.
+- **Favourites**: folders of this computer, on servers and in archives, with names of their
+  own if you like, in the order that you drag them to. A double click on a tab lists them,
+  and the arrow at the beginning of a path leads to them and to all drives and servers.
 - **Copies, moves and deletes in the background**, with progress, pausing and a
   question when a file already exists, between any two places: also from one
   server to another. Interrupted copies can go on where they stopped, and copies
@@ -21,7 +22,8 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   and from them.
 - **Every detail of files**: permissions, times and attributes of many items at once,
   also of everything inside folders. Copies keep them. Symbolic and hard links can be
-  made. The trash shows what is in it, and puts things back to where they were.
+  made. The trash shows what is in it, and puts things back to where they were. Hints tell
+  all that is known about a file while the mouse rests on it.
 - **Removable drives** appear when they are plugged in, and can be mounted,
   unmounted and ejected at the side. On Linux, encrypted ones (LUKS) are unlocked and
   locked there too.
@@ -43,8 +45,10 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   documents in Markdown, pictures (SVG as well) and bytes, also in the place of the
   other pane; a text editor that finds and replaces. Both show programs in colours.
   Other programs can take their places, and what they change in files of servers is
-  uploaded again. Files open with the usual program or with another one that the system
-  knows. On Windows, the menu of files also leads to the one of Windows Explorer.
+  uploaded again. Files open with the usual program, with another one that the system
+  knows, or in the viewer if it can show them. On Windows, the menu of files also leads to
+  the one of Windows Explorer. The names of files, with their times and sizes if you like,
+  can be written into a text file.
 - **Comparing**: folders can be synchronised in both directions or in one, also with
   servers and archives, and nothing happens before you have seen the plan. Two files
   are shown side by side, and differences between texts can be merged. Files that are
@@ -58,7 +62,8 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   on servers wait until you want to connect. Every folder keeps the order that you chose
   for it. If you do not like that, turn it off.
 - **A toolbar of your own** with commands, folders and other programs, which get
-  the chosen files. The keys of all commands can be changed.
+  the chosen files. Drag folders and programs there, and the buttons to where you want
+  them. The keys of all commands can be changed.
 - **Looks**: light and dark, sharp on every screen, in English and Traditional
   Chinese. Files have simple icons, or those of Windows Explorer or your Linux desktop. You
   can choose the fonts. Everything can be made larger, or only the texts in the viewer, the
