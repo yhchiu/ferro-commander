@@ -334,14 +334,22 @@ texts! {
 
     // Jobs
     packing: "Packing {0} into {1}", "正在壓縮{0}到 {1}";
+    packed: "Packed {0} into {1}", "已壓縮{0}到 {1}";
     testing: "Testing {0}", "正在測試{0}";
     extracting: "Extracting {0} to {1}", "正在解壓縮{0}到 {1}";
+    extracted: "Extracted {0} to {1}", "已解壓縮{0}到 {1}";
     copying: "Copying {0} to {1}", "正在複製{0}到 {1}";
+    copied: "Copied {0} to {1}", "已複製{0}到 {1}";
     moving: "Moving {0} to {1}", "正在移動{0}到 {1}";
+    moved: "Moved {0} to {1}", "已移動{0}到 {1}";
     trashing: "Moving {0} to the trash", "正在將{0}移到資源回收筒";
+    trashed: "Moved {0} to the trash", "已將{0}移到資源回收筒";
     deleting: "Deleting {0}", "正在刪除{0}";
+    deleted: "Deleted {0}", "已刪除{0}";
     restoring: "Restoring {0}", "正在還原{0}";
+    restored: "Restored {0}", "已還原{0}";
     changing: "Changing the attributes of {0}", "正在變更{0}的屬性";
+    changed: "Changed the attributes of {0}", "已變更{0}的屬性";
     queued: "Waiting for other work", "等待其他工作";
     scanning: "Counting files", "計算檔案數量";
     verifying: "Verifying", "驗證中";
@@ -635,7 +643,9 @@ texts! {
     split_title: "Split {0}", "分割{0}";
     split: "Split", "分割";
     splitting: "Splitting {0}", "正在分割{0}";
+    split_done: "Split {0}", "已分割{0}";
     linking: "Creating links to {0}", "正在建立{0}的連結";
+    linked: "Created links to {0}", "已建立{0}的連結";
     size_of_parts: "Size of a part", "每一份的大小";
     other_size: "Other…", "其他…";
     typed_size: "Bytes, or with a unit", "位元組數，或加上單位";
@@ -648,6 +658,7 @@ texts! {
     combine_note: "All parts have to be in the same folder. Their checksum is compared if there is one.", "所有分割檔必須在同一個資料夾。若有校驗碼，會一併比對。";
     combine: "Combine", "合併";
     combining: "Combining the parts of {0}", "正在合併{0}的分割檔";
+    combined: "Combined the parts of {0}", "已合併{0}的分割檔";
     no_part_chosen: "No part of a file is chosen", "沒有選取分割檔";
     no_part_chosen_note: "Parts have names like film.mkv.001.", "分割檔的名稱像 film.mkv.001。";
 

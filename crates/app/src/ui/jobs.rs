@@ -7,12 +7,12 @@ use super::{
 use crate::{
     format,
     i18n::{fill, t},
-    jobs::{Jobs, Running, target},
+    jobs::{Jobs, MOST, Running, target, time},
     theme::{self, palette},
 };
 use egui::{
-    Align, Button, Context, FontId, Frame, Id, Label, Layout, Margin, Rect, RichText, Sense, Ui,
-    UiBuilder, vec2,
+    Align, Button, Context, FontId, Frame, Id, Label, Layout, Margin, Rect, RichText, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{
@@ -22,28 +22,69 @@ use ferro_core::{
     sync::Side,
 };
 use ferro_vfs::{Entry, VPath};
-use std::time::Duration;
 
 const HEIGHT: f32 = 46.0;
 
-/// Whether a job is worth a place on the screen. Most are over in no time.
-fn is_shown(running: &Running) -> bool {
-    running.skipped.is_some() || running.job.started.elapsed() > Duration::from_millis(400)
+const GAP: f32 = 4.0;
+
+/// How many jobs the panes make room for, and how many lie over them.
+fn counts(context: &Context, jobs: &Jobs) -> [usize; 2] {
+    let now = time(context);
+    let with_room = jobs.list.iter().filter(|running| running.has_room(now));
+    let with_room = with_room.count();
+    let over = jobs.list.len() - with_room;
+    [
+        with_room.min(MOST),
+        over.min(MOST.saturating_sub(with_room)),
+    ]
 }
 
-/// Height of the list, 0 if there is nothing to show.
-pub fn height(jobs: &Jobs) -> f32 {
-    let count = jobs.list.iter().filter(|running| is_shown(running)).count();
-    count.min(4) as f32 * (HEIGHT + 4.0)
+/// Height of the room that the panes make, 0 if there is nothing in it.
+pub fn height(context: &Context, jobs: &Jobs) -> f32 {
+    counts(context, jobs)[0] as f32 * (HEIGHT + GAP)
 }
 
+/// Height of everything that is shown.
+pub fn whole_height(context: &Context, jobs: &Jobs) -> f32 {
+    counts(context, jobs).iter().sum::<usize>() as f32 * (HEIGHT + GAP)
+}
+
+/// Shows the jobs that have not been there for long at the lower end of an area. The last one is
+/// at the top, so that nothing jumps when they get room of their own.
+pub fn show_over(ui: &mut Ui, area: Rect, jobs: &Jobs) {
+    let now = time(ui.ctx());
+    let [_, count] = counts(ui.ctx(), jobs);
+    let over = jobs.list.iter().filter(|running| !running.has_room(now));
+    let mut bottom = area.bottom();
+    for running in over.take(count) {
+        let place = Rect::from_min_max(
+            egui::pos2(area.left(), bottom - HEIGHT),
+            egui::pos2(area.right(), bottom),
+        );
+        bottom -= HEIGHT + GAP;
+        let radius = theme::PANE_RADIUS;
+        let shadow = ui.visuals().popup_shadow.as_shape(place, radius);
+        ui.painter().add(shadow);
+        let id = ui.id().with(("job", running.id));
+        // The names below it get no clicks.
+        ui.interact(place, id, Sense::click_and_drag());
+        let mut inside = ui.new_child(UiBuilder::new().max_rect(place).id_salt(id));
+        job(&mut inside, running);
+        let border = Stroke::new(1.0_f32, palette(ui).border);
+        ui.painter()
+            .rect_stroke(place, radius, border, StrokeKind::Inside);
+    }
+}
+
+/// Shows the jobs that the panes make room for.
 pub fn show(ui: &mut Ui, jobs: &mut Jobs) {
+    let now = time(ui.ctx());
     let mut dismissed = None;
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            for running in jobs.list.iter().filter(|running| is_shown(running)) {
+            ui.spacing_mut().item_spacing.y = GAP;
+            for running in jobs.list.iter().rev().filter(|job| job.has_room(now)) {
                 if job(ui, running) {
                     dismissed = Some(running.id);
                 }
@@ -74,6 +115,29 @@ fn kind(action: &Action) -> (&'static str, &'static str) {
         Action::Restore(_) => (t().restoring, icon::ARROW_COUNTER_CLOCKWISE),
         Action::Change { .. } => (t().changing, icon::SLIDERS_HORIZONTAL),
         Action::Sync { .. } => (t().syncing, icon::ARROWS_CLOCKWISE),
+    }
+}
+
+/// The text for a job that has ended.
+fn done(action: &Action) -> &'static str {
+    match action {
+        Action::Copy(transfer) | Action::Move(transfer) if transfer.to.file().is_some() => {
+            t().packed
+        }
+        Action::Copy(_) => t().copied,
+        Action::Move(_) => t().moved,
+        Action::Extract { .. } => t().extracted,
+        Action::Split { .. } => t().split_done,
+        Action::Combine { .. } => t().combined,
+        Action::Link { .. } => t().linked,
+        Action::Trash { .. } => t().trashed,
+        Action::Delete { .. } | Action::Purge(_) => t().deleted,
+        Action::Restore(_) => t().restored,
+        Action::Change { .. } => t().changed,
+        // Something else tells how these have ended.
+        Action::Check(_) | Action::Sum { .. } | Action::Verify(_) | Action::Sync { .. } => {
+            kind(action).0
+        }
     }
 }
 
@@ -113,15 +177,20 @@ fn items(action: &Action) -> Vec<VPath> {
     }
 }
 
-fn title(action: &Action) -> String {
+fn title(action: &Action, is_over: bool) -> String {
     if let Action::Sync { plan, .. } = action {
         let places = Side::BOTH.map(|side| format::location(&plan.places[side]));
         return fill(kind(action).0, &[&places[0], &places[1]]);
     }
     let name = |path: &VPath| ferro_vfs::names::display(path.name().unwrap_or("/")).into_owned();
     let names: Vec<_> = items(action).iter().map(name).collect();
+    let text = if is_over {
+        done(action)
+    } else {
+        kind(action).0
+    };
     fill(
-        kind(action).0,
+        text,
         &[&describe(&names), &target(action).unwrap_or_default()],
     )
 }
@@ -141,15 +210,16 @@ fn job(ui: &mut Ui, running: &Running) -> bool {
     let inner = area.shrink2(vec2(14.0, 6.0));
 
     let glyph = Rect::from_min_size(inner.min, vec2(20.0, inner.height()));
-    let symbol = kind(&running.job.action).1;
-    line(
-        ui,
-        glyph,
-        symbol,
-        FontId::proportional(18.0),
-        p.accent_text,
-        Align::Center,
-    );
+    let is_over = running.end.is_some();
+    let skipped = running.end.as_ref().map(|end| end.skipped);
+    let skipped = skipped.filter(|skipped| *skipped > 0);
+    let is_complete = is_over && skipped.is_none();
+    let (symbol, color) = match is_complete {
+        true => (icon::CHECK_CIRCLE, p.success),
+        false => (kind(&running.job.action).1, p.accent_text),
+    };
+    let font = FontId::proportional(18.0);
+    line(ui, glyph, symbol, font, color, Align::Center);
 
     let mut buttons = ui.new_child(
         UiBuilder::new()
@@ -159,7 +229,9 @@ fn job(ui: &mut Ui, running: &Running) -> bool {
     );
     buttons.spacing_mut().item_spacing.x = 2.0;
     let mut dismissed = false;
-    if running.skipped.is_some() {
+    if is_complete {
+        // It goes away by itself.
+    } else if is_over {
         dismissed = icon_button(&mut buttons, icon::X, t().close, 28.0).clicked();
     } else {
         if icon_button(&mut buttons, icon::X, t().stop_job, 28.0).clicked() {
@@ -177,14 +249,14 @@ fn job(ui: &mut Ui, running: &Running) -> bool {
 
     let text = Rect::from_min_max(inner.min + vec2(32.0, 0.0), inner.max - vec2(74.0, 0.0));
     let (first, second) = text.split_top_bottom_at_y(text.top() + 18.0);
-    let what = if let Some(skipped) = running.skipped {
-        fill(t().skipped, &[&skipped])
-    } else {
-        title(&running.job.action)
+    let what = match skipped {
+        Some(skipped) => fill(t().skipped, &[&skipped]),
+        None => title(&running.job.action, is_over),
     };
     let small = FontId::proportional(12.0);
     let state_text = match state {
-        _ if running.skipped.is_some() => String::new(),
+        _ if is_complete && progress.bytes_total > 0 => format::size(progress.bytes_total),
+        _ if is_over => String::new(),
         _ if paused => t().paused.to_owned(),
         State::Queued => t().queued.to_owned(),
         State::Scanning => t().scanning.to_owned(),
@@ -214,17 +286,26 @@ fn job(ui: &mut Ui, running: &Running) -> bool {
     let first = first.with_max_x(info.left() - 12.0);
     line(ui, first, &what, theme::medium(13.0), p.text, Align::Min);
 
-    if running.skipped.is_none() {
-        let name = progress.current.as_ref().and_then(VPath::name);
+    if skipped.is_none() {
+        let name = progress.current.as_ref().filter(|_| !is_over);
+        let name = name.and_then(VPath::name);
         let name = ferro_vfs::names::display(name.unwrap_or_default()).into_owned();
         let (left, right) = second.split_left_right_at_fraction(0.38);
         line(ui, left, &name, small, p.faint, Align::Min);
         let bar = Rect::from_center_size(right.center(), vec2(right.width(), 5.0));
         ui.painter().rect_filled(bar, 2.5, p.raised);
-        let part = progress.fraction().clamp(0.0, 1.0);
+        // Empty files and renaming have nothing to measure.
+        let part = match is_over {
+            true => 1.0,
+            false => progress.fraction().clamp(0.0, 1.0),
+        };
         let done = Rect::from_min_size(bar.min, vec2(bar.width() * part, bar.height()));
-        ui.painter()
-            .rect_filled(done, 2.5, if paused { p.faint } else { p.accent });
+        let color = match (is_over, paused) {
+            (true, _) => p.success,
+            (false, true) => p.faint,
+            (false, false) => p.accent,
+        };
+        ui.painter().rect_filled(done, 2.5, color);
     }
     dismissed
 }

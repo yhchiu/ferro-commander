@@ -449,6 +449,8 @@ pub struct Window {
     /// Whether the next picture is the last one, if the program does not mind.
     is_closing: bool,
     pub is_closed: bool,
+    /// How many seconds pass from one picture to the next, if not as many as usual.
+    pub pace: Option<f64>,
 }
 
 impl Window {
@@ -578,6 +580,7 @@ impl Window {
             clipboard: String::new(),
             is_closing: false,
             is_closed: false,
+            pace: None,
         };
         window.settle();
         window
@@ -625,7 +628,19 @@ impl Window {
         self.settle();
     }
 
+    /// Lets time pass, in steps of a tenth of a second.
+    pub fn pass(&mut self, seconds: f64) {
+        let usual = self.pace.replace(0.1);
+        for _ in 0..(seconds * 10.0).round() as usize {
+            self.step();
+        }
+        self.pace = usual;
+    }
+
     pub fn step(&mut self) {
+        self.harness.input_mut().time = self
+            .pace
+            .map(|pace| self.harness.ctx.input(|input| input.time) + pace);
         self.harness.step();
         // What the library for windows does with the clipboard.
         let output = self.harness.output();

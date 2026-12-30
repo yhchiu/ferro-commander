@@ -487,7 +487,11 @@ impl App {
         dialogs.append(&mut self.dialogs);
         self.dialogs = dialogs;
         self.icons.end_frame();
-        self.toasts.show(&context);
+        let below = match self.pages.is_empty() {
+            true => ui::jobs::whole_height(&context, &self.jobs),
+            false => 0.0,
+        };
+        self.toasts.show(&context, below);
         // Pages with texts have taken these keys already.
         if let Some(zoom) = zoom::keys(ui) {
             self.settings.zoom = zoom.apply(zoom::INTERFACE, self.settings.zoom);
@@ -572,7 +576,7 @@ impl App {
                 }))
                 .show_inside(ui, |ui| ui::bars::function_keys(ui, acts));
         }
-        let jobs_height = ui::jobs::height(&self.jobs);
+        let jobs_height = ui::jobs::height(ui.ctx(), &self.jobs);
         if jobs_height > 0.0 {
             Panel::bottom("jobs")
                 .exact_size(jobs_height)
@@ -599,6 +603,7 @@ impl App {
                 .show_inside(ui, |ui| ui::sidebar::show(ui, &self.shared(), acts));
         }
         let left = if self.settings.sidebar { 4 } else { 8 };
+        let mut panes = Rect::NOTHING;
         CentralPanel::default()
             .frame(bar(Margin {
                 left,
@@ -606,7 +611,11 @@ impl App {
                 top: 0,
                 bottom: 4,
             }))
-            .show_inside(ui, |ui| self.draw_panes(ui, acts));
+            .show_inside(ui, |ui| {
+                panes = ui.max_rect();
+                self.draw_panes(ui, acts);
+            });
+        ui::jobs::show_over(ui, panes, &self.jobs);
     }
 
     fn draw_panes(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {

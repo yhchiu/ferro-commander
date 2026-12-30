@@ -44,7 +44,8 @@ impl Toasts {
         });
     }
 
-    pub fn show(&mut self, context: &Context) {
+    /// `below` is the height of what they must not cover.
+    pub fn show(&mut self, context: &Context, below: f32) {
         let now = Instant::now();
         self.0.retain(|toast| toast.until > now);
         let Some(next) = self.0.iter().map(|toast| toast.until).min() else {
@@ -54,7 +55,7 @@ impl Toasts {
         let mut closed = None;
         Area::new(Id::new("toasts"))
             .order(Order::Tooltip)
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -52.0))
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -52.0 - below))
             .show(context, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for (index, toast) in self.0.iter().enumerate() {
