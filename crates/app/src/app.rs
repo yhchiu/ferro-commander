@@ -313,6 +313,9 @@ pub struct App {
     /// The last search, to look at its results again.
     search: Option<Box<SearchPage>>,
     filtering: Option<usize>,
+    /// Whether the filter gets the keyboard as soon as it is there. Programs that read the
+    /// screen aloud may only hear of fields that are drawn.
+    wants_filter: bool,
     /// Whether the panes change folders together.
     together: Option<Together>,
     /// In the place of the pane that is not active.
@@ -421,6 +424,7 @@ impl App {
             pages: Vec::new(),
             search: None,
             filtering: None,
+            wants_filter: false,
             together: None,
             quick_view: None,
             has_menu: false,
@@ -749,6 +753,9 @@ impl App {
         if self.panes[side].tab().naming.is_some() {
             // The field takes what it needs. Nothing else is meant now.
             return;
+        }
+        if std::mem::take(&mut self.wants_filter) {
+            ui.memory_mut(|memory| memory.request_focus(filter));
         }
         let focused = ui.memory(|memory| memory.focused());
         if focused.is_none() || focused == Some(ui::files::list_id(1 - side)) {
@@ -2535,8 +2542,7 @@ impl App {
             }
             Command::Filter => {
                 self.filtering = Some(side);
-                let id = ui::pane::filter_id(side);
-                context.memory_mut(|memory| memory.request_focus(id));
+                self.wants_filter = true;
             }
             Command::Favorite => {
                 let mut here = self.tab().visit();

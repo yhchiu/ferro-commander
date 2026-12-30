@@ -235,6 +235,18 @@ fn arrows_move_in_the_filter_and_not_in_the_list() {
 }
 
 #[test]
+fn the_filter_can_be_opened_before_anything_is_typed() {
+    let mut window = crowd(20);
+    // The harness learns about the window in the way of screen readers, and they want to know
+    // the field that has the keyboard.
+    window.press_with(CTRL, Key::S);
+    assert_eq!(window.focused().as_deref(), Some("Filter"));
+    window.type_text("19");
+    assert_eq!(window.app().panes[0].tab().filter(), "19");
+    assert_eq!(window.names(0), ["file 19.txt"]);
+}
+
+#[test]
 fn the_list_follows_the_cursor() {
     let mut window = crowd(500);
     assert!(window.has("file 1.txt") && !window.has("file 100.txt"));
