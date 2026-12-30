@@ -1,11 +1,11 @@
 //! Scrolling through more rows than the ordinary scroll area can deal with.
 
-use crate::theme::palette;
-use egui::{Rect, Sense, Ui, Vec2, pos2};
+use crate::theme::{self, palette};
+use egui::{Rect, Sense, Ui, vec2};
 use std::ops::Range;
 
-/// Space for the bar.
-const BAR: f32 = 12.0;
+/// Space for the bar and for the marks next to it.
+const BAR: f32 = theme::BAR_HELD + 4.0;
 
 /// Where a list of rows is scrolled to.
 #[derive(Default)]
@@ -107,29 +107,27 @@ fn drag(ui: &mut Ui, bar: Rect, is_vertical: bool, at: &mut u64, visible: f32, l
     if last == 0 {
         return;
     }
-    let p = palette(ui);
     let id = ui.id().with(("bar", is_vertical));
     let response = ui.interact(bar, id, Sense::click_and_drag());
     let (start, size) = match is_vertical {
         true => (bar.top(), bar.height()),
         false => (bar.left(), bar.width()),
     };
-    let length = (size * visible / (visible + last as f32)).max(28.0);
+    let length = (size * visible / (visible + last as f32)).max(theme::BAR_SHORTEST);
     let room = size - length;
     if let Some(pointer) = response.interact_pointer_pos() {
         let pointer = if is_vertical { pointer.y } else { pointer.x };
         let part = f64::from((pointer - start - length / 2.0) / room);
         *at = (part.clamp(0.0, 1.0) * last as f64).round() as u64;
     }
-    let start = start + room * (*at as f64 / last as f64) as f32;
+    let along = room * (*at as f64 / last as f64) as f32;
+    let is_held = response.hovered() || response.dragged();
+    let animated = ui.ctx().animate_bool_responsive(id, is_held);
+    let width = egui::lerp(theme::BAR..=theme::BAR_HELD, animated);
     let handle = match is_vertical {
-        true => Rect::from_min_size(pos2(bar.right() - 7.0, start), Vec2::new(7.0, length)),
-        false => Rect::from_min_size(pos2(start, bar.bottom() - 7.0), Vec2::new(length, 7.0)),
+        true => Rect::from_min_size(bar.right_top() + vec2(-width, along), vec2(width, length)),
+        false => Rect::from_min_size(bar.left_bottom() + vec2(along, -width), vec2(length, width)),
     };
-    let color = if response.hovered() || response.dragged() {
-        p.dim
-    } else {
-        p.faint.gamma_multiply(0.6)
-    };
-    ui.painter().rect_filled(handle, 3.5, color);
+    let color = theme::bar_color(palette(ui), is_held);
+    ui.painter().rect_filled(handle, width / 2.0, color);
 }

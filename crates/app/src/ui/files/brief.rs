@@ -11,9 +11,6 @@ use crate::{
 };
 use egui::{Rect, Ui, vec2};
 
-/// Room for the bar that scrolls, below the last row.
-const BAR: f32 = 8.0;
-
 pub fn grid(ui: &Ui, area: Rect, tab: &Tab, settings: &Settings) -> Grid {
     // Marked names are a bit wider, and nothing should move when they are.
     let widths = tab.widest().map(|entry| {
@@ -22,7 +19,8 @@ pub fn grid(ui: &Ui, area: Rect, tab: &Tab, settings: &Settings) -> Grid {
     });
     let longest = widths.fold(0.0, f32::max);
     let width = column_width(longest + ICON + 2.0 * PADDING, area.width());
-    let room = vec2(area.width(), area.height() - BAR);
+    // The bar is below the last row.
+    let room = vec2(area.width(), area.height() - theme::BAR_HELD);
     Grid::new(Flow::Right, room, vec2(width, row_height(settings)))
 }
 

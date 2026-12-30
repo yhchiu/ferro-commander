@@ -54,15 +54,19 @@ pub fn show(
     path_bar(ui, side, pane, shared, acts);
     // Both are needed at the same time.
     let (tab, widths) = (&mut pane.tabs[pane.active], &mut pane.widths);
-    files::header(ui, side, tab, widths, acts);
 
     let has_filter_bar = shared.filtering == Some(side) || !tab.filter().is_empty();
     let mut rest = ui.available_rect_before_wrap();
+    rest.min.y += files::HEADER;
     let footer = rest.split_top_bottom_at_y(rest.bottom() - 30.0);
     rest = footer.0;
+    let (above, bar) = match has_filter_bar {
+        true => rest.split_top_bottom_at_y(rest.bottom() - 38.0),
+        false => (rest, Rect::NOTHING),
+    };
+    rest = above;
+    files::header(ui, rest, side, tab, shared.settings, widths, acts);
     if has_filter_bar {
-        let (above, bar) = rest.split_top_bottom_at_y(rest.bottom() - 38.0);
-        rest = above;
         ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
             filter_bar(ui, side, tab, acts)
         });

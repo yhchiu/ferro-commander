@@ -18,7 +18,7 @@ use ferro_app::{
     secrets::Secrets,
     settings::{Settings, Storage},
     system_menu::SystemMenu,
-    theme::Palette,
+    theme::{self, Palette},
 };
 use ferro_vfs::{ErrorKind, Result};
 use ferro_volumes::{Kind, Protection, Volume};
@@ -1234,6 +1234,34 @@ impl Window {
             }
             _ => None,
         })
+    }
+
+    /// Whether a text at this place is in sight, and not scrolled away.
+    pub fn is_drawn_at(&self, text: &str, place: egui::Rect) -> bool {
+        self.harness.output().shapes.iter().any(|shape| {
+            let egui::Shape::Text(drawn) = &shape.shape else {
+                return false;
+            };
+            let area = drawn.galley.rect.translate(drawn.pos.to_vec2());
+            drawn.galley.text().contains(text)
+                && place.contains(area.center())
+                && shape.clip_rect.contains(place.center())
+        })
+    }
+
+    /// The handles of all scroll bars.
+    pub fn bars(&self) -> Vec<egui::Rect> {
+        let colors = [false, true].map(|is_held| theme::bar_color(self.palette(), is_held));
+        let shapes = &self.harness.output().shapes;
+        let bars = shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(bar) if colors.contains(&bar.fill) => Some(bar.rect),
+            _ => None,
+        });
+        bars.collect()
+    }
+
+    pub fn screen(&self) -> egui::Rect {
+        self.harness.ctx.content_rect()
     }
 
     /// Where a row of a long text is, unless it is out of sight.

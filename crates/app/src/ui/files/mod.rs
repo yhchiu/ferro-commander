@@ -39,6 +39,8 @@ pub struct Dragged {
 }
 
 const PADDING: f32 = 10.0;
+/// The height of the titles.
+pub const HEADER: f32 = 26.0;
 /// Room for an icon and the gap behind it.
 const ICON: f32 = 26.0;
 /// Room for the sign behind the name of a file that is only online.
@@ -53,13 +55,34 @@ pub fn list_id(side: usize) -> Id {
     Id::new(("files", side))
 }
 
-/// The titles above the list, which sort it.
-pub fn header(ui: &mut Ui, side: usize, tab: &Tab, widths: &mut Widths, acts: &mut Vec<Act>) {
-    let size = vec2(ui.available_width(), 26.0);
+/// The part of a list that is for its items. The rest is for the bar that scrolls down.
+fn beside_bar(area: Rect, tab: &Tab, settings: &Settings) -> Rect {
+    let grid = match tab.view() {
+        View::Details => details::grid(area, settings),
+        View::Thumbnails => gallery::grid(area, settings),
+        View::Brief => return area,
+    };
+    let is_long = grid.length(tab.row_count()) > area.height();
+    let bar = if is_long { theme::BAR_HELD } else { 0.0 };
+    area.with_max_x(area.right() - bar)
+}
+
+/// The titles above the list, which sort it. `list` is the area of the list.
+pub fn header(
+    ui: &mut Ui,
+    list: Rect,
+    side: usize,
+    tab: &Tab,
+    settings: &Settings,
+    widths: &mut Widths,
+    acts: &mut Vec<Act>,
+) {
+    let size = vec2(ui.available_width(), HEADER);
     let (area, response) = ui.allocate_exact_size(size, Sense::click());
     title_menu(&response, side, acts);
     if tab.view() == View::Details {
-        details::header(ui, area, side, tab, widths, acts);
+        let above = area.with_max_x(beside_bar(list, tab, settings).right());
+        details::header(ui, above, side, tab, widths, acts);
     } else {
         sorting(ui, area, side, tab, acts);
     }
@@ -232,6 +255,7 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     }
 
     let view = tab.view();
+    let area = beside_bar(area, tab, settings);
     let grid = match view {
         View::Details => details::grid(area, settings),
         View::Brief => brief::grid(ui, area, tab, settings),

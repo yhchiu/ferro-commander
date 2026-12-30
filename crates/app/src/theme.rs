@@ -2,7 +2,8 @@
 
 use egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
-    Stroke, Style, TextStyle, Theme, Ui, Vec2, Visuals, style::WidgetVisuals,
+    Stroke, Style, TextStyle, Theme, Ui, Vec2, Visuals,
+    style::{ScrollStyle, WidgetVisuals},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -113,6 +114,24 @@ pub fn palette(ui: &Ui) -> &'static Palette {
     }
 }
 
+/// How wide the handle of a scroll bar is, and how wide with the mouse on it.
+pub const BAR: f32 = 6.0;
+pub const BAR_HELD: f32 = 10.0;
+/// The length of the handle in very long lists.
+pub const BAR_SHORTEST: f32 = 32.0;
+const BAR_OPACITY: f32 = 0.55;
+const BAR_HELD_OPACITY: f32 = 0.8;
+
+/// The handle of a scroll bar.
+pub fn bar_color(p: &Palette, is_held: bool) -> Color32 {
+    let opacity = if is_held {
+        BAR_HELD_OPACITY
+    } else {
+        BAR_OPACITY
+    };
+    p.text.gamma_multiply(opacity)
+}
+
 pub const RADIUS: u8 = 6;
 pub const PANE_RADIUS: u8 = 10;
 
@@ -151,7 +170,21 @@ fn apply(style: &mut Style, theme: Theme) {
     style.spacing.menu_margin = Margin::same(6);
     style.spacing.icon_width = 18.0;
     style.spacing.icon_width_inner = 10.0;
-    style.spacing.scroll = egui::style::ScrollStyle::thin();
+    style.spacing.scroll = ScrollStyle {
+        bar_width: BAR_HELD,
+        floating_width: BAR,
+        // Nothing is below the bar, however wide it is.
+        floating_allocated_width: BAR_HELD,
+        handle_min_length: BAR_SHORTEST,
+        foreground_color: true,
+        dormant_handle_opacity: BAR_OPACITY,
+        active_handle_opacity: BAR_OPACITY,
+        interact_handle_opacity: BAR_HELD_OPACITY,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.0,
+        ..ScrollStyle::thin()
+    };
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.4;
     style.animation_time = 0.1;
@@ -279,6 +312,40 @@ fn named(name: &str) -> FontFamily {
 mod tests {
     use super::*;
     use egui::epaint::text::{Fonts, FontsImpl, TextOptions};
+
+    /// How much brighter one color is than another one, as the rules for accessible pages of the
+    /// web calculate it.
+    fn contrast(one: Color32, other: Color32) -> f32 {
+        let light = |color: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(color).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (one, other) = (light(one), light(other));
+        one.max(other) / one.min(other)
+    }
+
+    #[test]
+    fn scroll_bars_can_be_seen() {
+        for theme in [Theme::Dark, Theme::Light] {
+            let mut style = Style::default();
+            apply(&mut style, theme);
+            let (p, scroll) = (Palette::of(theme), style.spacing.scroll);
+            for below in [p.background, p.surface, p.raised] {
+                let seen = |opacity| {
+                    let handle = style.visuals.widgets.inactive.fg_stroke.color;
+                    contrast(below.blend(handle.gamma_multiply(opacity)), below)
+                };
+                // In a list that the mouse is not on, that it is on, and with it on the bar
+                let rest = seen(scroll.dormant_handle_opacity);
+                assert!(rest >= 3.0, "{theme:?}: {rest}");
+                assert_eq!(rest, seen(scroll.active_handle_opacity));
+                assert!(seen(scroll.interact_handle_opacity) > rest);
+                // Those of the viewer look the same.
+                assert_eq!(rest, contrast(below.blend(bar_color(p, false)), below));
+            }
+        }
+        assert!((contrast(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 0.01);
+    }
 
     const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
 
