@@ -316,7 +316,7 @@ fn unsaved_changes_outlive_the_button_that_closes_the_window() {
 
 #[test]
 fn a_program_is_chosen_for_a_file() {
-    let mut window = Window::new(&[("a.txt", "text"), ("b", "more"), ("folder/c", "")]);
+    let mut window = Window::new(&[("a.txt", "text"), ("b", "more")]);
     let started = |window: &Window| -> Vec<String> {
         let mut started = window.programs.started.lock().unwrap();
         let name = |path: &std::path::Path| path.file_name().unwrap().display().to_string();
@@ -364,10 +364,6 @@ fn a_program_is_chosen_for_a_file() {
         "{}",
         window.text()
     );
-
-    window.select("folder");
-    window.press_with(SHIFT, Key::Enter);
-    assert!(!window.text().contains("with"), "{}", window.text());
 }
 
 #[test]
@@ -427,6 +423,145 @@ fn the_menu_of_the_system_is_behind_the_own_one() {
     assert!(window.is_offered("Properties"), "{}", window.text());
     let text = window.text();
     assert!(!text.contains(" Show more options"), "{text}");
+}
+
+#[test]
+fn folders_open_with_other_programs() {
+    let mut window = Window::new(&[("photos/a.txt", "a"), ("notes.txt", "n")]);
+    let started = |window: &Window| window.programs.started.lock().unwrap().clone();
+    let folder = window.path("left/photos");
+    window.right_click_last("photos");
+    window.click_menu("Open with");
+    assert!(window.has("Open “photos” with"), "{}", window.text());
+    assert!(window.has("Folders") && window.is_drawn("usual"));
+    assert!(!window.has("Always open files of this type with it"));
+    // The dialog of the system is only for files.
+    assert!(!window.has("Choose another app…"));
+    window.picture("open-with-folder");
+    window.press(Key::Enter);
+    assert_eq!(started(&window), [("Folders".to_owned(), folder.clone())]);
+    assert!(!window.has("Open “photos” with"));
+
+    window.select("photos");
+    window.press_with(SHIFT, Key::Enter);
+    window.type_text("paint");
+    window.press(Key::Enter);
+    assert_eq!(started(&window)[1], ("Painter".to_owned(), folder));
+
+    if cfg!(unix) {
+        window.press_with(SHIFT, Key::Enter);
+        window.type_text(r#"sh -c 'ls "$1" > "$1.list"' sh"#);
+        window.press(Key::Enter);
+        let list = window.path("left/photos.list");
+        window.wait("the list", |_| {
+            fs::read(&list).is_ok_and(|list| list == b"a.txt\n")
+        });
+    }
+
+    // The way up is no folder to open with something.
+    let up = window.place_of_drawn("..").center();
+    window.right_click_at(up);
+    assert!(!window.is_offered("Open with"));
+}
+
+/// Chooses each entry of the menu for an item. Something has to happen, or the entry is grey.
+fn try_all(window: &mut Window, name: &str, grey: &[&str]) {
+    // The first one belongs to the left pane.
+    let place = window.place_of_drawn(name).center();
+    let count = |window: &Window| {
+        let mut texts = std::collections::HashMap::new();
+        for (text, _) in window.drawn() {
+            *texts.entry(text).or_insert(0) += 1;
+        }
+        texts.insert(format!("copied: {}", window.clipboard), 1);
+        texts
+    };
+    window.right_click_at(place);
+    let entries = window.menu_entries();
+    assert!(entries.len() > 15, "{entries:?}");
+    let off = entries.iter().filter(|(_, is_on)| !is_on);
+    let off: Vec<_> = off.map(|(title, _)| title.as_str()).collect();
+    // Their keys follow.
+    let is_same = |(title, name): (&&str, &&str)| title.starts_with(name);
+    let are_same = off.len() == grey.len() && off.iter().zip(grey).all(is_same);
+    assert!(are_same, "{name}: {off:?}");
+    window.press(Key::Escape);
+    // This leads elsewhere, so it is the last one.
+    let (open, others) = entries.split_first().unwrap();
+    for (title, is_on) in others.iter().chain([open]) {
+        // Files in the clipboard cannot be seen, and the system shows its menu.
+        if !is_on || title.contains("to clipboard") || title == "Show more options" {
+            continue;
+        }
+        let before = count(window);
+        window.right_click_at(place);
+        window.click_menu(title);
+        let after = count(window);
+        let is_new = |(text, count): (&String, &i32)| before.get(text).is_none_or(|n| n < count);
+        assert!(after.iter().any(is_new), "{title} of {name}: {after:?}");
+        for _ in 0..3 {
+            window.press(Key::Escape);
+        }
+    }
+}
+
+#[test]
+fn no_entry_of_the_menu_does_nothing() {
+    let files = [("folder/a.txt", "a"), ("b.txt", "b")];
+    try_all(&mut Window::new(&files), "folder", &["Edit"]);
+}
+
+#[test]
+fn the_way_up_is_nothing_to_work_with() {
+    let mut window = Window::new(&[("b.txt", "b")]);
+    let grey = [
+        "Open with",
+        "View",
+        "Edit",
+        "Pack",
+        "Extract",
+        "Test archive",
+        "Copy",
+        "Move",
+        "Rename",
+        "Rename many",
+        "New link",
+        "Delete",
+        "Delete permanently",
+        "Copy to clipboard",
+        "Cut to clipboard",
+        "Copy names",
+        "Copy full paths",
+        "Properties",
+    ];
+    try_all(&mut window, "..", &grey);
+}
+
+#[test]
+fn folders_in_archives_are_unknown_to_others() {
+    let mut window = Window::new(&[]);
+    fs::write(
+        window.path("left/files.zip"),
+        zip(&[("folder/in.txt", b"in")]),
+    )
+    .unwrap();
+    window.press_with(CTRL, Key::R);
+    window.wait("the archive", |w| w.names(0).len() == 1);
+    window.double_click("files.zip");
+    try_all(&mut window, "folder", &["Open with", "Edit"]);
+    // The keys say why.
+    let mut window = Window::new(&[]);
+    fs::write(
+        window.path("left/files.zip"),
+        zip(&[("folder/in.txt", b"in")]),
+    )
+    .unwrap();
+    window.press_with(CTRL, Key::R);
+    window.wait("the archive", |w| w.names(0).len() == 1);
+    window.double_click("files.zip");
+    window.select("folder");
+    window.press_with(SHIFT, Key::Enter);
+    assert!(window.has("Cannot open folder"), "{}", window.text());
 }
 
 #[test]

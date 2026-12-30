@@ -156,6 +156,24 @@ impl programs::Provider for FakePrograms {
             kind: is_known.then(|| "text".to_owned()),
         }
     }
+    fn offer_for_folders(&self) -> Offer {
+        let program = |name: &str, is_usual| Registered {
+            name: name.to_owned(),
+            is_usual,
+            fits: is_usual,
+            line: String::new(),
+            in_terminal: false,
+            id: name.to_owned(),
+        };
+        let others = self.names.lock().unwrap();
+        let others = others.iter().map(|name| program(name, false));
+        Offer {
+            programs: std::iter::once(program("Folders", true))
+                .chain(others)
+                .collect(),
+            kind: None,
+        }
+    }
     fn start(&self, program: &Registered, file: &Path) -> io::Result<()> {
         if program.name == "Player" {
             return Err(io::ErrorKind::NotFound.into());
@@ -840,7 +858,10 @@ impl Window {
             let text = node.accesskit_node().label();
             text.map_or(0, |text| text.chars().count())
         };
-        nodes.min_by_key(length).unwrap().click();
+        let Some(node) = nodes.min_by_key(length) else {
+            panic!("{label:?} is not in the menu: {}", self.text());
+        };
+        node.click();
         self.settle();
     }
 
@@ -898,6 +919,21 @@ impl Window {
         let mut nodes = self.harness.query_all_by_label_contains(&label);
         let node = nodes.next().expect("it is in the menu");
         !node.accesskit_node().is_disabled()
+    }
+
+    /// The entries of an open menu with their keys, and whether they can be chosen.
+    pub fn menu_entries(&self) -> Vec<(String, bool)> {
+        use egui_kittest::kittest::NodeT;
+        let all = self.harness.query_all_by_role(Role::Button);
+        let entries = all.filter_map(|node| {
+            let node = node.accesskit_node();
+            let label = node.label()?;
+            // They begin with an icon.
+            let (icon, title) = label.split_once(' ')?;
+            let is_icon = icon.chars().all(|c| ('\u{E000}'..='\u{F8FF}').contains(&c));
+            is_icon.then(|| (title.trim().to_owned(), !node.is_disabled()))
+        });
+        entries.collect()
     }
 
     /// Opens a list to choose from.
@@ -1237,7 +1273,7 @@ impl Window {
     }
 
     /// All texts that are drawn, and where.
-    fn drawn(&self) -> Vec<(String, egui::Rect)> {
+    pub fn drawn(&self) -> Vec<(String, egui::Rect)> {
         let shapes = &self.harness.output().shapes;
         let texts = shapes.iter().filter_map(|shape| match &shape.shape {
             egui::Shape::Text(text) => {

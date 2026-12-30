@@ -854,6 +854,15 @@ impl Tab {
         self.source.is_mixed()
     }
 
+    /// Whether other programs can see an item, or without one this folder. They know nothing
+    /// about servers and archives.
+    pub fn is_known_to_others(&self, item: Option<&Item>) -> bool {
+        let fs = &self.location.fs;
+        let place = item.map(|item| self.place(item).path);
+        let place = place.as_ref().unwrap_or(&self.location.path);
+        fs.native_path(place).is_some()
+    }
+
     /// The folder that an item is in.
     pub fn holder(&self, item: &Item) -> Location {
         item.holder(&self.location)

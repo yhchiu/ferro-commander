@@ -2031,8 +2031,10 @@ impl App {
 
     /// Opens a file of any file system with another program.
     fn open_with(&mut self, place: Location, program: Program) {
-        self.visited(&place, true);
-        match place.fs.native_path(&place.path) {
+        let path = place.fs.native_path(&place.path);
+        let is_folder = path.as_ref().is_some_and(|path| path.is_dir());
+        self.visited(&place, !is_folder);
+        match path {
             Some(path) => self.start_with(&path, &program),
             None => self.fetch_and_open(place, program),
         }
@@ -2231,11 +2233,16 @@ impl App {
             }
             Command::OpenWith => {
                 let tab = self.tab();
-                if let Some(item) = tab.current().filter(|item| !item.kind.is_dir_like()) {
-                    let place = tab.place(item);
-                    let form = OpenWith::new(place, self.programs.clone(), &context);
-                    self.open_dialog(Dialog::OpenWith(Box::new(form)));
+                let Some(item) = tab.current() else {
+                    return;
+                };
+                let (place, is_folder) = (tab.place(item), item.kind.is_dir_like());
+                if is_folder && !tab.is_known_to_others(Some(item)) {
+                    let title = fill(t().cannot_open, &[&format::name(item)]);
+                    return self.toasts.bad(title, t().unknown_to_others.to_owned());
                 }
+                let form = OpenWith::new(place, is_folder, self.programs.clone(), &context);
+                self.open_dialog(Dialog::OpenWith(Box::new(form)));
             }
             Command::Copy | Command::Move => {
                 let to = self.panes[other].tab().location.clone();

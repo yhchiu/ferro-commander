@@ -1,4 +1,4 @@
-//! Lets the user choose the program for a file.
+//! Lets the user choose the program for a file or a folder.
 
 use super::{
     complaint,
@@ -46,10 +46,18 @@ pub struct OpenWith {
 }
 
 impl OpenWith {
-    pub fn new(place: Location, programs: Arc<dyn Provider>, context: &Context) -> Self {
+    pub fn new(
+        place: Location,
+        is_folder: bool,
+        programs: Arc<dyn Provider>,
+        context: &Context,
+    ) -> Self {
         let name = place.path.name().unwrap_or_default().to_owned();
         let (from, provider, file) = (place.clone(), programs.clone(), name.clone());
         let find = move |wish: &crate::background::Wish| {
+            if is_folder {
+                return Ok(provider.offer_for_folders());
+            }
             let is_text = || {
                 // Nobody has chosen to read the file yet.
                 let entry = from.fs.stat(&from.path);
@@ -67,7 +75,8 @@ impl OpenWith {
             Ok(provider.offer(&file, &is_text))
         };
         let provider = programs.clone();
-        let ask = move || Ok(provider.has_dialog());
+        // Those of the systems are only for files.
+        let ask = move || Ok(!is_folder && provider.has_dialog());
         Self {
             loading: Some(Task::start_with(context, find)),
             place,

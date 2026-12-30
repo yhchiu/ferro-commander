@@ -22,31 +22,30 @@ const EXTENSIONS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explor
 /// The programs for a file.
 pub fn offer(registry: &dyn Registry, name: &str) -> Offer {
     let extension = name.rfind('.').map(|dot| name[dot..].to_lowercase());
-    let mut found = Found {
-        registry,
-        programs: Vec::new(),
-        known: HashSet::new(),
-    };
+    let mut found = Found::new(registry);
     if let Some(extension) = &extension {
         found.add_fitting(extension);
     }
-    let fitting = found.programs.len();
-    for program in registry.keys(r"HKCR\Applications") {
-        let key = format!(r"HKCR\Applications\{program}");
-        // Such as programs that remove others.
-        if registry.text(&key, "NoOpenWith").is_none() {
-            found.add(&key, false);
-        }
+    found.with_others(extension)
+}
+
+/// The programs for a folder. There is always the one that belongs to the system.
+pub fn offer_for_folders(registry: &dyn Registry, explorer: &str) -> Offer {
+    let mut found = Found::new(registry);
+    // The user can have another one for all folders.
+    found.add(r"HKCR\Folder", true);
+    if registry.exists(Path::new(explorer)) && found.known.insert(explorer.to_lowercase()) {
+        let name = registry.description(Path::new(explorer));
+        found.programs.push(Registered {
+            name: name.unwrap_or_else(|| stem(explorer)),
+            is_usual: found.programs.is_empty(),
+            fits: true,
+            line: format!("\"{explorer}\""),
+            in_terminal: false,
+            id: String::new(),
+        });
     }
-    let others = &mut found.programs[fitting..];
-    others.sort_by_key(|program| program.name.to_lowercase());
-    for other in others {
-        other.fits = false;
-    }
-    Offer {
-        programs: found.programs,
-        kind: extension,
-    }
+    found.with_others(None)
 }
 
 struct Found<'a> {
@@ -56,7 +55,36 @@ struct Found<'a> {
     known: HashSet<String>,
 }
 
-impl Found<'_> {
+impl<'a> Found<'a> {
+    fn new(registry: &'a dyn Registry) -> Self {
+        Self {
+            registry,
+            programs: Vec::new(),
+            known: HashSet::new(),
+        }
+    }
+
+    /// The programs that were found, and then all others.
+    fn with_others(mut self, kind: Option<String>) -> Offer {
+        let fitting = self.programs.len();
+        for program in self.registry.keys(r"HKCR\Applications") {
+            let key = format!(r"HKCR\Applications\{program}");
+            // Such as programs that remove others.
+            if self.registry.text(&key, "NoOpenWith").is_none() {
+                self.add(&key, false);
+            }
+        }
+        let others = &mut self.programs[fitting..];
+        others.sort_by_key(|program| program.name.to_lowercase());
+        for other in others {
+            other.fits = false;
+        }
+        Offer {
+            programs: self.programs,
+            kind,
+        }
+    }
+
     fn add_fitting(&mut self, extension: &str) {
         let registry = self.registry;
         let of_user = format!(r"{EXTENSIONS}\{extension}");
@@ -195,9 +223,15 @@ pub fn command(line: &str, file: &Path, exists: &dyn Fn(&Path) -> bool) -> (OsSt
         if !filled.is_empty() {
             filled.push(" ");
         }
-        filled.push("\"");
+        // A backslash at the end is only that of a drive. It would make the quotation mark
+        // a part of the path.
+        let mark = match file.as_os_str().as_encoded_bytes().ends_with(b"\\") {
+            true => "",
+            false => "\"",
+        };
+        filled.push(mark);
         filled.push(file);
-        filled.push("\"");
+        filled.push(mark);
     }
     (program.into(), filled)
 }
@@ -363,6 +397,43 @@ mod tests {
             names(&offer(&registry, "a.txt")),
             "*Writer of Words, A Zebra, wordpad, notepad?"
         );
+    }
+
+    #[test]
+    fn folders_have_programs_as_well() {
+        const EXPLORER: &str = r"C:\Windows\explorer.exe";
+        let find = |more: &str| {
+            let registry = Sample::new(&format!("{SAMPLE}\n{more}"));
+            offer_for_folders(&registry, EXPLORER)
+        };
+        let others = "A Zebra?, notepad?, wordpad?";
+        let of_system = r"
+            [HKCR\Folder\shell\open\command]
+            @=C:\Windows\Explorer.exe";
+        for more in ["", of_system] {
+            let offer = find(more);
+            assert_eq!(
+                names(&offer).to_lowercase(),
+                format!("*explorer, {others}").to_lowercase()
+            );
+            let line = &offer.programs[0].line;
+            let (program, rest) = command(line, Path::new(r"D:\a b"), &|_| true);
+            assert_eq!(
+                program.to_str().unwrap().to_lowercase(),
+                EXPLORER.to_lowercase()
+            );
+            assert_eq!(rest, r#""D:\a b""#);
+            let (_, rest) = command(line, Path::new(r"D:\"), &|_| true);
+            assert_eq!(rest, r"D:\");
+        }
+        let of_user = r#"
+            [HKCR\Folder\shell]
+            @=browse
+            [HKCR\Folder\shell\browse\command]
+            @="C:\Other\files.exe" "%1"
+            [HKCR\Folder\shell\open\command]
+            @=C:\Windows\Explorer.exe"#;
+        assert_eq!(names(&find(of_user)), format!("*files, explorer, {others}"));
     }
 
     #[test]

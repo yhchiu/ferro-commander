@@ -232,7 +232,7 @@ pub fn list(ui: &mut Ui, tab: &mut Tab, mut list: List) {
     if background.clicked() && !list.has_menu {
         tab.unmark_all();
     }
-    background.context_menu(|ui| folder_menu(ui, acts));
+    background.context_menu(|ui| folder_menu(ui, tab, acts));
 
     if let Some(problem) = tab.problem() {
         waiting(ui, area, side, tab, problem, acts);
@@ -492,10 +492,8 @@ pub fn navigate(tab: &mut Tab, key: Key, modifiers: Modifiers) -> bool {
 
 fn item_menu(ui: &mut Ui, side: usize, tab: &Tab, has_system_menu: bool, acts: &mut Vec<Act>) {
     super::bars::long_menu(ui, |ui| {
-        super::bars::menu_items(ui, PaneMenu::Item, acts);
-        // Other programs know nothing about files of servers and archives.
-        let fs = &tab.location.fs;
-        let is_known = |item| fs.native_path(&tab.place(item).path).is_some();
+        super::bars::menu_items(ui, PaneMenu::Item, tab, acts);
+        let is_known = |item| tab.is_known_to_others(Some(item));
         if has_system_menu && tab.current().is_some_and(is_known) {
             ui.separator();
             if super::bars::entry(ui, icon::LIST_PLUS, t().menu_of_system, "").clicked() {
@@ -505,6 +503,8 @@ fn item_menu(ui: &mut Ui, side: usize, tab: &Tab, has_system_menu: bool, acts: &
     });
 }
 
-fn folder_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
-    super::bars::long_menu(ui, |ui| super::bars::menu_items(ui, PaneMenu::Folder, acts));
+fn folder_menu(ui: &mut Ui, tab: &Tab, acts: &mut Vec<Act>) {
+    super::bars::long_menu(ui, |ui| {
+        super::bars::menu_items(ui, PaneMenu::Folder, tab, acts)
+    });
 }

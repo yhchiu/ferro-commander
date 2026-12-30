@@ -234,7 +234,7 @@ impl Registry for Real {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::programs::registry::offer;
+    use crate::programs::{Installed, Provider, registry::offer};
 
     #[test]
     fn this_computer_has_programs() {
@@ -249,6 +249,25 @@ mod tests {
         let offer = offer(&Real, "a.txt");
         println!("{offer:#?}");
         assert!(!offer.programs.is_empty());
+    }
+
+    #[test]
+    fn the_explorer_shows_folders() {
+        let offer = Installed.offer_for_folders();
+        println!("{offer:#?}");
+        let mut lines = offer
+            .programs
+            .iter()
+            .map(|program| program.line.to_lowercase());
+        assert!(lines.any(|line| line.contains(r"\explorer.exe")));
+        assert_eq!(
+            offer
+                .programs
+                .iter()
+                .filter(|program| program.is_usual)
+                .count(),
+            1
+        );
     }
 
     #[test]

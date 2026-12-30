@@ -303,6 +303,31 @@ fn unescape(text: &str) -> String {
     plain
 }
 
+/// The languages of the user as these files write them, the best ones first.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn languages() -> Vec<String> {
+    let locales = sys_locale::get_locales().flat_map(|locale| {
+        let locale = locale.replace('-', "_");
+        let language = locale.split('_').next().map(str::to_owned);
+        [Some(locale), language]
+    });
+    locales.flatten().collect()
+}
+
+/// The programs that show folders, without the one that has this file.
+pub fn offer_for_folders(dirs: &Dirs, languages: &[String], without: &str) -> Offer {
+    let mut programs = programs(dirs, languages, &["inode/directory".to_owned()]);
+    programs.retain(|program| {
+        let words = split(&program.line);
+        let file = words.first().and_then(|word| Path::new(word).file_name());
+        file.is_none_or(|file| file != without)
+    });
+    Offer {
+        programs,
+        kind: None,
+    }
+}
+
 /// The programs for a file. `is_text` helps if the name says nothing.
 pub fn offer(
     dirs: &Dirs,
@@ -315,7 +340,14 @@ pub fn offer(
         .of(name)
         .or_else(|| is_text().then(|| "text/plain".to_owned()));
     let kinds = kind.clone().map(|kind| types.with_parents(kind));
-    let kinds = kinds.unwrap_or_default();
+    Offer {
+        programs: programs(dirs, languages, &kinds.unwrap_or_default()),
+        kind,
+    }
+}
+
+/// All programs, beginning with the best for files of these types.
+fn programs(dirs: &Dirs, languages: &[String], kinds: &[String]) -> Vec<Registered> {
     let preferences = dirs.preferences().into_iter();
     let preferences: Vec<_> = preferences
         .filter_map(|file| fs::read_to_string(file).ok())
@@ -326,7 +358,7 @@ pub fn offer(
     // Ids of programs, beginning with the best.
     let mut fitting: Vec<&str> = Vec::new();
     let mut usual = None;
-    for kind in &kinds {
+    for kind in kinds {
         let mut removed = HashSet::new();
         let mut found = Vec::new();
         let said = |group: &str, preferences: &'_ Groups| -> Vec<String> {
@@ -380,10 +412,7 @@ pub fn offer(
         in_terminal: app.in_terminal,
         id: app.id.clone(),
     });
-    Offer {
-        programs: programs.collect(),
-        kind,
-    }
+    programs.collect()
 }
 
 /// The program and its arguments for a file.
@@ -634,6 +663,50 @@ Exec=gedit --new
             "Kate? Paint? Vim? 文字編輯器?"
         );
         assert_eq!(offer("LICENSE", false).kind, None);
+    }
+
+    #[test]
+    fn folders_have_programs_as_well() {
+        let (folder, dirs) = sample();
+        let find = || offer_for_folders(&dirs, &[], super::super::OWN_FILE);
+        // Nobody shows folders here. Others can still be asked to.
+        assert_eq!(names(&find()), "Kate? Paint? Text Editor? Vim?");
+        let program = |file: &str, name: &str, line: &str| {
+            let text = format!(
+                "[Desktop Entry]\nType=Application\nName={name}\nExec={line}\nNoDisplay=true\nMimeType=inode/directory;\n"
+            );
+            fs::write(folder.path().join("system/applications").join(file), text).unwrap();
+        };
+        program("thunar.desktop", "Thunar", "thunar %F");
+        program("nautilus.desktop", "Files", "nautilus --new-window %U");
+        program("ferro-commander.desktop", "Ferro Commander", "ferrocmd %f");
+        program(
+            "mine.desktop",
+            "Mine",
+            "\"/opt/my tools/ferrocmd\" --portable %f",
+        );
+        assert_eq!(
+            names(&find()),
+            "Files Thunar Kate? Paint? Text Editor? Vim?"
+        );
+        // Each desktop has its own.
+        let file = folder
+            .path()
+            .join("system/applications/gnome-mimeapps.list");
+        let text =
+            "[Default Applications]\ninode/directory=ferro-commander.desktop;thunar.desktop\n";
+        fs::write(&file, text).unwrap();
+        assert_eq!(
+            names(&find()),
+            "Files Thunar Kate? Paint? Text Editor? Vim?"
+        );
+        let text = "[Default Applications]\ninode/directory=thunar.desktop\n";
+        fs::write(&file, text).unwrap();
+        assert_eq!(
+            names(&find()),
+            "*Thunar Files Kate? Paint? Text Editor? Vim?"
+        );
+        assert_eq!(find().kind, None, "that would be a change for all programs");
     }
 
     #[test]

@@ -411,6 +411,7 @@ texts! {
     no_program: "There is no program in this command line.", "這行指令沒有指定程式。";
     quote_missing: "A quotation mark is missing.", "缺少一個引號。";
     only_local_files: "Programs can only work with files on this computer, not on servers.", "外部程式只能處理這台電腦上的檔案，無法處理伺服器上的檔案。";
+    unknown_to_others: "Other programs cannot see folders of servers and archives.", "其他程式看不到伺服器與壓縮檔裡的資料夾。";
     open_with_title: "Open “{0}” with", "選擇開啟「{0}」的程式";
     program_or_line: "Name of a program, or a command line", "程式名稱，或一行指令";
     usual_program: "usual", "預設";

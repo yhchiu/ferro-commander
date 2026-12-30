@@ -5,6 +5,7 @@ use crate::{
     app::{Act, PaneMenu},
     i18n::t,
     keys::Command,
+    tab::Tab,
     theme::{self, palette},
 };
 use egui::{
@@ -12,6 +13,36 @@ use egui::{
     Ui, WidgetInfo, WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
+
+/// Whether a command can do something with what is chosen in a list, or with its folder. Others
+/// are grey in the menus of the list, as far as the commands themselves do not say what is
+/// missing.
+fn is_possible(command: Command, tab: &Tab) -> bool {
+    let current = tab.current();
+    let is_folder = current.is_some_and(|item| item.kind.is_dir_like());
+    match command {
+        Command::View | Command::Rename => current.is_some(),
+        Command::Edit => current.is_some() && !is_folder,
+        // Other programs get copies of files, but not of folders.
+        Command::OpenWith => current.is_some() && (!is_folder || tab.is_known_to_others(current)),
+        Command::Terminal => tab.is_known_to_others(None),
+        Command::Pack
+        | Command::Extract
+        | Command::TestArchive
+        | Command::Copy
+        | Command::Move
+        | Command::MultiRename
+        | Command::CreateLink
+        | Command::Trash
+        | Command::Delete
+        | Command::ClipCopy
+        | Command::ClipCut
+        | Command::CopyNames
+        | Command::CopyPaths
+        | Command::Properties => current.is_some() || tab.marked_count() > 0,
+        _ => true,
+    }
+}
 
 /// An entry of a menu.
 pub fn command_item(ui: &mut Ui, command: Command, acts: &mut Vec<Act>) {
@@ -76,15 +107,12 @@ const FOLDER: Items = &[
     Some(Command::Terminal),
 ];
 
-pub fn menu_items(ui: &mut Ui, menu: PaneMenu, acts: &mut Vec<Act>) {
-    items(
-        ui,
-        match menu {
-            PaneMenu::Item => ITEM,
-            PaneMenu::Folder => FOLDER,
-        },
-        acts,
-    );
+pub fn menu_items(ui: &mut Ui, menu: PaneMenu, tab: &Tab, acts: &mut Vec<Act>) {
+    let entries = match menu {
+        PaneMenu::Item => ITEM,
+        PaneMenu::Folder => FOLDER,
+    };
+    items(ui, entries, |command| is_possible(command, tab), acts);
 }
 
 /// Long menus do not fit into small windows.
@@ -107,11 +135,13 @@ pub fn long_menu_above(ui: &mut Ui, rest: f32, content: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn items(ui: &mut Ui, items: Items, acts: &mut Vec<Act>) {
+fn items(ui: &mut Ui, items: Items, is_possible: impl Fn(Command) -> bool, acts: &mut Vec<Act>) {
     ui.spacing_mut().item_spacing.y = 2.0;
     for item in items {
         match item {
-            Some(command) => command_item(ui, *command, acts),
+            Some(command) => {
+                ui.add_enabled_ui(is_possible(*command), |ui| command_item(ui, *command, acts));
+            }
             None => {
                 ui.separator();
             }
@@ -256,7 +286,9 @@ pub fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (symbol, title, entries) in menus() {
             let label = (RichText::new(symbol).size(16.0), format!(" {title}"));
-            ui.menu_button(label, |ui| long_menu(ui, |ui| items(ui, entries, acts)));
+            ui.menu_button(label, |ui| {
+                long_menu(ui, |ui| items(ui, entries, |_| true, acts))
+            });
         }
         ui.separator();
         for command in PROGRAM {
