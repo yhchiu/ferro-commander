@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use egui::Key;
-use ferro_app::{pane, settings};
+use ferro_app::{keys::Command, pane, settings};
 use std::fs;
 
 fn kept(window: &mut Window) -> settings::Window {
@@ -108,4 +108,48 @@ fn the_program_says_who_made_it() {
         window.text()
     );
     window.picture("about");
+}
+
+#[test]
+fn the_program_leads_to_its_pages() {
+    const WEBSITE: &str = "https://github.com/yhchiu/ferro-commander";
+    let links = [
+        ("Website", WEBSITE.to_owned()),
+        (
+            "Report a bug or request a feature",
+            format!("{WEBSITE}/issues"),
+        ),
+    ];
+    let mut window = Window::new(&[]);
+    window.app().run(Command::About);
+    window.settle();
+    let opened = |window: &Window| window.programs.pages.lock().unwrap().clone().unwrap();
+    for (name, address) in &links {
+        let hints = window.hints(window.place_of(name).center());
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        assert_eq!(hints[0].0, *address);
+        window.click(name);
+        assert_eq!(opened(&window).last(), Some(address));
+        assert!(window.has(name), "the window stays open");
+    }
+    // With the keyboard
+    for (name, address) in &links {
+        for _ in 0..8 {
+            if window.focused().is_some_and(|focused| focused == *name) {
+                break;
+            }
+            window.press(Key::Tab);
+        }
+        let before = opened(&window).len();
+        window.press(Key::Enter);
+        let pages = opened(&window);
+        assert_eq!((pages.len(), pages.last()), (before + 1, Some(address)));
+    }
+
+    *window.programs.pages.lock().unwrap() = None;
+    window.click("Website");
+    let shown = window.text();
+    assert!(shown.contains("The browser cannot be opened"), "{shown}");
+    assert!(shown.contains(WEBSITE), "{shown}");
+    window.picture("about-no-browser");
 }

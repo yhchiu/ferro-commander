@@ -8,6 +8,7 @@ version = "1.9.2"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
+repository = "https://github.com/yhchiu/ferro-commander"
 authors = ["Arthur Chiu <me@artchiu.org>"]
 publish = false
 

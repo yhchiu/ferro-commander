@@ -291,6 +291,8 @@ texts! {
     about_note: "A modern dual-pane file manager", "現代化的雙面板檔案管理員";
     license_note: "Free software under the GNU General Public License, version 3. It comes without any warranty.", "依 GNU 通用公共授權條款第 3 版發布的自由軟體，不提供任何擔保。";
     version: "Version {0}", "版本 {0}";
+    website: "Website", "網站";
+    report_issue: "Report a bug or request a feature", "回報錯誤或請求功能";
 
     // Properties
     location: "Location", "位置";

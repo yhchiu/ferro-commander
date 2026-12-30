@@ -45,6 +45,9 @@ use std::path::PathBuf;
 
 /// Who has written the program.
 const COPYRIGHT: &str = "Copyright (C) Yu-Hsiung Chiu";
+/// The pages of the project.
+const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
+const ISSUES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
 
 pub enum Dialog {
     Transfer(TransferForm),
@@ -206,6 +209,15 @@ impl Open {
                     note(ui, version);
                     note(ui, COPYRIGHT);
                     note(ui, t().license_note);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 20.0;
+                        for (title, address) in [(t().website, WEBSITE), (t().report_issue, ISSUES)]
+                        {
+                            if ui.link(title).on_hover_text(address).clicked() {
+                                acts.push(Act::Browse(address.to_owned()));
+                            }
+                        }
+                    });
                     close_footer(ui, is_new)
                 });
                 choice.is_none()

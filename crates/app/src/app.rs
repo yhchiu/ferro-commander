@@ -1374,8 +1374,10 @@ impl App {
             }
             Act::Browse(address) => {
                 if let Err(error) = self.programs.browse(&address) {
+                    // Whoever knows the address can still go there.
                     let error = format::error(&error.into());
-                    self.toasts.bad(t().no_browser.to_owned(), error);
+                    let details = format!("{address}\n{error}");
+                    self.toasts.bad(t().no_browser.to_owned(), details);
                 }
             }
             Act::SaveRules(rules) => self.settings.renaming = rules,
