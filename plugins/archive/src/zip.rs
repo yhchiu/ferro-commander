@@ -17,7 +17,7 @@ use jiff::{civil, tz::TimeZone};
 use std::{
     io::{self, Read, Seek, SeekFrom},
     mem::ManuallyDrop,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 use zip::{
     CompressionMethod, System, ZipArchive, ZipReadOptions,
@@ -95,6 +95,11 @@ fn is_dos(entry: &OwnedZipFileEntry) -> bool {
     entry.system() != System::Unix
 }
 
+/// Whether the data are in the archive as they are.
+fn is_stored(entry: &OwnedZipFileEntry) -> bool {
+    entry.compression() == CompressionMethod::Stored && !entry.encrypted()
+}
+
 /// Reads the list of files.
 fn read(file: File) -> Result<Zip> {
     let archive = ZipArchive::new(file.read_at(0)).map_err(explain_zip)?;
@@ -110,6 +115,7 @@ fn read(file: File) -> Result<Zip> {
         list,
         comment: archive.comment().into(),
         file,
+        last: Arc::default(),
         entries: Arc::new(entries),
         choices: Choices {
             names: Names::Dos,
@@ -163,6 +169,7 @@ fn arrange(zip: &Zip) -> Result<(Tree, Vec<usize>)> {
             owner: extra.owner,
             group: extra.group,
             attributes: Some(attributes & 0xFFFF).filter(|all| is_dos(entry) && *all != 0),
+            is_stored: is_stored(entry),
         };
         places.push(tree.add(&path, item)?);
     }
@@ -268,6 +275,9 @@ struct Choices {
 struct Zip {
     file: File,
     entries: Arc<Vec<OwnedZipFileEntry>>,
+    /// Where the data of the stored file begin that was read last. Whoever reads an archive
+    /// in this one jumps to many places in it.
+    last: Arc<Mutex<Option<(usize, u64)>>>,
     choices: Choices,
     comment: Box<[u8]>,
     /// Where the list of files begins.
@@ -326,15 +336,24 @@ impl Zip {
 
 impl Zip {
     fn open(&self, number: usize, offset: u64) -> Result<ReadStream> {
+        let entry = &self.entries[number];
+        let slice = |data: u64| -> Result<ReadStream> {
+            let end = data + entry.size();
+            let start = (data + offset).min(end);
+            Ok(Box::new(self.file.open_slice(start, end)?))
+        };
+        let last = || self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = last().filter(|(last, _)| *last == number && offset > 0);
+        if let Some((_, data)) = known {
+            return slice(data);
+        }
         let mut unzipping = self.unzip(number, self.choices.password.as_deref())?;
         if offset > 0 {
-            let file = &*unzipping.file;
-            let is_plain = file.compression() == CompressionMethod::Stored && !file.encrypted();
-            if let Some(start) = file.data_start().filter(|_| is_plain) {
-                let end = start + file.size();
+            let data = unzipping.file.data_start();
+            if let Some(data) = data.filter(|_| is_stored(entry)) {
                 drop(unzipping);
-                let start = (start + offset).min(end);
-                return Ok(Box::new(self.file.open_slice(start, end)?));
+                *last() = Some((number, data));
+                return slice(data);
             }
             io::copy(&mut unzipping.by_ref().take(offset), &mut io::sink()).map_err(explain)?;
         }

@@ -42,7 +42,8 @@ at its end, see [ADR 0003](0003-plugin-abi.md).
   the next one is used, and the settings say so
 - **The user agrees to copies of whole archives**, from 100 MB on. Such a copy is the largest
   temporary file, and the only one that is made before there is anything to see. The program
-  makes the copies of archives in other archives and knows their size. Plugins that copy an
+  makes the copies of archives in other archives and knows their size. It needs none if the other
+  archive has the file as it is, which `Entry::stored` tells. Plugins that copy an
   archive for another program say so with `User::may_copy`. Whatever the user did not ask for,
   such as a hint or a tab of the last time, does without
 - **What only saves time goes first.** An archive that can only be unpacked from the beginning

@@ -1,4 +1,4 @@
-use ferro_vfs::{Caps, VPath, Vfs};
+use ferro_vfs::{Caps, Entry, VPath, Vfs};
 use std::{fmt, sync::Arc};
 
 /// A path in a file system: enough to address a file anywhere.
@@ -20,6 +20,12 @@ impl Location {
     /// The file whose contents this is a part of, such as an archive.
     pub fn file(&self) -> Option<Self> {
         self.fs.origin().map(|(fs, path)| Self::new(fs, path))
+    }
+
+    /// Whether reading this file, which `entry` describes, can begin at any place. If not,
+    /// it goes through everything that comes before.
+    pub fn can_jump(&self, entry: &Entry) -> bool {
+        entry.stored || self.fs.origin().is_none()
     }
 
     /// The archive that this is in, or this itself if it is in none. If an archive is in

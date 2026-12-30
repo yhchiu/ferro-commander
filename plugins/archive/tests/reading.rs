@@ -286,6 +286,36 @@ fn every_method_of_zip_is_understood() {
     }
 }
 
+#[test]
+fn archives_tell_which_files_can_be_read_from_any_place() {
+    use zip::CompressionMethod as Method;
+    let place = Place::new();
+    let tar = sample_tar();
+    let packed = compress("gz", &tar);
+    let archives = [
+        ("stored.zip", sample_zip(Method::Stored, None), true),
+        ("packed.zip", sample_zip(Method::Deflated, None), false),
+        (
+            "secret.zip",
+            sample_zip(Method::Stored, Some("geheim")),
+            false,
+        ),
+        ("plain.tar", tar, true),
+        ("packed.tar.gz", packed, false),
+        ("sample.7z", sample_7z(true, None, false), false),
+    ];
+    for (name, data, is_stored) in archives {
+        let fs = open(place.file(name, &data), &Typist::new(&["geheim"])).unwrap();
+        let mut found = fs.list(&VPath::root()).unwrap();
+        found.retain(|entry| entry.stored);
+        let is_right = found.iter().all(|entry| entry.kind == Kind::File);
+        assert!(
+            is_right && found.is_empty() != is_stored,
+            "{name}: {found:?}"
+        );
+    }
+}
+
 /// Answers with one password after the other.
 #[derive(Default)]
 struct Typist {

@@ -816,7 +816,7 @@ texts! {
     temporary_other: "The folder above cannot be used. Temporary files go to {0}", "無法使用上方的資料夾，暫存檔會放在 {0}";
     temporary_memory: "This folder is in memory, so they get at most a quarter of what is free there.", "這個資料夾位於記憶體中，因此最多使用其可用空間的四分之一。";
     ask_before_copying: "Ask before archives are copied that are larger than", "複製大型壓縮檔前先詢問，大小超過";
-    copying_note: "Some archives on servers, and those in other archives, can only be opened after they were copied to this computer.", "有些伺服器上的壓縮檔，以及壓縮檔裡的壓縮檔，必須先複製到這台電腦才能開啟。";
+    copying_note: "Some archives on servers, and most of those in other archives, can only be opened after they were copied to this computer.", "有些伺服器上的壓縮檔，以及大部分放在其他壓縮檔裡的壓縮檔，必須先複製到這台電腦才能開啟。";
     temporary_limit: "Never more than", "最多使用";
     temporary_change: "Settings for temporary files", "暫存檔設定";
     temporary_use: "{0} are in use. {1} are free there, and {2} of that stay free.", "已使用 {0}。該處可用 {1}，其中 {2} 會保留不用。";

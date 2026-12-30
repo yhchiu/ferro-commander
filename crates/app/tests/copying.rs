@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, Window, tar, zip};
+use common::{ALT, CTRL, Window, tar, zip, zip_with};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
@@ -23,6 +23,7 @@ use std::{
     },
     time::Duration,
 };
+use zip::{AesMode, CompressionMethod, write::SimpleFileOptions};
 
 const TITLE: &str = "Copy the archive to this computer?";
 const COPY: &str = "Copy and open";
@@ -305,6 +306,8 @@ fn searches_ask_about_all_archives_at_once() {
 struct Slow {
     /// How many bytes may still be read.
     left: AtomicU64,
+    /// How many bytes were read.
+    read: AtomicU64,
     is_packed: bool,
     was_read: AtomicBool,
 }
@@ -313,6 +316,7 @@ impl Slow {
     fn new(is_packed: bool) -> Arc<Self> {
         Arc::new(Self {
             left: AtomicU64::new(u64::MAX),
+            read: AtomicU64::default(),
             is_packed,
             was_read: AtomicBool::default(),
         })
@@ -350,6 +354,7 @@ impl Read for Trickle {
         let most = data.len().min(left as usize);
         let count = self.0.read(&mut data[..most])?;
         server.left.fetch_sub(count as u64, Relaxed);
+        server.read.fetch_add(count as u64, Relaxed);
         Ok(count)
     }
 }
@@ -442,6 +447,102 @@ fn the_pane_shows_how_far_the_copy_is() {
         window.press(Key::Enter);
         assert!(!window.has(title));
         assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    }
+}
+
+/// Opens one archive after the other, and then shows a text in the last one.
+fn look_into(window: &mut Window, archives: &[&str], text: &str) {
+    for name in archives {
+        enter(window, name);
+        assert!(!window.has(TITLE), "{name}: {}", window.text());
+    }
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    window.select("a.txt");
+    window.press(Key::F3);
+    assert!(window.has(text), "{}", window.text());
+    window.press(Key::Escape);
+}
+
+#[test]
+fn archives_that_others_only_store_are_read_where_they_are() {
+    let _alone = alone();
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let inner = archive("a text", 8);
+    let one = |name, data: &[u8]| zip_with(&[(name, data)], stored);
+    let levels = one("middle.tar", &tar(&[("inner.zip", &inner)]));
+    let archives: [(_, _, &[&str]); 3] = [
+        ("outer.zip", one("inner.zip", &inner), &["inner.zip"]),
+        ("outer.tar", tar(&[("inner.zip", &inner)]), &["inner.zip"]),
+        ("levels.zip", levels, &["middle.tar", "inner.zip"]),
+    ];
+    for (name, data, others) in archives {
+        // On this computer
+        let mut window = Window::with_settings(&[], settings());
+        fs::write(window.path("left").join(name), &data).unwrap();
+        window.press_with(CTRL, Key::R);
+        enter(&mut window, name);
+        look_into(&mut window, others, "a text");
+        assert_eq!(used(), 0, "{name}");
+        // What is in the middle of the inner one is right as well.
+        window.select("noise");
+        window.press(Key::F5);
+        window.press(Key::Enter);
+        let copy = fs::read(window.path("right/noise")).unwrap();
+        assert!(copy == noise((8 << 20) - 512), "{name}");
+        drop(window);
+
+        // On a server
+        let server = Slow::new(false);
+        let mut window = server.window(settings(), name, &data);
+        window.press(Key::Enter);
+        look_into(&mut window, others, "a text");
+        assert_eq!(used(), 0, "{name}");
+        let read = server.read.load(Relaxed);
+        assert!(read < 3 << 20, "{read} bytes of {name}");
+    }
+}
+
+#[test]
+fn encrypted_archives_in_others_are_copied() {
+    let _alone = alone();
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let stored = stored.with_aes_encryption(AesMode::Aes256, "geheim");
+    let inner = archive("a text", 3);
+    let mut window = Window::with_settings(&[], settings());
+    let outer = zip_with(&[("inner.zip", &inner)], stored);
+    fs::write(window.path("left/outer.zip"), outer).unwrap();
+    window.press_with(CTRL, Key::R);
+    enter(&mut window, "outer.zip");
+    window.type_text("geheim");
+    window.press(Key::Enter);
+    enter(&mut window, "inner.zip");
+    assert!(window.has(TITLE), "{}", window.text());
+    window.click(COPY);
+    look_into(&mut window, &[], "a text");
+    assert!(used() >= 3 << 20);
+}
+
+#[test]
+fn a_damaged_archive_in_another_one_is_noticed() {
+    let _alone = alone();
+    let mut inner = archive("a text", 1);
+    inner.truncate(700 << 10);
+    for outer in [tar(&[("cut.zip", &inner)]), tar_gz(&[("cut.zip", &inner)])] {
+        let mut window = Window::with_settings(&[], settings());
+        // Alone, and in another one.
+        fs::write(window.path("left/cut.zip"), &inner).unwrap();
+        fs::write(window.path("left/outer.tar"), &outer).unwrap();
+        window.press_with(CTRL, Key::R);
+        let complaint = |window: &mut Window| {
+            enter(window, "cut.zip");
+            let text = window.text();
+            let found = text.lines().find(|line| line.contains("damaged"));
+            found.unwrap_or_else(|| panic!("{text}")).trim().to_owned()
+        };
+        let alone = complaint(&mut window);
+        window.press(Key::Escape);
+        enter(&mut window, "outer.tar");
+        assert_eq!(complaint(&mut window), alone);
     }
 }
 

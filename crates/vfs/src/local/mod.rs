@@ -138,6 +138,7 @@ fn describe(name: String, path: &Path, meta: &fs::Metadata, owners: &mut os::Own
         owner,
         group,
         attributes: os::attributes(meta),
+        stored: false,
         kind,
         name,
     }

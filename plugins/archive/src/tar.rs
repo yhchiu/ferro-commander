@@ -487,7 +487,9 @@ impl Found {
         let all = all.flatten().map(Vec::as_slice);
         let names = Names::new(request.get("names"), all, &request.language, false);
         let mut tree = Tree::new();
+        let is_stored = matches!(data, Data::Plain(_));
         for (name, mut item, target) in self.items {
+            item.is_stored = is_stored;
             if let Content::Link(place) | Content::Same(place) = &mut item.content {
                 *place = names.decode(&target.unwrap_or_default());
             }

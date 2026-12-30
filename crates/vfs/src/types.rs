@@ -71,6 +71,10 @@ pub struct Entry {
     /// The attributes of Windows, with the numbers that it has for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attributes: Option<u32>,
+    /// Whether an archive has the file as it is, neither packed nor encrypted. Reading can
+    /// begin at any place in it then, without going through what comes before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stored: bool,
 }
 
 impl Entry {
@@ -91,6 +95,7 @@ impl Entry {
             owner: None,
             group: None,
             attributes: None,
+            stored: false,
         }
     }
 

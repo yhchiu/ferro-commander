@@ -43,6 +43,8 @@ pub struct Item {
     pub group: Option<Arc<str>>,
     /// Those of Windows.
     pub attributes: Option<u32>,
+    /// Whether the archive has the file as it is.
+    pub is_stored: bool,
 }
 
 #[derive(Default)]
@@ -279,6 +281,7 @@ impl Tree {
             owner: item.owner.clone(),
             group: item.group.clone(),
             attributes: item.attributes,
+            stored: item.is_stored && kind == Kind::File,
             ..entry
         }
     }

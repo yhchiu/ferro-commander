@@ -910,6 +910,7 @@ pub fn open(
             owner: found.owner.clone(),
             group: found.group.clone(),
             attributes: found.attributes.filter(|all| *all != 0),
+            is_stored: false,
         };
         let name = found.name.as_deref().map(path_of);
         let name = name.map(|name| repair(&listed.format, name));

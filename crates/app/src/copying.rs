@@ -281,7 +281,8 @@ fn version(entry: &Entry) -> Version {
     (entry.size, entry.modified)
 }
 
-/// An archive that is packed in another one, and the copies of it.
+/// An archive that is in another one, and the copies of it. There are none if the other one
+/// has it as it is.
 struct Packed {
     file: Location,
     gate: Arc<Gate>,
@@ -290,7 +291,7 @@ struct Packed {
 }
 
 impl Packed {
-    /// The files that belong to the archive, with this one.
+    /// The files that belong to the archive and have to be copied.
     fn parts(&self) -> Result<Vec<(VPath, Entry)>> {
         let (fs, path) = (&self.file.fs, &self.file.path);
         let mut parts = vec![(path.clone(), fs.stat(path)?)];
@@ -300,6 +301,7 @@ impl Packed {
             let others = others.filter(|other| is_part(name, &other.name));
             parts.extend(others.map(|other| (folder.child(&other.name), other)));
         }
+        parts.retain(|(_, entry)| !entry.stored);
         Ok(parts)
     }
 
@@ -487,7 +489,13 @@ impl Vfs for Around {
 
     fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
         let is_with_plugin = self.gate.is_with_plugin.load(Relaxed);
-        let packed = self.packed.as_ref().filter(|packed| packed.has(path));
+        let mut packed = self.packed.as_ref().filter(|packed| packed.has(path));
+        let mut size = 0;
+        if packed.is_some() && !is_with_plugin {
+            let entry = self.fs.stat(path)?;
+            packed = packed.filter(|_| !entry.stored);
+            size = entry.size;
+        }
         let Some(archive) = packed.filter(|_| !is_with_plugin) else {
             let stream = self.fs.open_read(path, offset)?;
             return Ok(match is_with_plugin {
@@ -496,8 +504,7 @@ impl Vfs for Around {
             });
         };
         // It takes no time to copy a small one, and reading it often would.
-        let is_small = || Ok::<_, VfsError>(self.fs.stat(path)?.size <= START);
-        let is_copied = offset >= START || is_small()?;
+        let is_copied = offset >= START || size <= START;
         let copy = is_copied.then(|| archive.copied(path)).transpose()?;
         Ok(Box::new(FromPacked {
             archive: archive.clone(),
