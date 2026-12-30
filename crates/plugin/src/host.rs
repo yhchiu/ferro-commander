@@ -1,7 +1,7 @@
 //! Loads plugins and presents their sessions as ordinary [`Vfs`] objects.
 
 use crate::{
-    ConnectRequest, FileRequest, Keeper, Manifest, User, abi,
+    Answer, ConnectRequest, FileRequest, Keeper, Manifest, Question, User, abi,
     ffi::{self, check, take_result, to_json},
     inspect, serve,
     session::{Session, SessionFs},
@@ -91,7 +91,12 @@ unsafe extern "C" fn ask(context: *mut c_void, question: Slice, result: *mut Buf
     unsafe {
         ffi::guard(result, || {
             let user = *context.cast::<&dyn User>();
-            result.write(ffi::respond(&user.ask(&ffi::parse(question)?)?)?);
+            let question: Question = ffi::parse(question)?;
+            let answer = match question.copies {
+                Some(bytes) => user.may_copy(bytes).map(|()| Answer::default()),
+                None => user.ask(&question),
+            };
+            result.write(ffi::respond(&answer?)?);
             Ok(())
         })
     }
@@ -285,7 +290,7 @@ pub fn file_name(short_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Answer, Nobody, Page, Plugin, Question, Text, sdk};
+    use crate::{Nobody, Page, Plugin, Text, sdk};
     use std::{
         collections::BTreeMap,
         sync::{Mutex, Weak},

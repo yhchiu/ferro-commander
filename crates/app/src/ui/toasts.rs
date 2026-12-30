@@ -1,9 +1,10 @@
 //! Short messages that go away on their own.
 
-use super::icon_button;
-use crate::{i18n::t, theme::palette};
+use super::{icon_button, settings::Category};
+use crate::{app::Act, format, i18n::t, theme::palette};
 use egui::{Align2, Area, Context, Frame, Id, Margin, Order, RichText, Stroke, vec2};
 use egui_phosphor::regular as icon;
+use ferro_vfs::VfsError;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,8 @@ struct Toast {
     tone: Tone,
     title: String,
     text: String,
+    /// Whether the settings for temporary files can help.
+    is_temporary: bool,
     until: Instant,
 }
 
@@ -24,14 +27,20 @@ pub struct Toasts(Vec<Toast>);
 
 impl Toasts {
     pub fn good(&mut self, title: String) {
-        self.add(Tone::Good, title, String::new());
+        self.add(Tone::Good, title, String::new(), false);
     }
 
     pub fn bad(&mut self, title: String, text: String) {
-        self.add(Tone::Bad, title, text);
+        self.add(Tone::Bad, title, text, false);
     }
 
-    fn add(&mut self, tone: Tone, title: String, text: String) {
+    /// Says why something failed.
+    pub fn failed(&mut self, title: String, error: &VfsError) {
+        let is_temporary = error.shortage.as_ref().is_some_and(|s| s.is_temporary);
+        self.add(Tone::Bad, title, format::error(error), is_temporary);
+    }
+
+    fn add(&mut self, tone: Tone, title: String, text: String, is_temporary: bool) {
         // Trying again and again does not fill the screen.
         self.0
             .retain(|toast| (&toast.title, &toast.text) != (&title, &text));
@@ -40,12 +49,13 @@ impl Toasts {
             tone,
             title,
             text,
+            is_temporary,
             until: Instant::now() + Duration::from_secs(seconds),
         });
     }
 
     /// `below` is the height of what they must not cover.
-    pub fn show(&mut self, context: &Context, below: f32) {
+    pub fn show(&mut self, context: &Context, below: f32, acts: &mut Vec<Act>) {
         let now = Instant::now();
         self.0.retain(|toast| toast.until > now);
         let Some(next) = self.0.iter().map(|toast| toast.until).min() else {
@@ -80,6 +90,10 @@ impl Toasts {
                                 ui.label(RichText::new(&toast.title).strong());
                                 if !toast.text.is_empty() {
                                     super::note(ui, &toast.text);
+                                }
+                                if toast.is_temporary && ui.link(t().temporary_change).clicked() {
+                                    acts.push(Act::OpenSettings(Category::Temporary));
+                                    closed = Some(index);
                                 }
                             });
                             if icon_button(ui, icon::X, t().close, 20.0).clicked() {

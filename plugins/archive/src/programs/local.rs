@@ -3,6 +3,7 @@
 use super::find::{Kind, Program};
 use crate::source::File;
 use ferro_plugin::{
+    User,
     temporary::Folder,
     vfs::{ErrorKind, Result, VPath, Vfs, VfsError, names},
 };
@@ -84,7 +85,13 @@ fn link(_: &Path, _: &Path) -> Result<bool> {
 }
 
 impl Local {
-    pub fn new(file: &File, around: &dyn Vfs, path: &VPath, program: &Program) -> Result<Self> {
+    pub fn new(
+        file: &File,
+        around: &dyn Vfs,
+        path: &VPath,
+        program: &Program,
+        user: &dyn User,
+    ) -> Result<Self> {
         // Files that were cut into pieces are put together, but 7-Zip can do that as well.
         let is_joined = file.is_split() && program.kind != Kind::SevenZip;
         let parts = parts(around, path)?;
@@ -120,6 +127,7 @@ impl Local {
         let first = if is_joined {
             // Only the beginning of the name without the number is of interest.
             let first = "archive.rar";
+            user.may_copy(file.len())?;
             folder.expect(file.len())?;
             copy(&mut file.slice(0, file.len()), folder.create(first)?)?;
             first.to_owned()
@@ -140,7 +148,10 @@ impl Local {
             for (part, _) in &copied {
                 size += around.stat(part)?.size;
             }
-            folder.expect(size)?;
+            if size > 0 {
+                user.may_copy(size)?;
+                folder.expect(size)?;
+            }
             for (part, to) in copied {
                 copy(&mut around.open_read(part, 0)?, folder.create(&to)?)?;
             }
@@ -157,8 +168,9 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferro_plugin::vfs::{
-        Caps, Entry, LocalFs, MetaChange, ReadStream, WriteOptions, WriteStream,
+    use ferro_plugin::{
+        Nobody,
+        vfs::{Caps, Entry, LocalFs, MetaChange, ReadStream, WriteOptions, WriteStream},
     };
     use std::fs;
 
@@ -230,7 +242,7 @@ mod tests {
             false => std::sync::Arc::new(LocalFs),
         };
         let file = File::new(around.clone(), path.clone())?;
-        let local = Local::new(&file, &*around, &path, &program(kind))?;
+        let local = Local::new(&file, &*around, &path, &program(kind), &Nobody)?;
         let there = local.path.parent().unwrap();
         assert_eq!(there == folder.path(), local._folder.is_none());
         let mut found: Vec<_> = fs::read_dir(there)

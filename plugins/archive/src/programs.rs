@@ -43,6 +43,8 @@ pub const TYPES: [&str; 2] = ["rar", "others"];
 
 const RAR: &[u8] = b"Rar!\x1A\x07";
 const DEBIAN: &[u8] = b"!<arch>\n";
+/// How programs begin on Windows and Linux.
+const PROGRAMS: [&[u8]; 2] = [b"MZ", b"\x7FELF"];
 /// How far the beginning of an archive may be from that of a program that unpacks itself.
 const PROGRAM: u64 = 1 << 20;
 /// Data that are unpacked for nothing rather than starting the program again.
@@ -64,7 +66,7 @@ pub fn is_rar(file: &File, start: &[u8]) -> io::Result<bool> {
     if start.starts_with(RAR) {
         return Ok(true);
     }
-    if !start.starts_with(b"MZ") && !start.starts_with(b"\x7FELF") {
+    if !PROGRAMS.iter().any(|magic| start.starts_with(magic)) {
         return Ok(false);
     }
     let mut beginning = Vec::new();
@@ -76,6 +78,13 @@ pub fn is_rar(file: &File, start: &[u8]) -> io::Result<bool> {
 /// Whether there is any use in asking for a program because of a file that nobody knows.
 pub fn is_worth_a_try(request: &FileRequest, start: &[u8]) -> bool {
     TYPES.contains(&&*request.file_type) || start.starts_with(DEBIAN) || find::has_seven_zip()
+}
+
+/// Whether it is sure that this is no program with a zip archive at its end. Looking there
+/// would mean to copy the whole file if it is in another archive.
+pub fn is_no_zip(request: &FileRequest, start: &[u8]) -> bool {
+    let is_program = PROGRAMS.iter().any(|magic| start.starts_with(magic));
+    !is_program && (start.starts_with(RAR) || TYPES.contains(&&*request.file_type))
 }
 
 /// Whether there are other files that belong to this one, as `a.z01` does to `a.zip`.
@@ -781,7 +790,7 @@ pub fn open(
     user: &dyn User,
 ) -> Result<Listing> {
     let program = find::find(is_rar, user)?;
-    let local = Local::new(file, around, &request.path, &program)?;
+    let local = Local::new(file, around, &request.path, &program, user)?;
     let mut source = Source {
         // It would show what is in the larger of the two archives in the package.
         format: start.starts_with(DEBIAN).then_some("-tar"),

@@ -441,6 +441,12 @@ impl SearchPage {
             if status.left_out > 0 {
                 note(ui, fill(t().left_out, &[&status.left_out]));
             }
+            if status.archives_left_out > 0 {
+                note(
+                    ui,
+                    fill(t().archives_left_out, &[&status.archives_left_out]),
+                );
+            }
             if let (Some(_), Some((archives, folder))) = (&self.search, &status.current) {
                 let mut paths = archives.iter().chain([folder]);
                 let first = paths.next().unwrap_or(folder);

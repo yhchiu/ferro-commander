@@ -43,7 +43,11 @@ impl Cloud {
 }
 
 fn missing(files: u64, bytes: u64) -> Missing {
-    Missing { files, bytes }
+    Missing {
+        files,
+        bytes,
+        ..Missing::default()
+    }
 }
 
 /// Waits for something that is neither `None` nor over.
@@ -171,7 +175,7 @@ fn archives_are_fetched_to_look_into_them() {
     let cloud = Cloud::new("a.zip=data\nin a.zip/a.txt=x\nb.txt=x", &["a.zip", "b.txt"]);
     let start = || {
         let tree = cloud.tree.path("");
-        let open = move |file: &Location| {
+        let open = move |file: &Location, _: bool| {
             let name = file.path.name()?;
             let is_archive = file.path.parent()? == tree && name.ends_with(".zip");
             let inside = tree.child(&format!("in {name}"));

@@ -5,6 +5,7 @@
 #[cfg(windows)]
 mod windows;
 
+use crate::copying;
 use egui::{Context, Id};
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, Kind};
@@ -170,7 +171,10 @@ impl Source {
         self.work.is_waiting.notify_all();
         if let Some(start) = self.start.take() {
             let (work, context) = (self.work.clone(), self.context.clone());
-            let run = move || run(start, &work, &context);
+            let run = move || {
+                let _quiet = copying::quietly();
+                run(start, &work, &context)
+            };
             let thread = thread::Builder::new().name("remarks".to_owned());
             if let Err(error) = thread.spawn(run) {
                 log::error!("cannot start a thread: {error}");

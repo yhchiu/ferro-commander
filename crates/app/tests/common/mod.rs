@@ -1505,9 +1505,22 @@ impl Window {
         row.map_or(0, |row| row.visuals.mesh.vertices.len())
     }
 
-    /// Saves a picture if a folder for them is given.
+    /// Saves a picture if a folder for them is given. Whoever wants to read Chinese there
+    /// names the file of a font in `FERRO_PICTURE_FONT`.
     pub fn picture(&mut self, name: &str) {
         if let Some(folder) = std::env::var_os("FERRO_PICTURES") {
+            if let Some(font) = std::env::var_os("FERRO_PICTURE_FONT") {
+                let context = &self.harness.ctx;
+                let mut fonts = context.fonts(|fonts| fonts.definitions().clone());
+                let data = egui::FontData::from_owned(fs::read(font).unwrap());
+                fonts.font_data.insert("pictures".into(), data.into());
+                for family in fonts.families.values_mut() {
+                    family.push("pictures".into());
+                }
+                context.set_fonts(fonts);
+                self.harness.step();
+                self.harness.step();
+            }
             self.save_picture(&Path::new(&folder).join(format!("{name}.png")));
         }
     }

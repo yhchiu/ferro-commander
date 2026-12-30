@@ -71,8 +71,8 @@ pub struct Packed {
     pub read: Mutex<Vec<String>>,
     /// Never gets ready.
     pub is_slow: bool,
-    /// The user does not want to answer.
-    pub is_refused: bool,
+    /// Why it cannot be opened.
+    pub refusal: Option<VfsError>,
     /// How reading files with these names ends.
     pub failures: Vec<(&'static str, ErrorKind)>,
 }
@@ -100,8 +100,8 @@ impl Vfs for Packed {
         Some((self.file.fs.clone(), self.file.path.clone()))
     }
     fn prepare(&self, _: Need, stop: &Arc<AtomicBool>) -> Result<()> {
-        if self.is_refused {
-            return Err(ErrorKind::Cancelled.into());
+        if let Some(refusal) = &self.refusal {
+            return Err(refusal.clone());
         }
         if !self.is_slow {
             return Ok(());

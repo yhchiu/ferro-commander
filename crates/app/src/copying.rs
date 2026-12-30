@@ -1,0 +1,499 @@
+//! Archives that have to be copied to this computer before they can be opened.
+//!
+//! Reading from the middle of a file that is packed in another archive means to unpack
+//! everything before, and programs such as 7-Zip can only read files on this computer. Such
+//! a copy can be large, so the user has to agree, and sees how far it is.
+
+use crate::{
+    format,
+    i18n::{everywhere, fill},
+    questions::Asker,
+    settings::Settings,
+};
+use ferro_core::Location;
+use ferro_plugin::{Field, FieldKind, Question, User};
+use ferro_temporary::{Room, Store, TemporaryFile};
+use ferro_vfs::*;
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    io::{self, Read, Write},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    },
+};
+
+/// So much of a file is read without copying the rest. It is enough to find out what the
+/// file is.
+const START: u64 = 1 << 20;
+/// The key of the answer that ends all questions.
+const NEVER: &str = "never";
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+thread_local! {
+    static IS_QUIET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While this exists, nothing large is copied because of what this thread reads.
+pub struct Quiet(bool);
+
+/// For whatever the user did not ask for, such as pictures of files and hints.
+#[must_use]
+pub fn quietly() -> Quiet {
+    Quiet(IS_QUIET.replace(true))
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        IS_QUIET.set(self.0);
+    }
+}
+
+/// What the user wants to be asked about.
+pub struct Rules {
+    store: Arc<Store>,
+    /// From this size on, nothing is copied unless the user knows about it.
+    large: AtomicU64,
+    asks: AtomicBool,
+    /// Whether the user had enough of the questions for now.
+    is_silenced: AtomicBool,
+    /// The size of each archive for which the user agreed. Whoever comes back to it is not
+    /// asked again.
+    allowed: Mutex<HashMap<String, u64>>,
+}
+
+impl Rules {
+    pub fn new(store: Arc<Store>) -> Self {
+        Self {
+            store,
+            large: AtomicU64::new(u64::MAX),
+            asks: AtomicBool::new(true),
+            is_silenced: AtomicBool::default(),
+            allowed: Mutex::default(),
+        }
+    }
+
+    pub fn choose(&self, settings: &Settings) {
+        let large = settings.large_copy.saturating_mul(1 << 20);
+        self.large.store(large, Relaxed);
+        self.asks.store(settings.ask_before_copying, Relaxed);
+    }
+
+    /// Whether nobody wants to be asked.
+    fn is_silent(&self) -> bool {
+        !self.asks.load(Relaxed) || self.is_silenced.load(Relaxed)
+    }
+}
+
+/// Whether the user agrees that an archive is copied, however large it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Agreement {
+    ToAsk,
+    /// Nobody can be asked, so only small ones are copied unless the settings say more.
+    Missing,
+    Given,
+}
+
+/// Decides whether an archive may be copied, and counts how much of it is there.
+pub struct Gate {
+    label: String,
+    name: String,
+    rules: Arc<Rules>,
+    asker: Asker,
+    agreement: Agreement,
+    brake: Brake,
+    /// Whether the user does not know that the archive is being opened, so that nobody may
+    /// ask.
+    pub is_quiet: AtomicBool,
+    /// Whether the plugin makes the copy itself, so that nobody else has to.
+    is_with_plugin: AtomicBool,
+    total: AtomicU64,
+    done: AtomicU64,
+    refusal: Mutex<Option<VfsError>>,
+}
+
+impl Gate {
+    pub fn new(
+        label: &str,
+        rules: Arc<Rules>,
+        asker: Asker,
+        agreement: Agreement,
+        brake: Brake,
+    ) -> Self {
+        let name = label.rsplit(['/', '\\']).next().unwrap_or(label);
+        Self {
+            label: label.to_owned(),
+            name: name.to_owned(),
+            rules,
+            asker,
+            agreement,
+            brake,
+            is_quiet: AtomicBool::default(),
+            is_with_plugin: AtomicBool::default(),
+            total: AtomicU64::default(),
+            done: AtomicU64::default(),
+            refusal: Mutex::default(),
+        }
+    }
+
+    pub fn asker(&self) -> &Asker {
+        &self.asker
+    }
+
+    /// Somebody begins to open the archive.
+    pub fn begin(&self) {
+        *lock(&self.refusal) = None;
+        self.is_with_plugin.store(false, Relaxed);
+    }
+
+    /// The archive is open, or cannot be opened.
+    pub fn end(&self) {
+        self.total.store(0, Relaxed);
+    }
+
+    /// Why it was not copied. Whoever wanted to read the copy may say something else.
+    pub fn refusal(&self) -> Option<VfsError> {
+        lock(&self.refusal).clone()
+    }
+
+    /// How much has been copied, and how much there is, while that goes on.
+    pub fn progress(&self) -> Option<(u64, u64)> {
+        let total = self.total.load(Relaxed);
+        (total > 0).then(|| (self.done.load(Relaxed).min(total), total))
+    }
+
+    fn count(&self, bytes: usize) {
+        self.done.fetch_add(bytes as u64, Relaxed);
+    }
+
+    /// The plugin is about to copy the archive.
+    pub fn may_plugin_copy(&self, bytes: u64) -> Result<()> {
+        self.is_with_plugin.store(true, Relaxed);
+        self.may_copy(bytes)
+    }
+
+    /// Asks the user, unless that is not necessary.
+    fn may_copy(&self, bytes: u64) -> Result<()> {
+        let result = self.decide(bytes);
+        match &result {
+            Ok(()) => {
+                self.done.store(0, Relaxed);
+                self.total.store(bytes, Relaxed);
+            }
+            Err(refusal) => *lock(&self.refusal) = Some(refusal.clone()),
+        }
+        result
+    }
+
+    fn decide(&self, bytes: u64) -> Result<()> {
+        self.brake.check()?;
+        let is_large = bytes >= self.rules.large.load(Relaxed);
+        let is_quiet = self.is_quiet.load(Relaxed) || IS_QUIET.get();
+        let is_missing = self.agreement == Agreement::Missing && !self.rules.is_silent();
+        if is_large && (is_quiet || is_missing) {
+            return Err(VfsError::copy_first(bytes));
+        }
+        let folder = self.rules.store.folder()?;
+        self.rules.store.check(&folder, bytes)?;
+        let allowed = lock(&self.rules.allowed).get(&self.label).copied();
+        let is_known =
+            self.agreement == Agreement::Given || allowed.is_some_and(|size| bytes <= size);
+        if !is_large || is_known || self.rules.is_silent() {
+            return Ok(());
+        }
+        let answer = self.asker.ask(&self.question(bytes)?)?;
+        // The question can have been open for a long time.
+        self.brake.check()?;
+        self.rules.store.check(&folder, bytes)?;
+        if answer.get(NEVER) == "true" {
+            self.rules.is_silenced.store(true, Relaxed);
+        }
+        lock(&self.rules.allowed).insert(self.label.clone(), bytes);
+        Ok(())
+    }
+
+    fn question(&self, bytes: u64) -> Result<Question> {
+        let state = self.rules.store.state()?;
+        let (size, free) = (format::size(bytes), format::size(state.free));
+        let folder = state.folder.display();
+        let never = everywhere(|t| t.never_ask_again.to_owned());
+        Ok(Question {
+            title: everywhere(|t| t.copy_first_title.to_owned()),
+            text: everywhere(|t| fill(t.copy_first_text, &[&self.name, &size, &folder, &free])),
+            accept: everywhere(|t| t.copy_and_open.to_owned()),
+            fields: vec![Field::new(NEVER, never, FieldKind::Toggle).default_value("false")],
+            ..Question::default()
+        })
+    }
+}
+
+/// The size and time of a file.
+type Version = (u64, Option<i64>);
+
+fn version(entry: &Entry) -> Version {
+    (entry.size, entry.modified)
+}
+
+/// An archive that is packed in another one, and the copies of it.
+struct Packed {
+    file: Location,
+    gate: Arc<Gate>,
+    /// It may consist of several files.
+    copies: Mutex<HashMap<VPath, (Arc<TemporaryFile>, Version)>>,
+}
+
+impl Packed {
+    /// The files that belong to the archive, with this one.
+    fn parts(&self) -> Result<Vec<(VPath, Entry)>> {
+        let (fs, path) = (&self.file.fs, &self.file.path);
+        let mut parts = vec![(path.clone(), fs.stat(path)?)];
+        let name = path.name().and_then(|name| name.strip_suffix(".001"));
+        if let (Some(name), Some(folder)) = (name, path.parent()) {
+            let others = fs.list(&folder)?.into_iter();
+            let others = others.filter(|other| is_part(name, &other.name));
+            parts.extend(others.map(|other| (folder.child(&other.name), other)));
+        }
+        Ok(parts)
+    }
+
+    /// Whether this file belongs to the archive.
+    fn has(&self, path: &VPath) -> bool {
+        let is_part = || {
+            let name = self.file.path.name()?.strip_suffix(".001")?;
+            let is_there = path.parent() == self.file.path.parent();
+            Some(is_there && is_part(name, path.name()?))
+        };
+        *path == self.file.path || is_part().unwrap_or(false)
+    }
+
+    /// The copy of one of the files if there is one. Everything that belongs to the archive
+    /// is copied together, because nobody wants to be asked about each file.
+    fn copied(&self, path: &VPath) -> Result<Arc<TemporaryFile>> {
+        let mut copies = lock(&self.copies);
+        let current = self.file.fs.stat(path)?;
+        if let Some((copy, known)) = copies.get(path)
+            && *known == version(&current)
+        {
+            return Ok(copy.clone());
+        }
+        copies.clear();
+        let parts = self.parts()?;
+        self.gate
+            .may_copy(parts.iter().map(|(_, entry)| entry.size).sum())?;
+        for (path, entry) in parts {
+            let copy = Arc::new(self.copy(&path, entry.size)?);
+            copies.insert(path, (copy, version(&entry)));
+        }
+        let copy = copies.get(path).map(|(copy, _)| copy.clone());
+        copy.ok_or(ErrorKind::NotFound.into())
+    }
+
+    /// Copies to a file that the system removes as soon as nobody has it open.
+    fn copy(&self, path: &VPath, size: u64) -> Result<TemporaryFile> {
+        let mut file = TemporaryFile::new()?;
+        file.expect(size)?;
+        let mut reader = self.file.fs.open_read(path, 0)?;
+        let mut buffer = vec![0; 256 << 10];
+        loop {
+            self.gate.brake.check()?;
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => {
+                    file.write_all(&buffer[..count])?;
+                    self.gate.count(count);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        file.settle();
+        Ok(file)
+    }
+}
+
+/// Whether this is `name.002` or a later part.
+fn is_part(name: &str, other: &str) -> bool {
+    let number = other
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('.'));
+    number.is_some_and(|number| {
+        number.len() == 3 && number.parse::<u16>().is_ok_and(|number| number > 1)
+    })
+}
+
+/// Reads the beginning of a file where it is, and everything else from a copy, which is
+/// made as soon as somebody gets that far.
+struct FromPacked {
+    archive: Arc<Packed>,
+    path: VPath,
+    position: u64,
+    direct: Option<ReadStream>,
+    copy: Option<Arc<TemporaryFile>>,
+}
+
+impl Read for FromPacked {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        let is_direct = self.archive.gate.is_with_plugin.load(Relaxed);
+        if self.copy.is_none() && !is_direct && self.position >= START {
+            self.copy = Some(self.archive.copied(&self.path)?);
+            self.direct = None;
+        }
+        let count = if let Some(copy) = &self.copy {
+            copy.read_at(data, self.position)?
+        } else {
+            let most = match is_direct {
+                true => data.len(),
+                false => data.len().min((START - self.position) as usize),
+            };
+            let stream = match &mut self.direct {
+                Some(stream) => stream,
+                None => {
+                    let fs = &self.archive.file.fs;
+                    self.direct.insert(fs.open_read(&self.path, self.position)?)
+                }
+            };
+            let count = stream.read(&mut data[..most])?;
+            if is_direct {
+                self.archive.gate.count(count);
+            }
+            count
+        };
+        self.position += count as u64;
+        Ok(count)
+    }
+}
+
+/// Counts what a plugin copies.
+struct FromServer(ReadStream, Arc<Gate>);
+
+impl Read for FromServer {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        let count = self.0.read(data)?;
+        self.1.count(count);
+        Ok(count)
+    }
+}
+
+/// The file system with an archive, as the plugin that opens it sees it.
+pub struct Around {
+    fs: Arc<dyn Vfs>,
+    gate: Arc<Gate>,
+    /// If the archive is in another one.
+    packed: Option<Arc<Packed>>,
+}
+
+impl Around {
+    pub fn new(file: Location, gate: Arc<Gate>) -> Self {
+        let is_packed = file.fs.origin().is_some();
+        Self {
+            fs: file.fs.clone(),
+            gate: gate.clone(),
+            packed: is_packed.then(|| {
+                Arc::new(Packed {
+                    file,
+                    gate,
+                    copies: Mutex::default(),
+                })
+            }),
+        }
+    }
+
+    /// Forgets the copies if the plugin has made its own.
+    pub fn tidy(&self) {
+        if let Some(packed) = &self.packed
+            && self.gate.is_with_plugin.load(Relaxed)
+        {
+            lock(&packed.copies).clear();
+        }
+    }
+}
+
+impl Vfs for Around {
+    fn label(&self) -> String {
+        self.fs.label()
+    }
+
+    fn home(&self) -> VPath {
+        self.fs.home()
+    }
+
+    fn caps(&self) -> Caps {
+        self.fs.caps()
+    }
+
+    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
+        self.fs.list(dir)
+    }
+
+    fn stat(&self, path: &VPath) -> Result<Entry> {
+        self.fs.stat(path)
+    }
+
+    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        let is_with_plugin = self.gate.is_with_plugin.load(Relaxed);
+        let packed = self.packed.as_ref().filter(|packed| packed.has(path));
+        let Some(archive) = packed.filter(|_| !is_with_plugin) else {
+            let stream = self.fs.open_read(path, offset)?;
+            return Ok(match is_with_plugin {
+                true => Box::new(FromServer(stream, self.gate.clone())),
+                false => stream,
+            });
+        };
+        // It takes no time to copy a small one, and reading it often would.
+        let is_small = || Ok::<_, VfsError>(self.fs.stat(path)?.size <= START);
+        let is_copied = offset >= START || is_small()?;
+        let copy = is_copied.then(|| archive.copied(path)).transpose()?;
+        Ok(Box::new(FromPacked {
+            archive: archive.clone(),
+            path: path.clone(),
+            position: offset,
+            direct: None,
+            copy,
+        }))
+    }
+
+    fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        self.fs.open_write(path, options)
+    }
+
+    fn create_dir(&self, path: &VPath) -> Result<()> {
+        self.fs.create_dir(path)
+    }
+
+    fn remove_file(&self, path: &VPath) -> Result<()> {
+        self.fs.remove_file(path)
+    }
+
+    fn remove_dir(&self, path: &VPath) -> Result<()> {
+        self.fs.remove_dir(path)
+    }
+
+    fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
+        self.fs.rename(from, to, overwrite)
+    }
+
+    fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
+        self.fs.set_meta(path, change)
+    }
+
+    fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
+        self.fs.create_symlink(path, target)
+    }
+
+    fn space(&self, path: &VPath) -> Result<Space> {
+        self.fs.space(path)
+    }
+
+    fn sync(&self, path: &VPath) -> Result<()> {
+        self.fs.sync(path)
+    }
+
+    fn native_path(&self, path: &VPath) -> Option<PathBuf> {
+        self.fs.native_path(path)
+    }
+}

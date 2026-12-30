@@ -341,6 +341,10 @@ fn waiting(
     let (reason, wish) = match problem {
         Waiting::Offline(_) => (t().not_connected.to_owned(), t().connect),
         Waiting::Unanswered => (t().archive_locked.to_owned(), t().cmd_open),
+        Waiting::ToCopy(bytes) => (
+            fill(t().err_copy_first, &[&format::size(*bytes)]),
+            t().cmd_open,
+        ),
         Waiting::Failed(error) => (format::error(error), t().retry),
         Waiting::Unseen => return,
     };

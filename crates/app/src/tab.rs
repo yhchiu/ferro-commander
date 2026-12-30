@@ -56,6 +56,8 @@ struct Loading {
     step: Step,
     /// Nobody asked for it, so nobody needs to hear if it does not work right now.
     is_quiet: bool,
+    /// See [`Tab::copied`].
+    copied: Option<(u64, u64)>,
     started: Instant,
 }
 
@@ -81,6 +83,8 @@ pub enum Waiting {
     Offline(Option<u64>),
     /// Its archive asks something, and the user did nothing yet that leads to a question.
     Unanswered,
+    /// So many bytes have to be copied first to open its archive.
+    ToCopy(u64),
 }
 
 /// What became of loading a folder.
@@ -372,10 +376,14 @@ impl Tab {
         if is_it {
             // Nobody else cancels what the user did not begin.
             let is_question = error.kind == ErrorKind::Cancelled && failed.file().is_some();
-            let was_quiet = matches!(self.waiting, Some(Waiting::Unseen | Waiting::Unanswered));
-            self.waiting = Some(match is_question && was_quiet {
-                true => Waiting::Unanswered,
-                false => Waiting::Failed(error.clone()),
+            let was_quiet = matches!(
+                self.waiting,
+                Some(Waiting::Unseen | Waiting::Unanswered | Waiting::ToCopy(_))
+            );
+            self.waiting = Some(match error.bytes_to_copy() {
+                Some(bytes) => Waiting::ToCopy(bytes),
+                None if is_question && was_quiet => Waiting::Unanswered,
+                None => Waiting::Failed(error.clone()),
             });
         }
         is_it
@@ -542,6 +550,7 @@ impl Tab {
             marked: HashSet::new(),
             step,
             is_quiet: false,
+            copied: None,
             started: Instant::now(),
         });
     }
@@ -556,6 +565,18 @@ impl Tab {
             .as_ref()
             .filter(|loading| !matches!(loading.step, Step::Stay))
             .map(|loading| (&loading.to, loading.started.elapsed()))
+    }
+
+    /// How much of an archive on the way has been copied to this computer, and how much
+    /// there is.
+    pub fn copied(&self) -> Option<(u64, u64)> {
+        self.loading.as_ref()?.copied
+    }
+
+    pub fn set_copied(&mut self, copied: Option<(u64, u64)>) {
+        if let Some(loading) = &mut self.loading {
+            loading.copied = copied;
+        }
     }
 
     /// Items that have been read so far.

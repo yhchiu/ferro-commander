@@ -11,6 +11,7 @@ use crate::{
     app::Act,
     background::{Task, Wish},
     content::{self, BLOCK, ENCODINGS},
+    copying::{self, Quiet},
     format,
     i18n::{fill, t},
     long_text::LongText,
@@ -172,8 +173,7 @@ pub struct Sheet {
     problem: Option<String>,
     /// Nothing is read before this, as the user may only pass by.
     start: Instant,
-    /// Whether the user may be asked for something, such as a password.
-    asks: bool,
+    manner: Manner,
 }
 
 fn read_long(place: &Location, size: u64, start: &[u8]) -> Reading {
@@ -223,11 +223,25 @@ fn squares(ui: &Ui, place: Rect) {
     ui.painter().add(mesh);
 }
 
-fn get_ready(place: &Location, asks: bool, wish: &Wish) -> Result<()> {
-    if asks {
-        place.fs.prepare(Need::Contents, wish.stop())?;
+/// How a file is read.
+#[derive(Clone, Copy)]
+struct Manner {
+    /// Whether the user wants to see this file, and can be asked for passwords.
+    asks: bool,
+    /// Whether an archive with this file is only copied to this computer if it is small.
+    is_quiet: bool,
+}
+
+impl Manner {
+    /// Opens the archive with a file if there is one. What this returns has to exist while
+    /// the file is read.
+    fn get_ready(self, place: &Location, wish: &Wish) -> Result<Option<Quiet>> {
+        let quiet = self.is_quiet.then(copying::quietly);
+        if self.asks {
+            place.fs.prepare(Need::Contents, wish.stop())?;
+        }
+        Ok(quiet)
     }
-    Ok(())
 }
 
 impl Sheet {
@@ -255,8 +269,29 @@ impl Sheet {
             copying: None,
             problem: None,
             start: Instant::now() + wait,
-            asks: wait.is_zero(),
+            manner: Manner {
+                asks: wait.is_zero(),
+                is_quiet: !wait.is_zero(),
+            },
         }
+    }
+
+    /// One that the user may only pass by, so nothing large is copied for it.
+    pub fn quiet(mut self) -> Self {
+        self.manner.is_quiet = true;
+        self
+    }
+
+    /// How much has to be copied before anybody can read this, if nobody agreed yet.
+    pub fn bytes_to_copy(&self) -> Option<u64> {
+        let of_text = match &self.text {
+            Part::Failed(error) => error.bytes_to_copy(),
+            _ => None,
+        };
+        of_text.or(match &self.picture {
+            Part::Failed(error) => error.bytes_to_copy(),
+            _ => None,
+        })
     }
 
     pub fn place(&self) -> &Location {
@@ -295,9 +330,9 @@ impl Sheet {
     }
 
     fn load_text(&mut self, ui: &Ui) {
-        let (place, asks, size) = (self.place.clone(), self.asks, self.entry.size);
+        let (place, manner, size) = (self.place.clone(), self.manner, self.entry.size);
         self.text = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
-            get_ready(&place, asks, wish)?;
+            let _quiet = manner.get_ready(&place, wish)?;
             let size = size_now(&place, size);
             let go_on = |_: &[u8]| !wish.is_gone();
             if size > TEXT_LIMIT {
@@ -311,9 +346,9 @@ impl Sheet {
 
     /// Reads the file as text, but only its start if it is none.
     fn look(&self, ui: &Ui) -> Task<(Option<Reading>, u64)> {
-        let (place, asks, size) = (self.place.clone(), self.asks, self.entry.size);
+        let (place, manner, size) = (self.place.clone(), self.manner, self.entry.size);
         Task::start_with(ui.ctx(), move |wish| {
-            get_ready(&place, asks, wish)?;
+            let _quiet = manner.get_ready(&place, wish)?;
             let size = size_now(&place, size);
             if size > TEXT_LIMIT {
                 let go_on = |_: &[u8]| !wish.is_gone();
@@ -337,10 +372,10 @@ impl Sheet {
     }
 
     pub fn load_picture(&mut self, ui: &Ui) {
-        let (place, asks) = (self.place.clone(), self.asks);
+        let (place, manner) = (self.place.clone(), self.manner);
         let largest = largest_texture(ui).min(8192);
         self.picture = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
-            get_ready(&place, asks, wish)?;
+            let _quiet = manner.get_ready(&place, wish)?;
             let go_on = |_: &[u8]| !wish.is_gone();
             let (data, _) = content::read_start(&place, PICTURE_LIMIT, go_on)?;
             if is_vector(&data) {

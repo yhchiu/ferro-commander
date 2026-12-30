@@ -80,6 +80,23 @@ impl VfsError {
         }
     }
 
+    const COPY_FIRST: &str = "copy_first:";
+
+    /// A file has to be copied to this computer before anybody can use it, and nobody
+    /// agreed to that yet.
+    pub fn copy_first(bytes: u64) -> Self {
+        Self {
+            detail: Some(format!("{}{bytes}", Self::COPY_FIRST)),
+            ..Self::new(ErrorKind::Cancelled, "the file has to be copied first")
+        }
+    }
+
+    /// How much has to be copied first, if that is the reason.
+    pub fn bytes_to_copy(&self) -> Option<u64> {
+        let detail = self.detail.as_deref()?;
+        detail.strip_prefix(Self::COPY_FIRST)?.parse().ok()
+    }
+
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,

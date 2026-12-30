@@ -40,6 +40,11 @@ at its end, see [ADR 0003](0003-plugin-abi.md).
 - **The folder** is the one from the settings, then `TMPDIR`, then `/tmp` or `/var/tmp`,
   whichever is on a disk. On Windows it is the one of the system. If a folder does not work,
   the next one is used, and the settings say so
+- **The user agrees to copies of whole archives**, from 100 MB on. Such a copy is the largest
+  temporary file, and the only one that is made before there is anything to see. The program
+  makes the copies of archives in other archives and knows their size. Plugins that copy an
+  archive for another program say so with `User::may_copy`. Whatever the user did not ask for,
+  such as a hint or a tab of the last time, does without
 - **Files have no name** wherever that is possible, so they are gone if the program is killed.
   The others are in one folder for each running program, which only the user can open
 - **Programs that work for a plugin**, such as rclone and 7-Zip, are told to use the same folder.

@@ -138,11 +138,18 @@ texts! {
     download_files: "Download them", "下載";
     leave_files_out: "Leave them out", "略過這些檔案";
     left_out: "Only in the cloud, left out: {0}", "略過只在雲端的檔案：{0} 個";
+    archives_question: "Archives that have to be copied to this computer to look into them: {0}. Together they have {1}.", "有 {0} 個壓縮檔要先複製到這台電腦才能搜尋，共 {1}。";
+    archives_left_out: "Archives that were not copied, left out: {0}", "略過沒有複製的壓縮檔：{0} 個";
+    copy_first_title: "Copy the archive to this computer?", "要把壓縮檔複製到這台電腦嗎？";
+    copy_first_text: "To open “{0}”, {1} have to be copied to this computer first. The copy goes to {2}, where {3} are free, and is removed when the archive is closed.", "開啟「{0}」之前，必須先把 {1} 複製到這台電腦。複本會放在 {2}（可用空間 {3}），關閉壓縮檔後就會刪除。";
+    copy_and_open: "Copy and open", "複製並開啟";
+    never_ask_again: "Do not ask again until the program ends", "程式結束前不再詢問";
     fetch_and_show: "Download {0} and show it", "下載 {0} 並顯示";
     empty_folder: "This folder is empty", "這個資料夾是空的";
     nothing_matches: "Nothing matches the filter", "沒有符合篩選的項目";
     loading: "Loading…", "載入中…";
     stop_loading: "Esc to stop", "按 Esc 停止";
+    copied_so_far: "{0} of {1} copied", "已複製 {0}，共 {1}";
     items_so_far: "{0} items so far", "目前 {0} 個項目";
     folders_missing: "{0} folders could not be read", "{0} 個資料夾無法讀取";
     items: "{0} items", "{0} 個項目";
@@ -205,6 +212,7 @@ texts! {
     err_other: "Something went wrong.", "發生錯誤。";
     err_exists: "It exists already.", "已經存在。";
     err_denied: "You do not have permission.", "沒有權限。";
+    err_copy_first: "This archive has to be copied to this computer before it can be opened: {0}", "這個壓縮檔必須先複製到這台電腦才能開啟，大小為 {0}";
     err_online_only: "This file was not read, because it is only in the cloud", "這個檔案只在雲端，所以沒有讀取";
     err_no_right_to_link: "Windows lets only administrators create symbolic links, unless the developer mode is on, which Windows 10 and later have. For files, a hard link needs no special right.", "Windows 只讓系統管理員建立符號連結，除非開啟開發人員模式（Windows 10 以後才有）。檔案可以改用硬連結，不需要特別的權限。";
     err_not_empty: "The folder is not empty.", "資料夾不是空的。";
@@ -804,7 +812,10 @@ texts! {
     temporary_place: "Now in {0}", "目前放在 {0}";
     temporary_other: "The folder above cannot be used. Temporary files go to {0}", "無法使用上方的資料夾，暫存檔會放在 {0}";
     temporary_memory: "This folder is in memory, so they get at most a quarter of what is free there.", "這個資料夾位於記憶體中，因此最多使用其可用空間的四分之一。";
+    ask_before_copying: "Ask before archives are copied that are larger than", "複製大型壓縮檔前先詢問，大小超過";
+    copying_note: "Some archives on servers, and those in other archives, can only be opened after they were copied to this computer.", "有些伺服器上的壓縮檔，以及壓縮檔裡的壓縮檔，必須先複製到這台電腦才能開啟。";
     temporary_limit: "Never more than", "最多使用";
+    temporary_change: "Settings for temporary files", "暫存檔設定";
     temporary_use: "{0} are in use. {1} are free there, and {2} of that stay free.", "已使用 {0}。該處可用 {1}，其中 {2} 會保留不用。";
     parallel_jobs: "Jobs at the same time", "同時執行的工作數";
     ask_for_large_files: "Ask how to overwrite files larger than", "覆寫大檔案前先詢問方式，門檻為";

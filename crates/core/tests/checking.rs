@@ -13,7 +13,7 @@ fn packed(tree: &Tree, failures: &[(&'static str, ErrorKind)]) -> (Arc<Packed>, 
         order: &["c", "a", "dir", "b"],
         read: Mutex::default(),
         is_slow: false,
-        is_refused: false,
+        refusal: None,
         failures: failures.to_vec(),
     });
     let place = Location::new(packed.clone(), tree.local().path);
@@ -96,7 +96,7 @@ fn without_a_password_there_is_no_result() {
             order: &[],
             read: Mutex::default(),
             is_slow: false,
-            is_refused: true,
+            refusal: Some(ErrorKind::Cancelled.into()),
             failures: Vec::new(),
         };
         Location::new(Arc::new(packed), tree.local().path)
@@ -122,7 +122,7 @@ fn a_check_can_be_stopped() {
         order: &[],
         read: Mutex::default(),
         is_slow: true,
-        is_refused: false,
+        refusal: None,
         failures: Vec::new(),
     };
     let job = check(vec![Location::new(Arc::new(packed), tree.local().path)]);

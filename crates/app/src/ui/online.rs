@@ -11,8 +11,16 @@ use egui_phosphor::regular as icon;
 use ferro_core::online::Missing;
 
 pub fn question(missing: Missing) -> String {
-    let size = format::size(missing.bytes);
-    fill(t().online_only_question, &[&missing.files, &size])
+    let mut parts = Vec::new();
+    if missing.files > 0 {
+        let size = format::size(missing.bytes);
+        parts.push(fill(t().online_only_question, &[&missing.files, &size]));
+    }
+    if missing.archives > 0 {
+        let size = format::size(missing.archive_bytes);
+        parts.push(fill(t().archives_question, &[&missing.archives, &size]));
+    }
+    parts.join(" ")
 }
 
 /// The question above the results of a search, which go on being shown. Returns whether to
@@ -26,7 +34,11 @@ pub fn banner(ui: &mut Ui, missing: Missing) -> Option<bool> {
         .inner_margin(Margin::symmetric(12, 8));
     let show = |ui: &mut Ui| {
         let mut answer = None;
-        if primary_button(ui, t().download_files, false).clicked() {
+        let accept = match missing.archives {
+            0 => t().download_files,
+            _ => t().resume,
+        };
+        if primary_button(ui, accept, false).clicked() {
             answer = Some(true);
         }
         if ui.button(t().leave_files_out).clicked() {

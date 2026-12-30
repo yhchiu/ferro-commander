@@ -7,6 +7,7 @@ mod borrowed;
 mod clipboard;
 pub mod columns;
 mod content;
+mod copying;
 pub mod crash;
 pub mod dragging;
 pub mod drives;

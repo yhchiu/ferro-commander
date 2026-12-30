@@ -3,6 +3,7 @@
 //! Every text stands next to its translation, so a missing one does not
 //! compile. `{0}`, `{1}` stand for what [`fill`] inserts.
 
+use ferro_plugin::Text;
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, fmt::Display};
 
@@ -43,6 +44,11 @@ thread_local! {
 
 pub fn t() -> &'static Texts {
     CURRENT.get()
+}
+
+/// A text in every language, for other threads. They do not know which one is in use.
+pub fn everywhere(text: impl Fn(&Texts) -> String) -> Text {
+    Text::new(&text(&ENGLISH)).with(CHINESE.code, &text(&CHINESE))
 }
 
 pub fn set_language(language: Language) {

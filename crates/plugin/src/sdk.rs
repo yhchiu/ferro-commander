@@ -16,7 +16,10 @@ use std::{
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock, PoisonError, RwLock},
+    sync::{
+        Arc, OnceLock, PoisonError, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub trait Plugin: 'static {
@@ -85,10 +88,15 @@ pub unsafe fn entry<P: Plugin>(host: *const HostTable) -> *const PluginTable {
         HostLogger::install(&host);
         if let Some(room) = HostRoom::of(&host) {
             ferro_temporary::install(Arc::new(room));
+            KNOWS_COPIES.store(true, Ordering::Relaxed);
         }
     }
     &Exports::<P>::TABLE
 }
+
+/// Whether the host understands [`Question::copies`]. That came together with its room for
+/// temporary files. An older one would show a question without words.
+static KNOWS_COPIES: AtomicBool = AtomicBool::new(false);
 
 /// The program decides about temporary files.
 struct HostRoom {
@@ -186,6 +194,17 @@ impl User for HostUser {
         // SAFETY: the table is valid while connecting, and so are the pointers.
         let status = unsafe { (self.0.ask)(self.0.context, Slice::new(&json), &mut result) };
         ffi::take_result(self.0.free, status, result)
+    }
+
+    fn may_copy(&self, bytes: u64) -> Result<()> {
+        if !KNOWS_COPIES.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let question = Question {
+            copies: Some(bytes),
+            ..Question::default()
+        };
+        self.ask(&question).map(drop)
     }
 
     fn browse(&self, page: &Page, is_done: &mut dyn FnMut() -> bool) -> Result<()> {

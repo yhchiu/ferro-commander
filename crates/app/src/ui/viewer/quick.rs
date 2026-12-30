@@ -80,7 +80,7 @@ impl QuickView {
                 Some(_) => PAUSE,
                 None => Duration::ZERO,
             };
-            self.sheet = Some(Sheet::new(place, item.clone().into(), wait));
+            self.sheet = Some(Sheet::new(place, item.clone().into(), wait).quiet());
             self.is_touched = false;
         }
     }

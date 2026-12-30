@@ -14,9 +14,9 @@ use crate::{
     thumbnails::Thumbnails,
 };
 use egui::{
-    Align, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Popup, Rect, Sense,
-    SetOpenCommand, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
-    vec2,
+    Align, Button, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Popup, Rect, RichText,
+    Sense, SetOpenCommand, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo,
+    WidgetType, vec2,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
@@ -103,7 +103,7 @@ pub fn show(
     if let Some((to, elapsed)) = tab.destination()
         && elapsed > Duration::from_millis(300)
     {
-        loading_note(ui, rest, to, tab.arrived());
+        loading_note(ui, rest, side, tab, to, acts);
     }
 
     // On top of everything, so that nothing covers the line.
@@ -113,7 +113,14 @@ pub fn show(
         .rect_stroke(area, radius, stroke, StrokeKind::Inside);
 }
 
-fn loading_note(ui: &mut Ui, area: Rect, to: &Location, items: usize) {
+fn loading_note(
+    ui: &mut Ui,
+    area: Rect,
+    side: usize,
+    tab: &Tab,
+    to: &Location,
+    acts: &mut Vec<Act>,
+) {
     let p = palette(ui);
     let text = format!("{}  {}", t().loading, format::location(to));
     let width = (area.width() - 32.0).min(420.0);
@@ -123,19 +130,38 @@ fn loading_note(ui: &mut Ui, area: Rect, to: &Location, items: usize) {
     ui.painter()
         .rect_stroke(place, 8.0, stroke, StrokeKind::Inside);
     let inner = place.shrink2(vec2(14.0, 6.0));
-    let (first, second) = inner.split_top_bottom_at_fraction(0.5);
+    let button = Rect::from_center_size(inner.right_center() - vec2(28.0, 0.0), vec2(64.0, 26.0));
+    let (first, second) = inner
+        .with_max_x(button.left() - 8.0)
+        .split_top_bottom_at_fraction(0.5);
     let spinner = Rect::from_center_size(first.left_center() + vec2(8.0, 0.0), Vec2::splat(14.0));
     ui.put(spinner, egui::Spinner::new().size(14.0));
     let first = first.with_min_x(first.left() + 24.0);
     line(ui, first, &text, theme::medium(13.0), p.text, Align::Min);
-    let second = second.with_min_x(second.left() + 24.0);
-    let mut text = t().stop_loading.to_owned();
-    if items > 0 {
-        let items = fill(t().items_so_far, &[&format::exact(items as u64)]);
-        text = format!("{items}  ·  {text}");
+    let stop = Button::new(RichText::new(t().stop_job).size(12.0));
+    let stop = ui.put(button, stop).on_hover_text(t().stop_loading);
+    if stop.clicked() {
+        acts.push(Act::StopLoading(side));
+    }
+    let mut parts = Vec::new();
+    if let Some((done, total)) = tab.copied() {
+        let sizes = [done, total].map(format::size);
+        parts.push(fill(t().copied_so_far, &[&sizes[0], &sizes[1]]));
+        let mut part = place.with_min_y(place.bottom() - 3.0);
+        part.max.x = part.left() + part.width() * (done as f64 / total as f64) as f32;
+        // It follows the round corners.
+        let part = part.intersect(ui.clip_rect());
+        ui.painter()
+            .with_clip_rect(part)
+            .rect_filled(place, 8.0, p.accent);
+    }
+    match tab.arrived() {
+        0 => {}
+        items => parts.push(fill(t().items_so_far, &[&format::exact(items as u64)])),
     }
     let small = FontId::proportional(12.0);
-    line(ui, second, &text, small, p.dim, Align::Min);
+    let second = second.with_min_x(second.left() + 24.0);
+    line(ui, second, &parts.join("  ·  "), small, p.dim, Align::Min);
 }
 
 fn tabs(

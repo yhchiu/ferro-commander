@@ -136,6 +136,8 @@ pub enum Act {
     },
     Sort(usize, Column),
     EndFilter(usize),
+    /// Ends going to another folder.
+    StopLoading(usize),
     /// Shows a favourite in a pane, or in a new tab of it.
     OpenFavorite(usize, Favorite, bool),
     AddFavorite(Favorite),
@@ -386,6 +388,8 @@ impl App {
         let state = options.storage.load(STATE);
         let orders = Orders::new(settings.usual_order, settings.keep_orders, state);
         options.temporary.choose(settings.temporary());
+        let archives = Archives::new(context, options.temporary.clone());
+        archives.choose(&settings);
         let pane = |index: usize| {
             let tabs = &window.panes[index];
             let start = options.folders.get(index).map(|folder| {
@@ -424,7 +428,7 @@ impl App {
             remarks: remarks::Source::new(context, options.remarks),
             clipboard: Clipboard::new(options.desktop),
             jobs: Jobs::new(settings.parallel_jobs),
-            archives: Archives::new(context),
+            archives,
             dialogs: Vec::new(),
             last_dialog: 0,
             toasts: Toasts::default(),
@@ -536,7 +540,7 @@ impl App {
             true => ui::jobs::whole_height(&context, &self.jobs),
             false => 0.0,
         };
-        self.toasts.show(&context, below);
+        self.toasts.show(&context, below, &mut acts);
         // Pages with texts have taken these keys already.
         if let Some(zoom) = zoom::keys(ui) {
             self.settings.zoom = zoom.apply(zoom::INTERFACE, self.settings.zoom);
@@ -955,7 +959,7 @@ impl App {
         }
         for error in self.network.poll() {
             let title = t().password_problem.to_owned();
-            self.toasts.bad(title, format::error(&error));
+            self.toasts.failed(title, &error);
         }
         match self.network.poll_plugins(&context) {
             Some(Done::Installed((path, plugin))) => {
@@ -972,7 +976,7 @@ impl App {
             }
             Some(Done::NotRemoved(error)) => {
                 let title = t().plugin_not_removed.to_owned();
-                self.toasts.bad(title, format::error(&error));
+                self.toasts.failed(title, &error);
             }
             Some(Done::Found) => {
                 self.archives.set_plugins(self.network.files.loaded());
@@ -1091,6 +1095,10 @@ impl App {
     fn poll_tab(&mut self, side: usize, index: usize) {
         let context = self.context.clone();
         let tab = &mut self.panes[side].tabs[index];
+        if let Some((to, _)) = tab.destination() {
+            let copied = self.archives.progress(to);
+            tab.set_copied(copied);
+        }
         let is_going = tab.destination().is_some();
         let is_from_last_time = tab.is_from_last_time();
         let arrival = tab.poll();
@@ -1159,12 +1167,10 @@ impl App {
         let is_unknown = error.kind == ErrorKind::Unsupported
             && error.message.is_empty()
             && location.file().is_some();
-        let text = if is_unknown {
-            t().not_an_archive.to_owned()
-        } else {
-            format::error(error)
-        };
-        self.toasts.bad(title, text);
+        match is_unknown {
+            true => self.toasts.bad(title, t().not_an_archive.to_owned()),
+            false => self.toasts.failed(title, error),
+        }
     }
 
     /// Follows changes in the folders on the screen.
@@ -1248,7 +1254,7 @@ impl App {
         if let Err(error) = menu.show(&files) {
             log::warn!("cannot show the menu of the system: {error}");
             let title = t().menu_of_system.to_owned();
-            self.toasts.bad(title, format::error(&error.into()));
+            self.toasts.failed(title, &error.into());
         }
         // Not every drive tells about changes.
         self.reload_where(|tab| tab.location.fs.caps().has(Caps::LOCAL));
@@ -1330,7 +1336,7 @@ impl App {
     fn report_unopened(&mut self, file: &Path, error: &VfsError) {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         let title = fill(t().cannot_open, &[&name]);
-        self.toasts.bad(title, format::error(error));
+        self.toasts.failed(title, error);
     }
 
     fn poll_measures(&mut self) {
@@ -1370,7 +1376,7 @@ impl App {
                     Wish::Eject => t().eject_failed,
                 };
                 let title = fill(title, &[&name]);
-                self.toasts.bad(title, format::error(&error));
+                self.toasts.failed(title, &error);
             }
         }
     }
@@ -1460,6 +1466,7 @@ impl App {
                 self.panes[side].tab_mut().sort_by(column);
                 self.follow_orders();
             }
+            Act::StopLoading(side) => self.panes[side].tab_mut().stop_loading(),
             Act::EndFilter(side) => {
                 self.panes[side].tab_mut().set_filter(String::new());
                 self.filtering = None;
@@ -1718,6 +1725,7 @@ impl App {
             .set(&self.context, [&new.interface_font, &new.text_font]);
         self.jobs.set_parallel(new.parallel_jobs);
         self.temporary.choose(new.temporary());
+        self.archives.choose(new);
         self.network.proxy = new.proxy.clone();
         let off = new.plugins_off.keys().cloned().collect();
         self.network.files.set_off(off, &self.context);
@@ -1856,7 +1864,7 @@ impl App {
     fn report(&mut self, result: std::io::Result<()>) {
         if let Err(error) = result {
             let title = t().error.to_owned();
-            self.toasts.bad(title, format::error(&error.into()));
+            self.toasts.failed(title, &error.into());
         }
     }
 
@@ -1965,7 +1973,7 @@ impl App {
             Err(error) => {
                 let name = order.file.path.name().unwrap_or_default();
                 let title = fill(t().cannot_pack, &[&ferro_vfs::names::display(name)]);
-                return self.toasts.bad(title, format::error(&error));
+                return self.toasts.failed(title, &error);
             }
         };
         self.settings.packing = choices;
@@ -2182,7 +2190,7 @@ impl App {
         };
         if let Err(error) = system::start(&words, folder.as_deref()) {
             let title = fill(t().cannot_run, &[&words[0].to_string_lossy()]);
-            self.toasts.bad(title, format::error(&error.into()));
+            self.toasts.failed(title, &error.into());
         }
     }
 
@@ -2215,7 +2223,7 @@ impl App {
             Program::Registered(program) => {
                 if let Err(error) = self.programs.start(program, path) {
                     let title = fill(t().cannot_run, &[&program.name]);
-                    self.toasts.bad(title, format::error(&error.into()));
+                    self.toasts.failed(title, &error.into());
                 }
             }
             Program::Line(line) => {
@@ -2239,7 +2247,7 @@ impl App {
             Ok(folder) => Arc::new(folder),
             Err(error) => {
                 let title = fill(t().cannot_open, &[&name]);
-                return self.toasts.bad(title, format::error(&error));
+                return self.toasts.failed(title, &error);
             }
         };
         let to = Location {
@@ -2631,7 +2639,7 @@ impl App {
                 }
                 if let Err((program, error)) = system::open_terminal(&folder) {
                     let title = fill(t().cannot_run, &[&program]);
-                    self.toasts.bad(title, format::error(&error.into()));
+                    self.toasts.failed(title, &error.into());
                 }
             }
             Command::UsualOrder => {

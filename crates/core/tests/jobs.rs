@@ -353,7 +353,7 @@ fn packed(tree: &Tree, is_slow: bool) -> (Arc<Packed>, Location) {
         order: &["c", "a", "dir", "z", "b"],
         read: Mutex::default(),
         is_slow,
-        is_refused: false,
+        refusal: None,
         failures: Vec::new(),
     });
     let place = Location::new(packed.clone(), tree.local().path);
@@ -408,7 +408,7 @@ fn without_an_answer_to_an_archive_nothing_happens() {
         order: &[],
         read: Mutex::default(),
         is_slow: false,
-        is_refused: true,
+        refusal: Some(ErrorKind::Cancelled.into()),
         failures: Vec::new(),
     };
     let from = Location::new(Arc::new(packed), source.local().path);
@@ -461,7 +461,7 @@ fn other_archives_are_unpacked_if_one_cannot_be_opened() {
         order: &[],
         read: Mutex::default(),
         is_slow: false,
-        is_refused: true,
+        refusal: Some(ErrorKind::Cancelled.into()),
         failures: Vec::new(),
     };
     let package = |fs: Arc<dyn Vfs>| Package {

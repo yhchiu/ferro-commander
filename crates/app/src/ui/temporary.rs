@@ -92,4 +92,15 @@ pub fn show(ui: &mut Ui, id: Id, look: &mut Look, settings: &mut Settings, store
         ui.add_enabled(settings.limit_temporary, number)
             .labelled_by(has_limit.id);
     });
+    ui.add_space(12.0);
+    note(ui, t().copying_note);
+    ui.horizontal_wrapped(|ui| {
+        let asks = ui.checkbox(&mut settings.ask_before_copying, t().ask_before_copying);
+        let large = DragValue::new(&mut settings.large_copy)
+            .range(0..=100_000_000)
+            .suffix(" MB");
+        let number = |ui: &mut Ui| fields::number(ui, large);
+        ui.add_enabled(settings.ask_before_copying, number)
+            .labelled_by(asks.id);
+    });
 }

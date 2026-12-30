@@ -9,10 +9,10 @@ use crate::{
 use encoding_rs::{
     BIG5, CoderResult, Decoder, Encoding, GBK, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE,
 };
-use ferro_vfs::{Entry, Kind, Need, Result, VPath, Vfs};
+use ferro_vfs::{Entry, Kind, Need, Result, VPath, Vfs, VfsError};
 use regex::bytes::{Regex, RegexBuilder};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fmt::Write as _,
     io::Read,
     ops::ControlFlow,
@@ -46,7 +46,12 @@ pub struct Query {
 
 /// Returns the top folder of an archive, or `None` if a file is none. It is asked about
 /// every file, so opening the archive has to wait until somebody reads from it.
-pub type OpenArchive = Box<dyn Fn(&Location) -> Option<Location> + Send>;
+///
+/// If the archive has to be copied first, and nobody agreed to that, preparing it fails with
+/// [`VfsError::copy_first`]. The second value says whether somebody did.
+///
+/// [`VfsError::copy_first`]: ferro_vfs::VfsError::copy_first
+pub type OpenArchive = Box<dyn Fn(&Location, bool) -> Option<Location> + Send>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -66,11 +71,13 @@ pub struct Status {
     pub folders: u64,
     /// Folders, archives and files that could not be read.
     pub unreadable: u64,
-    /// Files to look into that are only online. The search waits until somebody says
-    /// whether to fetch them, see [`Search::fetch`].
+    /// Files to look into that are only online, and archives that have to be copied for
+    /// that. The search waits until somebody says whether to do so, see [`Search::fetch`].
     pub missing: Option<Missing>,
     /// Files that nobody looked into, because they are only online.
     pub left_out: u64,
+    /// Archives that nobody looked into, because they were not copied.
+    pub archives_left_out: u64,
     pub over: bool,
 }
 
@@ -110,6 +117,7 @@ impl Search {
             query,
             open,
             later: RefCell::default(),
+            may_fetch: Cell::default(),
             shared: shared.clone(),
             consent: search.consent.clone(),
             stop: search.stop.clone(),
@@ -135,8 +143,8 @@ impl Search {
         }
     }
 
-    /// Says whether to fetch the files that are only online. Otherwise nobody looks into
-    /// them.
+    /// Says whether to fetch the files that are only online, and to copy the archives.
+    /// Otherwise nobody looks into them.
     pub fn fetch(&self, may_fetch: bool) {
         self.consent.answer(may_fetch);
     }
@@ -163,13 +171,31 @@ struct Reading {
     has_text: bool,
     /// What it contains, if it is an archive to look into.
     top: Option<Location>,
+    /// How much has to be copied before that.
+    to_copy: Option<u64>,
+}
+
+impl Reading {
+    fn missing(&self) -> Missing {
+        match self.to_copy {
+            Some(bytes) => Missing {
+                archives: 1,
+                archive_bytes: bytes,
+                ..Missing::default()
+            },
+            None => [&self.entry].into_iter().collect(),
+        }
+    }
 }
 
 struct Seeker {
     query: Query,
     open: Option<OpenArchive>,
-    /// Files that are only online. They come last, so that the rest is found without them.
+    /// Files that are only online, and archives that have to be copied. They come last, so
+    /// that the rest is found without them.
     later: RefCell<Vec<Reading>>,
+    /// Whether somebody agreed to that.
+    may_fetch: Cell<bool>,
     shared: Arc<Mutex<Shared>>,
     consent: Arc<Consent>,
     stop: Arc<AtomicBool>,
@@ -187,21 +213,29 @@ impl Seeker {
         if later.is_empty() {
             return ControlFlow::Continue(());
         }
-        let missing = later.iter().map(|reading| &reading.entry).collect();
+        let missing = later.iter().map(Reading::missing).sum();
         let may_fetch = self.consent.ask(missing, &self.stop);
         if self.is_stopped() {
             return ControlFlow::Break(());
         }
         if !may_fetch {
-            lock(&self.shared).status.left_out = later.len() as u64;
+            let archives = later.iter().filter(|reading| reading.to_copy.is_some());
+            let archives = archives.count();
+            let status = &mut lock(&self.shared).status;
+            status.archives_left_out = archives as u64;
+            status.left_out = (later.len() - archives) as u64;
             return ControlFlow::Continue(());
         }
-        for reading in later {
+        self.may_fetch.set(true);
+        for mut reading in later {
             {
                 let status = &mut lock(&self.shared).status;
                 status.current = Some((reading.archives.clone(), reading.dir.clone()));
             }
-            self.look_for_text(&reading)?;
+            if reading.to_copy.is_none() {
+                self.look_for_text(&reading)?;
+            }
+            reading.top = self.open(&reading.place, &reading.dir, &reading.entry);
             self.look_into(reading)?;
         }
         ControlFlow::Continue(())
@@ -253,11 +287,7 @@ impl Seeker {
                 continue;
             }
             let is_file = matches!(entry.kind, Kind::File | Kind::LinkToFile);
-            let open = self.open.as_ref().filter(|_| is_file);
-            let top = open.and_then(|open| {
-                let path = dir.child(&entry.name);
-                open(&Location::new(place.fs.clone(), path))
-            });
+            let top = is_file.then(|| self.open(place, dir, &entry)).flatten();
             let is_match = matches(&self.query, &entry);
             let has_text = is_match && is_file && self.query.text.is_some();
             if is_match && self.query.text.is_none() {
@@ -277,6 +307,7 @@ impl Seeker {
                 entry,
                 has_text,
                 top,
+                to_copy: None,
             };
             if reading.entry.online_only {
                 self.later.borrow_mut().push(reading);
@@ -288,6 +319,11 @@ impl Seeker {
             }
         }
         inside.into_iter().try_for_each(|file| self.look_into(file))
+    }
+
+    fn open(&self, place: &Location, dir: &VPath, entry: &Entry) -> Option<Location> {
+        let file = Location::new(place.fs.clone(), dir.child(&entry.name));
+        self.open.as_ref()?(&file, self.may_fetch.get())
     }
 
     /// Finds out whether a file contains the text.
@@ -314,19 +350,25 @@ impl Seeker {
     }
 
     /// Looks for files in an archive, if it is one.
-    fn look_into(&self, file: Reading) -> ControlFlow<()> {
-        let Some(top) = file.top.filter(|_| file.archives.len() < MAX_ARCHIVES) else {
+    fn look_into(&self, mut file: Reading) -> ControlFlow<()> {
+        let top = file.top.take();
+        let Some(top) = top.filter(|_| file.archives.len() < MAX_ARCHIVES) else {
             return ControlFlow::Continue(());
         };
         let need = match self.query.text {
             Some(_) => Need::Contents,
             None => Need::Names,
         };
-        let is_ready = top.fs.prepare(need, &self.stop).is_ok();
+        let result = top.fs.prepare(need, &self.stop);
         if self.is_stopped() {
             return ControlFlow::Break(());
         }
-        if !is_ready {
+        let to_copy = result.as_ref().err().and_then(VfsError::bytes_to_copy);
+        if to_copy.is_some() && !self.may_fetch.get() {
+            self.later.borrow_mut().push(Reading { to_copy, ..file });
+            return ControlFlow::Continue(());
+        }
+        if result.is_err() {
             lock(&self.shared).status.unreadable += 1;
             return ControlFlow::Continue(());
         }

@@ -31,6 +31,9 @@ pub struct Question {
     /// The words on the button for going on. May be empty.
     #[serde(default)]
     pub accept: Text,
+    /// Set by [`User::may_copy`]. There is nothing else to show then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<u64>,
 }
 
 /// The user goes on, and has filled in the fields.
@@ -63,6 +66,14 @@ pub trait User: Send + Sync {
     /// Asks and waits. Fails with [`ErrorKind::Cancelled`] if the user does not
     /// want to go on.
     fn ask(&self, question: &Question) -> Result<Answer>;
+
+    /// Asks before a file is copied to this computer only so that it can be read, and says
+    /// how large it is. The program knows from which size on somebody minds, how much room
+    /// there is, and shows how far it is. Fails like [`User::ask`], or if there is not
+    /// enough room.
+    fn may_copy(&self, _bytes: u64) -> Result<()> {
+        Ok(())
+    }
 
     /// Opens a page in the browser, and waits until `is_done`, which is called several
     /// times a second. Fails with [`ErrorKind::Cancelled`] if the user does not want to

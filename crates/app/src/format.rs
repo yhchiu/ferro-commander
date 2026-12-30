@@ -177,6 +177,9 @@ pub fn error(error: &VfsError) -> String {
     if let Some(shortage) = &error.shortage {
         return self::shortage(shortage);
     }
+    if let Some(bytes) = error.bytes_to_copy() {
+        return fill(t.err_copy_first, &[&size(bytes)]);
+    }
     let text = match error.kind {
         ErrorKind::NotFound => t.err_not_found,
         ErrorKind::PermissionDenied

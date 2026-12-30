@@ -4,6 +4,7 @@
 mod store;
 
 use crate::{
+    copying,
     picture::{self, is_picture},
     settings::Settings,
 };
@@ -236,7 +237,10 @@ impl Thumbnails {
             for _ in 0..(processors / 2).clamp(1, WORKERS) {
                 let (work, sender) = (self.work.clone(), self.sender.clone());
                 let context = self.context.clone();
-                let run = move || run(&work, &sender, &context);
+                let run = move || {
+                    let _quiet = copying::quietly();
+                    run(&work, &sender, &context)
+                };
                 let thread = thread::Builder::new().name("thumbnails".to_owned());
                 if let Err(error) = thread.spawn(run) {
                     log::error!("cannot start a thread: {error}");

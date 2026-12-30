@@ -508,7 +508,7 @@ fn an_archive_is_not_compared_with_itself() {
         order: &[],
         read: Mutex::default(),
         is_slow: false,
-        is_refused: false,
+        refusal: None,
         failures: Vec::new(),
     };
     let places = Pair::new(
@@ -529,7 +529,7 @@ fn files_that_cannot_be_read_are_noted() {
         order: &[],
         read: Mutex::default(),
         is_slow: false,
-        is_refused: false,
+        refusal: None,
         failures: vec![("a", ErrorKind::Damaged)],
     };
     let places = Pair::new(
@@ -552,7 +552,7 @@ fn passwords_need_not_be_given() {
         order: &[],
         read: Mutex::default(),
         is_slow: false,
-        is_refused: true,
+        refusal: Some(ErrorKind::Cancelled.into()),
         failures: Vec::new(),
     };
     let places = Pair::new(Location::new(Arc::new(packed), VPath::root()), left.local());
@@ -568,7 +568,7 @@ fn a_comparison_can_be_stopped() {
         order: &[],
         read: Mutex::default(),
         is_slow: true,
-        is_refused: false,
+        refusal: None,
         failures: Vec::new(),
     };
     let places = Pair::new(Location::new(Arc::new(packed), VPath::root()), left.local());

@@ -3,7 +3,7 @@
 mod common;
 
 use common::{noise, plugin};
-use ferro_plugin::{FileMode, FileRequest, Nobody, host::OpenedFile};
+use ferro_plugin::{Answer, FileMode, FileRequest, Nobody, Question, User, host::OpenedFile};
 use ferro_temporary::{Choice, Room, Store};
 use ferro_vfs::*;
 use std::{
@@ -111,10 +111,20 @@ impl Place {
     }
 
     fn open(&self, name: &str, kind: &str, mode: FileMode) -> Result<OpenedFile> {
+        self.open_as(name, kind, mode, &Nobody)
+    }
+
+    fn open_as(
+        &self,
+        name: &str,
+        kind: &str,
+        mode: FileMode,
+        user: &dyn User,
+    ) -> Result<OpenedFile> {
         let path = LocalFs::from_native(self.archives.path()).child(name);
         let mut request = FileRequest::new(path);
         (request.file_type, request.mode) = (kind.into(), mode);
-        OpenedFile::open(plugin(), request, Arc::new(Server), &Nobody)
+        OpenedFile::open(plugin(), request, Arc::new(Server), user)
     }
 
     /// Makes an archive with these files. A file without a size says nothing about it.
@@ -244,6 +254,27 @@ fn new_files_for_a_zip_on_a_server_need_room() {
     assert_eq!(place.names(), ["new"]);
 }
 
+/// Is asked before something is copied.
+#[derive(Default)]
+struct Careful {
+    agrees: bool,
+    asked: Mutex<Vec<u64>>,
+}
+
+impl User for Careful {
+    fn ask(&self, _: &Question) -> Result<Answer> {
+        unreachable!("this is not about a password")
+    }
+
+    fn may_copy(&self, bytes: u64) -> Result<()> {
+        self.asked.lock().unwrap().push(bytes);
+        match self.agrees {
+            true => Ok(()),
+            false => Err(ErrorKind::Cancelled.into()),
+        }
+    }
+}
+
 #[test]
 #[ignore = "needs programs"]
 fn other_programs_need_a_copy_of_the_archive() {
@@ -259,6 +290,16 @@ fn other_programs_need_a_copy_of_the_archive() {
         .status();
     assert!(status.unwrap().success());
     let size = std::fs::metadata(folder.join("a.wim")).unwrap().len() as usize;
+    for agrees in [false, true] {
+        let user = Careful {
+            agrees,
+            ..Careful::default()
+        };
+        let archive = place.open_as("a.wim", "", FileMode::Open, &user);
+        assert_eq!(archive.is_ok(), agrees);
+        assert_eq!(place.most() >= size, agrees);
+        assert_eq!(*user.asked.lock().unwrap(), [size as u64]);
+    }
     place.allow(Some(5 * MB));
     let archive = place.open("a.wim", "", FileMode::Open).unwrap();
     assert!(read(&archive, "a", 0) == data);

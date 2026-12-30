@@ -1,8 +1,10 @@
 //! Archives and other files that are used like folders.
 
 use crate::{
+    copying::{Agreement, Around, Gate, Rules},
     i18n::t,
     questions::{Asked, Asker},
+    settings::Settings,
 };
 use egui::Context;
 use ferro_core::{
@@ -14,12 +16,10 @@ use ferro_plugin::{
     host::{LoadedPlugin, OpenedFile},
     keys,
 };
-use ferro_temporary::TemporaryFile;
+use ferro_temporary::Store;
 use ferro_vfs::*;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    io::{self, Read, Write},
-    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
@@ -48,6 +48,7 @@ struct Maker {
     sender: Sender<Asked>,
     context: Context,
     manner: Manner,
+    copying: Arc<Rules>,
 }
 
 /// What happens to the questions of a plugin.
@@ -76,7 +77,7 @@ impl Creatable {
 }
 
 impl Archives {
-    pub fn new(context: &Context) -> Self {
+    pub fn new(context: &Context, temporary: Arc<Store>) -> Self {
         let (sender, questions) = channel();
         Self {
             maker: Maker {
@@ -85,10 +86,28 @@ impl Archives {
                 sender,
                 context: context.clone(),
                 manner: Manner::Ask,
+                copying: Arc::new(Rules::new(temporary)),
             },
             open: Vec::new(),
             questions,
         }
+    }
+
+    /// Follows the settings about archives that have to be copied.
+    pub fn choose(&self, settings: &Settings) {
+        self.maker.copying.choose(settings);
+    }
+
+    /// How much has been copied, and how much there is, of an archive that somebody needs
+    /// to get to this place. It can be in others, which come first.
+    pub fn progress(&self, place: &Location) -> Option<(u64, u64)> {
+        let mut progress = None;
+        let mut place = Some(place.clone());
+        while let Some(archive) = place.and_then(|place| self.find(&place.fs)) {
+            progress = archive.gate.progress().or(progress);
+            place = Some(archive.file.clone());
+        }
+        progress
     }
 
     pub fn set_plugins(&mut self, mut plugins: Vec<Arc<LoadedPlugin>>) {
@@ -121,7 +140,7 @@ impl Archives {
         let mut open = self.open.iter().filter_map(Weak::upgrade);
         let archive = open.find(|archive| archive.file == file);
         let archive = archive.unwrap_or_else(|| {
-            let archive = Arc::new(self.maker.archive(file));
+            let archive = Arc::new(self.maker.archive(file, Agreement::ToAsk));
             self.open.push(Arc::downgrade(&archive));
             archive
         });
@@ -133,7 +152,7 @@ impl Archives {
     pub fn be_quiet(&self, place: &Location, is_quiet: bool) {
         let mut place = Some(place.clone());
         while let Some(archive) = place.and_then(|place| self.find(&place.fs)) {
-            archive.is_quiet.store(is_quiet, Ordering::Relaxed);
+            archive.gate.is_quiet.store(is_quiet, Ordering::Relaxed);
             place = Some(archive.file.clone());
         }
     }
@@ -155,7 +174,10 @@ impl Archives {
     /// The top folder in a file for somebody who wants to know whether it is intact.
     pub fn to_check(&self, file: Location) -> Location {
         let maker = self.maker.apart(Manner::Strict);
-        Location::new(Arc::new(maker.archive(file)), VPath::root())
+        Location::new(
+            Arc::new(maker.archive(file, Agreement::ToAsk)),
+            VPath::root(),
+        )
     }
 
     /// What a search needs to look into archives.
@@ -185,12 +207,16 @@ pub struct Searcher(Maker);
 impl Searcher {
     pub fn opener(&self) -> OpenArchive {
         let maker = self.0.apart(Manner::Silent);
-        Box::new(move |file| {
+        Box::new(move |file, may_copy| {
             let name = file.path.name()?;
             // The first part leads to everything.
             let is_wanted = maker.is_archive(name) && names::first_part(name).is_none();
             is_wanted.then(|| {
-                let archive = Arc::new(maker.archive(file.clone()));
+                let agreement = match may_copy {
+                    true => Agreement::Given,
+                    false => Agreement::Missing,
+                };
+                let archive = Arc::new(maker.archive(file.clone(), agreement));
                 Location::new(archive, VPath::root())
             })
         })
@@ -225,7 +251,7 @@ impl Maker {
         self.types().any(|kind| kind.ending_of(name).is_some())
     }
 
-    fn archive(&self, file: Location) -> Archive {
+    fn archive(&self, file: Location, agreement: Agreement) -> Archive {
         let name = file.path.name().unwrap_or_default();
         let mut openers: Vec<_> = self
             .plugins
@@ -250,30 +276,29 @@ impl Maker {
             code => code.to_owned(),
         };
         let brake = Brake::default();
+        let label = match file.fs.native_path(&file.path) {
+            Some(native) => native.display().to_string(),
+            None => format!("{}{}", file.fs.label(), file.path),
+        };
+        let asker = Asker::new(self.sender.clone(), &self.context);
+        let rules = self.copying.clone();
+        let gate = Arc::new(Gate::new(&label, rules, asker, agreement, brake.clone()));
+        let around = Arc::new(Around::new(file.clone(), gate.clone()));
         Archive {
-            label: match file.fs.native_path(&file.path) {
-                Some(native) => native.display().to_string(),
-                None => format!("{}{}", file.fs.label(), file.path),
-            },
+            label,
             file_type: file_type.map(|(_, kind)| kind.clone()),
             openers: openers.collect(),
             around: Arc::new(Braked {
-                fs: Arc::new(Around {
-                    // Reading from the middle of a compressed file means to unpack
-                    // everything before.
-                    copy: file.fs.origin().map(|_| Mutex::default()),
-                    file: file.clone(),
-                    brake: brake.clone(),
-                }),
+                fs: around.clone(),
                 brake,
                 before_replacing: None,
             }),
             file,
             language,
             known: self.known.clone(),
-            asker: Asker::new(self.sender.clone(), &self.context),
+            copies: around,
+            gate,
             manner: self.manner,
-            is_quiet: AtomicBool::default(),
             has_answered: AtomicBool::default(),
             opened: Mutex::default(),
             opening: Mutex::default(),
@@ -388,10 +413,10 @@ pub struct Archive {
     /// The file system with the archive. The brake only works while it is being opened.
     around: Arc<Braked>,
     known: Arc<Mutex<HashMap<String, Values>>>,
-    asker: Asker,
+    /// The same without the brake.
+    copies: Arc<Around>,
+    gate: Arc<Gate>,
     manner: Manner,
-    /// Whether the user does not know that it is being opened, so that nobody may ask.
-    is_quiet: AtomicBool,
     /// Whether a password was refused while the archive is being opened.
     has_answered: AtomicBool,
     /// Only locked for a moment, as the user interface asks for some of it.
@@ -446,7 +471,10 @@ impl Archive {
         if let Some(stop) = stop {
             brake.set(stop.clone());
         }
+        self.gate.begin();
         let result = self.open(&values);
+        self.gate.end();
+        self.copies.tidy();
         // The reason for errors after that is that the user has left.
         let is_wanted = brake.check();
         // What is read later is for others as well.
@@ -480,6 +508,10 @@ impl Archive {
                 ..FileRequest::new(self.file.path.clone())
             };
             match OpenedFile::open(opener.plugin.clone(), request, self.around.clone(), self) {
+                // The plugin does not know why it could not read the file.
+                Err(error) if self.gate.refusal().is_some() => {
+                    return Err(self.gate.refusal().unwrap_or(error));
+                }
                 Err(error) if error.kind == ErrorKind::Unsupported => {
                     if refusal.message.is_empty() {
                         refusal = error;
@@ -496,13 +528,13 @@ impl User for Archive {
     fn ask(&self, question: &Question) -> Result<Answer> {
         self.around.brake.check()?;
         let manner = match self.manner {
-            Manner::Ask if self.is_quiet.load(Ordering::Relaxed) => Manner::Silent,
+            Manner::Ask if self.gate.is_quiet.load(Ordering::Relaxed) => Manner::Silent,
             manner => manner,
         };
         match manner {
             // The error says what is wrong with the archive.
             Manner::Strict if question.is_risky => Err(ErrorKind::Cancelled.into()),
-            Manner::Ask | Manner::Strict => self.asker.ask(question),
+            Manner::Ask | Manner::Strict => self.gate.asker().ask(question),
             Manner::Silent => {
                 let is_password = |field: &Field| field.key == keys::PASSWORD;
                 let is_first = !self.has_answered.swap(true, Ordering::Relaxed);
@@ -515,6 +547,9 @@ impl User for Archive {
                 })
             }
         }
+    }
+    fn may_copy(&self, bytes: u64) -> Result<()> {
+        self.gate.may_plugin_copy(bytes)
     }
 }
 
@@ -593,136 +628,5 @@ impl Vfs for Archive {
 
     fn begin(&self, stop: &Arc<AtomicBool>) -> Result<Option<Arc<dyn Vfs>>> {
         self.opened(Need::Names, Some(stop))?.begin(stop)
-    }
-}
-
-/// A copy of an archive that is in another one, and the size and time of the original.
-type Copied = (Arc<TemporaryFile>, (u64, Option<i64>));
-
-/// The file system with the archive, as the plugin sees it.
-struct Around {
-    /// The archive.
-    file: Location,
-    brake: Brake,
-    /// Whether the archive is copied to be read, and the copy as soon as there is one.
-    copy: Option<Mutex<Option<Copied>>>,
-}
-
-impl Around {
-    /// Copies the archive to a file that the system removes as soon as nobody has it open.
-    fn copied(&self, copy: &Mutex<Option<Copied>>) -> Result<Arc<TemporaryFile>> {
-        let fs = &self.file.fs;
-        let entry = fs.stat(&self.file.path)?;
-        let version = (entry.size, entry.modified);
-        let mut copy = lock(copy);
-        if let Some((file, known)) = &*copy
-            && *known == version
-        {
-            return Ok(file.clone());
-        }
-        *copy = None;
-        let mut file = TemporaryFile::new()?;
-        file.expect(entry.size)?;
-        let mut reader = fs.open_read(&self.file.path, 0)?;
-        let mut buffer = vec![0; 256 << 10];
-        loop {
-            self.brake.check()?;
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => file.write_all(&buffer[..count])?,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        file.settle();
-        let file = Arc::new(file);
-        *copy = Some((file.clone(), version));
-        Ok(file)
-    }
-}
-
-/// Reads a file that others read at the same time.
-struct Shared {
-    file: Arc<TemporaryFile>,
-    position: u64,
-}
-
-impl Read for Shared {
-    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
-        let count = self.file.read_at(data, self.position)?;
-        self.position += count as u64;
-        Ok(count)
-    }
-}
-
-impl Vfs for Around {
-    fn label(&self) -> String {
-        self.file.fs.label()
-    }
-
-    fn home(&self) -> VPath {
-        self.file.fs.home()
-    }
-
-    fn caps(&self) -> Caps {
-        self.file.fs.caps()
-    }
-
-    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
-        self.file.fs.list(dir)
-    }
-
-    fn stat(&self, path: &VPath) -> Result<Entry> {
-        self.file.fs.stat(path)
-    }
-
-    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
-        match &self.copy {
-            Some(copy) if *path == self.file.path => Ok(Box::new(Shared {
-                file: self.copied(copy)?,
-                position: offset,
-            })),
-            _ => self.file.fs.open_read(path, offset),
-        }
-    }
-
-    fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
-        self.file.fs.open_write(path, options)
-    }
-
-    fn create_dir(&self, path: &VPath) -> Result<()> {
-        self.file.fs.create_dir(path)
-    }
-
-    fn remove_file(&self, path: &VPath) -> Result<()> {
-        self.file.fs.remove_file(path)
-    }
-
-    fn remove_dir(&self, path: &VPath) -> Result<()> {
-        self.file.fs.remove_dir(path)
-    }
-
-    fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
-        self.file.fs.rename(from, to, overwrite)
-    }
-
-    fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
-        self.file.fs.set_meta(path, change)
-    }
-
-    fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
-        self.file.fs.create_symlink(path, target)
-    }
-
-    fn space(&self, path: &VPath) -> Result<Space> {
-        self.file.fs.space(path)
-    }
-
-    fn sync(&self, path: &VPath) -> Result<()> {
-        self.file.fs.sync(path)
-    }
-
-    fn native_path(&self, path: &VPath) -> Option<PathBuf> {
-        self.file.fs.native_path(path)
     }
 }

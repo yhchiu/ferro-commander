@@ -222,6 +222,10 @@ pub struct Settings {
     pub limit_temporary: bool,
     /// The most that temporary files can take, in megabytes.
     pub temporary_limit: u64,
+    /// Asks before archives with more than `large_copy` megabytes are copied to this
+    /// computer in order to open them.
+    pub ask_before_copying: bool,
+    pub large_copy: u64,
     pub thumbnail_size: ThumbnailSize,
     /// Megabytes of thumbnails to keep on the disk.
     pub thumbnail_cache: u64,
@@ -344,6 +348,8 @@ impl Default for Settings {
             temporary_folder: String::new(),
             limit_temporary: false,
             temporary_limit: 10_000,
+            ask_before_copying: true,
+            large_copy: 100,
             thumbnail_size: ThumbnailSize::default(),
             thumbnail_cache: 200,
             server_thumbnails: false,

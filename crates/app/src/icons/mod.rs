@@ -6,7 +6,7 @@ mod linux;
 #[cfg(windows)]
 pub(crate) mod windows;
 
-use crate::toolbar::words;
+use crate::{copying, toolbar::words};
 use egui::{Color32, ColorImage, Context, Id, TextureHandle, TextureOptions};
 use ferro_core::Location;
 use ferro_vfs::{Caps, Entry, Kind};
@@ -414,7 +414,10 @@ impl Icons {
         self.work.is_waiting.notify_all();
         if let Some(start) = self.start.take() {
             let (work, context) = (self.work.clone(), self.context.clone());
-            let run = move || run(start, &work, &context);
+            let run = move || {
+                let _quiet = copying::quietly();
+                run(start, &work, &context)
+            };
             let thread = thread::Builder::new().name("icons".to_owned());
             if let Err(error) = thread.spawn(run) {
                 log::error!("cannot start a thread: {error}");

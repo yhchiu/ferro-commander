@@ -1,0 +1,566 @@
+//! Archives that have to be copied to this computer before they can be opened.
+
+mod common;
+
+use common::{ALT, CTRL, Window, zip};
+use egui::Key;
+use ferro_app::{
+    i18n::Language,
+    settings::{Settings, Theme},
+};
+use ferro_core::Location;
+use ferro_vfs::{
+    Caps, Entry, ErrorKind, LocalFs, ReadStream, Result, VPath, Vfs, WriteOptions, WriteStream,
+};
+use std::{
+    fs,
+    io::{self, Read},
+    path::Path,
+    process::Command,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    },
+    time::Duration,
+};
+
+const TITLE: &str = "Copy the archive to this computer?";
+const COPY: &str = "Copy and open";
+
+/// All windows of this program have the same place for temporary files, so there is one
+/// test at a time.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// So many bytes that cannot be made smaller.
+fn noise(len: usize) -> Vec<u8> {
+    let mut state = 1u64;
+    let next = |_| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005);
+        state = state.wrapping_add(1);
+        (state >> 56) as u8
+    };
+    (0..len).map(next).collect()
+}
+
+/// An archive with a text and enough else to be so many megabytes large.
+fn archive(text: &str, megabytes: usize) -> Vec<u8> {
+    let noise = noise((megabytes << 20) - 512);
+    zip(&[("a.txt", text.as_bytes()), ("noise", &noise)])
+}
+
+/// Archives from 2 MB on count as large.
+fn settings() -> Settings {
+    Settings {
+        large_copy: 2,
+        ..Settings::default()
+    }
+}
+
+/// Shows an archive with these files, and nothing else.
+fn window(settings: Settings, files: &[(&str, &[u8])]) -> Window {
+    let mut window = Window::with_settings(&[], settings);
+    fs::write(window.path("left/outer.zip"), zip(files)).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.select("outer.zip");
+    window.press(Key::Enter);
+    window
+}
+
+fn enter(window: &mut Window, name: &str) {
+    window.select(name);
+    window.press(Key::Enter);
+}
+
+fn used() -> u64 {
+    common::temporary().state().unwrap().used
+}
+
+const CONTENTS: [&str; 2] = ["a.txt", "noise"];
+
+#[test]
+fn only_large_archives_are_asked_about() {
+    let _alone = alone();
+    let files = [
+        ("large.zip", &*archive("first", 3)),
+        ("small.zip", &*archive("second", 1)),
+    ];
+    let mut window = window(settings(), &files);
+    enter(&mut window, "small.zip");
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    window.press(Key::Backspace);
+    let before = used();
+
+    enter(&mut window, "large.zip");
+    assert!(window.has(TITLE), "{}", window.text());
+    let text = window.text();
+    assert!(
+        text.contains("To open “large.zip”, 3.00 MB have to be copied"),
+        "{text}"
+    );
+    let folder = common::temporary().state().unwrap().folder;
+    let place = format!("The copy goes to {}, where", folder.display());
+    assert!(text.contains(&place), "{text}");
+    window.click("Cancel");
+    assert_eq!(window.names(0), ["large.zip", "small.zip"]);
+    assert!(!window.has(TITLE) && used() == before);
+
+    enter(&mut window, "large.zip");
+    window.click(COPY);
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    let with_copy = used();
+    assert!(with_copy >= before + (3 << 20), "{with_copy}");
+    // There is one copy for everything that happens in there.
+    window.select("a.txt");
+    window.press(Key::F3);
+    assert!(window.has("first"), "{}", window.text());
+    window.press(Key::Escape);
+    window.press_with(CTRL, Key::A);
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    assert_eq!(window.names(1), CONTENTS, "{}", window.text());
+    window.press(Key::Backspace);
+    enter(&mut window, "large.zip");
+    assert!(!window.has(TITLE));
+    assert_eq!(used(), with_copy);
+    drop(window);
+    assert_eq!(used(), 0);
+}
+
+#[test]
+fn whoever_had_enough_of_the_questions_can_end_them() {
+    let _alone = alone();
+    let files = [
+        ("a.zip", &*archive("first", 3)),
+        ("b.zip", &*archive("second", 4)),
+    ];
+    let mut asking = window(settings(), &files);
+    enter(&mut asking, "a.zip");
+    asking.click_check_box("Do not ask again until the program ends");
+    asking.click(COPY);
+    asking.press(Key::Backspace);
+    enter(&mut asking, "b.zip");
+    assert_eq!(asking.names(0), CONTENTS, "{}", asking.text());
+    drop(asking);
+
+    let never = Settings {
+        ask_before_copying: false,
+        ..settings()
+    };
+    let mut window = window(never, &files);
+    enter(&mut window, "b.zip");
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+}
+
+#[test]
+fn a_question_that_nobody_can_say_yes_to_is_not_asked() {
+    let _alone = alone();
+    let little = Settings {
+        limit_temporary: true,
+        temporary_limit: 2,
+        ..settings()
+    };
+    let mut window = window(little, &[("large.zip", &archive("first", 3))]);
+    enter(&mut window, "large.zip");
+    assert!(!window.has(TITLE));
+    let text = window.text();
+    assert!(
+        text.contains("There is not enough room for temporary files"),
+        "{text}"
+    );
+    assert_eq!((used(), window.names(0)), (0, vec!["large.zip".to_owned()]));
+    window.picture("copying-no-room");
+    window.click("Settings for temporary files");
+    assert!(window.has("Never more than"), "{}", window.text());
+    assert!(!window.text().contains("There is not enough room"));
+}
+
+#[test]
+fn all_parts_of_an_archive_are_one_question() {
+    let _alone = alone();
+    let archive = archive("first", 6);
+    let parts: Vec<_> = archive.chunks(5 << 19).collect();
+    let names = ["a.zip.001", "a.zip.002", "a.zip.003"];
+    let mut files: Vec<_> = names.into_iter().zip(parts).collect();
+    files.push(("a.zip.txt", b"something else"));
+    let mut window = window(settings(), &files);
+    enter(&mut window, "a.zip.001");
+    let text = window.text();
+    assert!(
+        text.contains("To open “a.zip.001”, 6.00 MB have to be copied"),
+        "{text}"
+    );
+    window.click(COPY);
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    window.select("a.txt");
+    window.press(Key::F3);
+    assert!(window.has("first"), "{}", window.text());
+    assert!(used() >= 6 << 20);
+}
+
+#[test]
+fn tabs_of_the_last_time_copy_nothing_by_themselves() {
+    let _alone = alone();
+    let files = [
+        ("large.zip", &*archive("first", 3)),
+        ("small.zip", &*archive("second", 1)),
+    ];
+    let mut before = window(settings(), &files);
+    enter(&mut before, "large.zip");
+    before.click(COPY);
+    let mut window = before.restart_as_it_was();
+    assert!(!window.has(TITLE));
+    let text = window.text();
+    assert!(
+        text.contains("has to be copied to this computer before it can be opened: 3.00 MB"),
+        "{text}"
+    );
+    window.picture("copying-last-time");
+    window.press_with(CTRL, Key::Tab);
+    assert_eq!(used(), 0);
+    window.click("Open");
+    assert!(window.has(TITLE), "{}", window.text());
+    window.click(COPY);
+    assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+}
+
+#[test]
+fn searches_ask_about_all_archives_at_once() {
+    let _alone = alone();
+    let nested = zip(&[
+        ("deep.zip", &archive("the word", 4)),
+        ("b.txt", b"the word"),
+    ]);
+    let files = [
+        ("large.zip", &*nested),
+        ("small.zip", &*archive("the word", 1)),
+        ("third.zip", &*archive("the word", 3)),
+    ];
+    let mut window = window(settings(), &files);
+    let search = |window: &mut Window| {
+        window.press_with(ALT, Key::F7);
+        window.click_field("Text in the file");
+        window.press_with(CTRL, Key::A);
+        window.type_text("the word");
+        if !window.is_checked("Archives too") {
+            window.click("Archives too");
+        }
+        window.harness_answer("Search");
+        window.wait("the question", |window| {
+            window
+                .text()
+                .contains("have to be copied to this computer to look into them: 2")
+        });
+    };
+    search(&mut window);
+    let text = window.text();
+    assert!(text.contains("Together they have 7.00 MB"), "{text}");
+    assert!(text.contains("1 found in"), "{text}");
+    window.picture("copying-search");
+    window.harness_answer("Leave them out");
+    window.settle();
+    assert!(
+        window.has("Archives that were not copied, left out: 2"),
+        "{}",
+        window.text()
+    );
+    assert!(!window.has(TITLE));
+
+    search(&mut window);
+    window.harness_answer("Continue");
+    window.settle();
+    // Nobody asks once more because of the one in the other.
+    assert!(window.text().contains("4 found in"), "{}", window.text());
+    assert!(!window.has("could not be read"));
+
+    // The archives are closed again, so the user is asked when they want to see a file, but
+    // not because one comes next.
+    window.press(Key::ArrowDown);
+    window.press(Key::End);
+    let mut asked = Vec::new();
+    for step in [Key::F3, Key::ArrowLeft, Key::ArrowLeft, Key::ArrowLeft] {
+        window.press(step);
+        assert!(used() < 2 << 20, "only the small one is copied");
+        let text = window.text();
+        if window.has(TITLE) {
+            let name = text.split_once("To open “").unwrap().1;
+            asked.push(name.split_once('”').unwrap().0.to_owned());
+            window.click("Cancel");
+            assert!(!window.has(TITLE), "{}", window.text());
+        } else {
+            assert!(window.has("the word"), "{text}");
+        }
+    }
+    asked.sort();
+    assert_eq!(asked, ["large.zip", "large.zip", "third.zip"]);
+    window.press(Key::Escape);
+    window.answer("Show in pane");
+    assert!(!window.has(TITLE), "{}", window.text());
+}
+
+/// A server whose files arrive only as far as somebody lets them. The files are packed,
+/// as if they were in an archive.
+struct Slow {
+    /// How many bytes may still be read.
+    left: AtomicU64,
+    is_packed: bool,
+    was_read: AtomicBool,
+}
+
+impl Slow {
+    fn new(is_packed: bool) -> Arc<Self> {
+        Arc::new(Self {
+            left: AtomicU64::new(u64::MAX),
+            is_packed,
+            was_read: AtomicBool::default(),
+        })
+    }
+
+    /// Shows the files in the left pane.
+    fn window(self: &Arc<Self>, settings: Settings, name: &str, data: &[u8]) -> Window {
+        let mut window = Window::with_settings(&[], settings);
+        fs::write(window.path("left").join(name), data).unwrap();
+        let folder = LocalFs::from_native(&window.path("left"));
+        let place = Location::new(self.clone(), folder);
+        let context = egui::Context::default();
+        window.app().panes[0].tab_mut().go(place, None, &context);
+        window.settle();
+        window.select(name);
+        window
+    }
+}
+
+struct Trickle(ReadStream, *const Slow);
+
+// SAFETY: the server lives until the end of the test.
+unsafe impl Send for Trickle {}
+
+impl Read for Trickle {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        // SAFETY: as above.
+        let server = unsafe { &*self.1 };
+        server.was_read.store(true, Relaxed);
+        let left = server.left.load(Relaxed);
+        if left == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let most = data.len().min(left as usize);
+        let count = self.0.read(&mut data[..most])?;
+        server.left.fetch_sub(count as u64, Relaxed);
+        Ok(count)
+    }
+}
+
+impl Vfs for Slow {
+    fn label(&self) -> String {
+        "slow.example".into()
+    }
+    fn caps(&self) -> Caps {
+        Caps::default()
+    }
+    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> {
+        LocalFs.list(dir)
+    }
+    fn stat(&self, path: &VPath) -> Result<Entry> {
+        LocalFs.stat(path)
+    }
+    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> {
+        Ok(Box::new(Trickle(LocalFs.open_read(path, offset)?, self)))
+    }
+    fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> {
+        Err(ErrorKind::ReadOnly.into())
+    }
+    fn create_dir(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::ReadOnly.into())
+    }
+    fn remove_file(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::ReadOnly.into())
+    }
+    fn remove_dir(&self, _: &VPath) -> Result<()> {
+        Err(ErrorKind::ReadOnly.into())
+    }
+    fn rename(&self, _: &VPath, _: &VPath, _: bool) -> Result<()> {
+        Err(ErrorKind::ReadOnly.into())
+    }
+    fn origin(&self) -> Option<(Arc<dyn Vfs>, VPath)> {
+        let server: Arc<dyn Vfs> = Arc::new(LocalFs);
+        self.is_packed.then(|| (server, VPath::root()))
+    }
+}
+
+/// Copies the first 5 MB of an archive, and looks at the progress.
+fn copy_half(window: &mut Window, server: &Slow, [title, copy, sizes]: [&str; 3]) {
+    window.queue(Key::Enter);
+    window.wait("the question", |window| window.has(title));
+    window.picture(&format!("copying-question-{copy}"));
+    server.left.store(5 << 20, Relaxed);
+    window.harness_answer(copy);
+    window.wait("the progress", |window| {
+        window.drawn().iter().any(|(text, _)| text.contains(sizes))
+    });
+    assert!(used() > 0);
+}
+
+#[test]
+fn the_pane_shows_how_far_the_copy_is() {
+    let _alone = alone();
+    for (theme, language, [title, copy, sizes, stop]) in [
+        (
+            Theme::Light,
+            Language::English,
+            [TITLE, COPY, "5.00 MB of 8.00 MB copied", "Stop"],
+        ),
+        (
+            Theme::Dark,
+            Language::TraditionalChinese,
+            [
+                "要把壓縮檔複製到這台電腦嗎？",
+                "複製並開啟",
+                "已複製 5.00 MB，共 8.00 MB",
+                "停止",
+            ],
+        ),
+    ] {
+        let server = Slow::new(true);
+        let settings = Settings {
+            theme,
+            language,
+            ..settings()
+        };
+        let mut window = server.window(settings, "large.zip", &archive("first", 8));
+        copy_half(&mut window, &server, [title, copy, sizes]);
+        window.picture(&format!("copying-{theme:?}"));
+        window.click_last(stop);
+        window.wait("the end", |_| used() == 0);
+        assert_eq!(window.names(0), ["large.zip"]);
+
+        // Now somebody has agreed already.
+        server.left.store(u64::MAX, Relaxed);
+        window.press(Key::Enter);
+        assert!(!window.has(title));
+        assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+    }
+}
+
+/// A disc with a text and so many megabytes.
+fn disc(megabytes: usize) -> Vec<u8> {
+    let folder = tempfile::tempdir().unwrap();
+    let files = folder.path().join("files");
+    fs::create_dir(&files).unwrap();
+    fs::write(files.join("a.txt"), "first").unwrap();
+    fs::write(files.join("noise"), noise(megabytes << 20)).unwrap();
+    let disc = folder.path().join("disc.iso");
+    let made = Command::new("genisoimage")
+        .args(["-quiet", "-r", "-o"])
+        .args([&disc, &files])
+        .status();
+    assert!(made.unwrap().success());
+    fs::read(disc).unwrap()
+}
+
+#[test]
+#[ignore = "needs 7-Zip and genisoimage"]
+fn discs_on_servers_are_copied_as_well() {
+    let _alone = alone();
+    let data = disc(7);
+    // One is on a server, and the other one is in an archive there.
+    for is_packed in [false, true] {
+        let server = Slow::new(is_packed);
+        let mut window = server.window(settings(), "disc.iso", &data);
+        copy_half(&mut window, &server, [TITLE, COPY, "5.00 MB of 7."]);
+        assert!(used() <= 9 << 20, "there is only one copy: {}", used());
+        window.press(Key::Escape);
+        window.wait("the end", |_| used() == 0);
+
+        server.left.store(u64::MAX, Relaxed);
+        window.press(Key::Enter);
+        assert_eq!(window.names(0), CONTENTS, "{}", window.text());
+        let size = data.len() as u64;
+        assert!((size..size + (1 << 20)).contains(&used()), "{}", used());
+        window.select("a.txt");
+        server.was_read.store(false, Relaxed);
+        window.press(Key::F3);
+        assert!(window.has("first"), "{}", window.text());
+        assert!(!server.was_read.load(Relaxed), "the copy has everything");
+        window.press(Key::Escape);
+        drop(window);
+        assert_eq!(used(), 0);
+    }
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn archives_on_a_samba_share() {
+    let _alone = alone();
+    let samples = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/archive/tests/rar"
+    );
+    let sample = |name: &str| fs::read(Path::new(samples).join(name)).unwrap();
+    // Every size is large.
+    let settings = Settings {
+        large_copy: 0,
+        ..settings()
+    };
+    let name = &format!("e2e large {}", std::process::id());
+    let mut window = Window::with_settings(&[(&format!("{name}/"), "")], settings);
+    let folder = window.path("left").join(name);
+    let parts = [1, 2, 3].map(|part| format!("rar5-parts.part{part}.rar"));
+    let mut sizes = [0; 2];
+    for part in &parts {
+        let data = sample(part);
+        sizes[0] += data.len();
+        fs::write(folder.join(part), data).unwrap();
+    }
+    let data = disc(3);
+    sizes[1] = data.len();
+    fs::write(folder.join("disc.iso"), data).unwrap();
+    fs::write(folder.join("plain.zip"), archive("first", 3)).unwrap();
+
+    let server = std::env::var("FERRO_TEST_SERVER").expect("run scripts/integration-tests.sh");
+    window.press(Key::Tab);
+    window.press_with(CTRL, Key::L);
+    window.type_text(&format!("smb://tester@{server}:4455/files"));
+    window.press(Key::Enter);
+    window.type_text("not-a-secret");
+    window.press(Key::Enter);
+    let button = format!("Disconnect tester@{server}");
+    window.wait("the connection", |w| w.has(&button));
+    window.press(Key::Tab);
+    window.select(name);
+    window.press(Key::F6);
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    enter(&mut window, name);
+
+    // Only as much of this one is read as somebody wants to see.
+    enter(&mut window, "plain.zip");
+    assert_eq!(window.names(1), CONTENTS, "{}", window.text());
+    assert_eq!(used(), 0);
+    window.press(Key::Backspace);
+    let sample = ["hollow", "sub", "-dash", "@at", "a.txt", "empty"];
+    let all = [(&*parts[1], &sample[..]), ("disc.iso", &CONTENTS)];
+    for ((name, names), size) in all.into_iter().zip(sizes) {
+        enter(&mut window, name);
+        let text = window.text();
+        let kilobytes = match size as f64 / 1024.0 {
+            size if size < 10.0 => format!("{size:.2} KB"),
+            size if size < 1024.0 => format!("{size:.0} KB"),
+            size => format!("{:.2} MB", size / 1024.0),
+        };
+        let expected = format!("{kilobytes} have to be copied");
+        assert!(text.contains(&expected), "{expected}, and not {text}");
+        window.click(COPY);
+        assert_eq!(window.names(1), names, "{}", window.text());
+        let before = used();
+        window.select("a.txt");
+        window.press(Key::F3);
+        assert!(window.has("first"), "{}", window.text());
+        window.press(Key::Escape);
+        assert_eq!(used(), before);
+        window.press(Key::Backspace);
+    }
+}

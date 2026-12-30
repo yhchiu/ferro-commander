@@ -139,7 +139,7 @@ impl Viewer {
             let (place, entry) = &self.series.files[index];
             let is_known = self.near.iter().any(|sheet| sheet.place() == place);
             if !is_known && is_picture(entry) && entry.size <= AHEAD {
-                let mut sheet = self.series.open(index, Duration::ZERO);
+                let mut sheet = self.series.open(index, Duration::ZERO).quiet();
                 sheet.load_picture(ui);
                 self.near.push(sheet);
                 return;
@@ -338,6 +338,10 @@ impl Page for Viewer {
     fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         self.keys(ui, acts);
         self.sheet.poll(ui);
+        if self.sheet.bytes_to_copy().is_some() {
+            // The user did not just pass by, so there can be a question about that now.
+            self.sheet = self.series.open(self.series.at, Duration::ZERO);
+        }
         self.poll_find();
         self.look_ahead(ui);
         let frame = |vertical: i8| Frame::new().inner_margin(Margin::symmetric(14, vertical));

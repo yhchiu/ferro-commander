@@ -337,6 +337,10 @@ impl User for Listener<'_> {
         values.extend(question.remember.clone());
         Ok(answer)
     }
+
+    fn may_copy(&self, bytes: u64) -> Result<()> {
+        self.user.may_copy(bytes)
+    }
 }
 
 impl Vfs for OpenedFile {

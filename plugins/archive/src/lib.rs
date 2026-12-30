@@ -214,7 +214,7 @@ impl Plugin for ArchivePlugin {
             tar::open_plain(file, request)?
         } else if let Some(method) = Method::of(&start) {
             tar::open_packed(method, file, request)?
-        } else if zip::has_list(&file).map_err(explain)? {
+        } else if !programs::is_no_zip(request, &start) && zip::has_list(&file).map_err(explain)? {
             // A program that unpacks itself.
             return zip::open(file, around, request, user);
         } else {

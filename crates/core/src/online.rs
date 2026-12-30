@@ -1,4 +1,5 @@
-//! Files that are only online. Reading one fetches it first, so somebody has to agree.
+//! Files that are only online. Reading one fetches it first, so somebody has to agree. The
+//! same is true for archives that have to be copied before anybody can look into them.
 
 use ferro_vfs::Entry;
 use std::{
@@ -15,11 +16,14 @@ use std::{
 pub struct Missing {
     pub files: u64,
     pub bytes: u64,
+    /// Archives that have to be copied to this computer. They are not among the files.
+    pub archives: u64,
+    pub archive_bytes: u64,
 }
 
 impl Missing {
     pub fn is_empty(self) -> bool {
-        self.files == 0
+        self.files == 0 && self.archives == 0
     }
 }
 
@@ -41,6 +45,8 @@ impl AddAssign for Missing {
     fn add_assign(&mut self, more: Self) {
         self.files += more.files;
         self.bytes += more.bytes;
+        self.archives += more.archives;
+        self.archive_bytes += more.archive_bytes;
     }
 }
 

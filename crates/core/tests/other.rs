@@ -8,10 +8,13 @@ use ferro_core::{
     search::*,
 };
 use ferro_vfs::*;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-    mpsc,
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
 };
 
 fn finish(place: Location, query: Query, open: Option<OpenArchive>) -> Search {
@@ -64,19 +67,26 @@ fn files_are_found_by_name_size_and_time() {
 }
 
 /// Uses the folders of a tree as archives: `a.zip` is opened as `in a.zip`, if there is
-/// one, and otherwise cannot be opened.
+/// one, and otherwise cannot be opened. Large ones have to be copied first.
 fn opener(tree: &Tree) -> OpenArchive {
     let top = tree.path("");
-    Box::new(move |file| {
+    Box::new(move |file, may_copy| {
         let name = file.path.name()?;
         name.ends_with(".zip").then(|| {
             let content = top.child(&format!("in {name}"));
+            let refusal = if LocalFs.stat(&content).is_err() {
+                Some(ErrorKind::Cancelled.into())
+            } else if name.starts_with("large") && !may_copy {
+                Some(VfsError::copy_first(LocalFs.stat(&file.path).unwrap().size))
+            } else {
+                None
+            };
             let packed = Packed {
                 file: file.clone(),
                 order: &[],
                 read: Mutex::default(),
                 is_slow: name == "slow.zip",
-                is_refused: LocalFs.stat(&content).is_err(),
+                refusal,
                 failures: Vec::new(),
             };
             Location::new(Arc::new(packed), content)
@@ -130,6 +140,48 @@ fn archives_are_searched_if_somebody_opens_them() {
         ["a.zip/in a.zip/b.txt", "a.zip/b.zip/in b.zip/d.txt"]
     );
     assert_eq!(status.unreadable, 0, "the locked one is in another folder");
+}
+
+#[test]
+fn large_archives_are_only_copied_if_somebody_agrees() {
+    let tree = Tree::new(
+        "large 1.zip=12345\na.txt=1\nsmall.zip=1\nin large 1.zip/b.txt=1\n\
+         in large 1.zip/large 2.zip=1234567\nin large 2.zip/c.txt=1\n\
+         in small.zip/large 2.zip=1234567",
+    );
+    let find = |may_copy: bool| {
+        let query = Query {
+            name: Pattern::new("*.txt"),
+            max_depth: Some(0),
+            ..Query::default()
+        };
+        let (over, wait) = mpsc::channel();
+        let search = Search::start(tree.local(), query, Some(opener(&tree)), move || {
+            let _ = over.send(());
+        });
+        // It asks once, and not for every archive in another one.
+        let start = Instant::now();
+        let missing = loop {
+            if let Some(missing) = search.status().missing {
+                break missing;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "no question");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!((missing.files, missing.bytes), (0, 0));
+        assert_eq!((missing.archives, missing.archive_bytes), (2, 5 + 7));
+        search.fetch(may_copy);
+        wait.recv().unwrap();
+        let mut names: Vec<_> = search.take().into_iter().map(|f| f.entry.name).collect();
+        names.sort();
+        (names.join(" "), search.status())
+    };
+    let (found, status) = find(false);
+    assert_eq!(found, "a.txt");
+    assert_eq!((status.archives_left_out, status.left_out), (2, 0));
+    let (found, status) = find(true);
+    assert_eq!(found, "a.txt b.txt c.txt c.txt");
+    assert_eq!((status.archives_left_out, status.unreadable), (0, 0));
 }
 
 #[test]
