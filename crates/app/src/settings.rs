@@ -187,6 +187,8 @@ pub struct Settings {
     pub compact: bool,
     /// Tells all that is known about a file when the mouse rests on it.
     pub file_hints: bool,
+    /// Also what the system says, which has to open the file for that.
+    pub system_hints: bool,
     /// How lists are sorted until the user changes it.
     #[serde(deserialize_with = "orders::read_if_known")]
     pub usual_order: Order,
@@ -307,6 +309,7 @@ impl Default for Settings {
             show_hidden: false,
             compact: false,
             file_hints: true,
+            system_hints: true,
             usual_order: Order::default(),
             keep_window: true,
             keep_orders: true,

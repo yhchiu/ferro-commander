@@ -2,11 +2,12 @@
 
 mod common;
 
-use common::{Window, zip};
+use common::{FakeRemarks, Window, zip};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
     keys::Command,
+    remarks::Remarks,
     settings::{Settings, Theme, View},
 };
 use ferro_core::Location;
@@ -505,4 +506,127 @@ fn scrolling_with_the_mouse_on_a_list_takes_no_longer() {
     let [without, with] = common::frames([&mut open(false), &mut open(true)]);
     println!("{without:?} without hints, {with:?} with them");
     assert!(with < 2 * without + std::time::Duration::from_millis(5));
+}
+
+/// What the system says about a document.
+fn document(remarks: &FakeRemarks) {
+    let words = Remarks {
+        owner: Some("COMPUTER\\arthur".to_owned()),
+        lines: ["Authors: Arthur", "Pages: 12", "a line without a title"]
+            .map(str::to_owned)
+            .into(),
+    };
+    let mut known = remarks.known.lock().unwrap();
+    known.insert("report.txt".to_owned(), words);
+}
+
+fn asked(window: &Window) -> Vec<String> {
+    std::mem::take(&mut window.remarks.asked.lock().unwrap())
+}
+
+fn has_question(window: &mut Window) -> bool {
+    !window.remarks.asked.lock().unwrap().is_empty()
+}
+
+#[test]
+fn the_system_tells_more() {
+    let mut window = Window::new(&[("report.txt", "text"), ("other.txt", ""), ("crash.txt", "")]);
+    document(&window.remarks);
+    let gate = window.remarks.gate.clone();
+    let held = gate.lock().unwrap();
+    // The answer takes long. The hint is there already.
+    let shown = hint(&mut window, "report.txt");
+    let known = shown.len();
+    assert!(known > 4 && !window.is_drawn("Authors"), "{shown:?}");
+    window.picture("remarks-before");
+    window.wait("the question", has_question);
+    assert_eq!(asked(&window), ["report.txt"]);
+    drop(held);
+    window.wait("the answer", |window| window.is_drawn("Authors"));
+    window.picture("remarks-after");
+    assert!(window.has("Pages: 12") && window.has("a line without a title"));
+    // The list knows the owner itself where this test runs.
+    assert_eq!(window.is_drawn("COMPUTER\\arthur"), cfg!(windows));
+
+    // Known things are not asked again.
+    let _ = hint(&mut window, "other.txt");
+    window.wait("the other file", has_question);
+    assert_eq!(asked(&window), ["other.txt"]);
+    let shown = hint(&mut window, "report.txt");
+    assert!(shown.contains(&"Authors".to_owned()) && asked(&window).is_empty());
+    // Another version of the file is.
+    fs::write(window.path("left/report.txt"), "more text").unwrap();
+    window.press_with(common::CTRL, Key::R);
+    let _ = hint(&mut window, "report.txt");
+    window.wait("the answer", |window| window.is_drawn("Authors"));
+    assert_eq!(asked(&window), ["report.txt"]);
+
+    // Something in the system can go wrong.
+    let shown = hint(&mut window, "crash.txt");
+    assert!(shown.len() > 4);
+    window.wait("the question", has_question);
+    assert_eq!(asked(&window), ["crash.txt"]);
+    let _ = hint(&mut window, "report.txt");
+    assert!(window.is_drawn("Authors"));
+}
+
+#[test]
+fn whoever_moves_on_gets_no_answer() {
+    let mut window = Window::new(&[("report.txt", "text"), ("other.txt", "")]);
+    document(&window.remarks);
+    let gate = window.remarks.gate.clone();
+    let held = gate.lock().unwrap();
+    let _ = hint(&mut window, "report.txt");
+    window.wait("the question", has_question);
+    assert_eq!(asked(&window), ["report.txt"]);
+    // As long as there is no answer, nothing else is asked, and hints go on.
+    let shown = hint(&mut window, "other.txt");
+    assert!(shown.len() > 4 && asked(&window).is_empty());
+    window.hover(egui::pos2(1.0, 1.0));
+    window.settle();
+    drop(held);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    window.pass(1.0);
+    assert!(asked(&window).is_empty(), "nobody waits for the other file");
+    assert!(!window.is_drawn("Authors"));
+}
+
+#[test]
+fn the_system_is_not_asked_about_everything() {
+    let mut window = Window::new(&[("report.txt", "text"), ("folder/x", "")]);
+    document(&window.remarks);
+    fs::write(window.path("left/a.zip"), zip(&[("report.txt", b"text")])).unwrap();
+    window.press_with(common::CTRL, Key::R);
+    window.select("a.zip");
+    window.press(Key::Enter);
+    assert!(hint(&mut window, "report.txt").len() > 2);
+    on_server(&mut window, vec![file("report.txt")]);
+    assert!(hint(&mut window, "report.txt").len() > 2);
+    window.pass(1.0);
+    assert_eq!(asked(&window), [""; 0]);
+
+    // The user can do without it.
+    let mut settings = Settings {
+        system_hints: false,
+        ..Settings::default()
+    };
+    for file_hints in [true, false] {
+        settings.file_hints = file_hints;
+        let mut window = Window::with_settings(&[("report.txt", "text")], settings.clone());
+        document(&window.remarks);
+        assert_eq!(hint(&mut window, "report.txt").len() > 4, file_hints);
+        window.pass(1.0);
+        assert_eq!(asked(&window), [""; 0]);
+    }
+    // Without any hints there is nothing to ask for.
+    settings.system_hints = true;
+    let mut window = Window::with_settings(&[("report.txt", "text")], settings);
+    assert_eq!(hint(&mut window, "report.txt"), [""; 0]);
+    assert_eq!(asked(&window), [""; 0]);
+    window.press_with(common::CTRL, Key::Comma);
+    window.click("File list");
+    assert!(!window.is_enabled("Also what the system says, such as the author of a document"));
+    window.click_check_box("Show details when the mouse rests on a file");
+    assert!(window.is_enabled("Also what the system says, such as the author of a document"));
+    window.picture("remarks-settings");
 }

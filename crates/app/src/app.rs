@@ -20,7 +20,7 @@ use crate::{
     pane::{self, Pane},
     placing::{self, Desktop, Follower},
     plugins::{self, Done},
-    programs,
+    programs, remarks,
     secrets::Secrets,
     settings::{FileIcons, Renaming, Settings, Storage, Theme, ThumbnailSize, View},
     source::{Item, Source},
@@ -254,6 +254,8 @@ pub struct Options {
     pub system_menu: Option<Box<dyn SystemMenu>>,
     /// `None` if the system has no icons for files.
     pub icons: Option<icons::Start>,
+    /// `None` if the system has nothing to say about files.
+    pub remarks: Option<remarks::Start>,
     /// Knows where the window is.
     pub window: Option<Box<dyn Desktop>>,
     /// Whether to use the clipboard of the desktop, and its fonts for missing characters.
@@ -282,6 +284,7 @@ pub struct App {
     watcher: Watcher,
     thumbnails: Thumbnails,
     icons: Icons,
+    remarks: remarks::Source,
     clipboard: Clipboard,
     pub jobs: Jobs,
     archives: Archives,
@@ -386,6 +389,7 @@ impl App {
                 &settings,
             ),
             icons: Icons::new(context, options.icons),
+            remarks: remarks::Source::new(context, options.remarks),
             clipboard: Clipboard::new(options.desktop),
             jobs: Jobs::new(settings.parallel_jobs),
             archives: Archives::new(context),
@@ -450,6 +454,9 @@ impl App {
         self.poll();
         let has_system_icons = self.settings.file_icons == FileIcons::System;
         self.icons.show(has_system_icons);
+        let settings = &self.settings;
+        self.remarks
+            .show(settings.file_hints && settings.system_hints);
         self.show_system_menu();
         self.follow_changed_keys();
         let mut acts = Vec::new();
@@ -481,12 +488,14 @@ impl App {
                 network: &self.network,
                 fonts: &self.fonts,
                 has_icons: self.icons.is_possible(),
+                has_remarks: self.remarks.is_possible(),
             };
             dialogs.retain_mut(|open| open.show(&context, sources, &mut acts));
         }
         dialogs.append(&mut self.dialogs);
         self.dialogs = dialogs;
         self.icons.end_frame();
+        self.remarks.end_frame();
         let below = match self.pages.is_empty() {
             true => ui::jobs::whole_height(&context, &self.jobs),
             false => 0.0,

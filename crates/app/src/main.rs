@@ -186,6 +186,7 @@ fn main() -> ExitCode {
         drag_out: None,
         system_menu: system_menu::of_the_system(),
         icons: ferro_app::icons::of_the_system(),
+        remarks: ferro_app::remarks::of_the_system(),
         window: desktop,
         desktop: true,
         fonts: ferro_app::fonts::Place::System,

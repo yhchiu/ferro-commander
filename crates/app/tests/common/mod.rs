@@ -15,6 +15,7 @@ use ferro_app::{
     placing::{self, Desktop, Screen},
     plugins::Folders,
     programs::{self, Offer, Registered},
+    remarks::{self, Remarks},
     secrets::Secrets,
     settings::{Settings, Storage},
     system_menu::SystemMenu,
@@ -309,6 +310,36 @@ impl icons::Provider for FakeIcons {
     }
 }
 
+/// What the system says about files in a test, by their names.
+#[derive(Clone, Default)]
+pub struct FakeRemarks {
+    pub known: Arc<Mutex<BTreeMap<String, Remarks>>>,
+    pub asked: Arc<Mutex<Vec<String>>>,
+    /// There is no answer as long as a test holds this.
+    pub gate: Arc<Mutex<()>>,
+}
+
+impl FakeRemarks {
+    pub fn start(&self) -> remarks::Start {
+        let remarks = self.clone();
+        Box::new(|| Box::new(remarks))
+    }
+}
+
+impl remarks::Provider for FakeRemarks {
+    fn about(&mut self, file: &remarks::File) -> Remarks {
+        let name = file.path.file_name().unwrap().to_str().unwrap();
+        self.asked.lock().unwrap().push(name.to_owned());
+        assert_ne!(
+            name, "crash.txt",
+            "something is wrong in a part of the system"
+        );
+        drop(self.gate.lock().unwrap());
+        let known = self.known.lock().unwrap();
+        known.get(name).cloned().unwrap_or_default()
+    }
+}
+
 /// A keyring that exists only here.
 #[derive(Default)]
 pub struct FakeSecrets(pub Mutex<BTreeMap<u64, String>>);
@@ -444,6 +475,7 @@ pub struct Window {
     pub desktop: FakeDesktop,
     pub others: FakeOthers,
     pub icons: FakeIcons,
+    pub remarks: FakeRemarks,
     /// The text in it.
     pub clipboard: String,
     /// Whether the next picture is the last one, if the program does not mind.
@@ -514,6 +546,7 @@ impl Window {
             menus: Arc::new(Mutex::new(Some(Vec::new()))),
         };
         let icons = FakeIcons::default();
+        let remarks = FakeRemarks::default();
         // Cargo puts the libraries of plugins next to the tests.
         let program = std::env::current_exe().unwrap();
         let mut plugins = program.parent().unwrap().to_owned();
@@ -543,6 +576,7 @@ impl Window {
             drag_out: Some(Box::new(others.clone())),
             system_menu: Some(Box::new(others.clone())),
             icons: Some(icons.start()),
+            remarks: Some(remarks.start()),
             window: Some(Box::new(desktop.clone())),
             desktop: picture.is_some(),
             fonts: Place::Folder(folder.path().join("fonts")),
@@ -577,6 +611,7 @@ impl Window {
             desktop,
             others,
             icons,
+            remarks,
             clipboard: String::new(),
             is_closing: false,
             is_closed: false,

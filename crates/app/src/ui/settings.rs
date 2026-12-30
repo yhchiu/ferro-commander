@@ -42,6 +42,8 @@ pub struct Sources<'a> {
     pub here: Option<&'a str>,
     /// Whether the system has icons for files.
     pub has_icons: bool,
+    /// Whether the system has something to say about files.
+    pub has_remarks: bool,
     /// The folder with the settings.
     pub kept_in: Option<&'a Path>,
 }
@@ -252,7 +254,7 @@ fn content(
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 12.0);
             match category {
                 Category::Appearance => appearance(ui, id, settings, sources),
-                Category::List => list(ui, id, settings, sources.orders, acts),
+                Category::List => list(ui, id, settings, sources, acts),
                 Category::Toolbar => {}
                 Category::Operations => operations(ui, id, settings),
                 Category::Programs => programs(ui, id, settings),
@@ -337,10 +339,15 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, sources: Sources) {
     }
 }
 
-fn list(ui: &mut Ui, id: Id, settings: &mut Settings, orders: &Orders, acts: &mut Vec<Act>) {
+fn list(ui: &mut Ui, id: Id, settings: &mut Settings, sources: Sources, acts: &mut Vec<Act>) {
     ui.checkbox(&mut settings.show_hidden, t().cmd_hidden);
     ui.checkbox(&mut settings.compact, t().compact);
     ui.checkbox(&mut settings.file_hints, t().file_hints);
+    if sources.has_remarks {
+        let has_hints = settings.file_hints;
+        let system = &mut settings.system_hints;
+        ui.add_enabled_ui(has_hints, |ui| ui.checkbox(system, t().system_hints));
+    }
     ui.separator();
     fields(ui, |ui| {
         let columns = COLUMNS.map(|(column, _)| (column, column_title(column)));
@@ -350,7 +357,7 @@ fn list(ui: &mut Ui, id: Id, settings: &mut Settings, orders: &Orders, acts: &mu
     ui.checkbox(&mut settings.usual_order.descending, t().descending);
     ui.checkbox(&mut settings.keep_orders, t().keep_orders);
     note(ui, t().keep_orders_note);
-    let count = orders.count();
+    let count = sources.orders.count();
     let label = fill(t().forget_orders, &[&count]);
     let forget = ui.add_enabled_ui(count > 0, |ui| ui.button(label));
     if forget.inner.clicked() {

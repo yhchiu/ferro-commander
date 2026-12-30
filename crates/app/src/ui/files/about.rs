@@ -5,6 +5,7 @@
 use crate::{
     format,
     i18n::{fill, t},
+    remarks::Remarks,
     settings::View,
     source::Item,
     tab::{Row, Tab},
@@ -18,7 +19,7 @@ use egui::{
 };
 use ferro_core::sort::Listed;
 use ferro_vfs::Entry;
-use std::{sync::Arc, time::Duration};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 
 /// The height of the line about the item under the cursor.
 pub const LINE: f32 = 22.0;
@@ -78,7 +79,8 @@ fn fitting(facts: &[f32], width: f32) -> (usize, f32) {
 #[derive(Debug, Default, PartialEq)]
 pub struct Hint {
     name: Option<String>,
-    facts: Vec<(&'static str, String)>,
+    /// With their titles. Some have none.
+    facts: Vec<(Cow<'static, str>, String)>,
     note: Option<String>,
 }
 
@@ -91,7 +93,10 @@ impl Hint {
         let hint = Self {
             name: (is_full || is_cut || is_elsewhere).then(|| whole_name(item)),
             facts: match is_full {
-                true => facts(item, tab.size_of(item)),
+                true => {
+                    let facts = facts(item, tab.size_of(item)).into_iter();
+                    facts.map(|(title, value)| (title.into(), value)).collect()
+                }
                 false => Vec::new(),
             },
             note: item
@@ -101,15 +106,34 @@ impl Hint {
         (hint != Self::default()).then_some(hint)
     }
 
+    /// Adds what the system says.
+    pub fn add(&mut self, remarks: Remarks) {
+        let title = t().owner;
+        if let Some(owner) = remarks.owner
+            && !self.facts.iter().any(|(known, _)| known == title)
+        {
+            self.facts.push((title.into(), owner));
+        }
+        for line in remarks.lines.into_iter().take(12) {
+            // Other colons can be parts of paths and times.
+            let parts = [": ", "："].iter().find_map(|colon| line.split_once(colon));
+            self.facts.push(match parts {
+                Some((title, value)) => (title.to_owned().into(), value.trim().to_owned()),
+                None => ("".into(), line),
+            });
+        }
+    }
+
     pub fn show(&self, ui: &mut Ui) {
         const WIDEST: f32 = 380.0;
+        const WIDEST_TITLE: f32 = 140.0;
         const GAP: f32 = 12.0;
         let p = palette(ui);
         let font = FontId::proportional(12.5);
         let widest = WIDEST.min(ui.ctx().content_rect().width() - 40.0);
         ui.spacing_mut().item_spacing.y = 4.0;
         let paragraph = |ui: &mut Ui, text: &str, font: FontId, color| {
-            let text = wrapped(ui, text, font, color, widest);
+            let text = wrapped(ui, text, font, color, widest, ROWS);
             let (place, response) = ui.allocate_exact_size(text.size(), Sense::hover());
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text.text()));
             ui.painter().galley(place.min, text, color);
@@ -117,18 +141,22 @@ impl Hint {
         if let Some(name) = &self.name {
             paragraph(ui, name, theme::medium(13.0), p.text);
         }
-        let labels = self.facts.iter();
-        let labels = labels.map(|(label, _)| text_width(ui, label, font.clone()));
-        let labels = labels.fold(0.0, f32::max) + GAP;
-        for (label, value) in &self.facts {
-            let text = wrapped(ui, value, font.clone(), p.text, widest - labels);
-            let size = vec2(labels, 0.0) + text.size();
+        let titles = self.facts.iter();
+        let titles = titles.map(|(title, _)| text_width(ui, title, font.clone()));
+        let titles = titles.fold(0.0, f32::max).min(WIDEST_TITLE) + GAP;
+        for (title, value) in &self.facts {
+            if title.is_empty() {
+                paragraph(ui, value, font.clone(), p.text);
+                continue;
+            }
+            let text = wrapped(ui, value, font.clone(), p.text, widest - titles, ROWS);
+            let size = vec2(titles, 0.0) + text.size();
             let (place, response) = ui.allocate_exact_size(size, Sense::hover());
-            let name = || format!("{label}: {value}");
+            let name = || format!("{title}: {value}");
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, name()));
-            let label = wrapped(ui, label, font.clone(), p.dim, f32::INFINITY);
-            ui.painter().galley(place.min, label, p.dim);
-            let start = place.min + vec2(labels, 0.0);
+            let title = wrapped(ui, title, font.clone(), p.dim, titles - GAP, 1);
+            ui.painter().galley(place.min, title, p.dim);
+            let start = place.min + vec2(titles, 0.0);
             ui.painter().galley(start, text, p.text);
         }
         if let Some(note) = &self.note {
@@ -137,11 +165,20 @@ impl Hint {
     }
 }
 
-/// A text with as many lines as it needs, but not without end. Paths can be very long.
-fn wrapped(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
+/// The most lines that a text has in hints. Paths can be very long.
+const ROWS: usize = 8;
+
+fn wrapped(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+    rows: usize,
+) -> Arc<Galley> {
     let mut job = LayoutJob::simple(text.to_owned(), font, color, width);
     job.wrap = TextWrapping {
-        max_rows: 8,
+        max_rows: rows,
         ..job.wrap
     };
     ui.fonts_mut(|fonts| fonts.layout_job(job))

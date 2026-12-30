@@ -30,6 +30,7 @@ pub mod placing;
 pub mod plugins;
 pub mod programs;
 pub mod questions;
+pub mod remarks;
 pub mod secrets;
 pub mod settings;
 pub mod source;

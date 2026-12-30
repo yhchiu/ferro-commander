@@ -22,6 +22,7 @@ use crate::{
     i18n::{fill, t},
     keys::Command,
     orders::COLUMNS,
+    remarks,
     settings::{Settings, View},
     tab::{Row, Tab, Waiting},
     theme::{self, palette},
@@ -392,9 +393,16 @@ fn item(ui: &mut Ui, area: Rect, index: usize, tab: &mut Tab, columns: &Columns,
             if !list.has_menu
                 && tab.naming.is_none()
                 && about::is_resting(ui, &response)
-                && let Some(hint) = Hint::new(tab, item, is_cut, settings.file_hints) =>
+                && let Some(mut hint) = Hint::new(tab, item, is_cut, settings.file_hints) =>
         {
-            response.on_hover_ui(|ui| hint.show(ui))
+            response.on_hover_ui(|ui| {
+                if settings.file_hints
+                    && let Some(remarks) = remarks::get(ui.ctx(), &tab.place(item), item)
+                {
+                    hint.add(remarks);
+                }
+                hint.show(ui);
+            })
         }
         _ => response,
     };

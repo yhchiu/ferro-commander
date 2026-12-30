@@ -54,14 +54,23 @@ const EXTRA_LARGE: u32 = 48;
 
 /// What is asked of Explorer, in one thread.
 pub struct Explorer {
-    /// Whether the parts of the system that Explorer consists of can be used.
-    is_ready: bool,
+    _com: Com,
 }
 
 impl Explorer {
     pub fn start() -> Self {
-        // SAFETY: this thread belongs to the icons, and a call that succeeds is followed by
-        // the other one.
+        Self { _com: Com::start() }
+    }
+}
+
+/// Makes the parts of the system that Explorer consists of usable in a thread.
+pub struct Com {
+    is_ready: bool,
+}
+
+impl Com {
+    pub fn start() -> Self {
+        // SAFETY: a call that succeeds is followed by the other one.
         let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         Self {
             is_ready: result.is_ok(),
@@ -69,7 +78,7 @@ impl Explorer {
     }
 }
 
-impl Drop for Explorer {
+impl Drop for Com {
     fn drop(&mut self) {
         if self.is_ready {
             // SAFETY: see above.
@@ -165,7 +174,7 @@ fn own_icon_of(name: &str) -> Option<OwnIcon> {
 
 /// What a shortcut says about its icon.
 #[derive(Default)]
-struct Shortcut {
+pub struct Shortcut {
     /// With the number of the icon in that file
     icon: Option<(PathBuf, i32)>,
     target: Option<PathBuf>,
@@ -173,7 +182,7 @@ struct Shortcut {
 
 impl Shortcut {
     /// Does not look for the target.
-    fn read(file: &Path) -> Option<Self> {
+    pub fn read(file: &Path) -> Option<Self> {
         let name: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
         let path = |text: &[u16]| {
             let text = text.split(|&letter| letter == 0).next().unwrap_or_default();
@@ -206,7 +215,7 @@ impl Shortcut {
     }
 
     /// The files that it needs.
-    fn places(&self) -> impl Iterator<Item = &Path> {
+    pub fn places(&self) -> impl Iterator<Item = &Path> {
         let icon = self.icon.as_ref().map(|(file, _)| file);
         icon.into_iter().chain(&self.target).map(PathBuf::as_path)
     }
@@ -222,7 +231,7 @@ impl Shortcut {
 }
 
 /// Whether a file is on this computer, so that it can be opened without waiting.
-fn is_near(file: &Path) -> bool {
+pub fn is_near(file: &Path) -> bool {
     const REMOTE: u32 = 4;
     let Some(Component::Prefix(prefix)) = file.components().next() else {
         return true;
@@ -444,6 +453,23 @@ impl Drop for Canvas {
     }
 }
 
+/// For tests: makes a shortcut. Needs the parts of the system that Explorer consists of.
+#[cfg(test)]
+pub fn shortcut(file: &Path, target: &Path, icon: Option<&Path>) {
+    let text = |path: &Path| wide(path.to_str().unwrap());
+    // SAFETY: the texts end with zero.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+        link.SetPath(PCWSTR(text(target).as_ptr())).unwrap();
+        if let Some(icon) = icon {
+            link.SetIconLocation(PCWSTR(text(icon).as_ptr()), 0)
+                .unwrap();
+        }
+        let link: IPersistFile = link.cast().unwrap();
+        link.Save(PCWSTR(text(file).as_ptr()), true).unwrap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,23 +502,6 @@ mod tests {
         file.extend(22_u32.to_le_bytes());
         file.extend(image);
         file
-    }
-
-    /// Makes a shortcut. Needs the parts of the system that Explorer consists of.
-    fn shortcut(file: &Path, target: &Path, icon: Option<&Path>) {
-        let text = |path: &Path| wide(path.to_str().unwrap());
-        // SAFETY: the texts end with zero.
-        unsafe {
-            let link: IShellLinkW =
-                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
-            link.SetPath(PCWSTR(text(target).as_ptr())).unwrap();
-            if let Some(icon) = icon {
-                link.SetIconLocation(PCWSTR(text(icon).as_ptr()), 0)
-                    .unwrap();
-            }
-            let link: IPersistFile = link.cast().unwrap();
-            link.Save(PCWSTR(text(file).as_ptr()), true).unwrap();
-        }
     }
 
     fn style(pixels: u32) -> Style {
