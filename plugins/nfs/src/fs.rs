@@ -19,6 +19,8 @@ const FILE_MODE: u32 = 0o644;
 const DIR_MODE: u32 = 0o755;
 /// Links that lead to further links, before it is taken for a circle.
 const MAX_LINKS: usize = 16;
+/// How often a list is asked for that is disturbed every time.
+const MAX_LISTS: usize = 8;
 
 /// The files of a server.
 pub struct NfsFs {
@@ -45,6 +47,19 @@ async fn attributes(tree: &Tree, path: &[u8]) -> Result<Attr, NfsError> {
         }
     };
     tree.getattr(handle).await
+}
+
+/// Begins a list again if items came or went while the server made it.
+async fn undisturbed<T>(list: impl AsyncFn() -> Result<T, NfsError>) -> Result<T, NfsError> {
+    for _ in 1..MAX_LISTS {
+        match list().await {
+            Err(error) if convert::is_list_disturbed(&error) => {
+                log::info!("the list begins again: {error}");
+            }
+            result => return result,
+        }
+    }
+    list().await
 }
 
 /// Whether a server may mean that there is a link in the path. How they say it differs.
@@ -261,8 +276,11 @@ impl Vfs for NfsFs {
         }
         let items = self.run(dir, true, Repeat::Safe, async |tree, path| {
             let folder = tree.lookup_path(path).await?;
-            let stream = tree.readdirplus(folder.fh.clone()).await;
-            let items: Vec<ReaddirplusEntry> = stream.try_collect().await?;
+            let items: Vec<ReaddirplusEntry> = undisturbed(async || {
+                let stream = tree.readdirplus(folder.fh.clone()).await;
+                stream.try_collect().await
+            })
+            .await?;
             let items = items
                 .into_iter()
                 .filter(|item| !matches!(&*item.file_name, b"." | b".."));
@@ -270,20 +288,19 @@ impl Vfs for NfsFs {
             let complete = items.map(async |item| {
                 let attributes = match item.attr {
                     Some(attributes) => Some(attributes),
-                    None => {
-                        let found = tree.lookup(folder.fh.clone(), &item.file_name).await;
-                        match found.ok() {
-                            Some(found) if found.attr.is_some() => found.attr,
-                            Some(found) => tree.getattr(found.fh).await.ok(),
-                            None => None,
-                        }
-                    }
+                    None => match tree.lookup(folder.fh.clone(), &item.file_name).await {
+                        Ok(found) if found.attr.is_some() => found.attr,
+                        Ok(found) => tree.getattr(found.fh).await.ok(),
+                        // It went away meanwhile.
+                        Err(error) if error.is_not_found() => return None,
+                        Err(_) => None,
+                    },
                 };
-                (item.file_name, attributes)
+                Some((item.file_name, attributes))
             });
             Ok(join_all(complete).await)
         })?;
-        let entries = items.into_iter().map(|(name, attributes)| {
+        let entries = items.into_iter().flatten().map(|(name, attributes)| {
             let name = names::decode(&name);
             let Some(attributes) = attributes else {
                 return Entry::new(name, Kind::Other);
@@ -451,5 +468,52 @@ impl Vfs for NfsFs {
             total: info.tbytes,
             free: info.abytes,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nfs_rs::Nfs4ErrorCode;
+    use std::cell::RefCell;
+
+    /// Asks for a list that ends with `failures`, one after the other, and is complete then.
+    /// Tells how many of them are left as well.
+    fn list(failures: Vec<NfsError>) -> (Result<&'static str, NfsError>, usize) {
+        let failures = RefCell::new(failures);
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let list = undisturbed(async || match failures.borrow_mut().pop() {
+            Some(failure) => Err(failure),
+            None => Ok("complete"),
+        });
+        let result = runtime.unwrap().block_on(list);
+        (result, failures.into_inner().len())
+    }
+
+    #[test]
+    fn disturbed_lists_begin_again() {
+        let disturbances = vec![
+            NfsError::Nfs3(Nfs3ErrorCode::NFS3ERR_NOENT),
+            NfsError::Nfs3(Nfs3ErrorCode::NFS3ERR_BAD_COOKIE),
+            NfsError::Nfs4(Nfs4ErrorCode::NFS4ERR_NOENT),
+            NfsError::Nfs4(Nfs4ErrorCode::NFS4ERR_NOT_SAME),
+            NfsError::Xdr("READDIR page made no progress or repeated a cookie".into()),
+        ];
+        let (result, left) = list(disturbances);
+        assert_eq!((result.unwrap(), left), ("complete", 0));
+
+        // Not for ever, and the reason is still the one of the server.
+        let missing = || NfsError::Nfs4(Nfs4ErrorCode::NFS4ERR_NOENT);
+        let (result, left) = list((0..20).map(|_| missing()).collect());
+        assert!(result.unwrap_err().is_not_found());
+        assert_eq!(left, 20 - MAX_LISTS);
+    }
+
+    #[test]
+    fn refused_lists_do_not_begin_again() {
+        let refusal = || NfsError::Nfs4(Nfs4ErrorCode::NFS4ERR_ACCESS);
+        let (result, left) = list(vec![refusal(), refusal()]);
+        let kind = convert::nfs_error(result.unwrap_err()).kind;
+        assert_eq!((kind, left), (ErrorKind::PermissionDenied, 1));
     }
 }

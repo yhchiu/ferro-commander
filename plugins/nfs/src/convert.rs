@@ -96,6 +96,17 @@ pub fn is_refusal_of_client(error: &NfsError) -> bool {
     }
 }
 
+/// Whether the server has lost its place in a list, because items came or went meanwhile.
+/// Only the whole list can be asked for again.
+pub fn is_list_disturbed(error: &NfsError) -> bool {
+    match error {
+        NfsError::OperationOutcome(outcome) => is_list_disturbed(&outcome.source),
+        // This is how a part without items looks, or one that was there before.
+        NfsError::Xdr(_) => true,
+        error => error.is_not_found() || error.is_bad_directory_cookie(),
+    }
+}
+
 /// The item that a path leads to in the end.
 pub fn found(resolution: PathResolution) -> Result<ObjRes> {
     let kind = match (resolution.status, resolution.object) {

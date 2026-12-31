@@ -39,6 +39,8 @@ Fixed:
 - Files that are too large for FAT32 or a server have a message of their own
 - Deleting a folder on a Samba share failed right after an archive in it was looked at
 - Going back to a folder that was deleted showed the same error every time
+- A folder on an NFS server sometimes could not be shown while somebody else made or deleted
+  files in it
 
 ## 1.9.3 (2026-12-30)
 
