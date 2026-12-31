@@ -2,6 +2,34 @@
 
 What is new for people who use Ferro Commander. The first version with downloads is 1.9.0.
 
+## 1.9.5 (2026-12-31)
+
+Large files on servers and in archives open without waiting, and with less memory.
+
+Archives:
+
+- Once you have been at the end of a large text in a zip or tar.gz, going anywhere in it takes
+  no time. Each step back began at the start of the file before
+- A tar.gz does not need temporary files anymore for going back in a file, however large that is
+- Searching in archives fetches each of them once, and looks into archives in other ones last.
+  When those take much room, a question says how much that is
+- Before something is changed in a large zip on a server, a question says how much that moves:
+  all of it is read and written again. Files that you add one after the other go in together
+- Files that other programs open are fetched once. If another program has changed the copy, and
+  the changes are not on the server, you choose which one to open
+
+Texts and pictures:
+
+- Two texts that have little in common are compared in seconds instead of minutes. If it takes
+  longer, the page shows what it has found so far, and has a button to stop
+- Texts with very many short lines need less than a tenth of the memory
+- So do large pictures and their thumbnails. All pictures together
+  take at most a quarter of what the computer has, and a message says so if one is too large
+
+Fixed:
+
+- Some long texts in UTF-8 were shown as Big5 or another encoding
+
 ## 1.9.4 (2026-12-31)
 
 Large files no longer fill the memory or the disk of this computer without asking.

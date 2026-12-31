@@ -44,3 +44,24 @@ Ticket 02 needs 01, and 06 needs 02 to 04 of v1.9.4. The others can be done in a
 - **Comparing.** Of the same two texts, the first 200 000 lines take 45 ms with the method of
   today, and 1.2 seconds with the other one of the library. All 6.9 million lines are not done
   after 45 seconds with either of them. So the time grows much faster than the texts, and parts help
+
+## Result
+
+The same measurements as before the plan, with version 1.9.5.
+
+| What | Before | Now |
+|------|--------|-----|
+| The end of a log of 5 GiB in a zip on a server | 21 to 23 seconds, 1737 MiB fetched | 12 seconds, 854 MiB fetched |
+| From there pages back, to the start and to the end again | Up to 847 MiB for each step | At once, with a few MiB at most for all of them |
+| Going back in a tar.gz of 885 MB | 5120 MiB of temporary files | None, and 56 MiB of memory |
+| Comparing two texts of 32 MB that have little in common | 934 MiB, not done after 80 seconds | 586 MiB, done after 1.6 seconds |
+| A picture of 16000 × 16000 points | 1074 MiB | 78 MiB |
+| Eight thumbnails of pictures of 9800 × 9800 | 768 MiB | 31 MiB |
+| 32 MB of empty lines | 912 MiB | 57 MiB |
+| Searching through archives in archives | 25.7 GB fetched, 5120 MiB of temporary files | 10.3 GB, none |
+| Deleting a small file from a zip of 5 GB on a server | 10.3 GB without a word | 10.3 GB after a question that says so. Nothing after "Cancel" |
+| Opening a file of 32 MB with another program three times | 96 MiB of temporary files | 32 MiB, gone when the program ends |
+
+The memory is that of the whole program. All of it was measured on Linux. The Windows versions
+were only run in Wine, and on a real Windows by the automatic tests. What needs other computers
+is on the list of tests that are done once at the end.
