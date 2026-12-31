@@ -6,6 +6,10 @@ What is new for people who use Ferro Commander. The first version with downloads
 
 Large files on servers and in archives open without waiting, and with less memory.
 
+Version 1.9.4 was not released on its own, so
+[what is new in it](https://github.com/yhchiu/ferro-commander/blob/master/CHANGELOG.md#194-not-released-on-its-own)
+is new in this one as well: large files no longer fill the memory or the disk without asking.
+
 Archives:
 
 - Once you have been at the end of a large text in a zip or tar.gz, going anywhere in it takes
@@ -30,7 +34,7 @@ Fixed:
 
 - Some long texts in UTF-8 were shown as Big5 or another encoding
 
-## 1.9.4 (2026-12-31)
+## 1.9.4 (not released on its own)
 
 Large files no longer fill the memory or the disk of this computer without asking.
 
