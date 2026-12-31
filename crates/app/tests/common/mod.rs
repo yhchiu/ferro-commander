@@ -922,7 +922,13 @@ impl Window {
 
     /// What is left of Ctrl+V after the library for windows has seen it.
     pub fn release_v(&mut self) {
-        self.event(egui::Event::Key {
+        self.queue_release_of_v();
+        self.settle();
+    }
+
+    /// The same for the next step.
+    pub fn queue_release_of_v(&mut self) {
+        self.harness.event(egui::Event::Key {
             key: Key::V,
             physical_key: None,
             pressed: false,

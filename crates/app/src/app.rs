@@ -1623,7 +1623,7 @@ impl App {
             Act::MarkPattern(pattern, set) => self.tab().mark_pattern(&pattern, set),
             Act::Start(action) => {
                 self.tab().unmark_all();
-                self.jobs.start(action, Then::Nothing, &context);
+                self.start(action);
             }
             Act::Pack(order) => self.pack(*order),
             Act::Created(folder, name) => {
@@ -2043,7 +2043,28 @@ impl App {
             How::Add => Then::Nothing,
             How::New | How::Replace => Then::Packed(order.file, values),
         };
-        self.jobs.start(action, then, &self.context);
+        match then {
+            Then::Nothing => self.start(action),
+            then => self.jobs.start(action, then, &self.context),
+        }
+    }
+
+    /// Starts a job after which nothing else happens.
+    fn start(&mut self, action: Action) {
+        let into_archive = match &action {
+            Action::Copy(Transfer { from, to, .. }) | Action::Move(Transfer { from, to, .. }) => {
+                let is_elsewhere = to.file().is_some() && !Arc::ptr_eq(from, &to.fs);
+                is_elsewhere.then(|| to.clone())
+            }
+            _ => None,
+        };
+        match into_archive {
+            Some(to) => {
+                let time = self.archives.time_to_gather(&to);
+                self.jobs.add(action, &to, time, &self.context);
+            }
+            None => self.jobs.start(action, Then::Nothing, &self.context),
+        }
     }
 
     /// The chosen files, of which some or all may be archives.
@@ -2348,7 +2369,7 @@ impl App {
                 } else {
                     Action::Copy(transfer)
                 };
-                self.jobs.start(action, Then::Nothing, &self.context);
+                self.start(action);
             }
         }
     }

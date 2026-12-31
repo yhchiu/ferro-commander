@@ -33,6 +33,10 @@ type Values = BTreeMap<String, String>;
 
 /// How long an archive stays open after somebody needed it. Many go back at once.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How long to wait for more files that are to be added to an archive on a server.
+const GATHERING: Duration = Duration::from_secs(3);
+/// From this size on, that is shorter than what it saves.
+const WORTH_WAITING: u64 = 16 << 20;
 
 /// Everything that was opened in this program.
 static ALL: Mutex<Vec<Weak<Archive>>> = Mutex::new(Vec::new());
@@ -59,6 +63,8 @@ pub struct Archives {
     open: Vec<Weak<Archive>>,
     /// See [`PATIENCE`].
     pub patience: Duration,
+    /// See [`GATHERING`].
+    pub gathering: Duration,
     questions: Receiver<Asked>,
 }
 
@@ -114,6 +120,7 @@ impl Archives {
             },
             open: Vec::new(),
             patience: PATIENCE,
+            gathering: GATHERING,
             questions,
         }
     }
@@ -165,6 +172,22 @@ impl Archives {
         for archive in self.open.iter().filter_map(Weak::upgrade) {
             archive.gate.forget_shortage();
         }
+    }
+
+    /// How long to wait for more files before one is added to the archive with this place.
+    pub fn time_to_gather(&self, place: &Location) -> Duration {
+        let outermost = place.outermost();
+        if outermost.fs.native_path(&outermost.path).is_some() {
+            return Duration::ZERO;
+        }
+        let mut place = Some(place.clone());
+        while let Some(archive) = place.and_then(|place| self.find(&place.fs)) {
+            if archive.size().is_some_and(|size| size >= WORTH_WAITING) {
+                return self.gathering;
+            }
+            place = Some(archive.file.clone());
+        }
+        Duration::ZERO
     }
 
     /// Why it takes long to go back in the archive with this place, or in one around it.
@@ -534,6 +557,11 @@ impl Archive {
         self.is_working() || lock(&self.last_caps).is_some()
     }
 
+    /// How many bytes the file has, if it is open.
+    fn size(&self) -> Option<u64> {
+        lock(&self.opened).clone()?.size()
+    }
+
     /// Whether it is open.
     pub fn is_working(&self) -> bool {
         lock(&self.opened).is_some()
@@ -581,7 +609,7 @@ impl Archive {
         self.gate.touch();
         let known = || {
             // Somebody who only wanted to see the names may know the password after all.
-            let has_all = need == Need::Names || !self.is_without_password();
+            let has_all = need != Need::Contents || !self.is_without_password();
             lock(&self.opened).clone().filter(|_| has_all)
         };
         if let Some(opened) = known() {
@@ -613,6 +641,13 @@ impl Archive {
         lock(&self.known).insert(self.label.clone(), values);
         self.gate.touch();
         *lock(&self.opened) = Some(opened.clone());
+        Ok(opened)
+    }
+
+    /// For a single change. Whoever makes more of them asks once, see [`Need::Changes`].
+    fn to_change(&self) -> Result<Arc<OpenedFile>> {
+        let opened = self.opened(Need::Changes, None)?;
+        self.gate.may_change(&self.file)?;
         Ok(opened)
     }
 
@@ -729,31 +764,31 @@ impl Vfs for Archive {
     }
 
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
-        self.opened(Need::Names, None)?.open_write(path, options)
+        self.to_change()?.open_write(path, options)
     }
 
     fn create_dir(&self, path: &VPath) -> Result<()> {
-        self.opened(Need::Names, None)?.create_dir(path)
+        self.to_change()?.create_dir(path)
     }
 
     fn remove_file(&self, path: &VPath) -> Result<()> {
-        self.opened(Need::Names, None)?.remove_file(path)
+        self.to_change()?.remove_file(path)
     }
 
     fn remove_dir(&self, path: &VPath) -> Result<()> {
-        self.opened(Need::Names, None)?.remove_dir(path)
+        self.to_change()?.remove_dir(path)
     }
 
     fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
-        self.opened(Need::Names, None)?.rename(from, to, overwrite)
+        self.to_change()?.rename(from, to, overwrite)
     }
 
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
-        self.opened(Need::Names, None)?.set_meta(path, change)
+        self.to_change()?.set_meta(path, change)
     }
 
     fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
-        self.opened(Need::Names, None)?.create_symlink(path, target)
+        self.to_change()?.create_symlink(path, target)
     }
 
     fn space(&self, path: &VPath) -> Result<Space> {
@@ -773,10 +808,18 @@ impl Vfs for Archive {
                     values.remove(keys::PASSWORD);
                 }
                 *lock(&self.opened) = None;
-                prepare()
+                prepare()?;
             }
-            result => result,
+            result => result?,
         }
+        if need == Need::Changes {
+            self.gate.may_change(&self.file)?;
+            // The question can have been open for a long time.
+            if stop.load(Ordering::Relaxed) {
+                return Err(ErrorKind::Cancelled.into());
+            }
+        }
+        Ok(())
     }
 
     fn begin(&self, stop: &Arc<AtomicBool>) -> Result<Option<Arc<dyn Vfs>>> {

@@ -44,7 +44,7 @@ use ferro_core::{
     rename,
 };
 use ferro_memory::Doing;
-use ferro_vfs::{Caps, LocalFs, VPath, VfsError, WriteMode, WriteOptions};
+use ferro_vfs::{Caps, ErrorKind, LocalFs, VPath, VfsError, WriteMode, WriteOptions};
 use std::path::PathBuf;
 
 /// Who has written the program.
@@ -739,7 +739,9 @@ impl NameForm {
                     return false;
                 }
                 Err(error) => {
-                    self.error = Some(error);
+                    // The user does not want to change the archive that it is in.
+                    let is_refused = error.kind == ErrorKind::Cancelled;
+                    self.error = (!is_refused).then_some(error);
                     // The field lost it while it could not be used.
                     context.memory_mut(|memory| memory.request_focus(id.with("name")));
                 }

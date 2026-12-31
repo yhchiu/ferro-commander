@@ -59,6 +59,7 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         can_replace: true,
         goal: None,
         packing: None,
+        agreed: Vec::new(),
         originals: Vec::new(),
         unchecked: Vec::new(),
         open_folders: Vec::new(),
@@ -279,6 +280,8 @@ struct Runner<'a> {
     goal: Option<(Location, Option<u64>)>,
     /// From the first change in an archive on.
     packing: Option<Busy>,
+    /// Archives that the user wants to change.
+    agreed: Vec<Arc<dyn Vfs>>,
     /// What a move deletes once the archive has everything, and whether it is a folder.
     originals: Vec<(VPath, bool)>,
     /// Files that can only be read again when the archive is complete, with their size and
@@ -510,6 +513,27 @@ impl Runner<'_> {
 
     // --- Changing archives ---
 
+    /// Finds out whether the user wants to change something in an archive, although it is
+    /// expensive. Each of them is only asked about once. Returns whether that worked.
+    fn agree(&mut self, fs: &Arc<dyn Vfs>, path: &VPath) -> Step<bool> {
+        if fs.origin().is_none() || self.agreed.iter().any(|agreed| Arc::ptr_eq(agreed, fs)) {
+            return Ok(true);
+        }
+        let mut is_refused = false;
+        let agreed = self.attempt(path, |runner| {
+            let result = fs.prepare(Need::Changes, &runner.shared.stop);
+            is_refused = matches!(&result, Err(e) if e.kind == ErrorKind::Cancelled);
+            if is_refused { Ok(()) } else { result }
+        })?;
+        if is_refused {
+            return Err(Stop);
+        }
+        if agreed.is_some() {
+            self.agreed.push(fs.clone());
+        }
+        Ok(agreed.is_some())
+    }
+
     /// Returns what to make changes in. All changes of a job in an archive take effect
     /// together, with [`Runner::complete`]. `None` means that the user goes on without it.
     ///
@@ -526,6 +550,9 @@ impl Runner<'_> {
             self.goal = Some((place, None));
             return Ok(Some(fs.clone()));
         };
+        if !self.agree(fs, path)? {
+            return Ok(None);
+        }
         self.packing = Some(doing(Doing::Packing));
         let old = file.fs.stat(&file.path).map_or(0, |entry| entry.size);
         let needed = old.saturating_add(bytes);
@@ -1659,6 +1686,12 @@ impl Runner<'_> {
 
     fn move_items(&mut self, transfer: &Transfer) -> Step<()> {
         let mut to_copy = transfer.items.clone();
+        // The originals are deleted when everything else is done.
+        let first = transfer.items.first().unwrap_or(&transfer.to.path);
+        if !self.agree(&transfer.from, first)? {
+            self.shared.lock().progress.skipped += to_copy.len() as u64;
+            return Ok(());
+        }
         if same_fs(&transfer.from, &transfer.to.fs) {
             self.archive = archive_among(&transfer.from, &transfer.to.fs);
             to_copy = self.rename_items(transfer)?;

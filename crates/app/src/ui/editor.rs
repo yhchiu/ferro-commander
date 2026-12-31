@@ -132,6 +132,8 @@ impl Editor {
                         acts.push(Act::ClosePage);
                     }
                 }
+                // The user does not want to change the archive that it is in.
+                Err(error) if error.kind == ErrorKind::Cancelled => self.is_leaving = false,
                 Err(error) => {
                     self.is_leaving = false;
                     let title = fill(t().save_failed, &[&format::name(&self.entry)]);

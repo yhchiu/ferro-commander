@@ -162,6 +162,10 @@ pub struct Archive {
     pub syncs: Arc<AtomicU64>,
     /// Changes the first byte of all files that are written.
     pub is_damaging: bool,
+    /// The user does not want to change it.
+    pub is_refused: bool,
+    /// How often somebody asked whether it may be changed.
+    pub asked: Arc<AtomicU64>,
     /// Where the changes of this view go.
     target: Option<Arc<Tree>>,
 }
@@ -177,6 +181,8 @@ impl Archive {
             failures: Arc::default(),
             syncs: Arc::default(),
             is_damaging: false,
+            is_refused: false,
+            asked: Arc::default(),
             target: None,
         }
     }
@@ -215,8 +221,18 @@ impl Vfs for Archive {
     fn origin(&self) -> Option<(Arc<dyn Vfs>, VPath)> {
         Some((self.file.fs.clone(), self.file.path.clone()))
     }
+    fn prepare(&self, need: Need, _: &Arc<AtomicBool>) -> Result<()> {
+        if need == Need::Changes {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            if self.is_refused {
+                return Err(ErrorKind::Cancelled.into());
+            }
+        }
+        Ok(())
+    }
     fn begin(&self, _: &Arc<AtomicBool>) -> Result<Option<Arc<dyn Vfs>>> {
         assert!(self.target.is_none(), "a view of a view");
+        assert_ne!(self.asked.load(Ordering::Relaxed), 0, "nobody asked");
         let copy = Tree::new("");
         copy_folder(self.content.0.path(), copy.0.path());
         Ok(Some(Arc::new(Self {

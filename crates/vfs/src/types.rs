@@ -119,13 +119,15 @@ pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
-/// What somebody is going to read.
+/// What somebody is going to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {
-    /// Which files there are.
+    /// To see which files there are.
     Names,
-    /// What is in the files as well.
+    /// To read what is in the files as well.
     Contents,
+    /// To change something. That can be expensive, so somebody may ask the user first.
+    Changes,
 }
 
 /// Capabilities of a file system, as a set of flags.

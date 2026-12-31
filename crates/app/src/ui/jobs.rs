@@ -263,6 +263,7 @@ fn job(ui: &mut Ui, running: &Running) -> bool {
         _ if is_complete && progress.bytes_total > 0 => format::size(progress.bytes_total),
         _ if is_over => String::new(),
         _ if paused => t().paused.to_owned(),
+        State::Gathering => t().gathering.to_owned(),
         State::Queued => t().queued.to_owned(),
         State::Scanning => t().scanning.to_owned(),
         State::Finishing => t().finishing.to_owned(),

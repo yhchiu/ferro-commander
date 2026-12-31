@@ -31,6 +31,14 @@ impl Runner<'_> {
                 }
             }
         }
+        let count = |side: Side| totals.copies[side].items + totals.deleted[side];
+        for side in Side::BOTH.into_iter().filter(|side| count(*side) > 0) {
+            let place = &plan.places[side];
+            if !self.agree(&place.fs, &place.path)? {
+                self.shared.lock().progress.skipped += count(Side::Left) + count(Side::Right);
+                return Ok(());
+            }
+        }
         {
             let progress = &mut self.shared.lock().progress;
             progress.items_total =
@@ -38,9 +46,8 @@ impl Runner<'_> {
             progress.bytes_total = totals.copies.left.bytes + totals.copies.right.bytes;
         }
         for side in Side::BOTH {
-            let count = totals.copies[side].items + totals.deleted[side];
-            if count > 0 {
-                self.sync_side(plan, side, trash, count)?;
+            if count(side) > 0 {
+                self.sync_side(plan, side, trash, count(side))?;
             }
         }
         Ok(())

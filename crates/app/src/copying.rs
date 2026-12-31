@@ -39,6 +39,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 thread_local! {
     static IS_QUIET: Cell<bool> = const { Cell::new(false) };
+    static HAS_AGREED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// While this exists, nothing large is copied because of what this thread reads.
@@ -64,6 +65,8 @@ pub struct Rules {
     asks: AtomicBool,
     /// Whether the user had enough of the questions for now.
     is_silenced: AtomicBool,
+    /// The same for changes on servers.
+    is_silenced_for_changes: AtomicBool,
     /// The size of each archive for which the user agreed. Whoever comes back to it is not
     /// asked again.
     allowed: Mutex<HashMap<String, u64>>,
@@ -82,6 +85,7 @@ impl Rules {
             large: AtomicU64::new(u64::MAX),
             asks: AtomicBool::new(true),
             is_silenced: AtomicBool::default(),
+            is_silenced_for_changes: AtomicBool::default(),
             allowed: Mutex::default(),
         }
     }
@@ -284,19 +288,64 @@ impl Gate {
         Ok(())
     }
 
+    /// Asks before something is changed in an archive in this file, unless it is on this
+    /// computer or small: the whole file is read and written again for that. If it is in
+    /// other archives, this is about the outermost one.
+    pub fn may_change(&self, file: &Location) -> Result<()> {
+        if HAS_AGREED.get() || !self.rules.asks.load(Relaxed) {
+            return Ok(());
+        }
+        let file = file.outermost();
+        let is_here = file.fs.native_path(&file.path).is_some();
+        if is_here || self.rules.is_silenced_for_changes.load(Relaxed) {
+            return Ok(());
+        }
+        let bytes = file.fs.stat(&file.path)?.size;
+        if bytes < self.rules.large.load(Relaxed) {
+            return Ok(());
+        }
+        let name = file.path.name().unwrap_or_default();
+        let (size, moved) = (format::size(bytes), format::size(bytes.saturating_mul(2)));
+        let answer = self.asker.ask(&Question {
+            title: everywhere(|t| t.change_first_title.to_owned()),
+            text: everywhere(|t| fill(t.change_first_text, &[&name, &size, &moved])),
+            accept: everywhere(|t| t.change_archive.to_owned()),
+            fields: vec![never()],
+            ..Question::default()
+        })?;
+        if answer.get(NEVER) == "true" {
+            let silenced = &self.rules.is_silenced_for_changes;
+            silenced.store(true, Relaxed);
+        }
+        Ok(())
+    }
+
     fn question(&self, bytes: u64) -> Result<Question> {
         let state = self.rules.store.state()?;
         let (size, free) = (format::size(bytes), format::size(state.free));
         let folder = state.folder.display();
-        let never = everywhere(|t| t.never_ask_again.to_owned());
         Ok(Question {
             title: everywhere(|t| t.copy_first_title.to_owned()),
             text: everywhere(|t| fill(t.copy_first_text, &[&self.name, &size, &folder, &free])),
             accept: everywhere(|t| t.copy_and_open.to_owned()),
-            fields: vec![Field::new(NEVER, never, FieldKind::Toggle).default_value("false")],
+            fields: vec![never()],
             ..Question::default()
         })
     }
+}
+
+fn never() -> Field {
+    let label = everywhere(|t| t.never_ask_again.to_owned());
+    Field::new(NEVER, label, FieldKind::Toggle).default_value("false")
+}
+
+/// Changes something around an archive because of a change in it. The user has agreed to
+/// both at once.
+fn agreed<T>(change: impl FnOnce() -> T) -> T {
+    let before = HAS_AGREED.replace(true);
+    let result = change();
+    HAS_AGREED.set(before);
+    result
 }
 
 /// The size and time of a file.
@@ -560,31 +609,31 @@ impl Vfs for Around {
     }
 
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
-        self.fs.open_write(path, options)
+        agreed(|| self.fs.open_write(path, options))
     }
 
     fn create_dir(&self, path: &VPath) -> Result<()> {
-        self.fs.create_dir(path)
+        agreed(|| self.fs.create_dir(path))
     }
 
     fn remove_file(&self, path: &VPath) -> Result<()> {
-        self.fs.remove_file(path)
+        agreed(|| self.fs.remove_file(path))
     }
 
     fn remove_dir(&self, path: &VPath) -> Result<()> {
-        self.fs.remove_dir(path)
+        agreed(|| self.fs.remove_dir(path))
     }
 
     fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> {
-        self.fs.rename(from, to, overwrite)
+        agreed(|| self.fs.rename(from, to, overwrite))
     }
 
     fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> {
-        self.fs.set_meta(path, change)
+        agreed(|| self.fs.set_meta(path, change))
     }
 
     fn create_symlink(&self, path: &VPath, target: &str) -> Result<()> {
-        self.fs.create_symlink(path, target)
+        agreed(|| self.fs.create_symlink(path, target))
     }
 
     fn space(&self, path: &VPath) -> Result<Space> {

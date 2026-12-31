@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Archive, Packed, Remote, Tree, run};
+use common::{Archive, Packed, Remote, Tree, run, wait_until};
 use ferro_core::{Location, jobs::*, pattern::Pattern, sync::*};
 use ferro_vfs::*;
 use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
@@ -759,6 +759,19 @@ fn archives_change_once() {
     let (end, _) = carry_out(plan.clone(), &[Answer::Skip]);
     assert_eq!(archive.content.text(), before);
     assert_eq!((end.progress.items_done, end.progress.skipped), (0, 6));
+    // Neither does one that the user does not want to change.
+    let mut refused = archive.clone();
+    refused.is_refused = true;
+    let places = Pair::new(left.local(), refused.at("/"));
+    let refused = self::plan(places, Mode::Mirror(Side::Right));
+    let action = Action::Sync {
+        plan: Arc::new(refused),
+        trash: false,
+        options: CopyOptions::default(),
+    };
+    let job = Job::start(action, &Queue::new(1), || {});
+    wait_until(&job, |s| s.state == State::Cancelled);
+    assert_eq!(archive.content.text(), before);
     let (end, _) = carry_out(plan, &[]);
     archive.content.expect("a=1\nb/c=1\nchanged=new");
     assert_eq!((end.progress.items_done, end.progress.skipped), (6, 0));

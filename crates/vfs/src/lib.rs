@@ -128,7 +128,8 @@ pub trait Vfs: Send + Sync {
     /// to its end. Whoever reads after that sees changes that others have made before.
     /// Everything works without this too, but only this ends soon after `stop` is set,
     /// with [`ErrorKind::Cancelled`], and only this asks for a password that the user did
-    /// not want to give before.
+    /// not want to give before. It fails with the same error if the user does not want what
+    /// this is for.
     fn prepare(&self, _need: Need, _stop: &Arc<AtomicBool>) -> Result<()> {
         Ok(())
     }

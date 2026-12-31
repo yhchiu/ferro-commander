@@ -1,6 +1,6 @@
 //! Renaming one or many items.
 
-use ferro_vfs::{Entry, ErrorKind, Result, VPath, Vfs, VfsError};
+use ferro_vfs::{Entry, ErrorKind, Need, Result, VPath, Vfs, VfsError};
 use jiff::{Timestamp, tz::TimeZone};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -417,7 +417,9 @@ pub fn apply_anywhere(
     changes: &[(VPath, String)],
     done: &AtomicUsize,
 ) -> Vec<Outcome> {
-    let view = match fs.begin(&Arc::default()) {
+    let stop = Arc::default();
+    let view = fs.prepare(Need::Changes, &stop);
+    let view = match view.and_then(|()| fs.begin(&stop)) {
         Ok(None) => return apply_in(fs, changes, done),
         Ok(Some(view)) => view,
         Err(error) => return vec![Err(error.into()); changes.len()],

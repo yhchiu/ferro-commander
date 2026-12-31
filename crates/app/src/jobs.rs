@@ -4,7 +4,7 @@ use crate::{archives, fetched::Fetched, format, programs::Registered, tab::Tab};
 use egui::Context;
 use ferro_core::{
     Location,
-    jobs::{Action, Job, Problem, Queue, Snapshot},
+    jobs::{Action, Job, Patience, Problem, Queue, Snapshot},
 };
 use ferro_vfs::VPath;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
@@ -110,10 +110,39 @@ impl Jobs {
     }
 
     pub fn start(&mut self, action: Action, then: Then, context: &Context) {
+        self.start_with(action, then, None, context);
+    }
+
+    /// Adds files to an archive. All of it is written again for that, so this adds them to
+    /// another job that does the same if there is one, and waits for so long whether there
+    /// are more.
+    pub fn add(&mut self, action: Action, to: &Location, time: Duration, context: &Context) {
+        let mut others = Vec::new();
+        for running in self.list.iter_mut().filter(|it| it.end.is_none()) {
+            if matches!(running.then, Then::Nothing) && running.job.add(&action) {
+                return;
+            }
+            let touched = running.job.action.touched();
+            if touched.iter().any(|place| Arc::ptr_eq(&place.fs, &to.fs)) {
+                others.push(running.job.watch());
+            }
+        }
+        let is_ready = Box::new(move || others.iter().all(|is_over| is_over()));
+        let patience = Some(Patience { time, is_ready });
+        self.start_with(action, Then::Nothing, patience, context);
+    }
+
+    fn start_with(
+        &mut self,
+        action: Action,
+        then: Then,
+        patience: Option<Patience>,
+        context: &Context,
+    ) {
         self.last_id += 1;
         let other = context.clone();
         let notify = move || other.request_repaint();
-        let job = Job::start_after(action, &self.queue, notify, |action| {
+        let job = Job::start_after(action, &self.queue, notify, patience, |action| {
             archives::let_go(|file| action.takes_away(file));
         });
         self.list.push(Running {

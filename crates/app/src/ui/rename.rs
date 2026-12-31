@@ -32,7 +32,7 @@ use ferro_core::{
     sort::natural,
 };
 use ferro_memory::Doing;
-use ferro_vfs::{Entry, VPath};
+use ferro_vfs::{Entry, ErrorKind, VPath};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -227,6 +227,16 @@ impl RenamePage {
         let Some(Work { names, kind, .. }) = self.work.take() else {
             return;
         };
+        let outcomes = result.unwrap_or_default();
+        let is_refused = |outcome: &rename::Outcome| {
+            let failure = outcome.as_ref().err();
+            failure.is_some_and(|failure| failure.error.kind == ErrorKind::Cancelled)
+        };
+        if !outcomes.is_empty() && outcomes.iter().all(is_refused) {
+            // The user does not want to change the archive that all of them are in.
+            self.is_new = true;
+            return;
+        }
         let last = self.report.take().filter(|_| kind == Kind::Retry);
         let mut report = last.unwrap_or_else(|| Report {
             changes: HashMap::new(),
@@ -235,7 +245,7 @@ impl RenamePage {
         });
         let mut before = Vec::new();
         let mut moves = Vec::new();
-        for ((index, new), outcome) in names.into_iter().zip(result.unwrap_or_default()) {
+        for ((index, new), outcome) in names.into_iter().zip(outcomes) {
             let (dir, entry) = &mut self.items[index];
             let change = report.changes.entry(index).or_insert_with(|| Change {
                 old: entry.name.clone(),

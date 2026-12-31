@@ -124,6 +124,11 @@ impl OpenedFile {
         self.0.state().request.values.clone()
     }
 
+    /// How many bytes the file has, as far as this is known.
+    pub fn size(&self) -> Option<u64> {
+        self.0.state().version.map(|(size, _)| size)
+    }
+
     /// Whether somebody is about to change what is in the file. Nobody else can do that
     /// meanwhile, as long as this exists.
     pub fn is_changing(&self) -> bool {

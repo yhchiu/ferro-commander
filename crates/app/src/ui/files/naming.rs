@@ -13,7 +13,7 @@ use crate::{
 use egui::{Area, Context, Frame, Id, Key, Margin, Modifiers, Order, Rect, TextEdit, Ui};
 use egui::{WidgetInfo, WidgetType};
 use ferro_core::{Location, rename};
-use ferro_vfs::VfsError;
+use ferro_vfs::{ErrorKind, VfsError};
 
 /// A name that is being changed.
 pub struct Naming {
@@ -98,7 +98,9 @@ impl Naming {
                 Some(Act::Renamed(self.folder.clone(), moves))
             }
             Err(error) => {
-                self.error = Some(error);
+                // The user does not want to change the archive that it is in.
+                let is_refused = error.kind == ErrorKind::Cancelled;
+                self.error = (!is_refused).then_some(error);
                 self.is_new = true;
                 None
             }

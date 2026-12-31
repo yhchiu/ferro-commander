@@ -143,6 +143,9 @@ texts! {
     copy_first_title: "Copy the archive to this computer?", "要把壓縮檔複製到這台電腦嗎？";
     copy_first_text: "To open “{0}”, {1} have to be copied to this computer first. The copy goes to {2}, where {3} are free, and is removed when the archive is closed.", "開啟「{0}」之前，必須先把 {1} 複製到這台電腦。複本會放在 {2}（可用空間 {3}），關閉壓縮檔後就會刪除。";
     copy_and_open: "Copy and open", "複製並開啟";
+    change_first_title: "Change the archive on the server?", "要修改伺服器上的壓縮檔嗎？";
+    change_first_text: "“{0}” has {1}. To change anything in it, all of it has to be read and written again, which moves {2} over the network.", "「{0}」的大小是 {1}。只要修改其中的內容，就必須重新讀取並寫入整個檔案，網路傳輸量共 {2}。";
+    change_archive: "Change it", "修改";
     never_ask_again: "Do not ask again until the program ends", "程式結束前不再詢問";
     fetch_and_show: "Download {0} and show it", "下載 {0} 並顯示";
     empty_folder: "This folder is empty", "這個資料夾是空的";
@@ -404,6 +407,7 @@ texts! {
     changing: "Changing the attributes of {0}", "正在變更{0}的屬性";
     changed: "Changed the attributes of {0}", "已變更{0}的屬性";
     queued: "Waiting for other work", "等待其他工作";
+    gathering: "Waiting for more files", "等待是否還有其他檔案";
     scanning: "Counting files", "計算檔案數量";
     verifying: "Verifying", "驗證中";
     finishing: "Writing to the device", "寫入裝置中";
@@ -846,7 +850,7 @@ texts! {
     temporary_place: "Now in {0}", "目前放在 {0}";
     temporary_other: "The folder above cannot be used. Temporary files go to {0}", "無法使用上方的資料夾，暫存檔會放在 {0}";
     temporary_memory: "This folder is in memory, so they get at most a quarter of what is free there.", "這個資料夾位於記憶體中，因此最多使用其可用空間的四分之一。";
-    ask_before_copying: "Ask before archives are copied that are larger than", "複製大型壓縮檔前先詢問，大小超過";
+    ask_before_copying: "Ask before archives are copied, or changed on servers, that are larger than", "複製或修改伺服器上的大型壓縮檔前先詢問，大小超過";
     copying_note: "Some archives on servers, and most of those in other archives, can only be opened after they were copied to this computer.", "有些伺服器上的壓縮檔，以及大部分放在其他壓縮檔裡的壓縮檔，必須先複製到這台電腦才能開啟。";
     temporary_limit: "Never more than", "最多使用";
     temporary_change: "Settings for temporary files", "暫存檔設定";

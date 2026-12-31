@@ -4,7 +4,10 @@ use common::{Archive, Packed, Remote, Tree, run, wait_until};
 use ferro_core::{Location, jobs::*};
 use ferro_vfs::*;
 use std::{
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -597,6 +600,112 @@ fn changes_within_an_archive_belong_together() {
     run(Action::Delete { fs, items }, &answers);
     assert_eq!(syncs(&archive), 3);
     archive.content.expect("dir/a=A");
+}
+
+#[test]
+fn nothing_happens_to_an_archive_that_shall_not_change() {
+    const CONTENT: &str = "dir/a=A\nb=B";
+    let mut archive = archive(CONTENT);
+    let top = archive.at("/");
+    let (source, target) = (Tree::new("n=N"), Tree::new(""));
+    archive.is_refused = true;
+    let refused = archive.at("/");
+    let items = vec![VPath::new("/b")];
+    let inside = Location::new(refused.fs.clone(), VPath::new("/new"));
+    let actions = [
+        Action::Copy(transfer(source.local(), &["n"], refused.clone())),
+        Action::Move(transfer(source.local(), &["n"], refused.clone())),
+        // Asked before the files are copied, not when they are deleted in the archive.
+        Action::Move(transfer(refused.clone(), &["dir", "b"], target.local())),
+        Action::Move(transfer(refused.clone(), &["b"], inside)),
+        Action::Delete {
+            fs: refused.fs.clone(),
+            items: items.clone(),
+        },
+    ];
+    for (index, action) in actions.into_iter().enumerate() {
+        let job = Job::start(action, &Queue::new(1), || {});
+        let end = wait_until(&job, |s| s.state.is_over());
+        assert_eq!(end.state, State::Cancelled, "{index}");
+        assert!(end.question.is_none(), "{index}");
+        assert_eq!(archive.asked.load(Ordering::Relaxed), index as u64 + 1);
+        archive.content.expect(CONTENT);
+        source.expect("n=N");
+        target.expect("");
+    }
+    // Reading is not a change.
+    run(Action::Copy(transfer(refused, &["b"], target.local())), &[]);
+    target.expect("b=B");
+    assert_eq!(archive.asked.load(Ordering::Relaxed), 5);
+
+    // One question is enough, also when the archive is written again after a problem.
+    archive.failures.lock().unwrap().push(ErrorKind::NoSpace);
+    run(Action::Delete { fs: top.fs, items }, &[Answer::Retry]);
+    archive.content.expect("dir/a=A");
+    assert_eq!(archive.asked.load(Ordering::Relaxed), 6);
+}
+
+fn patience(time: u64, is_ready: &Arc<AtomicBool>) -> Option<Patience> {
+    let is_ready = is_ready.clone();
+    Some(Patience {
+        time: Duration::from_millis(time),
+        is_ready: Box::new(move || is_ready.load(Ordering::Relaxed)),
+    })
+}
+
+#[test]
+fn files_that_come_later_go_into_an_archive_at_once() {
+    let archive = archive("a=old");
+    let top = archive.at("/");
+    let (first, second) = (Tree::new("a=A\nb=B"), Tree::new("a=other\nc=C"));
+    let copy = |tree: &Tree, name: &str, to: &Location| {
+        Action::Copy(transfer(tree.local(), &[name], to.clone()))
+    };
+    let is_ready = Arc::<AtomicBool>::default();
+    let start = |patience| {
+        let action = copy(&first, "a", &top);
+        Job::start_after(action, &Queue::new(1), || {}, patience, |_| ())
+    };
+    let mut job = start(patience(50, &is_ready));
+    let inside = Location::new(top.fs.clone(), VPath::new("/dir"));
+    let elsewhere = first.local();
+    let more = [
+        (copy(&first, "b", &top), true),
+        // The same file again is not a second one.
+        (copy(&first, "b", &top), true),
+        (copy(&first, "b", &inside), false),
+        (copy(&second, "c", &elsewhere), false),
+        (
+            Action::Move(transfer(first.local(), &["b"], top.clone())),
+            false,
+        ),
+    ];
+    for (index, (action, is_added)) in more.into_iter().enumerate() {
+        assert_eq!(job.add(&action), is_added, "{index}");
+    }
+    // Something else changes the archive for longer than that.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!job.snapshot().state.is_over());
+    assert_eq!(syncs(&archive), 0);
+    is_ready.store(true, Ordering::Relaxed);
+    wait_until(&job, |s| s.question.is_some());
+    // It is too late now.
+    assert!(!job.add(&copy(&second, "c", &top)));
+    job.answer(Answer::Overwrite);
+    let end = wait_until(&job, |s| s.state.is_over());
+    assert_eq!(end.state, State::Finished);
+    assert_eq!(end.progress.items_done, 2);
+    archive.content.expect("a=A\nb=B");
+    assert_eq!(syncs(&archive), 1);
+    assert_eq!(archive.asked.load(Ordering::Relaxed), 1);
+
+    // Nobody has to wait for the end of the time.
+    let mut job = start(patience(60_000, &is_ready));
+    wait_until(&job, |s| s.state == State::Gathering);
+    job.cancel();
+    wait_until(&job, |s| s.state == State::Cancelled);
+    assert!(!job.add(&copy(&first, "b", &top)));
+    assert_eq!(syncs(&archive), 1);
 }
 
 #[test]

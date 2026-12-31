@@ -39,7 +39,7 @@ pub struct Transfer {
 }
 
 /// How the user wants files to be copied.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CopyOptions {
     /// Asks how to replace a file if the new one has more bytes than this.
     pub ask_above: Option<u64>,
@@ -219,7 +219,43 @@ impl Proof {
     }
 }
 
+impl Transfer {
+    /// Whether the items keep their names.
+    fn keeps_names(&self) -> bool {
+        let is_same = |name: &String| self.items.first().and_then(VPath::name) == Some(name);
+        self.items.len() != 1 || self.new_name.as_ref().is_none_or(is_same)
+    }
+
+    /// Takes over the items of another one if everything else is the same.
+    fn add(&mut self, more: &Self) -> bool {
+        let is_similar = same_fs(&self.from, &more.from)
+            && self.to == more.to
+            && self.options == more.options
+            && self.keeps_names()
+            && more.keeps_names();
+        if is_similar {
+            self.new_name = None;
+            let is_new = |item: &&VPath| !self.items.contains(item);
+            let new: Vec<_> = more.items.iter().filter(is_new).cloned().collect();
+            self.items.extend(new);
+        }
+        is_similar
+    }
+}
+
 impl Action {
+    /// Adds what another action puts into the same archive. Returns whether that is possible.
+    /// All of an archive is written again, however many files are added.
+    fn add(&mut self, more: &Self) -> bool {
+        match (self, more) {
+            (Action::Copy(transfer), Action::Copy(more))
+            | (Action::Move(transfer), Action::Move(more)) => {
+                transfer.to.file().is_some() && transfer.add(more)
+            }
+            _ => false,
+        }
+    }
+
     /// Folders whose contents this action changes.
     pub fn touched(&self) -> Vec<Location> {
         let parents = |fs: &Arc<dyn Vfs>, items: &[VPath]| {
@@ -357,6 +393,8 @@ fn changed_by(plan: &Plan, side: Side) -> Vec<Location> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
+    /// More may belong to this, see [`Patience`].
+    Gathering,
     /// Other jobs have to end first.
     Queued,
     /// Finding out how much there is to do.
@@ -555,6 +593,8 @@ struct Status {
 }
 
 struct Shared {
+    /// What to do, until that begins.
+    action: Mutex<Waiting>,
     status: Mutex<Status>,
     changed: Condvar,
     /// The same as `cancelled`, for others.
@@ -563,7 +603,48 @@ struct Shared {
     notify: Box<dyn Fn() + Send + Sync>,
 }
 
+struct Waiting {
+    action: Option<Action>,
+    /// When the last part of it came.
+    since: Instant,
+}
+
+/// What a job waits for before it begins, so that more can be added with [`Job::add`].
+pub struct Patience {
+    /// How long to wait after each part.
+    pub time: Duration,
+    /// Whether nothing else is in the way.
+    pub is_ready: Box<dyn Fn() -> bool + Send>,
+}
+
 impl Shared {
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.action.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until nothing more is added. Returns whether to go on then.
+    fn gather(&self, patience: &Patience) -> bool {
+        // Being cancelled is noticed after this time at the latest.
+        const LOOKING: Duration = Duration::from_millis(100);
+        self.update(|status| status.state = State::Gathering);
+        loop {
+            if self.lock().cancelled {
+                return false;
+            }
+            let left = patience.time.checked_sub(self.waiting().since.elapsed());
+            let left = left.filter(|left| !left.is_zero());
+            if left.is_none() && (patience.is_ready)() {
+                break;
+            }
+            if left.is_none() {
+                self.lock().state = State::Queued;
+            }
+            std::thread::sleep(left.unwrap_or(LOOKING).min(LOOKING));
+        }
+        self.update(|status| status.state = State::Queued);
+        true
+    }
+
     fn lock(&self) -> MutexGuard<'_, Status> {
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -651,17 +732,22 @@ impl Job {
         queue: &Arc<Queue>,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Job {
-        Self::start_after(action, queue, notify, |_| ())
+        Self::start_after(action, queue, notify, None, |_| ())
     }
 
-    /// Does something else right before the work begins.
+    /// Does something else right before the work begins, and may wait before that.
     pub fn start_after(
         action: Action,
         queue: &Arc<Queue>,
         notify: impl Fn() + Send + Sync + 'static,
+        patience: Option<Patience>,
         before: impl FnOnce(&Action) + Send + 'static,
     ) -> Job {
         let shared = Arc::new(Shared {
+            action: Mutex::new(Waiting {
+                action: Some(action.clone()),
+                since: Instant::now(),
+            }),
             status: Mutex::new(Status {
                 state: State::Queued,
                 paused: false,
@@ -677,7 +763,7 @@ impl Job {
             notify: Box::new(notify),
         });
         let job = Job {
-            action: action.clone(),
+            action,
             started: Instant::now(),
             shared: shared.clone(),
         };
@@ -691,10 +777,14 @@ impl Job {
                     state: State::Cancelled,
                     shared: &shared,
                 };
-                let turn = queue.enter(|| shared.lock().cancelled);
-                if turn.is_none() {
+                if patience.is_some_and(|patience| !shared.gather(&patience)) {
                     return;
                 }
+                let turn = queue.enter(|| shared.lock().cancelled);
+                let action = shared.waiting().action.take();
+                let (Some(_turn), Some(action)) = (turn, action) else {
+                    return;
+                };
                 let _busy = doing(Doing::Files);
                 before(&action);
                 if run::run(&action, &shared).is_ok() {
@@ -703,6 +793,29 @@ impl Job {
             })
             .expect("the system can start threads");
         job
+    }
+
+    /// Tells whether it is over, also when somebody else has the job.
+    pub fn watch(&self) -> impl Fn() -> bool + Send + 'static {
+        let shared = self.shared.clone();
+        move || shared.lock().state.is_over()
+    }
+
+    /// Adds what another action puts into the same archive, if this has not begun yet.
+    /// Returns whether that was possible.
+    pub fn add(&mut self, more: &Action) -> bool {
+        let mut waiting = self.shared.waiting();
+        let is_added = !self.shared.lock().cancelled
+            && waiting
+                .action
+                .as_mut()
+                .is_some_and(|action| action.add(more));
+        if is_added {
+            waiting.since = Instant::now();
+            drop(waiting);
+            self.action.add(more);
+        }
+        is_added
     }
 
     pub fn snapshot(&self) -> Snapshot {
