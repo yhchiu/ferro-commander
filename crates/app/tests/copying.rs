@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, SHIFT, Window, tar, zip, zip_with};
+use common::{ALT, CTRL, SHIFT, Window, tar, tar_gz, zip, zip_with};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
@@ -14,7 +14,7 @@ use ferro_vfs::{
 };
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     path::Path,
     process::Command,
     sync::{
@@ -544,13 +544,6 @@ fn a_damaged_archive_in_another_one_is_noticed() {
         enter(&mut window, "outer.tar");
         assert_eq!(complaint(&mut window), alone);
     }
-}
-
-/// A packed archive in which every file needs all that comes before it.
-fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    packed.write_all(&tar(files)).unwrap();
-    packed.finish().unwrap()
 }
 
 const SLOW: &str = "Going back takes long, because temporary files may take at most 20.0 MB";

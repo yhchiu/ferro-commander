@@ -41,7 +41,7 @@ impl ByteView {
         let repaint = context.clone();
         let notify = move || repaint.request_repaint();
         Self {
-            blocks: Pair::of(|side| Blocks::new(places[side].clone())),
+            blocks: Pair::of(|side| Blocks::new(places[side].clone(), &files[side].entry)),
             search: Some(Search::start(places, sizes, notify)),
             runs: Runs::default(),
             rows: Scroll::default(),

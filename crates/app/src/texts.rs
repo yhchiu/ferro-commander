@@ -502,6 +502,7 @@ texts! {
     not_found: "Not found", "找不到";
     lines: "{0} lines", "{0} 行";
     counting_lines: "counting lines: {0} %", "計算行數：{0} %";
+    unpacking: "unpacking: {0} %", "解壓縮中：{0} %";
     at_percent: "at {0} %", "位於 {0} %";
     only_start: "only the first {0} MB are shown as text", "以文字顯示時只包含前 {0} MB";
     not_editable: "This is not a text, or it is larger than {0} MB.", "這不是文字檔，或是大於 {0} MB。";

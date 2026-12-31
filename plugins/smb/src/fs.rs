@@ -11,6 +11,8 @@ use std::{
 
 /// Bytes to ask for at once when reading from the middle of a file.
 const BLOCK: u64 = 1 << 20;
+/// Whoever begins in the middle of a file often needs no more than this.
+const FIRST_BLOCK: u64 = 64 << 10;
 
 /// The shares of a server. The first folder of every path is a share.
 pub struct SmbFs {
@@ -157,7 +159,11 @@ impl Vfs for SmbFs {
                     Source::Whole(Box::new(client.open_file_download(tree, path).await?))
                 } else {
                     let reader = Box::new(client.open_file_reader(tree, path).await?);
-                    Source::Part { reader, offset }
+                    Source::Part {
+                        reader,
+                        offset,
+                        size: FIRST_BLOCK,
+                    }
                 })
             })?;
         Ok(Box::new(Reader {
@@ -277,6 +283,8 @@ enum Source {
     Part {
         reader: Box<FileReader>,
         offset: u64,
+        /// How much to ask for the next time.
+        size: u64,
     },
 }
 
@@ -297,9 +305,14 @@ impl Read for Reader {
                 Some(Source::Whole(download)) => self
                     .session
                     .wait(async { download.next_chunk().await.transpose() })?,
-                Some(Source::Part { reader, offset }) => {
-                    let block = self.session.wait(reader.read_at(*offset, BLOCK))?;
+                Some(Source::Part {
+                    reader,
+                    offset,
+                    size,
+                }) => {
+                    let block = self.session.wait(reader.read_at(*offset, *size))?;
                     *offset += block.len() as u64;
+                    *size = (*size * 2).min(BLOCK);
                     Some(block).filter(|block| !block.is_empty())
                 }
             };

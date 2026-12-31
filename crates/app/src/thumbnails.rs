@@ -364,23 +364,19 @@ fn make(job: &Job, store: &Store, stop: &AtomicBool) -> Result<Option<ColorImage
 
 /// Reads a file, unless it is stopped or not as long as expected.
 fn read(file: &Location, size: u64, stop: &AtomicBool) -> Result<Option<Vec<u8>>, Stopped> {
-    const BLOCK: u64 = 256 << 10;
-    let Ok(mut stream) = file.fs.open_read(&file.path, 0) else {
+    let stop = || stop.load(Ordering::Relaxed);
+    if stop() {
+        return Err(Stopped);
+    }
+    let Ok(stream) = file.read_until(0, &stop) else {
         return Ok(None);
     };
     let mut data = Vec::new();
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            return Err(Stopped);
-        }
-        match stream.by_ref().take(BLOCK).read_to_end(&mut data) {
-            Ok(0) => break,
-            Ok(_) if data.len() as u64 > size => return Ok(None),
-            Ok(_) => {}
-            Err(_) => return Ok(None),
-        }
+    match stream.take(size + 1).read_to_end(&mut data) {
+        Ok(_) => Ok((data.len() as u64 == size).then_some(data)),
+        Err(_) if stop() => Err(Stopped),
+        Err(_) => Ok(None),
     }
-    Ok((data.len() as u64 == size).then_some(data))
 }
 
 #[cfg(test)]

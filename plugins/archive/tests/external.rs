@@ -457,29 +457,6 @@ fn what_is_left_of_an_archive_can_be_read() {
 
 #[test]
 #[ignore = "needs programs"]
-fn archives_elsewhere_are_copied_as_long_as_they_are_open() {
-    let ours = || {
-        let there = std::fs::read_dir(std::env::temp_dir()).unwrap();
-        let names = there.map(|entry| entry.unwrap().file_name().into_string().unwrap());
-        let ours = names.filter(|name| name.starts_with("ferro-archive"));
-        ours.collect::<std::collections::BTreeSet<_>>()
-    };
-    let before = ours();
-    for name in ["rar5-parts.part2.rar", "rar4-volumes.rar", "rar5-solid.rar"] {
-        let fs = open_in(Arc::new(Remote), &samples().join(name), &Nobody).unwrap();
-        check(&fs, &files(), name);
-        let copies: Vec<_> = ours().difference(&before).cloned().collect();
-        let [copy] = &copies[..] else {
-            panic!("{copies:?}");
-        };
-        let copy = std::env::temp_dir().join(copy);
-        drop(fs);
-        assert!(!copy.exists(), "{name}");
-    }
-}
-
-#[test]
-#[ignore = "needs programs"]
 fn programs_that_unpack_themselves_can_be_opened() {
     let folder = tempfile::tempdir().unwrap();
     for name in ["rar4.rar", "rar5-solid.rar"] {

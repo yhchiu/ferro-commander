@@ -1,9 +1,6 @@
 //! Looks for bytes in a file of any size.
 
-use crate::{
-    Location, pattern,
-    streams::{read_full, unless},
-};
+use crate::{Location, pattern, streams::read_full};
 use encoding_rs::{BIG5, Encoding, GBK, SHIFT_JIS};
 use ferro_vfs::{ErrorKind, Result};
 use regex::bytes::{Regex, RegexBuilder};
@@ -125,12 +122,12 @@ impl Wanted {
         // Where the bytes begin that are in memory
         let mut start = part.start.saturating_sub(CONTEXT as u64);
         let mut from = (part.start - start) as usize;
-        let mut stream = place.fs.open_read(&place.path, start)?;
+        let mut stream = place.read_until(start, stop)?;
         let mut block = vec![0; 256 << 10];
         let mut data: Vec<u8> = Vec::new();
         let mut last = None;
         while !stop() {
-            let count = match read_full(&mut stream, &mut block, &mut unless(stop)) {
+            let count = match read_full(&mut stream, &mut block, &mut || Ok(())) {
                 Err(error) if error.kind == ErrorKind::Cancelled && stop() => break,
                 count => count?,
             };

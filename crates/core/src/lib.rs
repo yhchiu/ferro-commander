@@ -26,4 +26,5 @@ pub mod trash;
 mod walk;
 
 pub use location::Location;
+pub use streams::Reading;
 pub use walk::walk;

@@ -1,7 +1,7 @@
 //! A text that is too long to be in memory as a whole.
 
 use super::{
-    rows::{Drawn, Frame, Row, add, columns, draw},
+    rows::{Drawn, Frame, Row, add, columns, draw, waiting},
     select::{Selection, Text},
 };
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
 use egui::{Context, Response, Ui, text::LayoutJob};
 use encoding_rs::Encoding;
 use ferro_core::Location;
-use ferro_vfs::{Result, VfsError};
+use ferro_vfs::{Entry, Result, VfsError};
 use std::{ops::Range, time::Duration};
 
 /// Where to go as soon as it is known what is there.
@@ -51,6 +51,8 @@ impl Row for Placed<'_> {
 pub struct Long {
     text: LongText,
     blocks: Blocks,
+    /// Whether reading can begin at any place. If not, the end is far away.
+    can_jump: bool,
     /// Where the row at the top begins.
     top: u64,
     /// Scrolling less than a row.
@@ -58,7 +60,8 @@ pub struct Long {
     goal: Option<Goal>,
     /// How many rows to go from there.
     steps: i64,
-    /// The largest value for the top, for a number of rows and a width of the window.
+    /// The largest value for the top, for a number of rows and a width of the window, if
+    /// anybody has looked for it.
     last: Option<((usize, usize), u64)>,
     /// What is on the screen.
     rows: Vec<LongRow>,
@@ -72,9 +75,14 @@ pub struct Long {
 }
 
 impl Long {
-    pub fn new(place: Location, text: LongText) -> Self {
+    /// `start` is what was read already.
+    pub fn new(place: Location, entry: &Entry, text: LongText, start: &[u8]) -> Self {
+        let can_jump = place.can_jump(entry);
+        let mut blocks = Blocks::new(place, entry);
+        blocks.insert_start(start);
         Self {
-            blocks: Blocks::new(place),
+            blocks,
+            can_jump,
             top: text.start,
             text,
             rest: 0.0,
@@ -99,7 +107,7 @@ impl Long {
         let part = self.selection.range();
         let length = part.end - part.start;
         if length <= BLOCK
-            && let Some(data) = self.blocks.get(part.start, length as usize, context)
+            && let Ok(data) = self.blocks.find(part.start, length as usize)
             && data.len() as u64 == length
         {
             return Text::Here(self.text.decode(&data).into_owned());
@@ -127,6 +135,11 @@ impl Long {
 
     pub fn is_loading(&self) -> bool {
         self.blocks.is_loading() || self.goal.is_some() || self.jump.is_some()
+    }
+
+    /// How far the way to what the user wants to see is done, if it is a long one.
+    pub fn percent(&self) -> Option<u8> {
+        self.blocks.percent()
     }
 
     pub fn is_counting(&self) -> bool {
@@ -225,6 +238,10 @@ impl Long {
 
     pub fn facts(&self) -> Vec<String> {
         let mut facts = Vec::new();
+        // As long as there are no rows, it is in their place.
+        if let Some(percent) = self.percent().filter(|_| !self.rows.is_empty()) {
+            facts.push(fill(t().unpacking, &[&percent]));
+        }
         let size = self.text.size.max(1);
         if let Some(counting) = &self.counting {
             match counting.counts.total() {
@@ -244,20 +261,38 @@ impl Long {
         facts
     }
 
+    /// Finds out how far the user can scroll, unless this is known, or the end is too far away
+    /// from `place` to look for it. Returns whether it is not yet known because of the former.
+    fn look_for_end(&mut self, place: u64, frame: &Frame, context: &Context) -> bool {
+        let form = (frame.visible, frame.columns);
+        self.last.take_if(|(known, _)| *known != form);
+        let Self { text, blocks, .. } = self;
+        if self.last.is_some() || !(self.can_jump || place + BLOCK >= text.size) {
+            return false;
+        }
+        let read = &mut |from, count| blocks.get(from, count, context);
+        let first = text.before(text.size, frame.visible, read);
+        let rows = first.and_then(|first| text.rows(first, frame.visible + 1, read));
+        if let Some(rows) = rows {
+            let texts = rows.iter().rev().map(|row| &*row.text);
+            let last = frame.last_top(texts, rows.len());
+            self.last = Some((form, rows[last].start));
+        }
+        self.last.is_none()
+    }
+
     /// Moves to where the user wants to be, as far as it is known where this is.
     fn settle(&mut self, frame: &Frame, context: &Context) {
-        let form = (frame.visible, frame.columns);
+        let place = match self.goal {
+            Some(Goal::At(place) | Goal::Around(place)) => place,
+            None => self.top,
+        };
+        if self.look_for_end(place, frame, context) && !self.can_jump {
+            // It is on the way to the place, or not far behind it.
+            return;
+        }
         let Self { text, blocks, .. } = self;
         let read = &mut |from, count| blocks.get(from, count, context);
-        if self.last.is_none_or(|(known, _)| known != form) {
-            let first = text.before(text.size, frame.visible, read);
-            let rows = first.and_then(|first| text.rows(first, frame.visible + 1, read));
-            if let Some(rows) = rows {
-                let texts = rows.iter().rev().map(|row| &*row.text);
-                let last = frame.last_top(texts, rows.len());
-                self.last = Some((form, rows[last].start));
-            }
-        }
         if let Some(goal) = self.goal {
             let top = match goal {
                 Goal::At(place) => text.row_at(place, read),
@@ -281,9 +316,15 @@ impl Long {
                 (self.top, self.steps) = (top, 0);
             }
         }
+        // Those steps can lead there as well.
+        if self.look_for_end(self.top, frame, context) && !self.can_jump {
+            return;
+        }
         if let Some((_, last)) = self.last {
             self.top = self.top.min(last);
         }
+        let Self { text, blocks, .. } = self;
+        let read = &mut |from, count| blocks.get(from, count, context);
         if let Some(rows) = text.rows(self.top, frame.visible + 2, read) {
             self.rows = rows;
         }
@@ -316,7 +357,7 @@ impl Long {
         }
         self.settle(&frame, ui.ctx());
         if self.rows.is_empty() {
-            ui.put(area, egui::Spinner::new());
+            waiting(ui, area, self.percent());
             return None;
         }
         if let Some(place) = self.selection.line() {

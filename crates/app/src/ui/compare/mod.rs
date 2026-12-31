@@ -582,9 +582,12 @@ fn read(
         let place = &files[side].place;
         let is_forced = encodings[side].is_some();
         // Bytes that are no text are known early.
-        let go_on = |data: &[u8]| !wish.is_gone() && (is_forced || !is_binary(data));
+        let is_wanted = |data: &[u8]| is_forced || !is_binary(data);
+        let stop = || wish.is_gone();
         let result = place.fs.prepare(Need::Contents, wish.stop());
-        let result = result.and_then(|()| content::read_start(place, TEXT_LIMIT, go_on));
+        let result = result
+            .and_then(|()| place.read_until(0, &stop))
+            .and_then(|file| content::read_start(file, TEXT_LIMIT, is_wanted));
         match result {
             Ok((data, true)) if is_forced || !is_binary(&data) => contents[side] = data,
             Ok(_) => return Ok(None),

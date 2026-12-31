@@ -5,7 +5,11 @@
 //! unpacked for a third time. That file goes away if others need the room, and there is
 //! none if it does not fit.
 
-use crate::{error::unpacking_failed, idle::Idle};
+use crate::{
+    error::unpacking_failed,
+    idle::Idle,
+    skip::{self, PATIENCE},
+};
 use ferro_plugin::{
     temporary::{self, Spare, TemporaryFile},
     vfs::{ErrorKind, ReadStream, Result, VfsError},
@@ -13,7 +17,7 @@ use ferro_plugin::{
 use std::{
     io::{self, Cursor, Read, Seek, SeekFrom, Write},
     sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 /// Data up to this size stays in memory.
@@ -23,9 +27,7 @@ const REPEATED: u64 = 64 << 20;
 
 /// Data to go through for nothing rather than beginning at a better place.
 const SKIPPED: u64 = 4 << 20;
-/// After this time, whoever reads can decide whether to go on.
-const PATIENCE: Duration = Duration::from_millis(100);
-/// Data to unpack between two looks at the clock.
+/// Data to put into the file between two looks at the clock.
 const STEP: usize = 256 << 10;
 
 pub type Unpacker = Box<dyn Read + Send>;
@@ -45,6 +47,16 @@ pub struct Solid {
 struct Reached {
     unpacker: Unpacker,
     position: u64,
+    /// Nobody knows what comes after an error.
+    has_failed: bool,
+}
+
+impl Reached {
+    fn note<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
+        let is_failure = |error: &io::Error| error.kind() != io::ErrorKind::Interrupted;
+        self.has_failed |= result.as_ref().is_err_and(is_failure);
+        result
+    }
 }
 
 struct State {
@@ -167,6 +179,8 @@ impl Solid {
                 .take(|idle| idle.position <= start && is_near(idle));
             if reached.is_none() {
                 state.repeated += start.min(state.furthest).saturating_sub(entry);
+                // It may have the only connection to a server.
+                drop(self.idle.take(|_| true));
             }
             state.furthest = state.furthest.max(end.unwrap_or(u64::MAX));
             state.known = state.known.max(end.unwrap_or(start));
@@ -203,6 +217,7 @@ impl Solid {
         Ok(Reached {
             unpacker: (self.begin)(position)?,
             position,
+            has_failed: false,
         })
     }
 
@@ -221,10 +236,11 @@ impl Solid {
         };
         match fill(file, reached, position + 1) {
             Ok((reached, is_over)) => {
-                let there = reached.position.saturating_sub(position);
+                let come_to = reached.position;
+                let there = come_to.saturating_sub(position);
                 *unpacker = Some(reached);
                 if there == 0 && !is_over {
-                    return Err(io::ErrorKind::Interrupted.into());
+                    return Err(VfsError::interrupted(come_to, position + 1).into());
                 }
                 let len = data.len().min(there.try_into().unwrap_or(usize::MAX));
                 file.read_at(&mut data[..len], position).map(FromFile::Data)
@@ -320,22 +336,11 @@ impl Part {
     /// Goes through what comes before. This fails with [`io::ErrorKind::Interrupted`] if it
     /// takes long.
     fn skip(&mut self) -> io::Result<()> {
-        let Some(reached) = &mut self.reached else {
+        let Some(at) = &mut self.reached else {
             return Ok(());
         };
-        let start = Instant::now();
-        while reached.position < self.position {
-            if start.elapsed() >= PATIENCE {
-                return Err(io::ErrorKind::Interrupted.into());
-            }
-            let left = (self.position - reached.position).min(STEP as u64);
-            let mut before = reached.unpacker.by_ref().take(left);
-            match io::copy(&mut before, &mut io::sink())? {
-                0 => break,
-                count => reached.position += count,
-            }
-        }
-        Ok(())
+        let result = skip::go_to(&mut at.unpacker, &mut at.position, self.position);
+        at.note(result)
     }
 
     /// If something before could not be unpacked, there may be a way around it.
@@ -384,7 +389,7 @@ impl Read for Part {
             && reached.position == self.position
         {
             let read = reached.unpacker.read(&mut data[..len]);
-            let read = read.map_err(unpacking_failed)?;
+            let read = reached.note(read).map_err(unpacking_failed)?;
             reached.position += read as u64;
             count = Some(read);
         }
@@ -403,10 +408,9 @@ impl Read for Part {
 
 impl Drop for Part {
     fn drop(&mut self) {
-        // The next file usually comes right after this one.
-        if let Some(reached) = self.reached.take()
-            && Some(self.position) == self.end
-        {
+        // The next file usually comes right after this one, and whoever looks at a file goes
+        // on from here.
+        if let Some(reached) = self.reached.take_if(|reached| !reached.has_failed) {
             self.solid.idle.put(reached);
         }
     }
@@ -415,7 +419,10 @@ impl Drop for Part {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::{
+        sync::atomic::{AtomicU64, AtomicUsize, Ordering},
+        time::Duration,
+    };
 
     #[derive(Default)]
     struct Count {
@@ -477,6 +484,53 @@ mod tests {
     }
 
     #[test]
+    fn looking_at_a_file_goes_on_where_it_was() {
+        let (solid, count) = solid(80 * MB);
+        for i in 0..50 {
+            // The file goes on after that.
+            let mut stream = solid.read(70 * MB + i * 1000, Some(80 * MB)).unwrap();
+            let mut found = [0; 1000];
+            stream.read_exact(&mut found).unwrap();
+            assert_eq!(found[7], byte(70 * MB + i * 1000 + 7));
+        }
+        assert_eq!(count.started.load(Ordering::Relaxed), 1);
+        assert!(solid.last_use().is_none(), "nothing is kept in a file");
+    }
+
+    #[test]
+    fn nobody_goes_on_after_an_error() {
+        /// Has a part in the middle that cannot be read once.
+        struct Damaged(u64);
+        impl Read for Damaged {
+            fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+                self.0 += 1;
+                match self.0 {
+                    3 => Err(io::Error::other("damaged")),
+                    _ => Ok(data.len().min(100)),
+                }
+            }
+        }
+        let started = Arc::new(AtomicUsize::new(0));
+        let ours = started.clone();
+        let solid = Solid::new(
+            move || {
+                ours.fetch_add(1, Ordering::Relaxed);
+                Ok(Box::new(Damaged(0)) as Unpacker)
+            },
+            None,
+        );
+        for start in [0, 250] {
+            for round in 1..3 {
+                let mut stream = solid.read(start, Some(MB)).unwrap();
+                assert!(stream.read_to_end(&mut Vec::new()).is_err());
+                drop(stream);
+                let started = started.swap(0, Ordering::Relaxed);
+                assert_eq!(started, 1, "from {start}, {round}");
+            }
+        }
+    }
+
+    #[test]
     fn going_back_does_not_unpack_everything_again_and_again() {
         let (solid, count) = solid(80 * MB);
         for i in (0..80).rev() {
@@ -525,6 +579,8 @@ mod tests {
                 let start = Instant::now();
                 let error = hasty.read(&mut [0; 9]).unwrap_err();
                 assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+                let (done, all) = VfsError::progress_of(&error).unwrap();
+                assert!(0 < done && done < all && all <= 10 * MB + 1);
                 assert!(start.elapsed() < Duration::from_secs(5));
             }
             drop(hasty);

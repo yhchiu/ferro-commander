@@ -5,9 +5,10 @@ pub mod raw;
 
 use crate::{
     error::{explain, needs_password, unpacking_failed},
+    idle::Idle,
     names::Names,
     pack::Level,
-    password,
+    password, skip,
     source::{File, Source},
     tree::{Content, Item, Tree},
 };
@@ -17,7 +18,7 @@ use jiff::{civil, tz::TimeZone};
 use std::{
     io::{self, Read, Seek, SeekFrom},
     mem::ManuallyDrop,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, Weak},
 };
 use zip::{
     CompressionMethod, System, ZipArchive, ZipReadOptions,
@@ -116,6 +117,7 @@ fn read(file: File) -> Result<Zip> {
         comment: archive.comment().into(),
         file,
         last: Arc::default(),
+        idle: Arc::new(Idle::new()),
         entries: Arc::new(entries),
         choices: Choices {
             names: Names::Dos,
@@ -278,6 +280,8 @@ struct Zip {
     /// Where the data of the stored file begin that was read last. Whoever reads an archive
     /// in this one jumps to many places in it.
     last: Arc<Mutex<Option<(usize, u64)>>>,
+    /// Whoever looks at a file reads it in pieces.
+    idle: Arc<Idle<Left>>,
     choices: Choices,
     comment: Box<[u8]>,
     /// Where the list of files begins.
@@ -300,6 +304,12 @@ impl Zip {
         let data = entry.header_start().saturating_add(header);
         source.hold(data.saturating_add(entry.compressed_size()))?;
         Unzipping::new(&self.entries, index, source, password)
+    }
+
+    /// Does not keep the archive open until somebody reads it again.
+    fn close(&self) {
+        drop(self.idle.take(|_| true));
+        self.file.close();
     }
 
     fn link(&self, index: usize) -> Result<Vec<u8>> {
@@ -347,17 +357,71 @@ impl Zip {
         if let Some((_, data)) = known {
             return slice(data);
         }
-        let mut unzipping = self.unzip(number, self.choices.password.as_deref())?;
-        if offset > 0 {
-            let data = unzipping.file.data_start();
-            if let Some(data) = data.filter(|_| is_stored(entry)) {
-                drop(unzipping);
-                *last() = Some((number, data));
-                return slice(data);
-            }
-            io::copy(&mut unzipping.by_ref().take(offset), &mut io::sink()).map_err(explain)?;
+        // If it is of no use, this gives back the connection to a server that it has.
+        let left = self.idle.take(|_| true);
+        let left = left.filter(|left| left.number == number && left.position <= offset);
+        let (unzipping, position) = match left {
+            Some(left) => (left.unzipping, left.position),
+            None => (self.unzip(number, self.choices.password.as_deref())?, 0),
+        };
+        if is_stored(entry) {
+            let data = unzipping.file.data_start().filter(|_| offset > 0);
+            let Some(data) = data else {
+                return Ok(Box::new(skip::Reader::new(unzipping, position, offset)));
+            };
+            drop(unzipping);
+            *last() = Some((number, data));
+            return slice(data);
         }
-        Ok(Box::new(unzipping))
+        Ok(Box::new(Unpacked {
+            data: Some(skip::Reader::new(unzipping, position, offset)),
+            number,
+            size: entry.size(),
+            idle: Arc::downgrade(&self.idle),
+        }))
+    }
+}
+
+/// A file that somebody has stopped to read.
+struct Left {
+    unzipping: Unzipping,
+    number: usize,
+    position: u64,
+}
+
+/// The contents of a file. Whoever reads on where this ends does not have to begin again.
+struct Unpacked {
+    /// `None` after an error.
+    data: Option<skip::Reader<Unzipping>>,
+    number: usize,
+    size: u64,
+    idle: Weak<Idle<Left>>,
+}
+
+impl Read for Unpacked {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        let Some(stream) = &mut self.data else {
+            return Err(unpacking_failed(io::ErrorKind::InvalidData.into()));
+        };
+        let result = stream.read(data);
+        let is_failure = |error: &io::Error| error.kind() != io::ErrorKind::Interrupted;
+        if result.as_ref().is_err_and(is_failure) {
+            self.data = None;
+        }
+        result
+    }
+}
+
+impl Drop for Unpacked {
+    fn drop(&mut self) {
+        let data = self.data.take().filter(|data| data.position < self.size);
+        if let (Some(data), Some(idle)) = (data, self.idle.upgrade()) {
+            idle.put(Left {
+                position: data.position,
+                unzipping: data.data,
+                number: self.number,
+            });
+        }
     }
 }
 

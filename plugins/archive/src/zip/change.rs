@@ -330,7 +330,7 @@ impl Inner {
         let size = output.position() - start;
         output.write_all(&raw::ending(count, start, size, &zip.comment))?;
         // Some systems do not replace a file that is open.
-        zip.file.close();
+        zip.close();
         output.finish()
     }
 

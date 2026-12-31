@@ -12,7 +12,7 @@ use std::{
     future::Future,
     io::{self, Read},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{runtime::Runtime, task::JoinHandle, time::timeout};
 
@@ -20,6 +20,8 @@ use tokio::{runtime::Runtime, task::JoinHandle, time::timeout};
 const CONNECT: Duration = Duration::from_secs(10);
 /// How long a server may think about a request, or pause within an answer.
 pub const PATIENCE: Duration = Duration::from_secs(60);
+/// After this time, whoever reads can decide whether to go on.
+const TURN: Duration = Duration::from_millis(100);
 
 /// A client, and the threads that it works on.
 pub struct Http {
@@ -166,6 +168,8 @@ pub struct Reader {
     block: Bytes,
     /// Bytes that nobody asked for.
     skip: u64,
+    /// How many of them came already.
+    skipped: u64,
 }
 
 impl Reader {
@@ -177,6 +181,7 @@ impl Reader {
             response,
             block: Bytes::new(),
             skip,
+            skipped: 0,
         }
     }
 
@@ -191,13 +196,18 @@ impl Reader {
 
 impl Read for Reader {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        let start = Instant::now();
         while self.block.is_empty() {
+            if self.skipped < self.skip && start.elapsed() > TURN {
+                return Err(VfsError::interrupted(self.skipped, self.skip).into());
+            }
             if data.is_empty() || !self.fetch()? {
                 return Ok(0);
             }
-            let skipped = self.skip.min(self.block.len() as u64);
+            let left = self.skip - self.skipped;
+            let skipped = left.min(self.block.len() as u64);
             drop(self.block.split_to(skipped as usize));
-            self.skip -= skipped;
+            self.skipped += skipped;
         }
         let len = data.len().min(self.block.len());
         data[..len].copy_from_slice(&self.block.split_to(len));

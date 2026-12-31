@@ -69,6 +69,10 @@ pub struct VfsError {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortage: Option<Box<Shortage>>,
+    /// How many bytes were done out of how many when reading was
+    /// [interrupted](VfsError::INTERRUPTED).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<(u64, u64)>,
 }
 
 impl VfsError {
@@ -96,6 +100,20 @@ impl VfsError {
     /// [`io::ErrorKind::Interrupted`].
     pub const INTERRUPTED: &str = "interrupted";
 
+    /// Somebody wants a place in a packed file, and `done` of the `all` bytes before it are
+    /// unpacked. Reading again goes on from there.
+    pub fn interrupted(done: u64, all: u64) -> Self {
+        Self {
+            progress: Some((done, all)),
+            ..Self::other("reading takes long").with_detail(Self::INTERRUPTED)
+        }
+    }
+
+    /// See [`Self::progress`].
+    pub fn progress_of(error: &io::Error) -> Option<(u64, u64)> {
+        error.get_ref()?.downcast_ref::<Self>()?.progress
+    }
+
     const COPY_FIRST: &str = "copy_first:";
 
     /// A file has to be copied to this computer before anybody can use it, and nobody
@@ -119,6 +137,7 @@ impl VfsError {
             message: message.into(),
             detail: None,
             shortage: None,
+            progress: None,
         }
     }
 
@@ -207,7 +226,10 @@ impl From<io::Error> for VfsError {
 impl From<VfsError> for io::Error {
     fn from(error: VfsError) -> Self {
         if error.detail.as_deref() == Some(VfsError::INTERRUPTED) {
-            return io::ErrorKind::Interrupted.into();
+            return match error.progress {
+                Some(_) => io::Error::new(io::ErrorKind::Interrupted, error),
+                None => io::ErrorKind::Interrupted.into(),
+            };
         }
         let kind = match error.kind {
             ErrorKind::NotFound => io::ErrorKind::NotFound,
@@ -237,7 +259,20 @@ mod tests {
         // As it travels between the program and its plugins.
         let error = serde_json::to_string(&error).unwrap();
         let error: VfsError = serde_json::from_str(&error).unwrap();
-        assert_eq!(io::Error::from(error).kind(), io::ErrorKind::Interrupted);
+        let error = io::Error::from(error);
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(VfsError::progress_of(&error), None);
+    }
+
+    #[test]
+    fn whoever_reads_knows_how_far_it_is() {
+        let error = io::Error::from(VfsError::interrupted(3, 10));
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        let error = serde_json::to_string(&VfsError::from(error)).unwrap();
+        let error: VfsError = serde_json::from_str(&error).unwrap();
+        let error = io::Error::from(error);
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(VfsError::progress_of(&error), Some((3, 10)));
     }
 
     #[test]

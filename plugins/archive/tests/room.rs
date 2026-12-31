@@ -482,3 +482,28 @@ fn other_programs_need_a_copy_of_the_archive() {
     place.allow(Some(3 * MB));
     assert_full(place.open("a.wim", "", FileMode::Open), 3 * MB);
 }
+
+#[test]
+#[ignore = "needs programs"]
+fn archives_for_other_programs_are_copied_as_long_as_they_are_open() {
+    let place = Place::new();
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rar");
+    for sample in samples.read_dir().unwrap() {
+        let path = sample.unwrap().path();
+        let copy = place.archives.path().join(path.file_name().unwrap());
+        std::fs::copy(path, copy).unwrap();
+    }
+    let there = || {
+        let folder = place.room.folder().unwrap();
+        folder.read_dir().unwrap().count()
+    };
+    let before = there();
+    for name in ["rar5-parts.part2.rar", "rar4-volumes.rar", "rar5-solid.rar"] {
+        let archive = place.open(name, "rar", FileMode::Open).unwrap();
+        assert_eq!(read(&archive, "a.txt", 0), b"first\n", "{name}");
+        assert!(place.room.used() > 0 && there() > before, "{name}");
+        assert!(read(&archive, "sub/b [1].bin", 0) == noise(3000), "{name}");
+        drop(archive);
+        assert!(place.room.used() == 0 && there() == before, "{name}");
+    }
+}

@@ -23,6 +23,8 @@ use tokio::{
 
 /// Bytes to fetch before handing them out.
 const BLOCK: usize = 256 << 10;
+/// Whoever begins in the middle of a file often needs no more than this.
+const FIRST_BLOCK: usize = 64 << 10;
 
 /// The files of a server.
 pub struct SftpFs {
@@ -216,6 +218,7 @@ impl Vfs for SftpFs {
             session: self.session.clone(),
             live,
             file: Some(file),
+            size: if offset > 0 { FIRST_BLOCK } else { BLOCK },
             block: Vec::new(),
             used: 0,
         }))
@@ -378,6 +381,8 @@ struct Reader {
     live: Arc<Live>,
     /// `None` only while it is closed.
     file: Option<File>,
+    /// How much to ask for the next time.
+    size: usize,
     block: Vec<u8>,
     /// Bytes of `block` that were handed out.
     used: usize,
@@ -389,7 +394,8 @@ impl Read for Reader {
             && let Some(file) = &mut self.file
         {
             self.used = 0;
-            self.block.resize(BLOCK, 0);
+            self.block.resize(self.size, 0);
+            self.size = (self.size * 2).min(BLOCK);
             let result = self.session.wait(file.read(&mut self.block));
             self.block.truncate(*result.as_ref().unwrap_or(&0));
             result.map_err(|error| self.live.failure(error))?;

@@ -209,6 +209,8 @@ impl Source {
             *end == part.end && (*position..=position + SKIPPED).contains(&start)
         });
         if !is_there {
+            // Some servers allow only one at a time.
+            self.stream = None;
             let stream = self.fs.open_read(&part.path, start - part.start)?;
             self.stream = Some((part.end, start, stream));
         }

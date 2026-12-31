@@ -17,6 +17,8 @@ use tokio::time::timeout;
 const AT_ONCE: usize = 8;
 /// Bytes per request, if the server allows as many.
 const LARGEST: u32 = 1 << 20;
+/// Whoever begins in the middle of a file often needs no more than this.
+const FIRST: u32 = 64 << 10;
 
 /// A file that is closed on the server in the end.
 struct Open {
@@ -69,8 +71,9 @@ impl Drop for Open {
 pub struct Reader {
     open: Open,
     blocks: VecDeque<Bytes>,
-    /// How many blocks to ask for the next time.
+    /// How many blocks to ask for the next time, and how large they may be.
     at_once: usize,
+    largest: u32,
 }
 
 impl Reader {
@@ -80,6 +83,7 @@ impl Reader {
             blocks: VecDeque::new(),
             // Most files are small.
             at_once: 1,
+            largest: if offset > 0 { FIRST } else { LARGEST },
         }
     }
 
@@ -90,11 +94,15 @@ impl Reader {
             offset,
             ..
         } = &self.open;
-        let size = tree.get_max_read_size().clamp(1, LARGEST);
+        let size = tree.get_max_read_size().clamp(1, self.largest);
         let requests = (0..self.at_once as u64)
             .map(|index| tree.read(handle.clone(), offset + index * u64::from(size), size));
         let answers = self.open.session.wait(join_all(requests));
-        self.at_once = AT_ONCE;
+        // Somebody who only wants to see a little does not have to wait for more.
+        match self.largest < LARGEST {
+            true => self.largest = (self.largest * 4).min(LARGEST),
+            false => self.at_once = AT_ONCE,
+        }
         for answer in answers {
             let block = match answer {
                 Ok(block) => block,

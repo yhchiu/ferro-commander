@@ -1,6 +1,9 @@
 //! A file as bytes, of which only a part is in memory.
 
-use super::select::{Places, Selection, Text};
+use super::{
+    rows::waiting,
+    select::{Places, Selection, Text},
+};
 use crate::{
     background::Task,
     content::{BLOCK, Blocks, read_part},
@@ -9,7 +12,7 @@ use crate::{
 };
 use egui::{Color32, Context, Pos2, Rect, Response, Sense, Ui, pos2};
 use ferro_core::{Location, seek::Wanted};
-use ferro_vfs::{Result, VfsError};
+use ferro_vfs::{Entry, Result, VfsError};
 use std::ops::Range;
 
 /// The two sides of the screen. What is copied looks like the one where it was selected.
@@ -155,12 +158,12 @@ pub struct Bytes {
 }
 
 impl Bytes {
-    pub fn new(place: Location, size: u64) -> Self {
+    pub fn new(place: Location, entry: &Entry) -> Self {
         Self {
             width: 16,
-            blocks: Blocks::new(place.clone()),
+            blocks: Blocks::new(place.clone(), entry),
             place,
-            size,
+            size: entry.size,
             rows: Scroll::default(),
             found: None,
             seeking: None,
@@ -175,6 +178,17 @@ impl Bytes {
 
     pub fn is_loading(&self) -> bool {
         self.blocks.is_loading()
+    }
+
+    /// What was read by somebody else.
+    pub fn know(&mut self, start: &[u8], size: u64) {
+        self.blocks.insert_start(start);
+        self.size = size;
+    }
+
+    /// How far the way to what the user wants to see is done, if it is a long one.
+    pub fn percent(&self) -> Option<u8> {
+        self.blocks.percent()
     }
 
     pub fn poll(&mut self) {
@@ -253,7 +267,7 @@ impl Bytes {
         let (part, form, width) = (self.selection.range(), self.form, self.width);
         let (start, length) = (part.start, part.end - part.start);
         if length <= BLOCK
-            && let Some(data) = self.blocks.get(start, length as usize, context)
+            && let Ok(data) = self.blocks.find(start, length as usize)
             && data.len() as u64 == length
         {
             return Text::Here(form.text(&data, start, width));
@@ -281,7 +295,7 @@ impl Bytes {
         let start = self.rows.top * self.width;
         let left = self.size.saturating_sub(start).min(visible * width);
         let Some(data) = self.blocks.get(start, left as usize, ui.ctx()) else {
-            ui.put(area, egui::Spinner::new());
+            waiting(ui, area, self.percent());
             return None;
         };
         let mut grid = Grid {

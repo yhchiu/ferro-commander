@@ -7,7 +7,7 @@ use encoding_rs::{
     WINDOWS_1252,
 };
 use ferro_core::{
-    Location,
+    Location, Reading,
     encoding::{detect, is_binary},
 };
 use ferro_vfs::{
@@ -16,7 +16,12 @@ use ferro_vfs::{
 use std::{
     collections::HashMap,
     io::{self, Read, Write},
+    mem,
     ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering::Relaxed},
+    },
 };
 
 /// Encodings to choose from.
@@ -32,22 +37,22 @@ pub static ENCODINGS: &[&Encoding] = &[
     WINDOWS_1251,
 ];
 
-/// How much is read between two questions whether to go on.
-const PIECE: u64 = 256 << 10;
-
-/// Reads a file from the start, but not more than `limit` bytes. Also returns
-/// whether that was everything. Fails if `go_on` says no to what is there so far.
+/// Reads a file from the start, but not more than `limit` bytes. Also returns whether that
+/// was everything. Only the first [`BLOCK`] is read if `is_wanted` says no to it.
 pub fn read_start(
-    place: &Location,
+    mut file: Reading<'_>,
     limit: u64,
-    mut go_on: impl FnMut(&[u8]) -> bool,
+    is_wanted: impl FnOnce(&[u8]) -> bool,
 ) -> Result<(Vec<u8>, bool)> {
     let mut data = Vec::new();
-    let mut stream = place.fs.open_read(&place.path, 0)?.take(limit + 1);
-    while stream.by_ref().take(PIECE).read_to_end(&mut data)? > 0 {
-        if !go_on(&data) {
-            return Err(ErrorKind::Cancelled.into());
-        }
+    // One more byte tells whether there is more.
+    let most = limit + 1;
+    file.by_ref().take(most.min(BLOCK)).read_to_end(&mut data)?;
+    if !is_wanted(&data) {
+        return Ok((data, false));
+    }
+    if most > BLOCK {
+        file.take(most - BLOCK).read_to_end(&mut data)?;
     }
     let is_complete = data.len() as u64 <= limit;
     data.truncate(limit as usize);
@@ -58,12 +63,8 @@ pub fn read_start(
 pub fn read_part(place: &Location, part: Range<u64>, stop: &dyn Fn() -> bool) -> Result<Vec<u8>> {
     let length = part.end - part.start;
     let mut data = Vec::with_capacity(length as usize);
-    let mut stream = place.fs.open_read(&place.path, part.start)?.take(length);
-    while stream.by_ref().take(PIECE).read_to_end(&mut data)? > 0 {
-        if stop() {
-            return Err(ErrorKind::Cancelled.into());
-        }
-    }
+    let file = place.read_until(part.start, stop)?;
+    file.take(length).read_to_end(&mut data)?;
     if data.len() as u64 != length {
         return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
     }
@@ -191,37 +192,97 @@ fn rows(text: &str) -> Vec<Row> {
     rows
 }
 
-/// Parts of a file that are fetched when they are needed.
+/// How far somebody is on the way to a place in a packed file, in percent.
+#[derive(Clone)]
+pub struct Way(Arc<AtomicU8>);
+
+impl Default for Way {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU8::new(Self::UNKNOWN)))
+    }
+}
+
+impl Way {
+    const UNKNOWN: u8 = u8::MAX;
+
+    /// Remembers how far it is, and shows it.
+    pub fn telling(&self, context: &Context) -> impl Fn(u64, u64) + use<> {
+        let (way, context) = (self.clone(), context.clone());
+        move |done, all| {
+            let percent = done.min(all) as f64 / all.max(1) as f64 * 100.0;
+            if way.0.swap(percent as u8, Relaxed) != percent as u8 {
+                context.request_repaint();
+            }
+        }
+    }
+
+    pub fn percent(&self) -> Option<u8> {
+        Some(self.0.load(Relaxed)).filter(|percent| *percent != Self::UNKNOWN)
+    }
+}
+
+struct Loading {
+    task: Task<Vec<u8>>,
+    way: Way,
+    /// Whether somebody wants to have it since the last frame.
+    is_wanted: bool,
+}
+
+/// Parts of a file that are fetched when they are needed. What nobody asks for in a frame
+/// is not fetched any further.
 pub struct Blocks {
     place: Location,
     blocks: HashMap<u64, Vec<u8>>,
-    loading: HashMap<u64, Task<Vec<u8>>>,
+    loading: HashMap<u64, Loading>,
+    /// How many can be fetched at the same time.
+    most: usize,
+    /// Everybody who reads has a copy, also those that are going to stop.
+    readers: Arc<()>,
     pub error: Option<VfsError>,
 }
 
 pub const BLOCK: u64 = 64 << 10;
 
 impl Blocks {
-    pub fn new(place: Location) -> Self {
+    pub fn new(place: Location, entry: &Entry) -> Self {
         Self {
+            // Each one goes through all that comes before it, so the next one begins where
+            // the last one has ended.
+            most: if place.can_jump(entry) { 4 } else { 1 },
             place,
             blocks: HashMap::new(),
             loading: HashMap::new(),
+            readers: Arc::default(),
             error: None,
         }
     }
 
+    /// Adds the start of the file, which somebody has read already. It has the length of a
+    /// block at least, or is all there is.
+    pub fn insert_start(&mut self, start: &[u8]) {
+        let start = &start[..start.len().min(BLOCK as usize)];
+        self.blocks.insert(0, start.to_vec());
+    }
+
     /// The bytes from `offset` on, if they are here. Otherwise they are fetched.
     pub fn get(&mut self, offset: u64, length: usize, context: &Context) -> Option<Vec<u8>> {
+        match self.find(offset, length) {
+            Ok(data) => Some(data),
+            Err(missing) => {
+                self.fetch(missing, context);
+                None
+            }
+        }
+    }
+
+    /// The same if they are here, or else the number of the block that is missing.
+    pub fn find(&self, offset: u64, length: usize) -> Result<Vec<u8>, u64> {
         let mut data = Vec::with_capacity(length);
         let mut position = offset;
         let end = offset + length as u64;
         while position < end {
             let index = position / BLOCK;
-            let Some(block) = self.blocks.get(&index) else {
-                self.fetch(index, context);
-                return None;
-            };
+            let block = self.blocks.get(&index).ok_or(index)?;
             let from = (position % BLOCK) as usize;
             let to = block.len().min(from + (end - position) as usize);
             if from >= to {
@@ -233,36 +294,57 @@ impl Blocks {
                 break;
             }
         }
-        Some(data)
+        Ok(data)
     }
 
     pub fn is_loading(&self) -> bool {
         !self.loading.is_empty()
     }
 
-    fn fetch(&mut self, index: u64, context: &Context) {
-        if self.error.is_some() || self.loading.contains_key(&index) {
-            return;
-        }
-        // Whoever pulls the scroll bar passes more than they look at.
-        if self.loading.len() >= 4 {
-            return;
-        }
-        let place = self.place.clone();
-        let task = Task::start(context, move || {
-            let mut data = Vec::new();
-            let stream = place.fs.open_read(&place.path, index * BLOCK)?;
-            stream.take(BLOCK).read_to_end(&mut data)?;
-            Ok(data)
-        });
-        self.loading.insert(index, task);
+    /// How far the way to what is fetched is done, if it is a long one.
+    pub fn percent(&self) -> Option<u8> {
+        self.loading.values().find_map(|one| one.way.percent())
     }
 
+    fn fetch(&mut self, index: u64, context: &Context) {
+        if self.error.is_some() {
+            return;
+        }
+        if let Some(loading) = self.loading.get_mut(&index) {
+            loading.is_wanted = true;
+            return;
+        }
+        // Whoever pulls the scroll bar passes more than they look at. There is another frame
+        // as soon as one of them has stopped.
+        if Arc::strong_count(&self.readers) > self.most {
+            return;
+        }
+        let (place, reader) = (self.place.clone(), self.readers.clone());
+        let way = Way::default();
+        let telling = way.telling(context);
+        let task = Task::start_with(context, move |wish| {
+            let _reader = reader;
+            let mut data = Vec::new();
+            let stop = || wish.is_gone();
+            let file = place.read_until(index * BLOCK, &stop)?;
+            let file = file.telling(&telling);
+            file.take(BLOCK).read_to_end(&mut data)?;
+            Ok(data)
+        });
+        let loading = Loading {
+            task,
+            way,
+            is_wanted: true,
+        };
+        self.loading.insert(index, loading);
+    }
+
+    /// Begins a frame.
     pub fn poll(&mut self) {
         let done: Vec<_> = self
             .loading
             .iter()
-            .filter_map(|(index, task)| Some((*index, task.poll()?)))
+            .filter_map(|(index, loading)| Some((*index, loading.task.poll()?)))
             .collect();
         for (index, result) in done {
             self.loading.remove(&index);
@@ -276,6 +358,8 @@ impl Blocks {
                 Err(error) => self.error = Some(error),
             }
         }
+        self.loading
+            .retain(|_, loading| mem::take(&mut loading.is_wanted));
     }
 }
 
@@ -422,6 +506,12 @@ pub fn replace(place: &Location, entry: &Entry, data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferro_vfs::{LocalFs, ReadStream, VPath, Vfs, WriteStream};
+    use std::{
+        sync::{Mutex, atomic::AtomicBool},
+        thread,
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn rows_are_numbered_and_cut() {
@@ -478,5 +568,167 @@ mod tests {
     fn impossible_characters_are_errors() {
         assert!(encode("€", BIG5).is_err() || encode("🦀", BIG5).is_err());
         assert_eq!(encode("é", WINDOWS_1252).unwrap(), [0xe9]);
+    }
+
+    /// Files whose bytes are the numbers of their blocks. Reading takes as long as the test
+    /// wants, and tells how far the way there is.
+    struct Numbers {
+        is_packed: bool,
+        opened: Mutex<Vec<u64>>,
+        /// Whether anything can be read. Until then, everybody waits.
+        is_open: AtomicBool,
+        readers: Arc<()>,
+    }
+
+    struct Stream(Arc<Numbers>, u64, #[expect(dead_code)] Arc<()>);
+
+    impl Read for Stream {
+        fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+            if !self.0.is_open.load(Relaxed) {
+                thread::sleep(Duration::from_millis(1));
+                return Err(VfsError::interrupted(30, 40).into());
+            }
+            let left = BLOCK - self.1 % BLOCK;
+            let count = data.len().min(left as usize);
+            data[..count].fill((self.1 / BLOCK) as u8);
+            self.1 += count as u64;
+            Ok(count)
+        }
+    }
+
+    struct Server(Arc<Numbers>);
+
+    #[rustfmt::skip]
+    impl Vfs for Server {
+        fn label(&self) -> String { "numbers".into() }
+        fn caps(&self) -> Caps { Caps::default() }
+        fn list(&self, _: &VPath) -> Result<Vec<Entry>> { Err(ErrorKind::Unsupported.into()) }
+        fn stat(&self, _: &VPath) -> Result<Entry> { Err(ErrorKind::Unsupported.into()) }
+        fn open_read(&self, _: &VPath, offset: u64) -> Result<ReadStream> {
+            self.0.opened.lock().unwrap().push(offset / BLOCK);
+            Ok(Box::new(Stream(self.0.clone(), offset, self.0.readers.clone())))
+        }
+        fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> { Err(ErrorKind::Unsupported.into()) }
+        fn create_dir(&self, _: &VPath) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
+        fn remove_file(&self, _: &VPath) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
+        fn remove_dir(&self, _: &VPath) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
+        fn rename(&self, _: &VPath, _: &VPath, _: bool) -> Result<()> { Err(ErrorKind::Unsupported.into()) }
+        fn origin(&self) -> Option<(Arc<dyn Vfs>, VPath)> {
+            self.0.is_packed.then(|| (Arc::new(LocalFs) as Arc<dyn Vfs>, VPath::root()))
+        }
+    }
+
+    impl Numbers {
+        fn new(is_packed: bool) -> (Arc<Self>, Location) {
+            let numbers = Arc::new(Self {
+                is_packed,
+                opened: Mutex::default(),
+                is_open: AtomicBool::new(false),
+                readers: Arc::default(),
+            });
+            let server = Arc::new(Server(numbers.clone()));
+            (numbers, Location::new(server, VPath::root().child("file")))
+        }
+
+        fn opened(&self) -> Vec<u64> {
+            let mut opened = mem::take(&mut *self.opened.lock().unwrap());
+            opened.sort_unstable();
+            opened
+        }
+
+        /// How many streams are open.
+        fn readers(&self) -> usize {
+            Arc::strong_count(&self.readers) - 1
+        }
+    }
+
+    fn wait(what: &str, mut condition: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !condition() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn only_the_start_is_read_if_nobody_wants_more() {
+        let (numbers, place) = Numbers::new(false);
+        numbers.is_open.store(true, Relaxed);
+        let read = |limit, is_wanted: bool| {
+            let file = place.read_until(0, &|| false).unwrap();
+            read_start(file, limit, |start| {
+                assert_eq!(start.len() as u64, BLOCK.min(limit + 1));
+                is_wanted
+            })
+        };
+        let (data, is_complete) = read(3 * BLOCK, false).unwrap();
+        assert!(data.len() as u64 == BLOCK && !is_complete);
+        let (data, is_complete) = read(3 * BLOCK, true).unwrap();
+        assert!(data.len() as u64 == 3 * BLOCK && !is_complete);
+        assert!(data.ends_with(&[2; BLOCK as usize]));
+        for limit in [1, BLOCK - 1, BLOCK, BLOCK + 1] {
+            let (data, is_complete) = read(limit, true).unwrap();
+            assert!(data.len() as u64 == limit && !is_complete, "{limit}");
+        }
+        let file = place.read_until(0, &|| true).unwrap();
+        let error = read_start(file, BLOCK, |_| true).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Cancelled);
+    }
+
+    #[test]
+    fn blocks_that_nobody_needs_anymore_are_not_read() {
+        let context = Context::default();
+        let entry = Entry::new("file", Kind::File);
+        for is_packed in [false, true] {
+            let (numbers, place) = Numbers::new(is_packed);
+            let most = if is_packed { 1 } else { 4 };
+            let mut blocks = Blocks::new(place, &entry);
+            blocks.insert_start(&[0; BLOCK as usize + 1]);
+            assert_eq!(blocks.get(5, 3, &context), Some(vec![0; 3]));
+            assert!(!blocks.is_loading() && blocks.percent().is_none());
+
+            // Somebody pulls the scroll bar.
+            for block in 1..10 {
+                blocks.poll();
+                assert!(blocks.get(block * BLOCK, 3, &context).is_none());
+            }
+            wait("old readers to stop", || {
+                blocks.poll();
+                blocks.get(9 * BLOCK, 3, &context);
+                numbers.readers() == 1 && numbers.opened.lock().unwrap().contains(&9)
+            });
+            assert!(numbers.opened().len() <= 9);
+            wait("the progress", || blocks.percent() == Some(75));
+
+            // Those next to each other come one after the other, or at the same time.
+            wait("others", || {
+                blocks.poll();
+                (9..19).for_each(|block| drop(blocks.get(block * BLOCK, 3, &context)));
+                numbers.readers() == most
+            });
+            thread::sleep(Duration::from_millis(20));
+            assert_eq!(numbers.readers(), most);
+            numbers.is_open.store(true, Relaxed);
+            wait("all of them", || {
+                blocks.poll();
+                let mut parts = (9..19).map(|block| blocks.get(block * BLOCK, 3, &context));
+                parts.all(|part| part.is_some())
+            });
+            assert_eq!(blocks.find(9 * BLOCK - 1, 1), Err(8));
+            let border = blocks.get(11 * BLOCK - 2, 4, &context);
+            assert_eq!(border, Some(vec![10, 10, 11, 11]));
+
+            // Nobody needs anything.
+            numbers.is_open.store(false, Relaxed);
+            blocks.get(30 * BLOCK, 3, &context);
+            wait("the reader", || numbers.readers() == 1);
+            blocks.poll();
+            blocks.poll();
+            assert!(!blocks.is_loading());
+            wait("the end", || numbers.readers() == 0);
+            blocks.get(31 * BLOCK, 3, &context);
+            drop(blocks);
+            wait("the end", || numbers.readers() == 0);
+        }
     }
 }

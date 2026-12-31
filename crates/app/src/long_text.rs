@@ -388,11 +388,11 @@ impl LongText {
     }
 
     /// Where to begin to read so that expressions know what is before a place.
-    fn context(&self, place: u64) -> Result<u64> {
+    fn context(&self, place: u64, stop: &dyn Fn() -> bool) -> Result<u64> {
         let from = place.saturating_sub(WINDOW).max(self.start);
         let mut data = Vec::new();
-        let stream = self.place.fs.open_read(&self.place.path, from)?;
-        stream.take(place - from).read_to_end(&mut data)?;
+        let file = self.place.read_until(from, stop)?;
+        file.take(place - from).read_to_end(&mut data)?;
         let place = self.line_in(from, &data);
         let place = place.unwrap_or_else(|| self.boundary(&data, data.len()));
         Ok(from + place as u64)
@@ -407,8 +407,8 @@ impl LongText {
         if part.is_empty() {
             return Ok(None);
         }
-        let mut at = self.context(part.start)?;
-        let mut stream = self.place.fs.open_read(&self.place.path, at)?;
+        let mut at = self.context(part.start, stop)?;
+        let mut stream = self.place.read_until(at, stop)?;
         let mut data = Vec::new();
         while at < part.end && !stop() {
             let missing = (PART + MORE - data.len()) as u64;
@@ -444,9 +444,9 @@ impl LongText {
         let mut end = part.end;
         while end > part.start && !stop() {
             let from = end.saturating_sub(PART as u64).max(part.start);
-            let at = self.context(from)?;
+            let at = self.context(from, stop)?;
             let mut data = Vec::new();
-            let stream = self.place.fs.open_read(&self.place.path, at)?;
+            let stream = self.place.read_until(at, stop)?;
             let wanted = end - at + MORE as u64;
             stream.take(wanted).read_to_end(&mut data)?;
             let piece = Piece::new(self, &data, (data.len() as u64) < wanted);
@@ -494,7 +494,7 @@ impl LongText {
             std::thread::sleep(Duration::from_millis(20));
         };
         let mut data = Vec::new();
-        let stream = self.place.fs.open_read(&self.place.path, from)?;
+        let stream = self.place.read_until(from, stop)?;
         // The next line can end in the next block.
         stream.take(BLOCK + WINDOW).read_to_end(&mut data)?;
         let ends: Vec<_> = self.ends(&data).take(wanted as usize + 1).collect();
@@ -605,7 +605,7 @@ impl Counts {
 
     /// Reads the whole file.
     pub fn count(&self, text: &LongText, stop: &dyn Fn() -> bool) -> Result<()> {
-        let mut stream = text.place.fs.open_read(&text.place.path, 0)?;
+        let mut stream = text.place.read_until(0, stop)?;
         let mut data = Vec::with_capacity(BLOCK as usize);
         let mut lines = 0;
         while !stop() {

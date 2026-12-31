@@ -10,6 +10,7 @@ mod password;
 mod pipe;
 mod programs;
 mod sevenz;
+mod skip;
 mod solid;
 mod source;
 mod tar;

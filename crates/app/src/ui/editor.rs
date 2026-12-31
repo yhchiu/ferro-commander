@@ -79,7 +79,9 @@ impl Editor {
         let from = place.clone();
         let load = move |wish: &Wish| {
             from.fs.prepare(Need::Contents, wish.stop())?;
-            let (data, is_complete) = content::read_start(&from, LIMIT, |_| !wish.is_gone())?;
+            let stop = || wish.is_gone();
+            let file = from.read_until(0, &stop)?;
+            let (data, is_complete) = content::read_start(file, LIMIT, |_| true)?;
             if is_complete {
                 Document::read(&data)
             } else {

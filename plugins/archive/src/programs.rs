@@ -12,7 +12,7 @@ mod run;
 use crate::{
     Contents, Listing,
     error::{explain, needs_password},
-    password,
+    password, skip,
     solid::{Solid, Unpacker},
     source::File,
     tree::{Content, Item, Tree},
@@ -682,9 +682,11 @@ impl Contents for Unpacked {
             return Err(needs_password());
         }
         if !place.is_measured {
-            let mut stream = self.source.alone(number)?;
-            io::copy(&mut (&mut stream).take(offset), &mut io::sink())?;
-            return Ok(Box::new(stream));
+            return Ok(Box::new(skip::Reader::new(
+                self.source.alone(number)?,
+                0,
+                offset,
+            )));
         }
         let start = place.start + offset;
         if start >= place.end {

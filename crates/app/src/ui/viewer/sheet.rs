@@ -4,13 +4,13 @@ use super::{
     article::Paper,
     bytes::Bytes,
     long::Long,
-    rows::{Drawn, Frame, Row, add, columns, draw},
+    rows::{Drawn, Frame, Row, add, columns, draw, waiting},
     select::{self, Choice, MOST, Selection, Text},
 };
 use crate::{
     app::Act,
     background::{Task, Wish},
-    content::{self, BLOCK, ENCODINGS},
+    content::{self, BLOCK, ENCODINGS, Way},
     copying::{self, Quiet},
     format,
     i18n::{fill, t},
@@ -86,6 +86,15 @@ enum Reading {
     Long(Box<Long>),
 }
 
+/// What the first look at a file has told.
+struct Look {
+    /// `None` if it is no text.
+    text: Option<Reading>,
+    size: u64,
+    /// The first block.
+    start: Vec<u8>,
+}
+
 /// A row of a text that is in memory. Places are bytes of the text.
 struct Placed<'a> {
     text: &'a str,
@@ -146,8 +155,10 @@ pub struct Sheet {
     entry: Entry,
     /// `None` until the start of the file is known.
     mode: Option<Mode>,
-    /// Finds out what the file is, and its size. `None` means that it is no text.
-    look: Option<Task<(Option<Reading>, u64)>>,
+    /// Finds out what the file is.
+    look: Option<Task<Look>>,
+    /// How far it is to the file in an archive.
+    way: Way,
     text: Part<Reading>,
     /// As soon as there is a text. Long ones have none.
     colors: Option<Colors>,
@@ -174,11 +185,6 @@ pub struct Sheet {
     /// Nothing is read before this, as the user may only pass by.
     start: Instant,
     manner: Manner,
-}
-
-fn read_long(place: &Location, size: u64, start: &[u8]) -> Reading {
-    let text = LongText::new(place.clone(), size, start, None);
-    Reading::Long(Box::new(Long::new(place.clone(), text)))
 }
 
 /// How large a file is now. Lists tell this less exactly while something is still written:
@@ -244,16 +250,45 @@ impl Manner {
     }
 }
 
+/// Reads a file as text, but only the first block if it is none. The user may say that it is.
+fn read(
+    place: &Location,
+    entry: &Entry,
+    manner: Manner,
+    is_said: bool,
+    wish: &Wish,
+    progress: &dyn Fn(u64, u64),
+) -> Result<Look> {
+    let _quiet = manner.get_ready(place, wish)?;
+    let size = size_now(place, entry.size);
+    let stop = || wish.is_gone();
+    let file = place.read_until(0, &stop)?.telling(progress);
+    let is_text = |data: &[u8]| is_said || !is_binary(data);
+    let is_short = size <= TEXT_LIMIT;
+    let is_wanted = |data: &[u8]| is_short && is_text(data);
+    let (data, is_complete) = content::read_start(file, TEXT_LIMIT, is_wanted)?;
+    let start = data[..data.len().min(BLOCK as usize)].to_vec();
+    let text = is_text(&data).then(|| {
+        if is_short {
+            return Reading::Short(content::Text::new(data, is_complete, None));
+        }
+        let text = LongText::new(place.clone(), size, &start, None);
+        Reading::Long(Box::new(Long::new(place.clone(), entry, text, &start)))
+    });
+    Ok(Look { text, size, start })
+}
+
 impl Sheet {
     /// Waits for a moment before the file is read. If it does not have to wait, the user
     /// wants to see this file, and can be asked questions.
     pub fn new(place: Location, entry: Entry, wait: Duration) -> Self {
         Self {
-            bytes: Bytes::new(place.clone(), entry.size),
+            bytes: Bytes::new(place.clone(), &entry),
             mode: is_picture(&entry).then_some(Mode::Picture),
             place,
             entry,
             look: None,
+            way: Way::default(),
             text: Part::Unknown,
             colors: None,
             document: Part::Unknown,
@@ -329,55 +364,38 @@ impl Sheet {
         }
     }
 
+    /// Begins to follow how far it is to the file.
+    fn follow(&mut self, context: &Context) -> impl Fn(u64, u64) + use<> {
+        self.way = Way::default();
+        self.way.telling(context)
+    }
+
     fn load_text(&mut self, ui: &Ui) {
-        let (place, manner, size) = (self.place.clone(), self.manner, self.entry.size);
+        let (place, entry, manner) = (self.place.clone(), self.entry.clone(), self.manner);
+        let progress = self.follow(ui.ctx());
         self.text = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
-            let _quiet = manner.get_ready(&place, wish)?;
-            let size = size_now(&place, size);
-            let go_on = |_: &[u8]| !wish.is_gone();
-            if size > TEXT_LIMIT {
-                let (data, _) = content::read_start(&place, BLOCK, go_on)?;
-                return Ok(read_long(&place, size, &data));
-            }
-            let (data, is_complete) = content::read_start(&place, TEXT_LIMIT, go_on)?;
-            Ok(Reading::Short(content::Text::new(data, is_complete, None)))
+            let look = read(&place, &entry, manner, true, wish, &progress)?;
+            Ok(look.text.expect("the user said that it is a text"))
         }));
     }
 
-    /// Reads the file as text, but only its start if it is none.
-    fn look(&self, ui: &Ui) -> Task<(Option<Reading>, u64)> {
-        let (place, manner, size) = (self.place.clone(), self.manner, self.entry.size);
-        Task::start_with(ui.ctx(), move |wish| {
-            let _quiet = manner.get_ready(&place, wish)?;
-            let size = size_now(&place, size);
-            if size > TEXT_LIMIT {
-                let go_on = |_: &[u8]| !wish.is_gone();
-                let (data, _) = content::read_start(&place, BLOCK, go_on)?;
-                let text = (!is_binary(&data)).then(|| read_long(&place, size, &data));
-                return Ok((text, size));
-            }
-            let mut is_text = true;
-            let go_on = |data: &[u8]| {
-                is_text = !is_binary(data);
-                is_text && !wish.is_gone()
-            };
-            let result = content::read_start(&place, TEXT_LIMIT, go_on);
-            if !is_text {
-                return Ok((None, size));
-            }
-            let (data, is_complete) = result?;
-            let text = content::Text::new(data, is_complete, None);
-            Ok((Some(Reading::Short(text)), size))
-        })
+    fn look(&mut self, ui: &Ui) {
+        let (place, entry, manner) = (self.place.clone(), self.entry.clone(), self.manner);
+        let progress = self.follow(ui.ctx());
+        self.look = Some(Task::start_with(ui.ctx(), move |wish| {
+            read(&place, &entry, manner, false, wish, &progress)
+        }));
     }
 
     pub fn load_picture(&mut self, ui: &Ui) {
         let (place, manner) = (self.place.clone(), self.manner);
         let largest = largest_texture(ui).min(8192);
+        let progress = self.follow(ui.ctx());
         self.picture = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
             let _quiet = manner.get_ready(&place, wish)?;
-            let go_on = |_: &[u8]| !wish.is_gone();
-            let (data, _) = content::read_start(&place, PICTURE_LIMIT, go_on)?;
+            let stop = || wish.is_gone();
+            let file = place.read_until(0, &stop)?.telling(&progress);
+            let (data, _) = content::read_start(file, PICTURE_LIMIT, |_| true)?;
             if is_vector(&data) {
                 let drawing = Drawing::read(&data).map_err(broken)?;
                 return Ok(Picture {
@@ -479,12 +497,12 @@ impl Sheet {
         } else if let Some(look) = &self.look {
             if let Some(result) = look.poll() {
                 self.look = None;
-                if let Ok((_, size)) = &result {
-                    self.bytes.size = *size;
+                if let Ok(look) = &result {
+                    self.bytes.know(&look.start, look.size);
                 }
-                self.mode = Some(match result {
-                    Ok((None, _)) => Mode::Bytes,
-                    Ok((Some(text), _)) => {
+                self.mode = Some(match result.map(|look| look.text) {
+                    Ok(None) => Mode::Bytes,
+                    Ok(Some(text)) => {
                         self.text = Part::Ready(text);
                         match self.is_document() {
                             true => Mode::Document,
@@ -498,7 +516,7 @@ impl Sheet {
                 });
             }
         } else {
-            self.look = Some(self.look(ui));
+            self.look(ui);
         }
         // Reading a large file from far away takes too long to do it unasked.
         let is_near = self.place.fs.native_path(&self.place.path).is_some();
@@ -702,6 +720,18 @@ impl Sheet {
         }
     }
 
+    /// How far the way to what the user wants to see is done, if it is a long one.
+    fn percent(&self) -> Option<u8> {
+        let is_on_the_way = match (self.mode, &self.text, &self.picture) {
+            (None, ..) => true,
+            (Some(Mode::Bytes), ..) => return self.bytes.percent(),
+            (Some(Mode::Picture), _, picture) => matches!(picture, Part::Loading(_)),
+            (_, Part::Ready(Reading::Long(long)), _) => return long.percent(),
+            (_, text, _) => matches!(text, Part::Loading(_)),
+        };
+        self.way.percent().filter(|_| is_on_the_way)
+    }
+
     /// What there is to say about the file.
     pub fn facts(&self) -> Vec<String> {
         let mut facts = vec![format::size(self.bytes.size)];
@@ -756,7 +786,7 @@ impl Sheet {
                 None
             }
             None => {
-                ui.centered_and_justified(|ui| ui.spinner());
+                waiting(ui, ui.available_rect_before_wrap(), self.percent());
                 None
             }
         };
@@ -846,11 +876,12 @@ impl Sheet {
     }
 
     fn show_text(&mut self, ui: &mut Ui, wrap: bool) -> Option<Response> {
+        let percent = self.percent();
         let text = match &mut self.text {
             Part::Ready(Reading::Long(long)) => return long.show(ui, wrap),
             Part::Ready(Reading::Short(text)) => text,
             _ => {
-                ui.centered_and_justified(|ui| ui.spinner());
+                waiting(ui, ui.available_rect_before_wrap(), percent);
                 return None;
             }
         };
@@ -911,8 +942,9 @@ impl Sheet {
     }
 
     fn show_document(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) -> Option<Response> {
+        let percent = self.percent();
         let Some(paper) = self.paper_mut() else {
-            ui.centered_and_justified(|ui| ui.spinner());
+            waiting(ui, ui.available_rect_before_wrap(), percent);
             return None;
         };
         let (response, address) = paper.show(ui);
@@ -921,8 +953,9 @@ impl Sheet {
     }
 
     fn show_picture(&mut self, ui: &mut Ui) {
+        let percent = self.percent();
         let Part::Ready(picture) = &mut self.picture else {
-            ui.centered_and_justified(|ui| ui.spinner());
+            waiting(ui, ui.available_rect_before_wrap(), percent);
             return;
         };
         let area = ui.available_rect_before_wrap();

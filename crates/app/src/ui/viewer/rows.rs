@@ -2,6 +2,7 @@
 
 use super::select::{Places, Selection};
 use crate::{
+    i18n::{fill, t},
     theme::palette,
     ui::{
         line,
@@ -9,8 +10,8 @@ use crate::{
     },
 };
 use egui::{
-    Align, Color32, Galley, Pos2, Rect, Response, ScrollArea, Sense, TextFormat, Ui, UiBuilder,
-    Vec2, WidgetInfo, WidgetType, pos2,
+    Align, Color32, Galley, Label, Pos2, Rect, Response, RichText, ScrollArea, Sense, Spinner,
+    TextFormat, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2,
     style::ScrollAnimation,
     text::{CCursor, LayoutJob},
     vec2,
@@ -19,6 +20,19 @@ use std::{ops::Range, sync::Arc};
 
 /// What is shown for a tab.
 pub const TAB: &str = "    ";
+
+/// Shows that something is being read, and how far the way to it is done if it is a long one.
+pub fn waiting(ui: &mut Ui, area: Rect, percent: Option<u8>) {
+    ui.put(area, Spinner::new());
+    if let Some(percent) = percent {
+        let text = fill(t().unpacking, &[&percent]);
+        let below = Rect::from_center_size(area.center() + vec2(0.0, 32.0), vec2(200.0, 20.0));
+        ui.put(
+            below,
+            Label::new(RichText::new(text).color(palette(ui).dim)),
+        );
+    }
+}
 
 /// How rows fit into the window.
 pub struct Frame {

@@ -64,13 +64,11 @@ impl OpenWith {
                 if entry.is_ok_and(|entry| entry.online_only) {
                     return false;
                 }
-                let mut start = Vec::new();
+                let stop = || wish.is_gone();
+                let file = from.read_until(0, &stop);
                 // The first part is enough.
-                let result = content::read_start(&from, 4096, |data| {
-                    start = data.to_vec();
-                    !wish.is_gone()
-                });
-                result.is_ok() && !is_binary(&start)
+                let start = file.and_then(|file| content::read_start(file, 4096, |_| true));
+                start.is_ok_and(|(start, _)| !is_binary(&start))
             };
             Ok(provider.offer(&file, &is_text))
         };
