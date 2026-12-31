@@ -8,14 +8,19 @@ use crate::{
     idle::Idle,
     names::Names,
     pack::Level,
-    password, skip,
+    password,
+    places::{self, Packed, Places, Unpacking},
+    secret::Secret,
+    skip,
     source::{File, Source},
     tree::{Content, Item, Tree},
 };
 use change::ZipFs;
 use ferro_plugin::{FileRequest, User, keys, vfs::*};
 use jiff::{civil, tz::TimeZone};
+use raw::Header;
 use std::{
+    collections::VecDeque,
     io::{self, Read, Seek, SeekFrom},
     mem::ManuallyDrop,
     sync::{Arc, Mutex, PoisonError, Weak},
@@ -30,6 +35,8 @@ use zip::{
 const LINK: u64 = 4096;
 /// Bytes in front of the name and the data of a file.
 const HEADER: u64 = 30;
+/// For so many files, the places are kept from which unpacking can begin.
+const FILES: usize = 4;
 /// A file up to this size is read completely to find out whether a password is right.
 const TRIED: u64 = 1 << 20;
 
@@ -117,6 +124,7 @@ fn read(file: File) -> Result<Zip> {
         comment: archive.comment().into(),
         file,
         last: Arc::default(),
+        packed: Mutex::default(),
         idle: Arc::new(Idle::new()),
         entries: Arc::new(entries),
         choices: Choices {
@@ -280,6 +288,8 @@ struct Zip {
     /// Where the data of the stored file begin that was read last. Whoever reads an archive
     /// in this one jumps to many places in it.
     last: Arc<Mutex<Option<(usize, u64)>>>,
+    /// Large files that were not read from the beginning. The last one is at the end.
+    packed: Mutex<VecDeque<(usize, Option<Arc<Packed>>)>>,
     /// Whoever looks at a file reads it in pieces.
     idle: Arc<Idle<Left>>,
     choices: Choices,
@@ -359,10 +369,25 @@ impl Zip {
         }
         // If it is of no use, this gives back the connection to a server that it has.
         let left = self.idle.take(|_| true);
-        let left = left.filter(|left| left.number == number && left.position <= offset);
+        let mut left = left.filter(|left| left.number == number && left.position <= offset);
+        if offset > 0
+            && let Some(packed) = self.packed(number, &mut left)?
+        {
+            let left = left.and_then(|left| match left.contents {
+                Contents::Any(_) => None,
+                Contents::Packed(it) => (left.position >= packed.nearest(offset)).then_some(it),
+            });
+            let contents = left.map_or_else(|| packed.unpack(offset), Ok)?;
+            let position = contents.position();
+            return Ok(self.unpacked(number, Contents::Packed(contents), position, offset));
+        }
         let (unzipping, position) = match left {
-            Some(left) => (left.unzipping, left.position),
-            None => (self.unzip(number, self.choices.password.as_deref())?, 0),
+            Some(Left {
+                contents: Contents::Any(unzipping),
+                position,
+                ..
+            }) => (unzipping, position),
+            _ => (self.unzip(number, self.choices.password.as_deref())?, 0),
         };
         if is_stored(entry) {
             let data = unzipping.file.data_start().filter(|_| offset > 0);
@@ -373,18 +398,103 @@ impl Zip {
             *last() = Some((number, data));
             return slice(data);
         }
-        Ok(Box::new(Unpacked {
-            data: Some(skip::Reader::new(unzipping, position, offset)),
+        Ok(self.unpacked(number, Contents::Any(unzipping), position, offset))
+    }
+
+    fn unpacked(
+        &self,
+        number: usize,
+        contents: Contents,
+        position: u64,
+        offset: u64,
+    ) -> ReadStream {
+        Box::new(Unpacked {
+            data: Some(skip::Reader::new(contents, position, offset)),
             number,
-            size: entry.size(),
+            size: self.entries[number].size(),
             idle: Arc::downgrade(&self.idle),
+        })
+    }
+
+    /// The data of a large file, if unpacking them can begin in the middle. Finding that out
+    /// takes the connection from whoever has it.
+    fn packed(&self, number: usize, left: &mut Option<Left>) -> Result<Option<Arc<Packed>>> {
+        let entry = &self.entries[number];
+        if entry.size() <= places::DISTANCE || entry.compression() != CompressionMethod::Deflated {
+            return Ok(None);
+        }
+        let all = || self.packed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut known = all();
+        if let Some(index) = known.iter().position(|(known, _)| *known == number) {
+            let found = known.remove(index);
+            known.extend(found);
+            return Ok(known.back().and_then(|(_, packed)| packed.clone()));
+        }
+        drop(known);
+        drop(left.take());
+        let mut source = self.file.read_at(entry.header_start());
+        let packed = self.find(entry, &mut source);
+        source.rest();
+        let packed = packed?.map(Arc::new);
+        let mut known = all();
+        while known.len() >= FILES {
+            known.pop_front();
+        }
+        known.push_back((number, packed.clone()));
+        Ok(packed)
+    }
+
+    fn find(&self, entry: &OwnedZipFileEntry, source: &mut Source) -> Result<Option<Packed>> {
+        let header = Header::read(source, true)?;
+        let mut start = entry.header_start() + header.len() as u64;
+        let mut end = start.saturating_add(entry.compressed_size());
+        let mut checksum = Some(entry.crc32());
+        let mut secret = None;
+        if entry.encrypted() {
+            let (Some(aes), Some(password)) = (header.aes(), &self.choices.password) else {
+                return Ok(None);
+            };
+            let Some(length) = Secret::header(aes.strength) else {
+                return Ok(None);
+            };
+            let mut proof = vec![0; length];
+            source.read_exact(&mut proof).map_err(explain)?;
+            let found = Secret::new(aes.strength, &proof, password);
+            secret = Some(found.ok_or_else(|| explain_zip(ZipError::InvalidPassword))?);
+            checksum = checksum.filter(|_| aes.has_checksum);
+            start += length as u64;
+            end = end.saturating_sub(Secret::SEAL);
+        }
+        Ok((start <= end).then(|| Packed {
+            file: self.file.clone(),
+            start,
+            end,
+            checksum,
+            secret,
+            places: Places::new(),
         }))
+    }
+}
+
+/// What is in a file.
+enum Contents {
+    Any(Unzipping),
+    /// Unpacking this did not necessarily begin at the beginning.
+    Packed(Unpacking),
+}
+
+impl Read for Contents {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Any(it) => it.read(data),
+            Self::Packed(it) => it.read(data),
+        }
     }
 }
 
 /// A file that somebody has stopped to read.
 struct Left {
-    unzipping: Unzipping,
+    contents: Contents,
     number: usize,
     position: u64,
 }
@@ -392,7 +502,7 @@ struct Left {
 /// The contents of a file. Whoever reads on where this ends does not have to begin again.
 struct Unpacked {
     /// `None` after an error.
-    data: Option<skip::Reader<Unzipping>>,
+    data: Option<skip::Reader<Contents>>,
     number: usize,
     size: u64,
     idle: Weak<Idle<Left>>,
@@ -418,7 +528,7 @@ impl Drop for Unpacked {
         if let (Some(data), Some(idle)) = (data, self.idle.upgrade()) {
             idle.put(Left {
                 position: data.position,
-                unzipping: data.data,
+                contents: data.data,
                 number: self.number,
             });
         }

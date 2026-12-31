@@ -13,7 +13,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use zip::{AesMode, CompressionMethod, ZipWriter, write::SimpleFileOptions};
+use zip::{
+    AesMode, CompressionMethod, ZipWriter, unstable::write::FileOptionsExt,
+    write::SimpleFileOptions,
+};
 
 const MB: usize = 1 << 20;
 const PIECE: usize = 64 << 10;
@@ -171,6 +174,100 @@ fn a_packed_file_is_only_read_as_far_as_somebody_looks() {
     assert!(archive.piece("/big", 9, PIECE) == big[9..9 + PIECE]);
     let read = archive.read();
     assert!(read < MB, "{read}");
+    assert_eq!(archive.server.most.load(Relaxed), 1);
+}
+
+/// Lines of a log, which get much smaller when they are packed.
+fn log(len: usize) -> Vec<u8> {
+    let mut log = Vec::with_capacity(len + 100);
+    let mut number = 1u64;
+    while log.len() < len {
+        number = number.wrapping_mul(6_364_136_223_846_793_005) + 1;
+        writeln!(log, "{} request {:x} took a while", log.len(), number >> 40).unwrap();
+    }
+    log.truncate(len);
+    log
+}
+
+#[test]
+fn places_in_large_files_are_remembered() {
+    // Longer than what is read from a server for nothing.
+    let big = log(100 * MB);
+    let files: [(&str, &[u8]); 1] = [("big", &big)];
+    for is_secret in [false, true] {
+        let data = zip(CompressionMethod::Deflated, is_secret, &files);
+        let size = data.len();
+        let archive = Archive::new("a.zip", &data);
+        archive.read();
+        let look = |from: usize| {
+            let piece = archive.piece("/big", from, PIECE);
+            assert!(piece == big[from..(from + PIECE).min(big.len())], "{from}");
+            archive.read()
+        };
+        // The beginning, the end, and pages back from there.
+        assert!(look(0) < MB);
+        let first = look(big.len() - PIECE);
+        assert!(
+            (size * 9 / 10..size + MB).contains(&first),
+            "{first} of {size}"
+        );
+        for page in 2..40 {
+            let read = look(big.len() - page * PIECE);
+            assert!(read < size / 5, "page {page}: {read} of {size}");
+        }
+        for from in [50 * MB, 20 * MB, 99 * MB, 7 * MB, 17 * MB] {
+            let read = look(from);
+            assert!(read < size / 5, "{from}: {read} of {size}");
+        }
+        // Everything is compared with the checksum, from wherever somebody reads.
+        let mut stream = archive.stream("/big", 90 * MB);
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).unwrap();
+        assert!(rest == big[90 * MB..]);
+        assert_eq!(archive.server.most.load(Relaxed), 1);
+    }
+}
+
+#[test]
+fn damage_in_large_files_is_noticed() {
+    let big = log(20 * MB);
+    let files: [(&str, &[u8]); 1] = [("big", &big)];
+    for is_secret in [false, true] {
+        let whole = zip(CompressionMethod::Deflated, is_secret, &files);
+        // The last bytes of the contents, and those of the seal of an encrypted file.
+        let list = whole.windows(4).rposition(|four| four == b"PK\x01\x02");
+        let end = list.unwrap() - if is_secret { 1 } else { 9 };
+        let mut data = whole.clone();
+        data[end] ^= 0x10;
+        let archive = Archive::new("a.zip", &data);
+        for from in [0, 19 * MB, 0, 19 * MB] {
+            let mut stream = archive.stream("/big", from);
+            let error = stream.read_to_end(&mut Vec::new()).unwrap_err();
+            let error = VfsError::from(error);
+            assert_eq!(error.kind, ErrorKind::Damaged, "{is_secret}, {from}");
+        }
+        assert!(archive.piece("/big", 18 * MB, 9) == big[18 * MB..][..9]);
+    }
+}
+
+#[test]
+fn the_old_encryption_only_goes_forwards() {
+    let big = log(24 * MB);
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_level(Some(1));
+    let options = options.with_deprecated_encryption(b"geheim").unwrap();
+    zip.start_file("big", options).unwrap();
+    zip.write_all(&big).unwrap();
+    let data = zip.finish().unwrap().into_inner();
+    let archive = Archive::new("a.zip", &data);
+    archive.read();
+    for from in [0, PIECE, 8 * MB, 23 * MB, 23 * MB + PIECE] {
+        assert!(archive.piece("/big", from, PIECE) == big[from..from + PIECE]);
+    }
+    // Nobody had to begin again on the way.
+    let read = archive.read();
+    assert!(read < data.len() + 2 * MB, "{read} of {}", data.len());
+    assert!(archive.piece("/big", 5, PIECE) == big[5..5 + PIECE]);
     assert_eq!(archive.server.most.load(Relaxed), 1);
 }
 

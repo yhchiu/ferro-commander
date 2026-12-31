@@ -36,6 +36,9 @@ const TIMES: u16 = 0x5455;
 const UNICODE_NAME: u16 = 0x7075;
 const UNICODE_COMMENT: u16 = 0x6375;
 
+/// Which kind of AES it is, how strong that is, and how the data are packed.
+const SECRET: u16 = 0x9901;
+
 /// Numbers that do not fit into 32 bits have this one instead, and are in an extra field.
 const LONG: u32 = u32::MAX;
 /// From 1601 to 1970, in milliseconds.
@@ -77,6 +80,15 @@ pub struct Header {
     name: Vec<u8>,
     extra: Vec<u8>,
     comment: Vec<u8>,
+}
+
+/// How a file is encrypted with AES.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aes {
+    /// 1, 2 or 3 for keys with 128, 192 or 256 bits.
+    pub strength: u8,
+    /// The second version does without, because it would tell something about the contents.
+    pub has_checksum: bool,
 }
 
 impl Header {
@@ -124,7 +136,7 @@ impl Header {
         Ok(())
     }
 
-    fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.numbers.len() + self.name.len() + self.extra.len() + self.comment.len()
     }
 
@@ -156,6 +168,26 @@ impl Header {
     /// Whether a size does not fit, and is in an extra field.
     fn is_long(&self, at: usize) -> bool {
         self.numbers[self.at(at)..][..4] == LONG.to_le_bytes()
+    }
+
+    pub fn aes(&self) -> Option<Aes> {
+        if self.number(METHOD) != AES {
+            return None;
+        }
+        let mut rest = self.extra.as_slice();
+        while let Some((&[id, id2, len, len2], tail)) = rest.split_first_chunk() {
+            let (data, tail) = tail.split_at_checked(u16::from_le_bytes([len, len2]).into())?;
+            if let (SECRET, &[version, _, _, _, strength, _, _]) =
+                (u16::from_le_bytes([id, id2]), data)
+            {
+                return Some(Aes {
+                    strength,
+                    has_checksum: version == 1,
+                });
+            }
+            rest = tail;
+        }
+        None
     }
 
     /// Lets something change the extra fields, or remove them by returning `false`.

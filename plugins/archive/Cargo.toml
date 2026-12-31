@@ -16,15 +16,20 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ferro-plugin.workspace = true
+aes = "0.9"
 bzip2 = "0.6"
 chardetng = "1"
 crc32fast = "1"
+ctr = "0.10"
 encoding_rs = "0.8"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+hmac = "0.13"
 indexmap = "2"
 jiff = "0.2"
 log.workspace = true
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "optimization", "encoder", "xz", "lzip"] }
+miniz_oxide = { version = "0.9", features = ["simd"] }
+pbkdf2 = "0.13"
 sevenz-rust2 = { version = "0.30", default-features = false, features = [
     "aes256",
     "brotli",
@@ -35,6 +40,7 @@ sevenz-rust2 = { version = "0.30", default-features = false, features = [
     "ppmd",
     "zstd",
 ] }
+sha1 = "0.11"
 tar = { version = "0.4", default-features = false }
 tempfile.workspace = true
 zip = { version = "9", default-features = false, features = [
