@@ -6,7 +6,9 @@
 - Whoever wants more than is free waits. The picture that the user looks at comes first
 - Pictures next to it are only read ahead if they take less than 128 MiB
 - JPEG can be read in a half, a quarter or an eighth of its size, which is enough for thumbnails
-  and often for the screen
+  and often for the screen. PNG is made smaller row by row while it is read
+- If there is room for the points of a picture, but not for as many again on the screen, it is
+  shown with fewer points
 - If a picture is too large, the message has its size in points, and how much memory it needs
 
 Tests

@@ -33,6 +33,10 @@ encoding_rs = "0.8"
 fontdb = { version = "0.24", default-features = false, features = ["fs", "memmap", "fontconfig"] }
 ttf-parser = "0.25"
 resvg = { version = "0.51", default-features = false, features = ["memmap-fonts", "raster-images", "system-fonts"] }
+# What `image` uses. It cannot read JPEG in a part of its size, or PNG row by row.
+png = "0.18"
+zune-core = "0.5"
+zune-jpeg = "0.5"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jiff = "1"
 lexopt = "0.3"
@@ -113,6 +117,8 @@ windows-sys = { version = "0.61", features = [
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+# Writes the kinds that `image` only reads.
+jpeg-encoder = "0.7"
 egui_kittest = { version = "0.34", default-features = false, features = ["snapshot"] }
 egui_software_backend = { version = "0.0.3", features = ["test_render"] }
 ferro-plugin-archive = { path = "../../plugins/archive" }

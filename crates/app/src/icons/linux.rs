@@ -128,7 +128,7 @@ impl Provider for Themes {
         let draw = |file: PathBuf| {
             let data = with_color_of_texts(fs::read(file).ok()?, style.text);
             let picture = picture::decode(&data, style.pixels, MEMORY).ok()?;
-            Some(picture::to_egui(&picture.pixels))
+            Some(picture.colors())
         };
         let icon_of_program = icon.strip_prefix(PROGRAM);
         let icon = icon_of_program.unwrap_or(icon);

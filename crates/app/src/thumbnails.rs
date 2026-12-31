@@ -5,16 +5,20 @@ mod store;
 
 use crate::{
     copying,
-    picture::{self, is_picture},
+    picture::{
+        self, is_picture,
+        reading::{self, Problem, Request},
+        room::{Rank, Urgency, room},
+    },
     settings::Settings,
 };
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use ferro_core::Location;
 use ferro_memory::{Doing, doing};
 use ferro_vfs::{Caps, Entry};
+use image::DynamicImage;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    io::Read,
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
@@ -31,12 +35,6 @@ const SIZES: [u32; 3] = [128, 256, 512];
 /// Larger files are not read, since that would take too long.
 const LARGEST_FILE: u64 = 128 << 20;
 const LARGEST_FILE_OF_SERVER: u64 = 24 << 20;
-/// For one picture. Programs with 32 bits have little in all.
-const MEMORY: u64 = if cfg!(target_pointer_width = "32") {
-    128 << 20
-} else {
-    384 << 20
-};
 const WORKERS: usize = if cfg!(target_pointer_width = "32") {
     2
 } else {
@@ -351,35 +349,36 @@ fn make(job: &Job, store: &Store, stop: &AtomicBool) -> Result<Option<ColorImage
     if job.key.online_only {
         return Ok(None);
     }
-    let Some(data) = read(&job.file, job.key.size, stop)? else {
-        return Ok(None);
-    };
-    let picture = match picture::decode(&data, job.key.pixels, MEMORY) {
+    let picture = match read(&job.file, &job.key, stop) {
         Ok(picture) => picture,
-        Err(error) => {
-            log::info!("no thumbnail: {error}");
+        Err(_) if stop.load(Ordering::Relaxed) => return Err(Stopped),
+        Err(problem) => {
+            log::info!("no thumbnail: {problem:?}");
             return Ok(None);
         }
     };
-    store.write(&job.key, &picture.pixels);
-    Ok(Some(picture::to_egui(&picture.pixels)))
+    if let Some(picture) = &picture {
+        store.write(&job.key, picture);
+    }
+    Ok(picture.as_ref().map(picture::to_egui))
 }
 
-/// Reads a file, unless it is stopped or not as long as expected.
-fn read(file: &Location, size: u64, stop: &AtomicBool) -> Result<Option<Vec<u8>>, Stopped> {
-    let stop = || stop.load(Ordering::Relaxed);
-    if stop() {
-        return Err(Stopped);
-    }
-    let Ok(stream) = file.read_until(0, &stop) else {
-        return Ok(None);
+/// Reads a picture and makes it small, unless the file is not as long as expected.
+fn read(file: &Location, key: &Key, stop: &AtomicBool) -> Result<Option<DynamicImage>, Problem> {
+    let is_gone = || stop.load(Ordering::Relaxed);
+    let request = Request {
+        largest: key.pixels,
+        urgency: &Urgency::new(Rank::Small),
+        // The picture that the user looks at does not have to wait for all of it.
+        most: room().limit() / 2,
+        is_gone: &is_gone,
     };
-    let mut data = Vec::new();
-    match stream.take(size + 1).read_to_end(&mut data) {
-        Ok(_) => Ok((data.len() as u64 == size).then_some(data)),
-        Err(_) if stop() => Err(Stopped),
-        Err(_) => Ok(None),
+    let loaded = reading::read(|| file.read_until(0, &is_gone), key.size, &request)?;
+    if loaded.size != key.size {
+        return Ok(None);
     }
+    let small = loaded.contents.picture(key.pixels)?.image();
+    Ok(Some(small))
 }
 
 #[cfg(test)]
@@ -389,7 +388,7 @@ mod tests {
     use ferro_vfs::{
         ErrorKind, Kind, LocalFs, ReadStream, Result, VPath, Vfs, WriteOptions, WriteStream,
     };
-    use std::{fs, io, path::Path, time::Duration};
+    use std::{fs, io, io::Read, path::Path, time::Duration};
 
     fn folder_with(files: &[(&str, &[u8])]) -> (tempfile::TempDir, Location) {
         let folder = tempfile::tempdir().unwrap();

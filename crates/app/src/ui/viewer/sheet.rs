@@ -18,7 +18,9 @@ use crate::{
     markdown::{self, Article, is_markdown},
     picture::{
         self, is_picture,
-        svg::{Drawing, is_vector},
+        reading::{self, Problem, Request, room_for_drawing},
+        room::{AHEAD, Rank, Urgency, room},
+        svg::Drawing,
     },
     syntax::Colors,
     theme::palette,
@@ -40,14 +42,15 @@ use ferro_vfs::{Entry, Need, Result, VfsError};
 use image::ImageError;
 use std::{
     ops::Range,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 
 /// Larger texts are not kept in memory as a whole.
 const TEXT_LIMIT: u64 = 32 << 20;
-const PICTURE_LIMIT: u64 = 256 << 20;
-const PICTURE_MEMORY: u64 = 1 << 30;
 /// Drawings become blurred if they are shown larger than this.
 const DRAWING: u32 = 4096;
 
@@ -186,6 +189,9 @@ pub struct Sheet {
     /// Nothing is read before this, as the user may only pass by.
     start: Instant,
     manner: Manner,
+    /// Pictures that the user looks at come before others.
+    urgency: Urgency,
+    was_too_early: Arc<AtomicBool>,
 }
 
 /// How large a file is now. Lists tell this less exactly while something is still written:
@@ -309,7 +315,31 @@ impl Sheet {
                 asks: wait.is_zero(),
                 is_quiet: !wait.is_zero(),
             },
+            urgency: Urgency::new(Rank::Shown),
+            was_too_early: Arc::default(),
         }
+    }
+
+    /// One that the user may look at next.
+    pub fn ahead(mut self) -> Self {
+        self.urgency = Urgency::new(Rank::Ahead);
+        self.quiet()
+    }
+
+    /// From now on, the user looks at it.
+    pub fn look_at(&mut self) {
+        self.urgency.raise();
+    }
+
+    /// Whether the picture was too large to read it before anybody looks at it.
+    pub fn was_too_early(&self) -> bool {
+        self.was_too_early.load(Relaxed)
+    }
+
+    /// Whether a picture that was read is too large to keep it for when the user comes back.
+    pub fn is_large(&self) -> bool {
+        let bytes = |shown: &Shown| shown.texture.byte_size() as u64;
+        self.shown.as_ref().map_or(0, bytes) > AHEAD
     }
 
     /// One that the user may only pass by, so nothing large is copied for it.
@@ -400,23 +430,32 @@ impl Sheet {
         let _busy = ferro_memory::doing(Doing::Pictures);
         let (place, manner) = (self.place.clone(), self.manner);
         let largest = largest_texture(ui).min(8192);
+        let (listed, urgency) = (self.entry.size, self.urgency.clone());
+        let was_too_early = self.was_too_early.clone();
         let progress = self.follow(ui.ctx());
         self.picture = Part::Loading(Task::start_with(ui.ctx(), move |wish| {
             let _quiet = manner.get_ready(&place, wish)?;
-            let stop = || wish.is_gone();
-            let file = place.read_until(0, &stop)?.telling(&progress);
-            let (data, _) = content::read_start(file, PICTURE_LIMIT, |_| true)?;
-            if is_vector(&data) {
-                let drawing = Drawing::read(&data).map_err(broken)?;
-                return Ok(Picture {
+            let is_gone = || wish.is_gone();
+            let request = Request {
+                largest,
+                urgency: &urgency,
+                most: u64::MAX,
+                is_gone: &is_gone,
+            };
+            let open = || Ok(place.read_until(0, &is_gone)?.telling(&progress));
+            let size = size_now(&place, listed);
+            let loaded = reading::read(open, size, &request).inspect_err(|problem| {
+                was_too_early.store(matches!(problem, Problem::TooEarly), Relaxed);
+            })?;
+            Ok(match &loaded.contents {
+                reading::Contents::Pixels(picture) => Picture {
+                    contents: Contents::Pixels(picture.colors()),
+                    size: picture.size.map(|side| side as f32),
+                },
+                reading::Contents::Drawing(drawing) => Picture {
                     size: drawing.size(),
-                    contents: Contents::Drawing(drawing.into()),
-                });
-            }
-            let picture = picture::decode(&data, largest, PICTURE_MEMORY).map_err(broken)?;
-            Ok(Picture {
-                contents: Contents::Pixels(picture::to_egui(&picture.pixels)),
-                size: picture.size.map(|side| side as f32),
+                    contents: Contents::Drawing(drawing.clone()),
+                },
             })
         }));
     }
@@ -995,9 +1034,11 @@ impl Sheet {
             let longest = longest.clamp(1, DRAWING.min(largest_texture(ui)));
             if self.drawing.is_none() && self.drawn != longest {
                 self.drawn = longest;
-                let drawing = drawing.clone();
-                self.drawing = Some(Task::start(ui.ctx(), move || {
-                    let pixels = drawing.draw(longest, PICTURE_MEMORY).map_err(broken)?;
+                let (drawing, urgency) = (drawing.clone(), self.urgency.clone());
+                self.drawing = Some(Task::start_with(ui.ctx(), move |wish| {
+                    let taken = room_for_drawing(longest, &urgency, &|| wish.is_gone());
+                    let _taken = taken.map_err(Problem::from)?;
+                    let pixels = drawing.draw(longest, room().limit()).map_err(broken)?;
                     Ok(picture::to_egui(&pixels.into()))
                 }));
             }

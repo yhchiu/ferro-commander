@@ -91,6 +91,14 @@ fn broken(error: impl std::error::Error + Send + Sync + 'static) -> ImageError {
     ImageError::Decoding(DecodingError::new(format, error))
 }
 
+/// How much is needed to read one. Most drawings take less.
+pub fn memory(data: &[u8]) -> u64 {
+    let size = data.len() as u64;
+    let is_packed = data.starts_with(&[0x1f, 0x8b]);
+    let text = if is_packed { 20 * size } else { size };
+    30 * text.min(TEXT)
+}
+
 pub struct Drawing {
     tree: Tree,
 }

@@ -500,6 +500,8 @@ texts! {
     mode_text: "Text", "文字";
     mode_document: "Document", "文件";
     mode_bytes: "Hex", "十六進位";
+    picture_too_large: "This picture has {0} × {1} pixels. Reading it needs {2} of memory, but pictures get at most {3}.", "這張圖片有 {0} × {1} 像素，讀取時需要 {2} 記憶體，但圖片最多只能使用 {3}。";
+    file_too_large_for_picture: "Reading this picture needs {0} of memory, but pictures get at most {1}.", "讀取這張圖片需要 {0} 記憶體，但圖片最多只能使用 {1}。";
     mode_picture: "Picture", "圖片";
     wrap: "Wrap lines", "自動換行";
     fit: "Fit", "符合視窗";

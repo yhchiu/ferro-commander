@@ -108,7 +108,11 @@ impl Viewer {
         let mut near = self.near.iter();
         let near = near.position(|sheet| sheet.place() == place && is_ready(sheet));
         let sheet = match near {
-            Some(near) => self.near.swap_remove(near),
+            Some(near) => {
+                let mut sheet = self.near.swap_remove(near);
+                sheet.look_at();
+                sheet
+            }
             None => {
                 let wait = if is_passing { PAUSE } else { Duration::ZERO };
                 self.series.open(index, wait)
@@ -117,7 +121,7 @@ impl Viewer {
         let left = std::mem::replace(&mut self.sheet, sheet);
         self.series.at = index;
         self.step = step;
-        if left.has_picture() {
+        if left.has_picture() && !left.is_large() {
             self.near.push(left);
         }
         let around = [self.series.away(-1), self.series.away(1)];
@@ -140,7 +144,7 @@ impl Viewer {
             let (place, entry) = &self.series.files[index];
             let is_known = self.near.iter().any(|sheet| sheet.place() == place);
             if !is_known && is_picture(entry) && entry.size <= AHEAD {
-                let mut sheet = self.series.open(index, Duration::ZERO).quiet();
+                let mut sheet = self.series.open(index, Duration::ZERO).ahead();
                 sheet.load_picture(ui);
                 self.near.push(sheet);
                 return;
@@ -339,8 +343,9 @@ impl Page for Viewer {
     fn show(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         self.keys(ui, acts);
         self.sheet.poll(ui);
-        if self.sheet.bytes_to_copy().is_some() {
-            // The user did not just pass by, so there can be a question about that now.
+        if self.sheet.bytes_to_copy().is_some() || self.sheet.was_too_early() {
+            // The user did not just pass by, so there can be a question about that now, or
+            // more memory for it.
             self.sheet = self.series.open(self.series.at, Duration::ZERO);
         }
         self.poll_find();

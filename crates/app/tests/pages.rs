@@ -255,6 +255,36 @@ fn the_next_pictures_are_read_beforehand() {
 }
 
 #[test]
+fn large_pictures_are_read_when_they_are_looked_at() {
+    // Bitmaps that end after they told their size.
+    let bitmap = |side: u32| {
+        let mut data = b"BM".to_vec();
+        for number in [1000, 0, 54, 40, side, side, 1 | 24 << 16, 0, 0, 0, 0, 0, 0] {
+            data.extend(number.to_le_bytes());
+        }
+        data
+    };
+    let red = png([200, 0, 0]);
+    let files: [(&str, &[u8]); 3] = [
+        ("a.png", &red),
+        ("b.bmp", &bitmap(7000)),
+        ("c.bmp", &bitmap(50_000)),
+    ];
+    let mut window = open(&files, Key::F3);
+    window.press(Key::ArrowRight);
+    window.wait("the large picture", |w| {
+        w.text().contains("not enough image data") || w.text().contains("fill whole buffer")
+    });
+    window.press(Key::ArrowRight);
+    let text = "This picture has 50000 × 50000 pixels.";
+    window.wait("the larger picture", |w| w.text().contains(text));
+    window.picture("viewer-too-large");
+    window.press(Key::ArrowLeft);
+    window.press(Key::ArrowLeft);
+    window.wait("the small picture", |w| w.text().contains("40 × 30"));
+}
+
+#[test]
 fn a_text_is_changed_and_saved() {
     let mut window = open(&[("a.txt", b"one\r\ntwo\r\n")], Key::F4);
     window.type_text("zero ");

@@ -78,7 +78,7 @@ impl Store {
         }
         let picture = picture::decode(&data[end + 1..], key.pixels, 1 << 24).ok()?;
         touch(&path);
-        Some(picture.pixels)
+        Some(picture.image())
     }
 
     pub fn write(&self, key: &Key, pixels: &DynamicImage) {
