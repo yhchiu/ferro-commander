@@ -493,10 +493,8 @@ pub fn noise(len: usize) -> Vec<u8> {
 }
 
 /// A packed archive in which every file needs all that comes before it.
-pub fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    packed.write_all(&tar(files)).unwrap();
-    packed.finish().unwrap()
+pub fn tar_zst(files: &[(&str, &[u8])]) -> Vec<u8> {
+    zstd::encode_all(&*tar(files), 1).unwrap()
 }
 
 pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {

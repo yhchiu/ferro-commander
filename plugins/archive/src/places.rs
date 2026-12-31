@@ -5,7 +5,11 @@
 //! data leaves a copy of that every few MiB, and everybody after that begins at the nearest
 //! one.
 
-use crate::{error::unpacking_failed, secret::Secret, source::File, source::Source};
+use crate::{
+    error::unpacking_failed,
+    secret::{Seal, Secret},
+    source::{File, Source},
+};
 use ferro_plugin::vfs::{ErrorKind, Result, VfsError};
 use miniz_oxide::{
     DataFormat, MZError, MZFlush, MZStatus,
@@ -23,6 +27,8 @@ pub const DISTANCE: u64 = 16 << 20;
 const MOST: usize = 512;
 /// Bytes that are read at once.
 const INPUT: u64 = 64 << 10;
+/// The name of the file and the notes in front of gzip data are not longer than this.
+const HEADER: usize = 1 << 20;
 
 /// Data that were packed with deflate and are somewhere in a file.
 pub struct Packed {
@@ -30,10 +36,18 @@ pub struct Packed {
     /// Where they are in the file.
     pub start: u64,
     pub end: u64,
-    /// What they should be after unpacking, if anybody knows.
-    pub checksum: Option<u32>,
+    pub wrapping: Wrapping,
     pub secret: Option<Secret>,
     pub places: Places,
+}
+
+/// What is around the data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Wrapping {
+    /// Nothing, but somebody may know what they should be after unpacking.
+    Nothing { checksum: Option<u32> },
+    /// One or several times data with a header in front and a checksum behind them.
+    Gzip,
 }
 
 /// The places that are known so far, in their order.
@@ -56,8 +70,10 @@ struct Place {
     position: u64,
     taken: u64,
     unpacker: Box<InflateState>,
+    /// About what was unpacked since `start`.
     checksum: crc32fast::Hasher,
-    seal: Option<crate::secret::Seal>,
+    start: u64,
+    seal: Option<Seal>,
 }
 
 impl Places {
@@ -109,6 +125,18 @@ impl Places {
 }
 
 impl Packed {
+    /// The whole file, which consists of gzip data.
+    pub fn gzip(file: File) -> Self {
+        Self {
+            start: 0,
+            end: file.len(),
+            wrapping: Wrapping::Gzip,
+            secret: None,
+            places: Places::new(),
+            file,
+        }
+    }
+
     /// Where unpacking would begin to get to `position`.
     pub fn nearest(&self, position: u64) -> u64 {
         self.places.before(position).map_or(0, |it| it.position)
@@ -117,15 +145,23 @@ impl Packed {
     /// Unpacks from the last place on that is not after `position`. The result begins
     /// there, so whoever wants less has to skip the rest.
     pub fn unpack(self: Arc<Self>, position: u64) -> Result<Unpacking> {
-        let place = match self.places.before(position) {
-            Some(place) => (*place).clone(),
-            None => Place {
-                position: 0,
-                taken: 0,
-                unpacker: InflateState::new_boxed(DataFormat::Raw),
-                checksum: crc32fast::Hasher::new(),
-                seal: self.secret.as_ref().map(Secret::seal),
-            },
+        let (place, phase) = match (self.places.before(position), self.wrapping) {
+            (Some(place), _) => ((*place).clone(), Phase::Data),
+            (None, wrapping) => {
+                let place = Place {
+                    position: 0,
+                    taken: 0,
+                    unpacker: InflateState::new_boxed(DataFormat::Raw),
+                    checksum: crc32fast::Hasher::new(),
+                    start: 0,
+                    seal: self.secret.as_ref().map(Secret::seal),
+                };
+                let phase = match wrapping {
+                    Wrapping::Nothing { .. } => Phase::Data,
+                    Wrapping::Gzip => Phase::Header(Vec::new()),
+                };
+                (place, phase)
+            }
         };
         let mut source = self.file.read_at(self.start + place.taken);
         source.hold(self.end)?;
@@ -141,8 +177,7 @@ impl Packed {
             },
             packed: self,
             place,
-            has_ended: false,
-            is_checked: false,
+            phase,
         })
     }
 }
@@ -211,12 +246,65 @@ pub struct Unpacking {
     place: Place,
     /// Where the next place should be.
     next: u64,
-    has_ended: bool,
-    is_checked: bool,
+    phase: Phase,
+}
+
+/// What comes next.
+enum Phase {
+    /// The header of gzip data, of which this is there already.
+    Header(Vec<u8>),
+    Data,
+    /// What the data should be, according to what follows them.
+    Check(Vec<u8>),
+    Nothing,
 }
 
 fn damaged(text: &str) -> io::Error {
     VfsError::new(ErrorKind::Damaged, text).into()
+}
+
+/// How long the header of gzip data is that begins like this. `None` if that is not all of
+/// it.
+fn gzip_header(start: &[u8]) -> io::Result<Option<usize>> {
+    const EXTRA: u8 = 1 << 2;
+    /// The name of the file and a comment, both of which end with a zero.
+    const TEXTS: [u8; 2] = [1 << 3, 1 << 4];
+    const CHECKSUM: u8 = 1 << 1;
+
+    let magic = [0x1F, 0x8B, 8];
+    if start
+        .iter()
+        .zip(&magic)
+        .any(|(found, magic)| found != magic)
+    {
+        return Err(damaged("what follows is no gzip data"));
+    }
+    if start.len() > HEADER {
+        return Err(damaged("the name of a file is too long"));
+    }
+    let Some(&flags) = start.get(3) else {
+        return Ok(None);
+    };
+    let mut len = 10;
+    if flags & EXTRA != 0 {
+        let Some(&[low, high]) = start.get(len..len + 2) else {
+            return Ok(None);
+        };
+        len += 2 + usize::from(u16::from_le_bytes([low, high]));
+    }
+    for text in TEXTS {
+        if flags & text != 0 {
+            let rest = start.get(len..).unwrap_or_default();
+            let Some(end) = rest.iter().position(|&byte| byte == 0) else {
+                return Ok(None);
+            };
+            len += end + 1;
+        }
+    }
+    if flags & CHECKSUM != 0 {
+        len += 2;
+    }
+    Ok((len <= start.len()).then_some(len))
 }
 
 impl Unpacking {
@@ -225,59 +313,145 @@ impl Unpacking {
     }
 
     fn unpack(&mut self, data: &mut [u8]) -> io::Result<usize> {
-        while !self.has_ended && !data.is_empty() {
-            let place = &mut self.place;
-            self.input.fill(self.packed.secret.as_ref(), place)?;
-            let input = &self.input.plain[self.input.at..];
-            let result = inflate(&mut place.unpacker, input, data, MZFlush::None);
-            let (taken, count) = (result.bytes_consumed, result.bytes_written);
-            self.input.at += taken;
-            place.taken += taken as u64;
-            place.position += count as u64;
-            place.checksum.update(&data[..count]);
-            match result.status {
-                Ok(MZStatus::StreamEnd) => self.has_ended = true,
-                Ok(_) | Err(MZError::Buf) if taken + count > 0 => {}
-                Ok(_) | Err(MZError::Buf) => {
-                    return Err(damaged("the end of the packed data is missing"));
+        while !data.is_empty() {
+            match &mut self.phase {
+                Phase::Data => {
+                    let count = self.unpack_data(data)?;
+                    if count > 0 {
+                        return Ok(count);
+                    }
                 }
-                Err(_) => return Err(damaged("the packed data make no sense")),
+                Phase::Header(_) => self.read_header()?,
+                Phase::Check(_) => self.check()?,
+                Phase::Nothing => break,
             }
-            if place.position >= self.next && !self.has_ended {
-                self.input.note(place);
-                self.next = self.packed.places.add(place);
-            }
-            if count > 0 {
-                return Ok(count);
-            }
-        }
-        if self.has_ended && !self.is_checked {
-            self.check()?;
-            self.is_checked = true;
         }
         Ok(0)
     }
 
-    /// Compares everything with what it should be.
-    fn check(&mut self) -> io::Result<()> {
-        let is_right = |checksum| self.place.checksum.clone().finalize() == checksum;
-        if !self.packed.checksum.is_none_or(is_right) {
-            return Err(damaged("the checksum is wrong"));
-        }
-        let Some(secret) = &self.packed.secret else {
+    /// Reads on in the file if everything so far was used. `false` at the end.
+    fn has_more(&mut self) -> io::Result<bool> {
+        let secret = self.packed.secret.as_ref();
+        self.input.fill(secret, &mut self.place)?;
+        Ok(self.input.at < self.input.plain.len())
+    }
+
+    /// Uses this many bytes, or all that were read.
+    fn take(&mut self, count: usize) -> &[u8] {
+        let start = self.input.at;
+        self.input.at = self.input.plain.len().min(start.saturating_add(count));
+        self.place.taken += (self.input.at - start) as u64;
+        &self.input.plain[start..self.input.at]
+    }
+
+    /// Goes to the beginning of the next data, or notices that there are none.
+    fn read_header(&mut self) -> io::Result<()> {
+        let has_more = self.has_more()?;
+        let chunk = &self.input.plain[self.input.at..];
+        let Phase::Header(header) = &mut self.phase else {
             return Ok(());
         };
+        let is_first = self.place.taken == 0;
+        // Some programs fill the last block of a tape with zeros.
+        let zeros = chunk.iter().take_while(|&&byte| byte == 0).count();
+        if header.is_empty() && !is_first && zeros > 0 {
+            self.take(zeros);
+            return Ok(());
+        }
+        if !has_more {
+            if header.is_empty() && !is_first {
+                self.phase = Phase::Nothing;
+                return Ok(());
+            }
+            return Err(damaged("the end of the packed data is missing"));
+        }
+        let known = header.len();
+        header.extend_from_slice(chunk);
+        match gzip_header(header)? {
+            None => self.take(usize::MAX),
+            Some(end) => {
+                self.phase = Phase::Data;
+                self.place.unpacker.reset(DataFormat::Raw);
+                self.place.checksum = crc32fast::Hasher::new();
+                self.place.start = self.place.position;
+                self.take(end - known)
+            }
+        };
+        Ok(())
+    }
+
+    /// The result can be 0 without being at the end.
+    fn unpack_data(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        self.has_more()?;
+        let place = &mut self.place;
+        let input = &self.input.plain[self.input.at..];
+        let result = inflate(&mut place.unpacker, input, data, MZFlush::None);
+        let (taken, count) = (result.bytes_consumed, result.bytes_written);
+        self.input.at += taken;
+        place.taken += taken as u64;
+        place.position += count as u64;
+        place.checksum.update(&data[..count]);
+        match result.status {
+            Ok(MZStatus::StreamEnd) => self.phase = Phase::Check(Vec::new()),
+            Ok(_) | Err(MZError::Buf) if taken + count > 0 => {}
+            Ok(_) | Err(MZError::Buf) => {
+                return Err(damaged("the end of the packed data is missing"));
+            }
+            Err(_) => return Err(damaged("the packed data make no sense")),
+        }
+        if place.position >= self.next && matches!(self.phase, Phase::Data) {
+            self.input.note(place);
+            self.next = self.packed.places.add(place);
+        }
+        Ok(count)
+    }
+
+    /// Compares everything with what it should be.
+    fn check(&mut self) -> io::Result<()> {
+        let checksum = self.place.checksum.clone().finalize();
+        let is_right = match self.packed.wrapping {
+            Wrapping::Nothing { checksum: expected } => expected.is_none_or(|it| it == checksum),
+            Wrapping::Gzip => {
+                if !self.has_more()? {
+                    return Err(damaged("the end of the packed data is missing"));
+                }
+                let chunk = &self.input.plain[self.input.at..];
+                let Phase::Check(expected) = &mut self.phase else {
+                    return Ok(());
+                };
+                // The checksum, and the lowest bits of the size.
+                let count = chunk.len().min(8 - expected.len());
+                expected.extend_from_slice(&chunk[..count]);
+                let expected: Option<[u8; 8]> = expected.as_slice().try_into().ok();
+                self.take(count);
+                let Some(expected) = expected else {
+                    return Ok(());
+                };
+                self.phase = Phase::Header(Vec::new());
+                let size = (self.place.position - self.place.start) as u32;
+                expected == *[checksum.to_le_bytes(), size.to_le_bytes()].as_flattened()
+            }
+        };
+        if !is_right {
+            return Err(damaged("the checksum is wrong"));
+        }
+        if self.packed.wrapping == Wrapping::Gzip {
+            return Ok(());
+        }
+        if self.packed.secret.is_some() {
+            self.check_seal()?;
+        }
+        self.phase = Phase::Nothing;
+        Ok(())
+    }
+
+    fn check_seal(&mut self) -> io::Result<()> {
         // Some data may follow that belong to nothing, but the seal is about them too.
-        loop {
-            self.place.taken += (self.input.plain.len() - self.input.at) as u64;
-            self.input.at = self.input.plain.len();
-            if self.input.left == 0 {
-                break;
-            }
-            self.input.fill(Some(secret), &mut self.place)?;
-            if self.input.plain.is_empty() {
-                return Err(damaged("the end of the file is missing"));
-            }
+        while self.has_more()? {
+            self.take(usize::MAX);
+        }
+        if self.input.left > 0 {
+            return Err(damaged("the end of the file is missing"));
         }
         self.input.note(&mut self.place);
         let mut expected = Vec::new();
@@ -355,7 +529,9 @@ mod tests {
             file: File::new(Arc::new(LocalFs), path).unwrap(),
             start: 8,
             end: 8 + data.len() as u64,
-            checksum: Some(checksum),
+            wrapping: Wrapping::Nothing {
+                checksum: Some(checksum),
+            },
             secret: None,
             places,
         }
@@ -479,6 +655,107 @@ mod tests {
         }
     }
 
+    /// Gzip data with everything that a header can have.
+    fn gzip(data: &[u8], level: u32) -> Vec<u8> {
+        let name = vec![b'a'; data.len() % 300];
+        let builder = flate2::GzBuilder::new().filename(name).comment("text");
+        let mut encoder = builder
+            .extra(*b"extra")
+            .write(Vec::new(), Compression::new(level));
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn open_gzip(folder: &tempfile::TempDir, data: &[u8]) -> Arc<Packed> {
+        std::fs::write(folder.path().join("a.gz"), data).unwrap();
+        let path: VPath = LocalFs::from_native(folder.path()).child("a.gz");
+        let file = File::new(Arc::new(LocalFs), path).unwrap();
+        Arc::new(Packed {
+            places: Places::with(10_000, 32),
+            ..Packed::gzip(file)
+        })
+    }
+
+    #[test]
+    fn several_gzip_data_are_one_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = data(700_000);
+        let mut dice = Dice(11);
+        for most in [900_000, 100_000, 2000] {
+            // Headers and checksums get into the way of the blocks that are read.
+            let mut whole = Vec::new();
+            let mut rest = data.as_slice();
+            while !rest.is_empty() {
+                let (now, later) = rest.split_at(dice.next(most).min(rest.len()));
+                whole.extend(gzip(now, dice.next(10) as u32));
+                rest = later;
+            }
+            whole.extend(gzip(b"", 6));
+            whole.resize(whole.len() + dice.next(100_000), 0);
+            let packed = open_gzip(&folder, &whole);
+            assert!(read(&packed, 0, usize::MAX).unwrap() == data);
+            for _ in 0..100 {
+                let from = dice.next(data.len() + 100);
+                let len = dice.next(20_000);
+                let expected = data.get(from..).unwrap_or_default();
+                let expected = &expected[..len.min(expected.len())];
+                assert!(
+                    read(&packed, from, len).unwrap() == expected,
+                    "{most}: {from}"
+                );
+            }
+            assert!(read(&packed, 600_000, usize::MAX).unwrap() == data[600_000..]);
+        }
+    }
+
+    #[test]
+    fn gzip_data_can_be_damaged() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = data(100_000);
+        let one = gzip(&data, 6);
+        let whole = [one.as_slice(), &one].concat();
+        let fails = |whole: &[u8], from: usize, why: &str| {
+            let packed = open_gzip(&folder, whole);
+            for from in [from, 0, from] {
+                let error = read(&packed, from, usize::MAX).unwrap_err();
+                assert_eq!(VfsError::from(error).kind, ErrorKind::Damaged, "{why}");
+            }
+        };
+        // Whatever is missing at the end: a checksum, data, or a part of the second header.
+        for cut in [1, 8, 9, one.len() / 2, one.len() - 5, one.len() - 20] {
+            fails(&whole[..whole.len() - cut], 90_000, "cut");
+        }
+        for cut in [0, 2, 9, 15, 20] {
+            fails(&one[..cut], 0, "the first header");
+        }
+        assert!(read(&open_gzip(&folder, &one), 0, usize::MAX).unwrap() == data);
+        // The checksum and the size are the last eight bytes.
+        for at in [
+            one.len() - 8,
+            one.len() - 1,
+            whole.len() - 6,
+            whole.len() - 3,
+        ] {
+            let mut whole = whole.clone();
+            whole[at] ^= 1;
+            fails(&whole, 50_000, "changed");
+        }
+        fails(
+            &[&whole, b"something else".as_slice()].concat(),
+            150_000,
+            "text",
+        );
+        fails(
+            &[&whole, b"\0\0\0text".as_slice()].concat(),
+            150_000,
+            "zeros",
+        );
+        // A name that never ends.
+        let mut endless = vec![0x1F, 0x8B, 8, 8, 0, 0, 0, 0, 0, 0];
+        endless.resize(3 << 20, b'a');
+        fails(&endless, 0, "endless");
+    }
+
     #[test]
     fn places_need_little_memory() {
         let place = size_of::<Place>() + size_of::<InflateState>();
@@ -490,6 +767,7 @@ mod tests {
             taken: 0,
             unpacker: InflateState::new_boxed(DataFormat::Raw),
             checksum: crc32fast::Hasher::new(),
+            start: 0,
             seal: None,
         };
         let mut most = 0;

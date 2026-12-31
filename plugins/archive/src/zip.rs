@@ -9,7 +9,7 @@ use crate::{
     names::Names,
     pack::Level,
     password,
-    places::{self, Packed, Places, Unpacking},
+    places::{self, Packed, Places, Unpacking, Wrapping},
     secret::Secret,
     skip,
     source::{File, Source},
@@ -377,7 +377,7 @@ impl Zip {
                 Contents::Any(_) => None,
                 Contents::Packed(it) => (left.position >= packed.nearest(offset)).then_some(it),
             });
-            let contents = left.map_or_else(|| packed.unpack(offset), Ok)?;
+            let contents = left.map_or_else(|| packed.unpack(offset).map(Box::new), Ok)?;
             let position = contents.position();
             return Ok(self.unpacked(number, Contents::Packed(contents), position, offset));
         }
@@ -469,7 +469,7 @@ impl Zip {
             file: self.file.clone(),
             start,
             end,
-            checksum,
+            wrapping: Wrapping::Nothing { checksum },
             secret,
             places: Places::new(),
         }))
@@ -480,7 +480,7 @@ impl Zip {
 enum Contents {
     Any(Unzipping),
     /// Unpacking this did not necessarily begin at the beginning.
-    Packed(Unpacking),
+    Packed(Box<Unpacking>),
 }
 
 impl Read for Contents {

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Window, tar_gz, zip};
+use common::{Window, tar_zst, zip};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
@@ -150,7 +150,7 @@ fn only_what_is_on_the_screen_is_read() {
     let _alone = alone();
     let archives = [
         ("a.zip", zip(&[("long.txt", LONG.as_bytes())])),
-        ("a.tar.gz", tar_gz(&[("long.txt", LONG.as_bytes())])),
+        ("a.tar.zst", tar_zst(&[("long.txt", LONG.as_bytes())])),
     ];
     for (name, data) in archives {
         assert!(data.len() as u64 > 10 * MB);
@@ -239,7 +239,7 @@ fn slow_archive(is_zip: bool) -> Vec<u8> {
         ("c.png", &*picture),
         ("d.txt", b"the last one"),
     ];
-    if is_zip { zip(&files) } else { tar_gz(&files) }
+    if is_zip { zip(&files) } else { tar_zst(&files) }
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn files_far_back_in_an_archive_are_not_read_for_nobody() {
         server_thumbnails: true,
         ..Settings::default()
     };
-    let (mut window, server) = window(settings, "a.tar.gz", &slow_archive(false));
+    let (mut window, server) = window(settings, "a.tar.zst", &slow_archive(false));
     // The viewer, before it knows what the file is.
     for (name, leave) in [("d.txt", Key::Escape), ("c.png", Key::Escape)] {
         window.select(name);
@@ -333,7 +333,7 @@ fn the_viewer_says_how_far_it_is() {
             language,
             ..Settings::default()
         };
-        let (mut window, server) = window(settings(), "a.tar.gz", &slow_archive(false));
+        let (mut window, server) = window(settings(), "a.tar.zst", &slow_archive(false));
         window.select("d.txt");
         server.delay.store(15, Relaxed);
         window.queue(Key::F3);

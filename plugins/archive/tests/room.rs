@@ -230,7 +230,7 @@ fn contents_that_do_not_fit_are_unpacked_again() {
     // Less would stay in memory.
     let data: Vec<u8> = noise(MB).repeat(40);
     let files = [("a", &*data, true), ("b", b"b", true)];
-    place.pack("new", "tar.gz", &files).unwrap();
+    place.pack("new", "tar.zst", &files).unwrap();
     assert_eq!(place.most(), 0, "this needs no temporary file");
     let look = || {
         let archive = place.open("new", "", FileMode::Open).unwrap();
@@ -277,6 +277,18 @@ fn contents_that_do_not_fit_are_unpacked_again() {
     assert!(rest == data[6 * MB + 1000..]);
     assert!(place.most() <= 20 * MB);
     assert_eq!(place.room.used(), 0, "nobody needs half of it");
+}
+
+#[test]
+fn gzip_needs_no_room_to_go_back() {
+    let place = Place::new();
+    let data: Vec<u8> = noise(MB).repeat(100);
+    place.pack("new", "tar.gz", &[("a", &*data, true)]).unwrap();
+    let archive = place.open("new", "", FileMode::Open).unwrap();
+    for part in [99, 5, 98, 60, 97, 40, 1, 96, 0] {
+        assert!(read(&archive, "a", part * MB as u64) == data[part as usize * MB..]);
+    }
+    assert_eq!(place.most(), 0);
 }
 
 #[test]

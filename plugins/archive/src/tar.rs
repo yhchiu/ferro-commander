@@ -8,6 +8,8 @@ use crate::{
     compressed::{Method, beginning},
     error::explain,
     names::Names,
+    places::Packed,
+    skip,
     solid::{FirstPass, Solid, Unpacker},
     source::{File, Source},
     tree::{Content, ITEMS, Item, Tree},
@@ -151,7 +153,12 @@ pub fn open_plain(file: File, request: &FileRequest) -> Result<Listing> {
 /// Opens a compressed file. If it does not contain an archive, it is shown as one with a
 /// single file.
 pub fn open_packed(method: Method, file: File, request: &FileRequest) -> Result<Listing> {
-    let mut pass = FirstPass::new(method.unpack(&file)?);
+    // Places in the middle are found on the first way through.
+    let packed = (method == Method::Gzip).then(|| Arc::new(Packed::gzip(file.clone())));
+    let mut pass = FirstPass::new(match &packed {
+        Some(packed) => Box::new(packed.clone().unpack(0)?),
+        None => method.unpack(&file)?,
+    });
     let start = beginning(&mut pass, BLOCK as u64).map_err(explain)?;
     let mut found = Found::default();
     let mut damage = None;
@@ -175,9 +182,25 @@ pub fn open_packed(method: Method, file: File, request: &FileRequest) -> Result<
         is_complete = known.is_none();
     }
     is_complete &= damage.is_none();
-    let begin = move || -> Result<Unpacker> { method.unpack(&file) };
-    let data = Data::Packed(Solid::new(begin, is_complete.then_some(pass)));
-    found.finish(data, request, damage)
+    let pass = is_complete.then_some(pass);
+    let solid = match packed {
+        Some(packed) => {
+            let enter = packed.clone();
+            let begin = move |position| -> Result<Unpacker> {
+                if position == 0 && is_complete {
+                    // All places are known. This library is faster.
+                    return method.unpack(&packed.file);
+                }
+                // Places can go away in the meantime.
+                let unpacking = packed.clone().unpack(position)?;
+                let start = unpacking.position();
+                Ok(Box::new(skip::Reader::new(unpacking, start, position)))
+            };
+            Solid::with_places(begin, move |position| enter.nearest(position), pass)
+        }
+        None => Solid::new(move || method.unpack(&file), pass),
+    };
+    found.finish(Data::Packed(solid), request, damage)
 }
 
 /// Something that can be read, and where parts of it can be left out.

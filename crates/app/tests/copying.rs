@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, SHIFT, Window, noise, tar, tar_gz, zip, zip_with};
+use common::{ALT, CTRL, SHIFT, Window, noise, tar, tar_zst, zip, zip_with};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
@@ -516,7 +516,7 @@ fn a_damaged_archive_in_another_one_is_noticed() {
     let _alone = alone();
     let mut inner = archive("a text", 1);
     inner.truncate(700 << 10);
-    for outer in [tar(&[("cut.zip", &inner)]), tar_gz(&[("cut.zip", &inner)])] {
+    for outer in [tar(&[("cut.zip", &inner)]), tar_zst(&[("cut.zip", &inner)])] {
         let mut window = Window::with_settings(&[], settings());
         // Alone, and in another one.
         fs::write(window.path("left/cut.zip"), &inner).unwrap();
@@ -551,9 +551,9 @@ fn the_user_knows_why_it_takes_long_to_go_back() {
         ("b.txt", b"second"),
         ("c.txt", b"third"),
     ];
-    fs::write(window.path("left/a.tar.gz"), tar_gz(&files)).unwrap();
+    fs::write(window.path("left/a.tar.zst"), tar_zst(&files)).unwrap();
     window.press_with(CTRL, Key::R);
-    enter(&mut window, "a.tar.gz");
+    enter(&mut window, "a.tar.zst");
     let count = |window: &Window| window.text().matches(SLOW).count();
     let look = |window: &mut Window, name: &str, text: &str| {
         window.select(name);
@@ -579,7 +579,7 @@ fn the_user_knows_why_it_takes_long_to_go_back() {
     // Only this archive is slow.
     window.press(Key::Backspace);
     assert_eq!(count(&window), 0, "{}", window.text());
-    enter(&mut window, "a.tar.gz");
+    enter(&mut window, "a.tar.zst");
     assert_eq!(count(&window), 1);
     window.click("Settings for temporary files");
     window.click_check_box("Never more than");

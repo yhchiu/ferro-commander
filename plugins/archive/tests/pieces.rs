@@ -134,15 +134,20 @@ fn zip(method: CompressionMethod, is_secret: bool, files: &[(&str, &[u8])]) -> V
 }
 
 fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    let mut tar = tar::Builder::new(gz);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&tar(files)).unwrap();
+    gz.finish().unwrap()
+}
+
+fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
     for (name, data) in files {
         let mut header = tar::Header::new_gnu();
         header.set_size(data.len() as u64);
         header.set_mode(0o644);
         tar.append_data(&mut header, name, *data).unwrap();
     }
-    tar.into_inner().unwrap().finish().unwrap()
+    tar.into_inner().unwrap()
 }
 
 #[test]
@@ -229,6 +234,53 @@ fn places_in_large_files_are_remembered() {
 }
 
 #[test]
+fn places_in_gzip_files_are_remembered() {
+    let (small, big) = (log(300_000), log(100 * MB));
+    let tar = tar_gz(&[("small", &small), ("big", &big), ("last", &small)]);
+    let mut gz = Vec::new();
+    for part in big.chunks(30 * MB) {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(part).unwrap();
+        gz.extend(encoder.finish().unwrap());
+    }
+    for (name, data) in [("a.tar.gz", tar), ("big.gz", gz)] {
+        let size = data.len();
+        let archive = Archive::new(name, &data);
+        // Opening it reads everything, and finds the places.
+        let read = archive.read();
+        assert!(
+            (size..size + MB).contains(&read),
+            "{name}: {read} of {size}"
+        );
+        for from in [
+            100 * MB - PIECE,
+            98 * MB,
+            50 * MB,
+            20 * MB,
+            99 * MB,
+            7 * MB,
+            17 * MB,
+        ] {
+            assert!(archive.piece("/big", from, PIECE) == big[from..from + PIECE]);
+            let read = archive.read();
+            assert!(read < size / 5, "{name}, {from}: {read} of {size}");
+        }
+        // Extracting it, partly and completely, with the checksum at the end.
+        for from in [90 * MB, 0] {
+            let mut rest = Vec::new();
+            archive.stream("/big", from).read_to_end(&mut rest).unwrap();
+            assert!(rest == big[from..], "{name}");
+        }
+        if name == "a.tar.gz" {
+            for name in ["/last", "/small"] {
+                assert!(archive.piece(name, 0, MB) == small);
+            }
+        }
+        assert_eq!(archive.server.most.load(Relaxed), 1);
+    }
+}
+
+#[test]
 fn damage_in_large_files_is_noticed() {
     let big = log(20 * MB);
     let files: [(&str, &[u8]); 1] = [("big", &big)];
@@ -279,7 +331,7 @@ fn getting_to_a_place_can_be_stopped() {
     let archives = [
         ("a.zip", zip(CompressionMethod::Deflated, false, &files)),
         ("s.zip", zip(CompressionMethod::Deflated, true, &files)),
-        ("a.tar.gz", tar_gz(&files)),
+        ("a.tar.zst", zstd::encode_all(&*tar(&files), 1).unwrap()),
     ];
     for (name, data) in archives {
         let archive = Archive::new(name, &data);
@@ -327,6 +379,7 @@ fn every_place_is_right_in_any_order() {
         ("t.zip", zip(CompressionMethod::Stored, true, &files)),
         ("n.zip", zip(CompressionMethod::Stored, false, &files)),
         ("a.tar.gz", tar_gz(&files)),
+        ("a.tar.zst", zstd::encode_all(&*tar(&files), 1).unwrap()),
     ];
     for (name, data) in archives {
         let archive = Archive::new(name, &data);

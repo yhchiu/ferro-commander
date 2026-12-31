@@ -3,7 +3,7 @@
 //! As long as it is read in one direction, nothing is kept. If somebody goes back again
 //! and again, what was unpacked goes into a temporary file, so that no part has to be
 //! unpacked for a third time. That file goes away if others need the room, and there is
-//! none if it does not fit.
+//! none if it does not fit. Data with places to begin at in the middle do not need it.
 
 use crate::{
     error::unpacking_failed,
@@ -39,6 +39,8 @@ pub struct Solid {
     begin: Box<Begin>,
     /// Where to begin in order to get to a position. This may change after an error.
     enter: Box<Enter>,
+    /// Whether going back always takes long.
+    is_kept: bool,
     state: Mutex<State>,
     idle: Idle<Reached>,
 }
@@ -123,7 +125,7 @@ impl Solid {
         begin: impl Fn() -> Result<Unpacker> + Send + Sync + 'static,
         first: Option<FirstPass>,
     ) -> Arc<Self> {
-        Self::make(Box::new(move |_| begin()), Box::new(|_| 0), first)
+        Self::make(Box::new(move |_| begin()), Box::new(|_| 0), true, first)
     }
 
     /// For data that have more than one place to begin at. `enter` finds the best one for
@@ -132,14 +134,30 @@ impl Solid {
         begin: impl Fn(u64) -> Result<Unpacker> + Send + Sync + 'static,
         enter: impl Fn(u64) -> u64 + Send + Sync + 'static,
     ) -> Arc<Self> {
-        Self::make(Box::new(begin), Box::new(enter), None)
+        Self::make(Box::new(begin), Box::new(enter), true, None)
     }
 
-    fn make(begin: Box<Begin>, enter: Box<Enter>, first: Option<FirstPass>) -> Arc<Self> {
+    /// Like [`Solid::with_entries`], but there are so many of them that nothing has to be
+    /// kept.
+    pub fn with_places(
+        begin: impl Fn(u64) -> Result<Unpacker> + Send + Sync + 'static,
+        enter: impl Fn(u64) -> u64 + Send + Sync + 'static,
+        first: Option<FirstPass>,
+    ) -> Arc<Self> {
+        Self::make(Box::new(begin), Box::new(enter), false, first)
+    }
+
+    fn make(
+        begin: Box<Begin>,
+        enter: Box<Enter>,
+        is_kept: bool,
+        first: Option<FirstPass>,
+    ) -> Arc<Self> {
         let memory = first.and_then(|first| first.memory);
         Arc::new(Self {
             begin,
             enter,
+            is_kept,
             state: Mutex::new(State {
                 kept: memory.map_or(Kept::Nothing, |memory| Kept::Memory(memory.into())),
                 furthest: 0,
@@ -185,7 +203,11 @@ impl Solid {
             state.furthest = state.furthest.max(end.unwrap_or(u64::MAX));
             state.known = state.known.max(end.unwrap_or(start));
         }
-        if entry == 0 && state.repeated > REPEATED && matches!(state.kept, Kept::Nothing) {
+        if self.is_kept
+            && entry == 0
+            && state.repeated > REPEATED
+            && matches!(state.kept, Kept::Nothing)
+        {
             // Without room, it is tried again after going through as much once more.
             state.repeated = 0;
             let file = TemporaryFile::new();

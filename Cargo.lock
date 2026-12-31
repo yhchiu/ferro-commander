@@ -2103,6 +2103,7 @@ dependencies = [
  "x11rb",
  "zbus",
  "zip",
+ "zstd",
 ]
 
 [[package]]
