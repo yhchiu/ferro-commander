@@ -56,12 +56,13 @@ fn other_program() {
         window.select(name);
     };
     match &*task {
+        // This type is read as a whole, others row by row.
         "picture" => {
             let mut data = Cursor::new(Vec::new());
             image::RgbImage::new(9000, 9000)
-                .write_to(&mut data, image::ImageFormat::Png)
+                .write_to(&mut data, image::ImageFormat::WebP)
                 .unwrap();
-            add(&mut window, "large.png", &data.into_inner());
+            add(&mut window, "large.webp", &data.into_inner());
             limit(100);
             window.press(Key::F3);
         }
