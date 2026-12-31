@@ -73,6 +73,10 @@ fn remove_all(path: &Path) -> io::Result<()> {
         }
         let mut permissions = info.permissions();
         if permissions.readonly() && !info.is_symlink() {
+            #[expect(
+                clippy::permissions_set_readonly_false,
+                reason = "this is only about Windows"
+            )]
             permissions.set_readonly(false);
             fs::set_permissions(path, permissions)?;
         }

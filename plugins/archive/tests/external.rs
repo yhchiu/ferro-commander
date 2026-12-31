@@ -76,8 +76,10 @@ impl User for Typist {
 }
 
 /// Files that no other program can see.
+#[cfg(unix)]
 struct Remote;
 
+#[cfg(unix)]
 impl Vfs for Remote {
     fn label(&self) -> String {
         "remote".into()
