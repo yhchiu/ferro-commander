@@ -99,11 +99,11 @@ impl Rules {
 }
 
 /// Whether the user agrees that an archive is copied, however large it is.
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Agreement {
     ToAsk,
-    /// Nobody can be asked, so only small ones are copied unless the settings say more.
-    Missing,
+    /// Nobody can be asked, so only small ones are copied unless the settings say more. This
+    /// is how much all of them have so far: many small ones are large together.
+    Missing(Arc<AtomicU64>),
     Given,
 }
 
@@ -252,17 +252,24 @@ impl Gate {
 
     fn decide(&self, bytes: u64) -> Result<()> {
         self.brake.check()?;
-        let is_large = bytes >= self.rules.large.load(Relaxed);
+        let so_far = match &self.agreement {
+            Agreement::Missing(so_far) if !self.rules.is_silent() => Some(so_far),
+            _ => None,
+        };
+        let others = so_far.map_or(0, |so_far| so_far.load(Relaxed));
+        let is_large = others.saturating_add(bytes) >= self.rules.large.load(Relaxed);
         let is_quiet = self.is_quiet.load(Relaxed) || IS_QUIET.get();
-        let is_missing = self.agreement == Agreement::Missing && !self.rules.is_silent();
-        if is_large && (is_quiet || is_missing) {
+        if is_large && (is_quiet || so_far.is_some()) {
             return Err(VfsError::copy_first(bytes));
         }
         let folder = self.rules.store.folder()?;
         self.rules.store.check(&folder, bytes)?;
+        if let Some(so_far) = so_far {
+            so_far.fetch_add(bytes, Relaxed);
+        }
         let allowed = lock(&self.rules.allowed).get(&self.label).copied();
         let is_known =
-            self.agreement == Agreement::Given || allowed.is_some_and(|size| bytes <= size);
+            matches!(self.agreement, Agreement::Given) || allowed.is_some_and(|size| bytes <= size);
         if !is_large || is_known || self.rules.is_silent() {
             return Ok(());
         }

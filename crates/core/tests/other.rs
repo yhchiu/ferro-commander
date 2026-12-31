@@ -74,7 +74,9 @@ fn opener(tree: &Tree) -> OpenArchive {
         let name = file.path.name()?;
         name.ends_with(".zip").then(|| {
             let content = top.child(&format!("in {name}"));
-            let refusal = if LocalFs.stat(&content).is_err() {
+            let refusal = if name == "wrong.zip" {
+                Some(ErrorKind::Unsupported.into())
+            } else if LocalFs.stat(&content).is_err() {
                 Some(ErrorKind::Cancelled.into())
             } else if name.starts_with("large") && !may_copy {
                 Some(VfsError::copy_first(LocalFs.stat(&file.path).unwrap().size))
@@ -140,6 +142,23 @@ fn archives_are_searched_if_somebody_opens_them() {
         ["a.zip/in a.zip/b.txt", "a.zip/b.zip/in b.zip/d.txt"]
     );
     assert_eq!(status.unreadable, 0, "the locked one is in another folder");
+}
+
+#[test]
+fn archives_are_not_searched_like_texts() {
+    let tree = Tree::new(
+        "a.zip=yes\nlocked.zip=yes\nwrong.zip=yes\nin a.zip/a.txt=yes\nin a.zip/wrong.zip=yes",
+    );
+    let query = Query {
+        text: Some(Needle::new("yes", true)),
+        max_depth: Some(0),
+        ..Query::default()
+    };
+    let search = finish(tree.local(), query, Some(opener(&tree)));
+    let names: Vec<_> = search.take().into_iter().map(|f| f.entry.name).collect();
+    // The others are read once, for what is in them.
+    assert_eq!(names, ["a.txt", "wrong.zip", "wrong.zip"]);
+    assert_eq!(search.status().unreadable, 3);
 }
 
 #[test]

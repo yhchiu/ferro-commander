@@ -290,6 +290,90 @@ fn searches_ask_about_all_archives_at_once() {
     assert!(!window.has(TITLE), "{}", window.text());
 }
 
+/// Looks for a text in archives, too.
+fn search(window: &mut Window, text: &str) {
+    window.press_with(ALT, Key::F7);
+    window.click_field("Text in the file");
+    window.type_text(text);
+    window.click("Archives too");
+    window.harness_answer("Search");
+}
+
+#[test]
+fn a_search_reads_each_archive_once() {
+    let _alone = alone();
+    let files = [
+        ("b.zip", &*archive("the word", 4)),
+        (
+            "c.tar",
+            &*tar(&[("c.txt", b"the word"), ("noise", &noise(3 << 20))]),
+        ),
+        ("d.txt", b"the word"),
+    ];
+    for (name, data) in [("a.zip", zip(&files)), ("a.tar.zst", tar_zst(&files))] {
+        let server = Slow::new(false);
+        let settings = Settings {
+            ask_before_copying: false,
+            ..settings()
+        };
+        let mut window = server.window(settings, name, &data);
+        server.read.store(0, Relaxed);
+        search(&mut window, "the word");
+        window.settle();
+        assert!(window.text().contains("3 found in"), "{}", window.text());
+        let read = server.read.load(Relaxed);
+        // To see what they are takes a little more.
+        let most = data.len() as u64 + (3 << 20);
+        assert!(read <= most, "{name}: {read} of {}", data.len());
+        assert_eq!(used(), 0, "{name}");
+    }
+}
+
+#[test]
+fn many_small_archives_are_large_together() {
+    let _alone = alone();
+    let small = archive("the word", 2);
+    let files = [("1.zip", &*small), ("2.zip", &*small), ("3.zip", &*small)];
+    let settings = Settings {
+        large_copy: 5,
+        ..settings()
+    };
+    let server = Slow::new(false);
+    let mut window = server.window(settings, "a.zip", &zip(&files));
+    let ask = |window: &mut Window| {
+        window.wait("the question", |window| {
+            window
+                .text()
+                .contains("have to be copied to this computer to look into them: 1")
+        });
+        assert!(window.text().contains("2 found in"), "{}", window.text());
+        assert_eq!(used(), 0, "the others are not needed anymore");
+    };
+    search(&mut window, "the word");
+    ask(&mut window);
+    window.harness_answer("Leave them out");
+    window.settle();
+    assert!(window.text().contains("2 found in"), "{}", window.text());
+    window.harness_answer("Search");
+    ask(&mut window);
+
+    // It stops in the middle of an archive.
+    server.left.store(1 << 20, Relaxed);
+    window.harness_answer("Continue");
+    window.wait("the copy", |_| used() > 0);
+    window.harness_answer("Stop");
+    let mut more = 0;
+    window.wait("the end", |_| {
+        more += server.left.fetch_add(64 << 10, Relaxed);
+        used() == 0
+    });
+    assert!(more < 1 << 20, "{more}");
+    std::thread::sleep(Duration::from_millis(100));
+    let left = server.left.load(Relaxed);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(left > 0 && left == server.left.load(Relaxed));
+}
+
 /// A server whose files arrive only as far as somebody lets them. The files are packed,
 /// as if they were in an archive.
 struct Slow {

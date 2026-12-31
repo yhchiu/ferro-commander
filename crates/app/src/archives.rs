@@ -23,7 +23,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, Sender, channel, sync_channel},
     },
     time::{Duration, Instant},
@@ -286,6 +286,7 @@ pub struct Searcher(Maker);
 impl Searcher {
     pub fn opener(&self) -> OpenArchive {
         let maker = self.0.apart(Manner::Silent);
+        let copied = Arc::<AtomicU64>::default();
         Box::new(move |file, may_copy| {
             let name = file.path.name()?;
             // The first part leads to everything.
@@ -293,7 +294,7 @@ impl Searcher {
             is_wanted.then(|| {
                 let agreement = match may_copy {
                     true => Agreement::Given,
-                    false => Agreement::Missing,
+                    false => Agreement::Missing(copied.clone()),
                 };
                 let archive = maker.archive(file.clone(), agreement);
                 Location::new(archive, VPath::root())

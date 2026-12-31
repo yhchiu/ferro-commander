@@ -11,7 +11,7 @@ use encoding_rs::{
     BIG5, CoderResult, Decoder, Encoding, GBK, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE,
 };
 use ferro_memory::{Doing, doing};
-use ferro_vfs::{Entry, Kind, Need, Result, VPath, Vfs, VfsError};
+use ferro_vfs::{Entry, ErrorKind, Kind, Need, Result, VPath, Vfs, VfsError};
 use regex::bytes::{Regex, RegexBuilder};
 use std::{
     cell::{Cell, RefCell},
@@ -234,11 +234,9 @@ impl Seeker {
                 let status = &mut lock(&self.shared).status;
                 status.current = Some((reading.archives.clone(), reading.dir.clone()));
             }
-            if reading.to_copy.is_none() {
-                self.look_for_text(&reading)?;
-            }
+            // Now it may be copied.
             reading.top = self.open(&reading.place, &reading.dir, &reading.entry);
-            self.look_into(reading)?;
+            self.read(reading)?;
         }
         ControlFlow::Continue(())
     }
@@ -315,12 +313,12 @@ impl Seeker {
                 self.later.borrow_mut().push(reading);
                 continue;
             }
-            self.look_for_text(&reading)?;
-            if reading.top.is_some() {
-                inside.push(reading);
+            match reading.top {
+                Some(_) => inside.push(reading),
+                None => self.read(reading)?,
             }
         }
-        inside.into_iter().try_for_each(|file| self.look_into(file))
+        inside.into_iter().try_for_each(|file| self.read(file))
     }
 
     fn open(&self, place: &Location, dir: &VPath, entry: &Entry) -> Option<Location> {
@@ -351,11 +349,13 @@ impl Seeker {
         ControlFlow::Continue(())
     }
 
-    /// Looks for files in an archive, if it is one.
-    fn look_into(&self, mut file: Reading) -> ControlFlow<()> {
+    /// Looks for files in an archive, or for the text if it is none. An archive is not
+    /// searched for the text itself: that would fetch it once more, and what is in it
+    /// mostly looks different when it is packed.
+    fn read(&self, mut file: Reading) -> ControlFlow<()> {
         let top = file.top.take();
         let Some(top) = top.filter(|_| file.archives.len() < MAX_ARCHIVES) else {
-            return ControlFlow::Continue(());
+            return self.look_for_text(&file);
         };
         let need = match self.query.text {
             Some(_) => Need::Contents,
@@ -370,9 +370,13 @@ impl Seeker {
             self.later.borrow_mut().push(Reading { to_copy, ..file });
             return ControlFlow::Continue(());
         }
-        if result.is_err() {
+        if let Err(error) = result {
             lock(&self.shared).status.unreadable += 1;
-            return ControlFlow::Continue(());
+            return match error.kind {
+                // The name is wrong.
+                ErrorKind::Unsupported => self.look_for_text(&file),
+                _ => ControlFlow::Continue(()),
+            };
         }
         // An archive is one file, however many folders are in it.
         let path = file.dir.child(&file.entry.name);
