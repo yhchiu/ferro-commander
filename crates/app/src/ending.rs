@@ -412,9 +412,11 @@ mod tests {
 
         let folder = tempfile::tempdir().unwrap();
         begin(&Storage::new(folder.path().to_owned()));
-        let note = &NOTE.get().unwrap().path;
+        let note = NOTE.get().unwrap();
+        // Nobody else could read it. Wine reports an error although it works.
+        let _ = note.file.unlock();
         let line = || {
-            fs::read_to_string(note)
+            fs::read_to_string(&note.path)
                 .unwrap()
                 .lines()
                 .next()

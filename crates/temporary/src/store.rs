@@ -608,8 +608,9 @@ mod tests {
         assert_eq!(store.folder().unwrap(), other);
         assert!(!store.state().unwrap().is_other);
 
-        // Something else has cleaned up. Windows does not allow that.
-        assert_eq!(fs::remove_dir_all(&other).is_ok(), cfg!(unix));
+        // Something else has cleaned up. Older versions of Windows do not allow that.
+        let is_gone = fs::remove_dir_all(&other).is_ok();
+        assert!(is_gone || cfg!(windows));
         let other = store.folder().unwrap();
         assert!(other.exists());
 

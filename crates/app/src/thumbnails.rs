@@ -519,24 +519,29 @@ mod tests {
     }
 
     /// A server whose files never end, until they are given up.
+    #[derive(Clone, Default)]
     struct Endless {
         opened: Arc<Mutex<Vec<String>>>,
         given_up: Arc<Mutex<usize>>,
+        /// Nothing arrives as long as somebody has this.
+        gate: Arc<Mutex<()>>,
     }
 
-    struct Stream(Arc<Mutex<usize>>);
+    struct Stream(Endless);
 
     impl Read for Stream {
         fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            drop(self.0.gate.lock().unwrap());
             thread::sleep(Duration::from_millis(1));
-            buffer.fill(0);
-            Ok(buffer.len())
+            let len = buffer.len().min(1000);
+            buffer[..len].fill(0);
+            Ok(len)
         }
     }
 
     impl Drop for Stream {
         fn drop(&mut self) {
-            *self.0.lock().unwrap() += 1;
+            *self.0.given_up.lock().unwrap() += 1;
         }
     }
 
@@ -555,7 +560,7 @@ mod tests {
         }
         fn open_read(&self, path: &VPath, _: u64) -> Result<ReadStream> {
             self.opened.lock().unwrap().push(path.to_string());
-            Ok(Box::new(Stream(self.given_up.clone())))
+            Ok(Box::new(Stream(self.clone())))
         }
         fn open_write(&self, _: &VPath, _: &WriteOptions) -> Result<Box<dyn WriteStream>> {
             Err(ErrorKind::Unsupported.into())
@@ -576,13 +581,8 @@ mod tests {
 
     #[test]
     fn work_that_nobody_wants_is_given_up() {
-        let opened = Arc::new(Mutex::new(Vec::new()));
-        let given_up = Arc::new(Mutex::new(0));
-        let fs = Endless {
-            opened: opened.clone(),
-            given_up: given_up.clone(),
-        };
-        let place = Location::new(Arc::new(fs), VPath::root());
+        let fs = Endless::default();
+        let place = Location::new(Arc::new(fs.clone()), VPath::root());
         // Never read to the end, since it is much longer than what is read here
         let file = |n: usize| Entry {
             size: LARGEST_FILE_OF_SERVER,
@@ -596,7 +596,23 @@ mod tests {
         assert!(matches!(found, Thumbnail::None));
         settings.server_thumbnails = true;
 
-        // Scrolls through 500 files, 10 of which are visible at a time.
+        let wait_until = |is_done: &dyn Fn() -> bool| {
+            for _ in 0..5000 {
+                if is_done() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            panic!("it takes too long");
+        };
+        let has_opened = |first: &str| {
+            let opened = fs.opened.lock().unwrap();
+            opened.iter().any(|path| &**path >= first)
+        };
+
+        // Scrolls through 500 files, 10 of which are visible at a time. The first ones that
+        // are opened take longer than that.
+        let closed = fs.gate.lock().unwrap();
         for first in 0..490 {
             for n in first..first + 10 {
                 let found = thumbnails.get(&place, &file(n), 100.0, &settings);
@@ -604,20 +620,17 @@ mod tests {
             }
             thumbnails.end_frame();
             assert!(thumbnails.work.queue().jobs.len() <= 10);
-            thread::sleep(Duration::from_micros(100));
         }
+        wait_until(&|| has_opened("/"));
+        // They make room for those that are visible now.
+        drop(closed);
+        wait_until(&|| has_opened("/490.jpg"));
         // Then another folder is shown.
         thumbnails.end_frame();
-        for _ in 0..2000 {
-            if thumbnails.is_idle() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(2));
-        }
-        assert!(thumbnails.is_idle());
-        let opened = opened.lock().unwrap();
-        assert_eq!(opened.len(), *given_up.lock().unwrap(), "all are closed");
-        assert!(!opened.is_empty() && opened.len() < 400, "{}", opened.len());
+        wait_until(&|| thumbnails.is_idle());
+        let opened = fs.opened.lock().unwrap();
+        assert_eq!(opened.len(), *fs.given_up.lock().unwrap(), "all are closed");
+        assert!(opened.len() <= 2 * WORKERS, "{opened:?}");
         assert!(thumbnails.known.is_empty(), "nothing is known of them");
     }
 

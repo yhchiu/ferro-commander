@@ -318,10 +318,11 @@ mod tests {
         }
     }
 
-    fn lists(folder: &Path) -> Vec<String> {
+    /// How long the lists are. On Windows, nobody else can read those that are in use.
+    fn lists(folder: &Path) -> Vec<u64> {
         let entries = fs::read_dir(folder).into_iter().flatten().flatten();
         entries
-            .map(|entry| fs::read_to_string(entry.path()).unwrap())
+            .map(|entry| fs::metadata(entry.path()).unwrap().len())
             .collect()
     }
 
@@ -343,11 +344,11 @@ mod tests {
         assert!(notes.look().is_empty() && !list.exists());
         for _ in 0..3 {
             notes.begins(&LocalFs, &place, &options(&target, 5));
-            assert!(lists(&list)[0].contains("a.iso"));
+            assert!(lists(&list)[0] > 0);
             // It is being written, not left.
             assert!(notes.look().is_empty());
             notes.ends(&LocalFs, &place);
-            assert_eq!(lists(&list), [""]);
+            assert_eq!(lists(&list), [0]);
         }
         notes.close();
         assert!(!list.exists());
@@ -364,7 +365,7 @@ mod tests {
             notes.begins(&LocalFs, &other, &options(&target, 5));
             notes.ends(&LocalFs, &other);
         }
-        assert!(lists(&list)[0].len() < 2 * LONG as usize);
+        assert!(lists(&list)[0] < 2 * LONG);
         drop(notes);
         let found = Notes::new(list).look();
         assert_eq!(found.files.len(), 1);
