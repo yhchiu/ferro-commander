@@ -902,6 +902,10 @@ impl Window {
     }
 
     /// The same for something that is typed.
+    pub fn queue_with(&mut self, modifiers: Modifiers, key: Key) {
+        self.harness.key_press_modifiers(modifiers, key);
+    }
+
     pub fn queue_text(&mut self, text: &str) {
         self.harness.event(egui::Event::Text(text.to_owned()));
     }

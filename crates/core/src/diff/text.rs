@@ -1,8 +1,13 @@
 //! Texts side by side.
 
+use super::parts::{PART, Part, Wanted, compare};
 use crate::sync::{Pair, Side};
-use imara_diff::{Algorithm, Diff, IndentHeuristic, IndentLevel, InternedInput};
-use std::{borrow::Cow, ops::Range, sync::Arc};
+use std::{
+    borrow::Cow,
+    hash::{BuildHasher, RandomState},
+    ops::Range,
+    sync::Arc,
+};
 
 /// A line without its end. Both texts share it if it goes from one to the other.
 pub type Line = Arc<str>;
@@ -10,7 +15,22 @@ pub type Line = Arc<str>;
 /// Divides a text into lines. If it ends with a line end, an empty line follows, so that
 /// joining them gives the same text.
 pub fn to_lines(text: &str) -> Vec<Line> {
-    text.split('\n').map(Line::from).collect()
+    /// Texts with millions of lines have short ones, most of which were there before.
+    const SHORT: usize = 32;
+    const KNOWN: usize = 1 << 12;
+    let hasher = RandomState::new();
+    let mut known: Vec<Option<Line>> = vec![None; KNOWN];
+    let lines = text.split('\n').map(|line| {
+        if line.len() > SHORT {
+            return Line::from(line);
+        }
+        let known = &mut known[hasher.hash_one(line) as usize % KNOWN];
+        match known.as_ref().filter(|known| ***known == *line) {
+            Some(known) => known.clone(),
+            None => known.insert(line.into()).clone(),
+        }
+    });
+    lines.collect()
 }
 
 /// What makes no difference.
@@ -75,8 +95,13 @@ struct Step {
 /// Two texts, how they differ, and what was copied from one to the other.
 #[derive(Clone)]
 pub struct Texts {
-    lines: Pair<Vec<Line>>,
+    /// These change only after everything is compared.
+    lines: Arc<Pair<Vec<Line>>>,
     options: Options,
+    /// How many lines of both texts are compared.
+    compared: Pair<usize>,
+    /// Whether some of them were only compared with the line next to them.
+    is_rough: bool,
     hunks: Vec<Hunk>,
     /// The first row of every hunk.
     rows: Vec<usize>,
@@ -90,18 +115,31 @@ pub struct Texts {
 
 impl Texts {
     pub fn new(lines: Pair<Vec<Line>>, options: Options) -> Self {
-        let mut texts = Self {
-            lines,
+        let mut texts = Self::uncompared(lines, options);
+        texts.compare();
+        texts
+    }
+
+    /// Nothing is compared yet. Someone else has to do that and tell the results to
+    /// [`Texts::add`].
+    pub fn uncompared(lines: Pair<Vec<Line>>, options: Options) -> Self {
+        Self {
+            lines: Arc::new(lines),
             options,
+            compared: Pair::default(),
+            is_rough: false,
             hunks: Vec::new(),
             rows: Vec::new(),
             done: Vec::new(),
             undone: Vec::new(),
             steps: 0,
             saved: Pair::default(),
-        };
-        texts.compare();
-        texts
+        }
+    }
+
+    /// Both texts, for someone who compares them.
+    pub fn share(&self) -> Arc<Pair<Vec<Line>>> {
+        self.lines.clone()
     }
 
     pub fn lines(&self, side: Side) -> &[Line] {
@@ -112,35 +150,94 @@ impl Texts {
         self.options
     }
 
-    pub fn set_options(&mut self, options: Options) {
+    /// Forgets all differences. They have to come from someone else again.
+    pub fn start_again(&mut self, options: Options) {
         self.options = options;
-        self.compare();
+        self.compared = Pair::default();
+        self.is_rough = false;
+        self.hunks.clear();
+        self.rows.clear();
+    }
+
+    /// Whether all lines are compared. Nothing can be copied before that.
+    pub fn is_complete(&self) -> bool {
+        Side::BOTH
+            .iter()
+            .all(|&side| self.compared[side] == self.lines[side].len())
+    }
+
+    pub fn is_rough(&self) -> bool {
+        self.is_rough
+    }
+
+    /// How much is compared, from 0 to 1.
+    pub fn progress(&self) -> f32 {
+        let sum = |count: &dyn Fn(Side) -> usize| Side::BOTH.into_iter().map(count).sum::<usize>();
+        let all = sum(&|side| self.lines[side].len());
+        sum(&|side| self.compared[side]) as f32 / all.max(1) as f32
+    }
+
+    /// Nothing more is found out. What nobody has compared counts as different.
+    pub fn give_up(&mut self) {
+        if !self.is_complete() {
+            let until = Pair::of(|side| self.lines[side].len());
+            let lines = Pair::of(|side| self.compared[side]..until[side]);
+            self.add(Part {
+                hunks: vec![Hunk { lines }],
+                until,
+                is_rough: true,
+            });
+        }
+    }
+
+    /// Takes over what somebody has found out about the next lines.
+    pub fn add(&mut self, part: Part) {
+        for hunk in part.hunks {
+            match self.hunks.last_mut() {
+                // One part ended in the middle of a difference.
+                Some(last)
+                    if Side::BOTH
+                        .iter()
+                        .all(|&side| last.lines[side].end == hunk.lines[side].start) =>
+                {
+                    last.lines = Pair::of(|side| last.lines[side].start..hunk.lines[side].end);
+                }
+                last => {
+                    let more = last.map_or(0, |last| {
+                        self.rows[self.rows.len() - 1] + last.height() - last.lines.left.end
+                    });
+                    self.rows.push(hunk.lines.left.start + more);
+                    self.hunks.push(hunk);
+                }
+            }
+        }
+        self.compared = part.until;
+        self.is_rough |= part.is_rough;
     }
 
     pub fn hunks(&self) -> &[Hunk] {
         &self.hunks
     }
 
+    /// Finds all differences at once.
     fn compare(&mut self) {
-        let mut input = InternedInput::default();
-        let options = self.options;
-        input.update_before(self.lines.left.iter().map(|line| options.reduce(line)));
-        input.update_after(self.lines.right.iter().map(|line| options.reduce(line)));
-        let mut diff = Diff::compute(Algorithm::Histogram, &input);
-        // Puts the limits of a hunk where people expect them, such as at empty lines.
-        let indent = |token| IndentLevel::for_ascii_line(input.interner[token].bytes(), 4);
-        diff.postprocess_with_heuristic(&input, IndentHeuristic::new(indent));
-        let range = |lines: Range<u32>| lines.start as usize..lines.end as usize;
-        self.hunks = diff
-            .hunks()
-            .map(|hunk| Hunk {
-                lines: Pair {
-                    left: range(hunk.before),
-                    right: range(hunk.after),
-                },
-            })
-            .collect();
-        self.arrange();
+        self.start_again(self.options);
+        let lines = self.share();
+        compare(&lines, self.options, &mut |part| {
+            self.add(part);
+            Wanted::More
+        });
+    }
+
+    /// The same after a change, unless that takes long. Then it is up to someone else.
+    fn compare_again(&mut self) {
+        match Side::BOTH
+            .iter()
+            .all(|&side| self.lines[side].len() <= PART)
+        {
+            true => self.compare(),
+            false => self.start_again(self.options),
+        }
     }
 
     fn arrange(&mut self) {
@@ -188,13 +285,17 @@ impl Texts {
 
     fn apply(&mut self, step: Step) {
         let places = step.hunks.iter().map(|hunk| hunk.lines[step.to].clone());
-        replace(&mut self.lines[step.to], places, &step.new);
+        replace(
+            &mut Arc::make_mut(&mut self.lines)[step.to],
+            places,
+            &step.new,
+        );
         if step.options == self.options {
             self.hunks.drain(step.first..step.first + step.hunks.len());
             self.shift(&step, &step.old, &step.new);
             self.arrange();
         } else {
-            self.compare();
+            self.compare_again();
         }
         self.done.push(step);
     }
@@ -212,7 +313,11 @@ impl Texts {
             at = place.end;
             place
         });
-        replace(&mut self.lines[step.to], places, &step.old);
+        replace(
+            &mut Arc::make_mut(&mut self.lines)[step.to],
+            places,
+            &step.old,
+        );
         let is_known = step.options == self.options;
         if is_known {
             self.shift(&step, &step.new, &step.old);
@@ -220,7 +325,7 @@ impl Texts {
             self.hunks.splice(step.first..step.first, hunks);
             self.arrange();
         } else {
-            self.compare();
+            self.compare_again();
         }
         let first = step.first;
         self.undone.push(step);
@@ -242,7 +347,7 @@ impl Texts {
     }
 
     /// Moves the hunks from the place of a step on, if there were as many lines as in
-    /// `before` and there are as many as in `after`.
+    /// `before` and there are as many as in `after`. Everything stays compared.
     fn shift(&mut self, step: &Step, before: &[Vec<Line>], after: &[Vec<Line>]) {
         let count = |lines: &[Vec<Line>]| lines.iter().map(Vec::len).sum::<usize>();
         let (before, after) = (count(before), count(after));
@@ -250,6 +355,7 @@ impl Texts {
             let lines = &mut hunk.lines[step.to];
             *lines = lines.start + after - before..lines.end + after - before;
         }
+        self.compared = Pair::of(|side| self.lines[side].len());
     }
 
     /// What a side is like now, for [`Texts::set_saved`].
@@ -268,14 +374,14 @@ impl Texts {
         self.state(side) != self.saved[side]
     }
 
-    /// Rows of both texts side by side.
+    /// Rows of both texts side by side, as far as they are compared.
     pub fn row_count(&self) -> usize {
         match (self.hunks.last(), self.rows.last()) {
             (Some(hunk), Some(row)) => {
-                let rest = self.lines.left.len() - hunk.lines.left.end;
+                let rest = self.compared.left - hunk.lines.left.end;
                 row + hunk.height() + rest
             }
-            _ => self.lines.left.len(),
+            _ => self.compared.left,
         }
     }
 
@@ -343,7 +449,7 @@ fn replace(lines: &mut Vec<Line>, places: impl Iterator<Item = Range<usize>>, ne
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::parts::compare_with, *};
 
     fn texts(left: &str, right: &str, options: Options) -> Texts {
         let lines = Pair {
@@ -416,7 +522,8 @@ mod tests {
         let mut texts = texts(left, right, options);
         let rows = ["One  two|one two", "\tthree|three ", "*four|five"];
         assert_eq!(show(&texts), rows);
-        texts.set_options(Options::default());
+        texts.start_again(Options::default());
+        texts.compare();
         assert!(show(&texts).iter().all(|row| row.starts_with('*')));
     }
 
@@ -479,7 +586,8 @@ mod tests {
             ignore_case: true,
             ..Options::default()
         };
-        texts.set_options(options);
+        texts.start_again(options);
+        texts.compare();
         assert!(texts.hunks().is_empty());
         assert_eq!(texts.undo(), None);
         assert_eq!(side(&texts, Side::Right), "a\nx\nc");
@@ -513,6 +621,80 @@ mod tests {
         let without_end = |line: &Line| Line::from(line.trim_end_matches('\r'));
         texts.copy(0, Side::Right, without_end);
         assert_eq!(side(&texts, Side::Right), "a\nb");
+    }
+
+    #[test]
+    fn differences_can_come_one_after_the_other() {
+        let left: Vec<_> = (0..500)
+            .map(|line| (line * line % 37).to_string())
+            .collect();
+        let mut right = left.clone();
+        right.splice(130..150, ["new".to_owned()]);
+        right.splice(300..300, (0..70).map(|line| line.to_string()));
+        let sides = Pair::of(|side| match side {
+            Side::Left => to_lines(&left.join("\n")),
+            Side::Right => to_lines(&right.join("\n")),
+        });
+        let options = Options::default();
+        for size in [30, 100, 1000] {
+            let mut texts = Texts::uncompared(sides.clone(), options);
+            assert!(!texts.is_complete() && texts.row_count() == 0);
+            let mut before = Vec::new();
+            compare_with(size, &sides, options, &mut |part| {
+                texts.add(part);
+                let rows = show(&texts);
+                // Only the last difference can still grow.
+                let done = before
+                    .iter()
+                    .rposition(|row: &String| !row.starts_with('*'));
+                let done = done.map_or(0, |row| row + 1);
+                assert_eq!(rows[..done], before[..done]);
+                before = rows;
+                Wanted::More
+            });
+            assert!(texts.is_complete() && !texts.is_rough() && texts.progress() == 1.0);
+            let is_apart = |two: &[Hunk]| two[0].lines.left.end < two[1].lines.left.start;
+            assert!(texts.hunks().windows(2).all(is_apart));
+            texts.copy_all(Side::Right, same);
+            assert_eq!(texts.lines(Side::Left), texts.lines(Side::Right));
+            assert_eq!(texts.row_count(), 500);
+        }
+    }
+
+    #[test]
+    fn what_nobody_has_compared_is_different() {
+        let sides = Pair::new(to_lines("a\nb\nc"), to_lines("a\nb"));
+        let mut texts = Texts::uncompared(sides, Options::default());
+        texts.add(Part {
+            hunks: Vec::new(),
+            until: Pair::new(1, 1),
+            is_rough: false,
+        });
+        assert_eq!(texts.progress(), 0.4);
+        texts.give_up();
+        assert_eq!(show(&texts), ["a|a", "*b|b", "*c|-"]);
+        assert!(texts.is_complete() && texts.is_rough());
+        texts.give_up();
+        assert_eq!(texts.hunks().len(), 1);
+    }
+
+    #[test]
+    fn large_texts_are_compared_by_someone_else_after_a_change() {
+        let left = "x\n".repeat(PART);
+        let mut texts = texts(&left, &format!("{left}Y"), Options::default());
+        assert_eq!(texts.hunks().len(), 1);
+        texts.copy(0, Side::Left, same);
+        assert!(texts.is_complete() && texts.hunks().is_empty());
+        let options = Options {
+            ignore_case: true,
+            ..Options::default()
+        };
+        texts.start_again(options);
+        texts.compare();
+        assert_eq!(texts.undo(), None);
+        assert!(!texts.is_complete());
+        texts.compare();
+        assert_eq!(texts.hunks().len(), 1);
     }
 
     #[test]

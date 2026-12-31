@@ -382,3 +382,43 @@ fn compared_programs_have_colours() {
     window.press_with(ALT, Key::ArrowLeft);
     assert_eq!(window.color_of("fn b() {}"), Some(p.comment));
 }
+
+#[test]
+fn a_long_comparison_shows_what_it_has_found() {
+    // Few different lines in no order take longest.
+    let mixed = |seed: u64, kinds: u64| {
+        let mut state = seed;
+        let lines = (0..600_000).map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            format!("{}\n", (state >> 33) % kinds)
+        });
+        lines.collect::<String>()
+    };
+    let left = format!("first left\n{}", mixed(3, 40));
+    let right = format!("first right\n{}", mixed(4, 50));
+    let mut window = window(
+        &[("a.txt", left.as_bytes())],
+        &[("a.txt", right.as_bytes())],
+    );
+    window.select("a.txt");
+    window.queue_with(SHIFT, Key::F3);
+    let is_comparing = |window: &mut Window| window.text().contains("differences so far");
+    window.wait("the first differences", is_comparing);
+    window.wait("rows", |window| window.has("first left"));
+    assert!(window.has("first right"));
+    window.picture("comparing-long");
+    window.click("Stop");
+    let text = window.text();
+    assert!(text.contains("only compared line by line"), "{text}");
+    window.press(Key::End);
+    assert!(window.is_drawn("600002") && !window.has("first left"));
+    window.press_with(ALT, Key::ArrowDown);
+    assert!(!window.has("Stop"));
+    // Closing does not wait for the work.
+    window.harness_click("Ignore case");
+    window.wait("the start", is_comparing);
+    window.press(Key::Escape);
+    assert_eq!(window.names(0), ["a.txt"]);
+}

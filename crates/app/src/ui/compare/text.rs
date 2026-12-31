@@ -1,8 +1,7 @@
 //! Two texts line by line.
 
-use super::{Mark, write};
+use super::{Comparing, Mark, write};
 use crate::{
-    background::Task,
     content::{self, Document, LineEnd},
     i18n::{fill, t},
     syntax::Colors,
@@ -38,7 +37,11 @@ pub struct TextView {
     colors: Pair<Colors>,
     /// Whether the files are the same, byte by byte.
     is_same: bool,
-    comparing: Option<Task<Texts>>,
+    /// Finds the differences, or those with other options.
+    pub comparing: Option<Comparing>,
+    context: Context,
+    /// The row that was at the top before that, until it is there again.
+    stay: Option<u64>,
     pub rows: Scroll,
     /// The first character of the lines that can be seen.
     pub column: u64,
@@ -60,6 +63,7 @@ impl TextView {
         texts: Texts,
         colors: Pair<Colors>,
         is_same: bool,
+        context: &Context,
     ) -> Self {
         let lines = Side::BOTH.into_iter().flat_map(|side| texts.lines(side));
         let width = lines.map(|line| content::width(line)).max();
@@ -69,6 +73,8 @@ impl TextView {
             colors,
             is_same,
             comparing: None,
+            context: context.clone(),
+            stay: None,
             rows: Scroll::default(),
             column: 0,
             width: width.unwrap_or(0),
@@ -83,6 +89,9 @@ impl TextView {
     /// Takes over the position of the view from before the files were read again.
     pub fn stay_at(&mut self, old: &Self) {
         self.rows.top = old.rows.top;
+        if self.comparing.is_some() {
+            self.wait_for_place();
+        }
         self.column = old.column;
         self.is_new = false;
         let last = self.texts.hunks().len().checked_sub(1);
@@ -105,12 +114,20 @@ impl TextView {
         (self.current, self.texts.hunks().len())
     }
 
-    pub fn set_options(&mut self, options: Options, context: &Context) {
-        let mut texts = self.texts.clone();
-        self.comparing = Some(Task::start(context, move || {
-            texts.set_options(options);
-            Ok(texts)
-        }));
+    pub fn set_options(&mut self, options: Options) {
+        self.comparing = Some(Comparing::start(&self.context, &self.texts, options));
+    }
+
+    /// Whether the view shows only what was found so far.
+    pub fn is_unfinished(&self) -> bool {
+        self.comparing.as_ref().is_some_and(Comparing::is_shown)
+    }
+
+    /// Finishes the comparison as fast as possible.
+    pub fn hurry(&self) {
+        if let Some(comparing) = &self.comparing {
+            comparing.hurry();
+        }
     }
 
     /// The view is not to change lines on this side.
@@ -166,12 +183,16 @@ impl TextView {
 
     fn after_change(&mut self, current: Option<usize>) {
         self.words.clear();
+        if !self.texts.is_complete() {
+            self.set_options(self.texts.options());
+        }
         for side in Side::BOTH {
             self.colors[side].set_text(&self.texts.lines(side).join("\n"));
         }
         let last = self.texts.hunks().len().checked_sub(1);
         self.current = last.map(|last| current.unwrap_or(0).min(last));
         self.is_same = last.is_none()
+            && self.is_idle()
             && self.documents.left.is_written_like(&self.documents.right)
             && self.texts.lines(Side::Left) == self.texts.lines(Side::Right);
         self.reveal();
@@ -193,16 +214,79 @@ impl TextView {
     }
 
     pub fn poll(&mut self) {
-        if let Some(Ok(texts)) = self.comparing.as_ref().and_then(Task::poll) {
-            self.comparing = None;
-            self.texts = texts;
-            self.words.clear();
-            // The first difference below the top of the screen.
-            let top = self.rows.top as usize;
-            let hunks = 0..self.texts.hunks().len();
-            let is_below = |&hunk: &usize| self.texts.rows_of(hunk).end > top;
-            self.current = hunks.clone().find(is_below).or(hunks.last());
+        let Some(comparing) = &mut self.comparing else {
+            return;
+        };
+        let was_shown = comparing.is_shown();
+        let is_over = comparing.poll(&mut self.texts);
+        if !comparing.is_shown() {
+            return;
         }
+        if is_over {
+            self.comparing = None;
+        }
+        if !was_shown {
+            self.words.clear();
+            self.current = None;
+            self.wait_for_place();
+        }
+        if self.rows.top > 0 {
+            // The user went somewhere else.
+            self.stay = None;
+        }
+        let count = self.texts.row_count() as u64;
+        if let Some(top) = self.stay.take_if(|top| is_over || *top < count) {
+            self.rows.top = top;
+            // The first difference below the top of the screen.
+            self.current = self.next_hunk(top as usize);
+        }
+        if self.stay.is_none() && self.current.is_none() {
+            self.current = (!self.texts.hunks().is_empty()).then_some(0);
+        }
+    }
+
+    /// Goes back to where the user is as soon as there are enough rows again.
+    fn wait_for_place(&mut self) {
+        self.stay = Some(std::mem::take(&mut self.rows.top));
+    }
+
+    /// The first difference that ends after a row, or the last one.
+    fn next_hunk(&self, row: usize) -> Option<usize> {
+        let last = self.texts.hunks().len().checked_sub(1)?;
+        Some(self.hunk_after(row).min(last))
+    }
+
+    /// How many differences end before a row.
+    fn hunk_after(&self, row: usize) -> usize {
+        let (mut start, mut end) = (0, self.texts.hunks().len());
+        while start < end {
+            let middle = start.midpoint(end);
+            match self.texts.rows_of(middle).end > row {
+                true => end = middle,
+                false => start = middle + 1,
+            }
+        }
+        start
+    }
+
+    /// The rows of the differences. If there are very many of them, those that are too close
+    /// to each other to be seen are left out.
+    fn places(&self, height: f32) -> impl Iterator<Item = Range<u64>> {
+        const MANY: usize = 2000;
+        let all = self.texts.hunks().len();
+        let step = match all > MANY {
+            true => (self.texts.row_count() as f32 / (2.0 * height.max(1.0))) as usize,
+            false => 0,
+        };
+        let mut next = 0;
+        std::iter::from_fn(move || {
+            let rows = (next < all).then(|| self.texts.rows_of(next))?;
+            next = match step {
+                0 => next + 1,
+                _ => self.hunk_after(rows.end + step).max(next + 1),
+            };
+            Some(rows.start as u64..rows.end as u64)
+        })
     }
 
     pub fn go(&mut self, step: isize) {
@@ -229,7 +313,15 @@ impl TextView {
     }
 
     pub fn summary(&self, p: &Palette) -> (String, Color32) {
-        match self.texts.hunks().len() {
+        let count = self.texts.hunks().len();
+        if self.is_unfinished() {
+            let percent = (self.texts.progress() * 100.0) as u32;
+            return (fill(t().compared_so_far, &[&percent, &count]), p.dim);
+        }
+        if self.texts.is_rough() {
+            return (fill(t().differences_by_line, &[&count]), p.warning);
+        }
+        match count {
             0 if self.is_same => (t().same_files.to_owned(), p.success),
             0 => (t().same_texts.to_owned(), p.success),
             1 => (t().one_difference.to_owned(), p.dim),
@@ -263,19 +355,15 @@ impl TextView {
         let is_wide = self.width > columns as u64;
         let height = all.y - if is_wide { 12.0 } else { 0.0 };
         self.room = (height / row_height).floor().max(1.0) as u64;
-        if std::mem::take(&mut self.is_new) {
+        if self.is_new && (self.current.is_some() || self.is_idle()) {
+            self.is_new = false;
             self.reveal();
         }
         let area = self
             .rows
             .show(ui, count.saturating_sub(self.room), row_height);
-        let hunks = 0..self.texts.hunks().len();
-        let places = hunks.map(|hunk| {
-            let rows = self.texts.rows_of(hunk);
-            rows.start as u64..rows.end as u64
-        });
         if count > self.room {
-            Scroll::mark(ui, area, places, count);
+            Scroll::mark(ui, area, self.places(area.height()), count);
         }
         let area = sideways(ui, area, &mut self.column, columns, self.width);
 

@@ -1,9 +1,10 @@
 //! Shows two files side by side, and how they differ.
 
 mod bytes;
+mod comparing;
 mod text;
 
-use self::{bytes::ByteView, text::TextView};
+use self::{bytes::ByteView, comparing::Comparing, text::TextView};
 use super::{
     Page,
     bars::close_button,
@@ -382,7 +383,7 @@ impl ComparePage {
                 && let Some(text) = &mut self.text
             {
                 self.options = options;
-                text.set_options(options, ui.ctx());
+                text.set_options(options);
             }
             ui.add_space(6.0);
         }
@@ -541,6 +542,16 @@ impl ComparePage {
                 _ => return,
             };
             ui.label(RichText::new(text).size(12.5).color(color));
+            if let Some(text) = &self.text
+                && self.mode == Some(Mode::Text)
+                && text.is_unfinished()
+                && ui
+                    .small_button(t().stop_job)
+                    .on_hover_text(t().compare_by_line)
+                    .clicked()
+            {
+                text.hurry();
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let sizes = Side::BOTH.map(|side| format::size(self.files[side].entry.size));
                 let mut facts = vec![sizes.join(" | ")];
@@ -605,8 +616,13 @@ fn read(
         let name = format::name(&files[side].entry);
         Colors::new(context, &name, &contents[side])
     });
-    let texts = Texts::new(Pair::of(|side| to_lines(&contents[side])), options);
-    Ok(Some(TextView::new(documents, texts, colors, is_same)))
+    let mut texts = Texts::uncompared(Pair::of(|side| to_lines(&contents[side])), options);
+    drop(contents);
+    let mut comparing = Comparing::start(context, &texts, options);
+    let is_over = comparing.wait(&mut texts, wish);
+    let mut view = TextView::new(documents, texts, colors, is_same, context);
+    view.comparing = (!is_over).then_some(comparing);
+    Ok(Some(view))
 }
 
 impl Page for ComparePage {

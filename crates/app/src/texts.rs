@@ -638,6 +638,9 @@ texts! {
     comparing: "Comparing…", "比較中…";
     one_difference: "1 difference", "1 處差異";
     differences_count: "{0} differences", "{0} 處差異";
+    compared_so_far: "Comparing … {0} %  ·  {1} differences so far", "比較中… {0} %  ·  目前有 {1} 處差異";
+    differences_by_line: "{0} differences. The rest was only compared line by line.", "{0} 處差異，其餘部分僅逐行比對。";
+    compare_by_line: "Compares the rest only line by line", "其餘部分僅逐行比對";
     many_differences: "More than {0} differences. The rest was not compared.", "差異超過 {0} 處，其餘部分未比較。";
     same_files: "The files are the same", "兩個檔案完全相同";
     same_texts: "The texts are the same, but the files are not", "文字內容相同，但檔案不完全相同";
