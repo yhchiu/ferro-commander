@@ -1,16 +1,19 @@
 //! Changes a text file.
 
+mod field;
+mod history;
+mod rows;
+mod words;
+
 use super::{
     Page,
-    colored::{Painter, syntaxes},
+    colored::syntaxes,
     complaint,
     dialogs::{Leave, buttons, window},
-    failure, fields,
+    failure,
     find::{FindBar, GoBar, Outcome, Step},
     header::Header,
-    icon_button, line, note,
-    pane::select,
-    primary_button, text_width,
+    icon_button, line, note, primary_button, text_width,
     zoom::{self, Look},
 };
 use crate::{
@@ -23,16 +26,14 @@ use crate::{
     theme::{self, palette},
 };
 use egui::{
-    Align, FontId, Frame, Galley, Id, Key, Label, Margin, Modifiers, Panel, Rangef, RichText,
-    ScrollArea, TextBuffer, TextEdit, TextStyle, Ui,
-    text::{CCursor, LayoutJob},
-    text_selection::visuals::paint_text_selection,
-    vec2,
+    Align, FontId, Frame, Id, Key, Label, Margin, Modifiers, Panel, RichText, ScrollArea,
+    TextStyle, Ui,
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{Location, room};
 use ferro_vfs::{Entry, ErrorKind, Need, VfsError};
-use std::{ops::Range, sync::Arc};
+use field::{Field, View};
+use std::ops::Range;
 
 /// Larger texts make typing slow.
 const LIMIT: u64 = 8 << 20;
@@ -43,7 +44,7 @@ pub struct Editor {
     loading: Option<Task<Document>>,
     document: Option<Document>,
     colors: Option<Colors>,
-    painter: Painter,
+    field: Field,
     error: Option<VfsError>,
     /// The text on the disk.
     saved: String,
@@ -54,37 +55,6 @@ pub struct Editor {
     find: FindBar,
     go: GoBar,
     is_new: bool,
-    shown: Option<Shown>,
-}
-
-/// The text as it was on the screen the last time.
-struct Shown {
-    galley: Arc<Galley>,
-    zoom: f32,
-    /// How far it was scrolled, and what fits.
-    offset: f32,
-    height: f32,
-}
-
-impl Shown {
-    /// How far to scroll after the size of the text has changed. The row at the top stays
-    /// there, unless the cursor would get out of sight.
-    fn offset_for(&self, galley: &Galley, cursor: Option<CCursor>) -> f32 {
-        let top = self.galley.cursor_from_pos(vec2(0.0, self.offset));
-        let (old, new) = [&*self.galley, galley]
-            .map(|galley| galley.pos_from_cursor(top))
-            .into();
-        let hidden = ((self.offset - old.top()) / old.height()).clamp(0.0, 1.0);
-        let offset = new.top() + hidden * new.height();
-        let Some(cursor) = cursor else { return offset };
-        let was = self.galley.pos_from_cursor(cursor);
-        let was_visible = was.bottom() > self.offset && was.top() < self.offset + self.height;
-        let below = galley.pos_from_cursor(cursor).bottom() + 4.0 - self.height;
-        match was_visible {
-            true => offset.max(below),
-            false => offset,
-        }
-    }
 }
 
 /// What the user wants to do with changes when they leave.
@@ -122,7 +92,7 @@ impl Editor {
             entry,
             document: None,
             colors: None,
-            painter: Painter::default(),
+            field: Field::new(text_id()),
             error: None,
             saved: String::new(),
             is_changed: false,
@@ -131,7 +101,6 @@ impl Editor {
             find: FindBar::new("editor-find"),
             go: GoBar::new("editor-go"),
             is_new: true,
-            shown: None,
         }
     }
 
@@ -243,25 +212,15 @@ impl Editor {
 
     /// What is selected, in bytes.
     fn selection(&self, ui: &Ui) -> Range<usize> {
-        let text = self.document.as_ref().map_or("", |document| &document.text);
-        let state = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
-        let range = state.cursor.char_range().unwrap_or_default();
-        let [from, to] = range.sorted_cursors().map(|cursor: CCursor| {
-            let place = text.char_indices().nth(cursor.index);
-            place.map_or(text.len(), |(at, _)| at)
-        });
-        from..to
+        let document = self.document.as_ref();
+        document.map_or(0..0, |document| self.field.selection(ui, &document.text))
     }
 
     /// Selects a part of the text and makes sure that it can be seen.
-    fn select(&self, ui: &Ui, place: Range<usize>) {
-        let Some(document) = &self.document else {
-            return;
-        };
-        let start = document.text[..place.start].chars().count();
-        let length = document.text[place].chars().count();
-        select(ui, text_id(), start, start + length);
-        ui.data_mut(|data| data.insert_temp(text_id().with("reveal"), true));
+    fn select(&mut self, ui: &Ui, place: Range<usize>) {
+        if let Some(document) = &self.document {
+            self.field.select(ui, &document.text, place);
+        }
     }
 
     /// Opens the bar with the words that are selected.
@@ -333,22 +292,11 @@ impl Editor {
 
     /// Puts another text in the place of the old one, in a single step that can be undone.
     fn change(&mut self, ui: &Ui, text: String, selection: Range<usize>) {
-        let Some(document) = &mut self.document else {
-            return;
-        };
-        let mut state = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
-        let mut undoer = state.undoer();
-        let old = std::mem::replace(&mut document.text, text);
-        undoer.add_undo(&(state.cursor.char_range().unwrap_or_default(), old));
-        self.select(ui, selection);
-        // It knows the new selection now.
-        state = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
-        let text = self.document.as_ref().map(|document| document.text.clone());
-        let range = state.cursor.char_range().unwrap_or_default();
-        undoer.add_undo(&(range, text.unwrap_or_default()));
-        state.set_undoer(undoer);
-        state.store(ui.ctx(), text_id());
-        self.compare();
+        if let Some(document) = &mut self.document {
+            let old = &mut document.text;
+            self.field.replace(ui, old, text, selection);
+            self.compare();
+        }
     }
 
     /// Goes to a line, and to a column in it if there are two numbers.
@@ -428,20 +376,8 @@ impl Editor {
         let Some(document) = &self.document else {
             return;
         };
-        let state = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
-        let position = state
-            .cursor
-            .char_range()
-            .map_or(0, |range| range.primary.index);
-        let before = document.text.chars().take(position);
-        let (mut row, mut column) = (1, 1);
-        for character in before {
-            if character == '\n' {
-                (row, column) = (row + 1, 1);
-            } else {
-                column += 1;
-            }
-        }
+        let place = self.field.place(ui, &document.text);
+        let (row, column) = (place.line + 1, place.char - place.line_char + 1);
         let line_end = match document.line_end {
             LineEnd::Unix => "LF",
             LineEnd::Windows => "CRLF",
@@ -477,73 +413,29 @@ impl Editor {
         let wheel = zoom::wheel(ui, ui.available_rect_before_wrap());
         acts.extend(wheel.map(Act::ZoomTexts));
         let look = Look::of(ui);
-        let mut is_edited = false;
-        let (colors, painter) = (&self.colors, &mut self.painter);
-        let state = TextEdit::load_state(ui.ctx(), text_id());
-        let selection = state.and_then(|state| state.cursor.char_range());
-        let has_keyboard = ui.memory(|memory| memory.has_focus(text_id()));
-        let selection = selection.filter(|_| !has_keyboard);
-        let mut layout = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
-            let p = palette(ui);
-            let color = ui.visuals().widgets.inactive.text_color();
-            let job = LayoutJob::simple(text.as_str().to_owned(), look.font.clone(), color, width);
-            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-            let Some(colors) = colors else {
-                return galley;
-            };
-            colors.set_text(text.as_str());
-            let visible = ui.clip_rect().y_range();
-            let top = ui.max_rect().top();
-            let visible = Rangef::new(visible.min - top, visible.max - top);
-            let mut galley = painter.paint(galley, visible, colors, p);
-            // Without the keyboard, egui does not show what is selected.
-            if let Some(selection) = &selection {
-                paint_text_selection(&mut galley, ui.visuals(), selection, None);
-            }
-            galley
-        };
-        let shown = ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            let edit = TextEdit::multiline(&mut document.text)
-                .font(look.font.clone())
-                .layouter(&mut layout)
-                .frame(Frame::NONE)
-                .lock_focus(true)
-                .desired_width(f32::INFINITY)
-                .min_size(ui.available_size());
-            let output = fields::text(ui, text_id(), edit);
-            if std::mem::take(&mut self.is_new) {
-                output.response.request_focus();
-                select(ui, text_id(), 0, 0);
-            }
-            is_edited = output.response.changed();
-            let reveal = text_id().with("reveal");
-            if ui
-                .data_mut(|data| data.remove_temp::<bool>(reveal))
-                .is_some()
-                && let Some(range) = output.cursor_range
-            {
-                let place = output.galley.pos_from_cursor(range.primary);
-                let place = place.translate(output.galley_pos.to_vec2());
-                ui.scroll_to_rect(place.expand(80.0), None);
-            }
-            output
-        });
-        let (mut state, height) = (shown.state, shown.inner_rect.height());
-        let galley = shown.inner.galley;
-        if let Some(last) = self.shown.take().filter(|last| last.zoom != look.zoom) {
-            let cursor = shown.inner.state.cursor.char_range();
-            let offset = last.offset_for(&galley, cursor.map(|range| range.primary));
-            state.offset.y = offset.clamp(0.0, (shown.content_size.y - height).max(0.0));
-            state.store(ui.ctx(), shown.id);
-            ui.ctx().request_discard("the text has another size");
+        let (colors, field) = (self.colors.as_ref(), &mut self.field);
+        let is_new = std::mem::take(&mut self.is_new);
+        if is_new {
+            field.select(ui, "", 0..0);
         }
-        self.shown = Some(Shown {
-            galley,
-            zoom: look.zoom,
-            offset: state.offset.y,
-            height,
+        let mut shown = ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            let text = &mut document.text;
+            field.show_with_menu(ui, text, &look.font, colors)
         });
-        if is_edited {
+        let (response, height) = (shown.inner, shown.inner_rect.height());
+        if is_new {
+            response.request_focus();
+        }
+        if let Some(offset) = field.offset.take() {
+            let most = (shown.content_size.y - height).max(0.0);
+            shown.state.offset.y = offset.min(most);
+            shown.state.store(ui.ctx(), shown.id);
+            ui.ctx()
+                .request_discard("the rows of the text end elsewhere");
+        }
+        let offset = shown.state.offset.y;
+        field.view = Some(View { offset, height });
+        if response.changed() {
             self.compare();
         }
     }

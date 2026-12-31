@@ -84,6 +84,25 @@ fn show(ui: &mut Ui, id: Id, edit: TextEdit, kind: Kind) -> TextEditOutput {
     output
 }
 
+/// The same for a field that is not one of egui. `show` returns whether there is a text, and
+/// `is_selected` tells whether a part of it is where the pointer is.
+pub fn around(
+    ui: &mut Ui,
+    id: Id,
+    show: impl FnOnce(&mut Ui) -> (Response, bool),
+    is_selected: impl FnOnce(Pos2, &Response, &CCursorRange) -> bool,
+) -> Response {
+    let begun = begin(ui, id);
+    let (response, has_text) = show(ui);
+    let before = begun.end(ui);
+    let pointer = ui.input(|input| input.pointer.interact_pos());
+    keep_selection(ui, &response, before, |range| {
+        pointer.is_some_and(|pointer| is_selected(pointer, &response, range))
+    });
+    end(ui, &response, Kind::Text, has_text);
+    response
+}
+
 /// The menu that is open. egui could only remember one of all menus, but some fields are in
 /// a menu themselves.
 #[derive(Clone, Copy, Default)]

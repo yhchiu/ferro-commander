@@ -885,6 +885,11 @@ impl Window {
         self.harness.key_press(key);
     }
 
+    /// The same for something that is typed.
+    pub fn queue_text(&mut self, text: &str) {
+        self.harness.event(egui::Event::Text(text.to_owned()));
+    }
+
     pub fn harness_click(&mut self, label: &str) {
         self.harness.get_by_label(label).click();
         self.step();
