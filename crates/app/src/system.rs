@@ -57,6 +57,23 @@ pub fn prevent_changes(path: &Path) {
     }
 }
 
+/// Whether a program has this file open, as far as the system tells. Windows only tells when
+/// somebody removes it.
+pub fn is_open(path: &Path) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let Ok(path) = path.canonicalize() else {
+        return false;
+    };
+    let entries = |folder: &Path| std::fs::read_dir(folder).into_iter().flatten().flatten();
+    // Everything else in this folder does not have files.
+    entries(Path::new("/proc")).any(|process| {
+        let mut files = entries(&process.path().join("fd"));
+        files.any(|file| std::fs::read_link(file.path()).is_ok_and(|open| open == path))
+    })
+}
+
 /// Windows does not remove files that cannot be changed.
 #[cfg(windows)]
 pub fn allow_changes(path: &Path) {

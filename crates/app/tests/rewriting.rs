@@ -2,18 +2,12 @@
 
 mod common;
 
-use common::{CTRL, Window, noise, zip};
+use common::{CTRL, Window, noise, server::Server, zip};
 use egui::{Key, Modifiers};
 use ferro_app::settings::{Settings, Theme};
-use ferro_core::Location;
-use ferro_vfs::*;
 use std::{
     fs,
-    io::{self, Write},
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering::Relaxed},
     time::Duration,
 };
 
@@ -29,69 +23,6 @@ fn alone() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The local files, but as if they were on a server, which counts what is written.
-#[derive(Default)]
-struct Server {
-    written: AtomicU64,
-    is_broken: AtomicBool,
-    /// Breaks as soon as somebody writes.
-    is_weak: AtomicBool,
-}
-
-impl Server {
-    fn check(&self) -> Result<()> {
-        match self.is_broken.load(Relaxed) {
-            true => Err(ErrorKind::ConnectionFailed.into()),
-            false => Ok(()),
-        }
-    }
-}
-
-struct Writer(Box<dyn WriteStream>, Arc<Server>);
-
-impl Write for Writer {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if self.1.is_weak.load(Relaxed) && self.1.written.load(Relaxed) > MB {
-            self.1.is_broken.store(true, Relaxed);
-        }
-        self.1.check()?;
-        let count = self.0.write(data)?;
-        self.1.written.fetch_add(count as u64, Relaxed);
-        Ok(count)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
-    }
-}
-
-impl WriteStream for Writer {
-    fn finish(self: Box<Self>) -> Result<()> {
-        self.1.check()?;
-        self.0.finish()
-    }
-}
-
-struct Remote(Arc<Server>);
-
-#[rustfmt::skip]
-impl Vfs for Remote {
-    fn label(&self) -> String { "server.example".into() }
-    fn caps(&self) -> Caps { Caps::WRITE | Caps::RENAME | Caps::SET_MODIFIED }
-    fn list(&self, dir: &VPath) -> Result<Vec<Entry>> { self.0.check()?; LocalFs.list(dir) }
-    fn stat(&self, path: &VPath) -> Result<Entry> { self.0.check()?; LocalFs.stat(path) }
-    fn open_read(&self, path: &VPath, offset: u64) -> Result<ReadStream> { self.0.check()?; LocalFs.open_read(path, offset) }
-    fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
-        self.0.check()?;
-        Ok(Box::new(Writer(LocalFs.open_write(path, options)?, self.0.clone())))
-    }
-    fn create_dir(&self, path: &VPath) -> Result<()> { self.0.check()?; LocalFs.create_dir(path) }
-    fn remove_file(&self, path: &VPath) -> Result<()> { self.0.check()?; LocalFs.remove_file(path) }
-    fn remove_dir(&self, path: &VPath) -> Result<()> { self.0.check()?; LocalFs.remove_dir(path) }
-    fn rename(&self, from: &VPath, to: &VPath, overwrite: bool) -> Result<()> { self.0.check()?; LocalFs.rename(from, to, overwrite) }
-    fn set_meta(&self, path: &VPath, change: &MetaChange) -> Result<()> { self.0.check()?; LocalFs.set_meta(path, change) }
-}
-
 /// Shows an archive on a server in the left pane, and files on this computer in the other.
 fn window(settings: Settings, data: &[u8]) -> (Window, Arc<Server>) {
     let mut window = Window::with_settings(&[], settings);
@@ -99,12 +30,7 @@ fn window(settings: Settings, data: &[u8]) -> (Window, Arc<Server>) {
         fs::write(window.path(&format!("right/{name}.txt")), text).unwrap();
     }
     fs::write(window.path("left/big.zip"), data).unwrap();
-    let server = Arc::<Server>::default();
-    let folder = LocalFs::from_native(&window.path("left"));
-    let place = Location::new(Arc::new(Remote(server.clone())), folder);
-    let context = egui::Context::default();
-    window.app().panes[0].tab_mut().go(place, None, &context);
-    window.settle();
+    let server = Server::show(&mut window);
     window.select("big.zip");
     window.press(Key::Enter);
     assert!(!window.names(0).is_empty(), "{}", window.text());

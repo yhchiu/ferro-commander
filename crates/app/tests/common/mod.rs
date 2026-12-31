@@ -2,6 +2,7 @@
 #![allow(dead_code, reason = "not every test uses everything")]
 
 pub mod fonts;
+pub mod server;
 
 use egui::{Color32, ColorImage, Key, Modifiers, ViewportCommand, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};

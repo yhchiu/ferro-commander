@@ -1,12 +1,12 @@
 //! Copying, moving and deleting that is under way.
 
-use crate::{archives, fetched::Fetched, format, programs::Registered, tab::Tab};
+use crate::{archives, background::Task, fetched::Fetched, format, programs::Registered, tab::Tab};
 use egui::Context;
 use ferro_core::{
     Location,
     jobs::{Action, Job, Patience, Problem, Queue, Snapshot},
 };
-use ferro_vfs::VPath;
+use ferro_vfs::{Entry, VPath};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 /// How long a job lies over the panes before they make room for it, in seconds. Most are over
@@ -18,7 +18,7 @@ const STAYS: f64 = 1.5;
 pub const MOST: usize = 4;
 
 /// What opens a file.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum Program {
     /// The one that the desktop has for it.
     Usual,
@@ -38,7 +38,10 @@ pub enum Then {
         copy: PathBuf,
         folder: Arc<Fetched>,
         place: Location,
-        program: Program,
+        /// What the original was before.
+        looking: Task<Entry>,
+        /// The user can choose more while it is fetched.
+        programs: Vec<Program>,
     },
     /// Changes went back to the server, see [`crate::borrowed`].
     Returned(u64),
@@ -154,6 +157,25 @@ impl Jobs {
             rename: None,
             for_all: false,
         });
+    }
+
+    /// Opens a file with another program as soon as it is there, if it is being fetched
+    /// already. Returns whether it is.
+    pub fn open_as_well(&mut self, file: &Location, program: &Program) -> bool {
+        let running = self.list.iter_mut().filter(|running| running.end.is_none());
+        let mut fetched = running.filter_map(|running| match &mut running.then {
+            Then::Open {
+                place, programs, ..
+            } => (place == file).then_some(programs),
+            _ => None,
+        });
+        let Some(programs) = fetched.next() else {
+            return false;
+        };
+        if !programs.contains(program) {
+            programs.push(program.clone());
+        }
+        true
     }
 
     pub fn is_busy(&self) -> bool {
@@ -365,7 +387,10 @@ mod tests {
             copy: Path::new("a").to_owned(),
             folder: Arc::new(Fetched::new(Arc::default()).unwrap()),
             place: local(VPath::root()),
-            program: Program::Usual,
+            looking: Task::start(&Context::default(), || {
+                Err(ferro_vfs::ErrorKind::NotFound.into())
+            }),
+            programs: vec![Program::Usual],
         };
         fs::remove_file(watched.folder.path().join("to/a")).unwrap();
         watched.copy("a", then);

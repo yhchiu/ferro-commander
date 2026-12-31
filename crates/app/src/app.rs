@@ -3,7 +3,7 @@
 use crate::{
     archives::{self, Archives},
     background::Task,
-    borrowed::Borrowed,
+    borrowed::{self, Borrowed, Reopen},
     clipboard::{self, Clipboard, Paste},
     crash,
     dragging::{DragOut, Dragged, Dragging, Pointer},
@@ -196,6 +196,8 @@ pub enum Act {
     SystemMenu(usize),
     /// Whether the changes of another program should go to the server.
     Upload(u64, bool),
+    /// Opens a copy that another program has changed, or the original without a number.
+    Reopen(Option<u64>, Location, Program),
     /// The user went to this file in the viewer.
     Seen(Location),
     OpenEditor(Location, Entry),
@@ -365,10 +367,6 @@ pub struct App {
     temporary: Arc<Store>,
     /// Finds out whether other programs have left any.
     unfinished: Option<(Arc<Notes>, Task<Found>)>,
-    /// Files that were fetched to be opened. Removed at the end.
-    fetched: Vec<Arc<Fetched>>,
-    /// Those of them that cannot be changed.
-    fixed_copies: Vec<PathBuf>,
     /// Files that somebody wanted to look into before the plugins were there, with the pane
     /// and what is wrong if they are no archives.
     early: Vec<(usize, Location, VfsError)>,
@@ -478,8 +476,6 @@ impl App {
             has_told_of_ending: false,
             has_told_of_settings: false,
             temporary: options.temporary,
-            fetched: Vec::new(),
-            fixed_copies: Vec::new(),
             early: Vec::new(),
             unfinished,
             context: context.clone(),
@@ -602,12 +598,8 @@ impl App {
         self.jobs.cancel_all();
         // It uses the window, which is closed after this.
         self.drag_out = None;
-        #[cfg(windows)]
-        for copy in &self.fixed_copies {
-            system::allow_changes(copy);
-        }
         // Fails on Windows as long as a program shows one of the files.
-        self.fetched.clear();
+        self.borrowed.clear();
     }
 
     // Drawing
@@ -1081,17 +1073,13 @@ impl App {
                     copy,
                     folder,
                     place,
-                    program,
+                    looking,
+                    programs,
                 } if finished.success => {
-                    self.fetched.push(folder);
-                    if place.fs.caps().has(Caps::WRITE) {
-                        self.borrowed.add(place, copy.clone(), &context);
-                    } else {
-                        // The other program shall tell that changes would get lost.
-                        system::prevent_changes(&copy);
-                        self.fixed_copies.push(copy.clone());
+                    self.borrowed.add(place, copy.clone(), folder, looking);
+                    for program in &programs {
+                        self.start_with(&copy, program);
                     }
-                    self.start_with(&copy, &program);
                 }
                 Then::Packed(file, values) if finished.success => {
                     let fs = self.archives.created(file, values);
@@ -1104,6 +1092,15 @@ impl App {
         }
         for (loan, upload) in self.borrowed.poll() {
             self.jobs.start(upload, Then::Returned(loan), &context);
+        }
+        for reopen in self.borrowed.poll_wishes() {
+            match reopen {
+                Reopen::Copy(copy, program) => self.start_with(&copy, &program),
+                Reopen::Fetch(place, program) => self.fetch_and_open(place, program),
+                Reopen::Ask(loan, place, program) => {
+                    self.open_dialog(Dialog::Reopen(loan, place, program));
+                }
+            }
         }
         self.poll_measures();
         self.poll_choices();
@@ -1675,6 +1672,12 @@ impl App {
             }
             Act::Upload(loan, true) => self.borrowed.give_back(loan, &context),
             Act::Upload(loan, false) => self.borrowed.keep_original(loan),
+            Act::Reopen(loan, place, program) => {
+                match loan.and_then(|loan| self.borrowed.open(loan)) {
+                    Some(copy) => self.start_with(&copy, &program),
+                    None => self.fetch_and_open(place, program),
+                }
+            }
             Act::Seen(place) => {
                 if self.pages.is_empty() {
                     self.tab().select_place(&place);
@@ -2271,7 +2274,13 @@ impl App {
         self.visited(&place, !is_folder);
         match path {
             Some(path) => self.start_with(&path, &program),
-            None => self.fetch_and_open(place, program),
+            None => {
+                let is_there = self.jobs.open_as_well(&place, &program)
+                    || self.borrowed.reopen(&place, &program, &self.context);
+                if !is_there {
+                    self.fetch_and_open(place, program);
+                }
+            }
         }
     }
 
@@ -2332,11 +2341,13 @@ impl App {
             new_name: None,
             options: CopyOptions::default(),
         });
+        let looking = borrowed::look(&place, &self.context);
         let then = target.map_or(Then::Nothing, |copy| Then::Open {
             copy,
             folder,
             place,
-            program,
+            looking,
+            programs: vec![program],
         });
         self.jobs.start(action, then, &self.context);
     }

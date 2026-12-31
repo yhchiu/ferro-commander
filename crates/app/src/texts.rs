@@ -492,6 +492,10 @@ texts! {
     upload_note: "Another program changed the copy of this file on this computer. The original is still unchanged:", "其他程式修改了這個檔案在本機的複本，原檔尚未更新：";
     upload: "Upload", "上傳";
     keep_original: "Don't upload", "不要上傳";
+    reopen_title: "Which “{0}” do you want to open?", "要開啟哪一個「{0}」？";
+    reopen_note: "The copy on this computer has changes of another program that are not in the original:", "本機的複本有其他程式的修改，這些修改不在原檔中：";
+    open_copy: "Changed copy", "修改過的複本";
+    open_original: "Original", "原檔";
     update_title: "Update “{0}” in the archive?", "要更新壓縮檔中的「{0}」嗎？";
     update: "Update", "更新";
     keep_packed: "Don't update", "不要更新";

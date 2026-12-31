@@ -28,6 +28,7 @@ use crate::{
     ending::Ending,
     format,
     i18n::{fill, t},
+    jobs::Program,
     network::Site,
     theme::{self, palette},
     ui::{history::History, keys::KeyList, open_with::OpenWith, viewer::Series},
@@ -104,6 +105,8 @@ pub enum Dialog {
     Ending(Ending),
     /// Another program changed the copy of this file of a server.
     Upload(u64, Location),
+    /// Which one to open if only the copy for other programs has some changes.
+    Reopen(u64, Location, Program),
     Quit,
 }
 
@@ -261,6 +264,38 @@ impl Open {
                 acts.extend(choice.map(|choice| Act::Upload(*loan, choice == Choice::Go)));
                 choice.is_none()
             }
+            Dialog::Reopen(loan, place, program) => {
+                let name = ferro_vfs::names::display(place.path.name().unwrap_or_default());
+                let title = fill(t().reopen_title, &[&name]);
+                let choice = window(context, id, 500.0, &title, |ui| {
+                    ui.label(t().reopen_note);
+                    note(ui, format::location(place));
+                    let mut choice = None;
+                    buttons(ui, |ui| {
+                        let copy = primary_button(ui, t().open_copy, false);
+                        if is_new {
+                            copy.request_focus();
+                        }
+                        if copy.clicked() || is_confirmed(ui) {
+                            choice = Some(Which::Copy);
+                        }
+                        if ui.button(t().open_original).clicked() {
+                            choice = Some(Which::Original);
+                        }
+                        if ui.button(t().cancel).clicked() {
+                            choice = Some(Which::Neither);
+                        }
+                    });
+                    choice
+                });
+                let loan = match choice {
+                    Some(Which::Copy) => Some(Some(*loan)),
+                    Some(Which::Original) => Some(None),
+                    Some(Which::Neither) | None => None,
+                };
+                acts.extend(loan.map(|loan| Act::Reopen(loan, place.clone(), program.clone())));
+                choice.is_none()
+            }
             Dialog::Crash(path) => {
                 let choice = window(context, id, 500.0, t().crash_title, |ui| {
                     note(ui, t().crash_note);
@@ -411,6 +446,19 @@ pub trait Leave: Sized {
 impl Leave for Choice {
     fn leave() -> Option<Self> {
         Some(Self::Leave)
+    }
+}
+
+/// Which version of a file to open.
+enum Which {
+    Copy,
+    Original,
+    Neither,
+}
+
+impl Leave for Which {
+    fn leave() -> Option<Self> {
+        Some(Self::Neither)
     }
 }
 
