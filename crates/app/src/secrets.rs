@@ -159,10 +159,10 @@ mod system {
     /// Removes a piece and all after it.
     fn remove(site: u64, first: usize) -> Result<()> {
         for piece in first.. {
+            // To be freed after the error is known, as freeing memory may forget it.
+            let target = target(site, piece);
             // SAFETY: the name ends with a zero.
-            let success =
-                unsafe { CredDeleteW(target(site, piece).as_ptr(), CRED_TYPE_GENERIC, 0) };
-            if success == 0 {
+            if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
                 return last_error().map_or(Ok(()), |error| Err(error.into()));
             }
         }
