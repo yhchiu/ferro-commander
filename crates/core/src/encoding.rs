@@ -19,8 +19,12 @@ pub fn detect(data: &[u8]) -> (&'static Encoding, usize) {
     }
     let is_utf_8 = match std::str::from_utf8(start) {
         Ok(_) => true,
-        // The cut may have gone through a character.
-        Err(error) => error.error_len().is_none() && start.len() < data.len(),
+        // The cut may have gone through a character. Whoever has read only the start of a
+        // file does not tell, but then there are others before it.
+        Err(error) => {
+            let is_cut = start.len() < data.len() || !start[..error.valid_up_to()].is_ascii();
+            error.error_len().is_none() && is_cut
+        }
     };
     if is_utf_8 {
         return (UTF_8, 0);
@@ -75,5 +79,10 @@ mod tests {
     fn a_cut_character_is_no_other_encoding() {
         let text = "中".repeat(30_000);
         assert_eq!(detect(text.as_bytes()).0, UTF_8);
+        // Whoever reads only the start of a file has cut it already.
+        for length in [100, 1 << 16] {
+            assert_eq!(detect(&text.as_bytes()[..length]).0, UTF_8);
+        }
+        assert_ne!(detect(b"caf\xe9").0, UTF_8);
     }
 }

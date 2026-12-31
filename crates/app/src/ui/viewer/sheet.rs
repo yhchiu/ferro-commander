@@ -276,10 +276,12 @@ fn read(
     let (data, is_complete) = content::read_start(file, TEXT_LIMIT, is_wanted)?;
     let start = data[..data.len().min(BLOCK as usize)].to_vec();
     let text = is_text(&data).then(|| {
-        if is_short {
+        if is_short && !content::has_many_lines(&data) {
             return Reading::Short(content::Text::new(data, is_complete, None));
         }
-        let text = LongText::new(place.clone(), size, &start, None);
+        // It may have become longer meanwhile.
+        let size = size.max(data.len() as u64);
+        let text = LongText::new(place.clone(), size, &data, None);
         Reading::Long(Box::new(Long::new(place.clone(), entry, text, &start)))
     });
     Ok(Look { text, size, start })
@@ -633,7 +635,7 @@ impl Sheet {
             Some(found) if backwards => found.start,
             Some(found) => found.end,
             None => {
-                text.range(self.text_rows.top.min(text.rows.len() as u64 - 1) as usize)
+                text.range(self.text_rows.top.min(text.count() as u64 - 1) as usize)
                     .start
             }
         };
@@ -694,12 +696,7 @@ impl Sheet {
             }
             _ => return false,
         };
-        let mut rows = text.rows.iter().enumerate().rev();
-        let is_line = |row: &content::Row| row.number.is_some_and(|other| other <= number);
-        let index = rows
-            .find(|(_, row)| is_line(row))
-            .map_or(0, |(index, _)| index);
-        self.found = Some(text.range(index));
+        self.found = Some(text.range(text.row_of_line(number)));
         self.reveal();
         true
     }
@@ -790,8 +787,7 @@ impl Sheet {
         match (self.mode, &self.text, &self.picture) {
             (Some(Mode::Text), Part::Ready(Reading::Long(long)), _) => facts.extend(long.facts()),
             (Some(Mode::Text), Part::Ready(Reading::Short(text)), _) => {
-                let lines = text.rows.iter().filter_map(|row| row.number).next_back();
-                facts.push(fill(t().lines, &[&lines.unwrap_or(0)]));
+                facts.push(fill(t().lines, &[&text.lines()]));
                 if !text.is_complete {
                     facts.push(fill(t().only_start, &[&(TEXT_LIMIT >> 20)]));
                 }
@@ -938,7 +934,7 @@ impl Sheet {
             let line = text.line_at(place as usize);
             self.selection.set(line.start as u64..line.end as u64);
         }
-        let count = text.rows.len();
+        let count = text.count();
         let frame = Frame::new(ui, count.to_string().len(), wrap);
         let texts = (0..count).rev().map(|index| text.row(index));
         let last = frame.last_top(texts, count);
@@ -978,7 +974,7 @@ impl Sheet {
                     next: text.next(index) as u64,
                 },
                 job,
-                number: text.rows[index].number.map(u64::from),
+                number: text.number(index).map(u64::from),
                 is_marked: found_row == Some(index),
             }
         });

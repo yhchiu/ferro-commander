@@ -325,7 +325,7 @@ pub(crate) mod tests {
     static MEMORY: Counted = Counted;
 
     /// How much memory this thread needs at most for something.
-    fn peak<T>(work: impl FnOnce() -> T) -> (T, u64) {
+    pub fn peak<T>(work: impl FnOnce() -> T) -> (T, u64) {
         let before = NOW.get();
         PEAK.set(before);
         let result = work();

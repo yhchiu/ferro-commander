@@ -741,7 +741,7 @@ mod tests {
             let short = Text::new(data, true, Some(encoding));
             let rows = long.rows(0, usize::MAX);
             let whole: String = rows.iter().map(|row| &*row.text).collect();
-            let expected: String = (0..short.rows.len()).map(|row| short.row(row)).collect();
+            let expected: String = (0..short.count()).map(|row| short.row(row)).collect();
             assert!(whole == expected, "{}", encoding.name());
             let lines = rows.iter().filter(|row| row.is_line).count();
             assert_eq!(lines, 13);

@@ -4,6 +4,7 @@ mod common;
 
 use common::Window;
 use egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
+use encoding_rs::BIG5;
 use std::{
     fs,
     io::{Seek, SeekFrom, Write},
@@ -257,6 +258,51 @@ fn long_texts_are_copied_without_being_in_memory() {
     window.click_combo("Encoding");
     window.click("gb18030");
     assert_eq!(copied(&mut window), "");
+}
+
+#[test]
+fn texts_with_many_lines_are_used_like_others() {
+    // Those with more than a million lines are read in parts.
+    for lines in [990_000, 1_010_000] {
+        let mut text = String::from("用來測試編碼偵測的中文\r\n");
+        (2..=lines).for_each(|line| text += &format!("{line}\r\n"));
+        text += "這是最後一行";
+        let data = BIG5.encode(&text).0;
+        let mut window = open("a.log", &data);
+        let status = format!("{} lines", lines + 1);
+        window.wait("the lines to be counted", |w| w.text().contains(&status));
+        assert!(
+            window.text().contains("Encoding: Big5"),
+            "{}",
+            window.text()
+        );
+        window.press(Key::End);
+        assert!(window.has("這是最後一行") && window.is_drawn(&(lines + 1).to_string()));
+
+        window.press_with(CTRL, Key::G);
+        window.type_text("700000");
+        window.press(Key::Enter);
+        window.wait("the line", |w| w.has("700000"));
+        window.double_click("700000");
+        assert_eq!(copied(&mut window), "700000");
+        let row = window.place_of("700001");
+        window.clicks_at(SHIFT, row.right_center(), 1);
+        assert_eq!(copied(&mut window), "700000\r\n700001");
+
+        window.press_with(CTRL, Key::F);
+        window.type_text("1234");
+        window.press(Key::Enter);
+        window.wait("what is looked for", |w| w.has("712340") || w.has("701234"));
+        window.press(Key::Escape);
+
+        window.click_combo("Encoding");
+        window.click("gb18030");
+        assert!(window.text().contains("Encoding: gb18030"));
+        assert_eq!(copied(&mut window), "", "places mean something else now");
+        window.press(Key::End);
+        let row = format!("{lines}");
+        assert!(window.has(&row) && !window.has("這是最後一行"));
+    }
 }
 
 /// Windows would write all of a large file otherwise, and the drive would have no time for

@@ -13,6 +13,7 @@ use ferro_core::{
 use ferro_vfs::{
     Caps, Entry, ErrorKind, Kind, MetaChange, Result, VfsError, WriteMode, WriteOptions,
 };
+use memchr::memchr_iter;
 use std::{
     collections::HashMap,
     io::{self, Read, Write},
@@ -88,21 +89,63 @@ pub fn encode(text: &str, encoding: &'static Encoding) -> Result<Vec<u8>> {
     }
 }
 
-/// A row of a text. Long lines are cut into several.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Row {
-    /// Number of the line, starting at 1, if it begins here.
-    pub number: Option<u32>,
-    range: Range<usize>,
+/// Texts with more lines than this need far more memory than the file has.
+const MANY: usize = 1_000_000;
+
+/// Whether a text should be read in parts, although it is not long.
+pub fn has_many_lines(data: &[u8]) -> bool {
+    memchr_iter(b'\n', data).nth(MANY).is_some()
 }
 
-/// A text prepared for display.
+/// Drawing a very long line at once takes too long.
+pub const LONGEST: usize = 1000;
+
+/// The rows of a text. Long lines are cut into several.
+struct Rows {
+    /// Where they begin.
+    starts: Vec<u32>,
+    /// How many lines begin before some of them.
+    lines: Vec<u32>,
+}
+
+impl Rows {
+    /// So many rows have one number of a line.
+    const EACH: usize = 256;
+
+    fn new(text: &str) -> Self {
+        let mut starts = Vec::new();
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for (number, line) in text.split('\n').enumerate() {
+            let next = start + line.len() + 1;
+            let end = start + line.strip_suffix('\r').unwrap_or(line).len();
+            let mut is_first = true;
+            while is_first || start < end {
+                if starts.len() % Self::EACH == 0 {
+                    lines.push(number as u32 + u32::from(!is_first));
+                }
+                starts.push(start as u32);
+                start = text.floor_char_boundary(end.min(start + LONGEST));
+                is_first = false;
+            }
+            start = next;
+        }
+        starts.shrink_to_fit();
+        Self { starts, lines }
+    }
+
+    fn start(&self, index: usize) -> usize {
+        self.starts[index] as usize
+    }
+}
+
+/// A text prepared for display. It cannot be longer than 4 GB.
 pub struct Text {
     pub data: Vec<u8>,
     pub encoding: &'static Encoding,
     pub is_complete: bool,
     text: String,
-    pub rows: Vec<Row>,
+    rows: Rows,
 }
 
 impl Text {
@@ -112,7 +155,7 @@ impl Text {
         let (text, _) = encoding.decode_without_bom_handling(&data[mark..]);
         let text = text.into_owned();
         Self {
-            rows: rows(&text),
+            rows: Rows::new(&text),
             data,
             encoding,
             is_complete,
@@ -120,18 +163,59 @@ impl Text {
         }
     }
 
+    /// How many rows there are.
+    pub fn count(&self) -> usize {
+        self.rows.starts.len()
+    }
+
+    /// How many lines there are.
+    pub fn lines(&self) -> u32 {
+        self.lines_to(self.count() - 1)
+    }
+
     pub fn row(&self, index: usize) -> &str {
-        &self.text[self.rows[index].range.clone()]
+        &self.text[self.range(index)]
+    }
+
+    /// Whether a line begins with this row.
+    fn is_first(&self, index: usize) -> bool {
+        let start = self.rows.start(index);
+        start == 0 || self.text.as_bytes()[start - 1] == b'\n'
+    }
+
+    /// How many lines begin with this row and those before.
+    fn lines_to(&self, index: usize) -> u32 {
+        let block = index / Rows::EACH;
+        let rows = block * Rows::EACH..=index;
+        let count = rows.filter(|&index| self.is_first(index)).count();
+        self.rows.lines[block] + count as u32
+    }
+
+    /// The number of the line that begins with this row, starting at 1.
+    pub fn number(&self, index: usize) -> Option<u32> {
+        self.is_first(index).then(|| self.lines_to(index))
+    }
+
+    /// The row with which a line begins, or else the last line.
+    pub fn row_of_line(&self, number: u32) -> usize {
+        let number = number.clamp(1, self.lines());
+        let block = self.rows.lines.partition_point(|&lines| lines < number) - 1;
+        let start = block * Rows::EACH;
+        let mut lines = self.rows.lines[block];
+        let is_it = |&index: &usize| {
+            lines += u32::from(self.is_first(index));
+            lines == number
+        };
+        // The next one begins before the next number.
+        (start..self.count()).find(is_it).unwrap_or(0)
     }
 
     /// The line that a row belongs to, counted from 0, and where in it the row begins.
     pub fn place(&self, index: usize) -> (usize, usize) {
-        let rows = self.rows[..=index].iter().rev();
-        let first = rows
-            .clone()
-            .find_map(|row| Some((row.number? as usize - 1, row.range.start)));
-        let (line, start) = first.unwrap_or_default();
-        (line, self.rows[index].range.start - start)
+        let mut rows = (0..=index).rev();
+        let first = rows.find(|&index| self.is_first(index)).unwrap_or(0);
+        let line = self.lines_to(index) as usize - 1;
+        (line, self.rows.start(index) - self.rows.start(first))
     }
 
     pub fn whole(&self) -> &str {
@@ -140,19 +224,29 @@ impl Text {
 
     /// The row with a certain byte of the text.
     pub fn row_at(&self, byte: usize) -> usize {
-        let next = self.rows.partition_point(|row| row.range.start <= byte);
+        let starts = &self.rows.starts;
+        let next = starts.partition_point(|&start| start as usize <= byte);
         next.saturating_sub(1)
     }
 
-    /// The bytes of the text in a row.
+    /// The bytes of the text in a row, without what ends the line.
     pub fn range(&self, index: usize) -> Range<usize> {
-        self.rows[index].range.clone()
+        let (start, next) = (self.rows.start(index), self.next(index));
+        let row = &self.text[start..next];
+        let line = row.strip_suffix('\n');
+        let is_end = line.is_some() || index + 1 == self.count();
+        let line = line.unwrap_or(row);
+        let line = match is_end {
+            true => line.strip_suffix('\r').unwrap_or(line),
+            false => line,
+        };
+        start..start + line.len()
     }
 
     /// Where the row after this one begins.
     pub fn next(&self, index: usize) -> usize {
-        let next = self.rows.get(index + 1);
-        next.map_or(self.text.len(), |row| row.range.start)
+        let next = self.rows.starts.get(index + 1);
+        next.map_or(self.text.len(), |&start| start as usize)
     }
 
     /// The line with a certain byte of the text, with what ends it.
@@ -161,35 +255,6 @@ impl Text {
         let end = self.text[byte..].find('\n');
         start..end.map_or(self.text.len(), |end| byte + end + 1)
     }
-}
-
-/// Drawing a very long line at once takes too long.
-pub const LONGEST: usize = 1000;
-
-fn rows(text: &str) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let mut start = 0;
-    let mut number = 0;
-    for line in text.split('\n') {
-        number += 1;
-        let next = start + line.len() + 1;
-        let end = start + line.strip_suffix('\r').unwrap_or(line).len();
-        let mut is_first = true;
-        while is_first || start < end {
-            let mut cut = end.min(start + LONGEST);
-            while !text.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            rows.push(Row {
-                number: is_first.then_some(number),
-                range: start..cut,
-            });
-            start = cut;
-            is_first = false;
-        }
-        start = next;
-    }
-    rows
 }
 
 /// How far somebody is on the way to a place in a packed file, in percent.
@@ -506,6 +571,7 @@ pub fn replace(place: &Location, entry: &Entry, data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::picture::tests::peak;
     use ferro_vfs::{LocalFs, ReadStream, VPath, Vfs, WriteStream};
     use std::{
         sync::{Mutex, atomic::AtomicBool},
@@ -517,8 +583,8 @@ mod tests {
     fn rows_are_numbered_and_cut() {
         let text = format!("one\r\n\n{}\nlast", "長".repeat(700));
         let text = Text::new(text.into_bytes(), true, None);
-        let rows: Vec<_> = (0..text.rows.len())
-            .map(|index| (text.rows[index].number, text.row(index).chars().count()))
+        let rows: Vec<_> = (0..text.count())
+            .map(|index| (text.number(index), text.row(index).chars().count()))
             .collect();
         let expected = [
             (Some(1), 3),
@@ -530,7 +596,7 @@ mod tests {
         ];
         assert_eq!(rows, expected);
         assert_eq!(text.row(5), "last");
-        assert_eq!(Text::new(Vec::new(), true, None).rows.len(), 1);
+        assert_eq!(Text::new(Vec::new(), true, None).count(), 1);
     }
 
     #[test]
@@ -648,6 +714,86 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(20), "{what}");
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// What the rows of a text should be: their line if they are its first, and where they are.
+    fn expected(text: &str) -> Vec<(Option<u32>, Range<usize>)> {
+        let mut rows = Vec::new();
+        let mut start = 0;
+        for (number, line) in (1..).zip(text.split('\n')) {
+            let next = start + line.len() + 1;
+            let end = start + line.strip_suffix('\r').unwrap_or(line).len();
+            let mut is_first = true;
+            while is_first || start < end {
+                let cut = text.floor_char_boundary(end.min(start + LONGEST));
+                rows.push((is_first.then_some(number), start..cut));
+                (start, is_first) = (cut, false);
+            }
+            start = next;
+        }
+        rows
+    }
+
+    #[test]
+    fn rows_are_found_again() {
+        let long = "x".repeat(LONGEST);
+        let texts = [
+            String::new(),
+            "\n".into(),
+            "a\r\nb\n\r\r\nc\r".into(),
+            format!("{long}\r\n{long}\n{long}y\r\n{long}\r"),
+            format!("{long}\ry\n{}\r", "中".repeat(5000)),
+            "\n".repeat(3000) + &long.repeat(700) + "\nend\n",
+        ];
+        for text in texts {
+            let rows = expected(&text);
+            let lines = rows.iter().filter_map(|(number, _)| *number);
+            let lines = lines.collect::<Vec<_>>();
+            let shown = Text::new(text.clone().into_bytes(), true, Some(UTF_8));
+            assert_eq!(shown.count(), rows.len());
+            assert_eq!(shown.lines() as usize, lines.len());
+            let mut first = (0, 0);
+            for (index, (number, range)) in rows.iter().enumerate() {
+                assert_eq!(
+                    (shown.number(index), shown.range(index)),
+                    (*number, range.clone())
+                );
+                assert_eq!(shown.row(index), &text[range.clone()]);
+                if let Some(number) = number {
+                    first = (*number as usize - 1, range.start);
+                    assert_eq!(shown.row_of_line(*number), index);
+                }
+                assert_eq!(shown.place(index), (first.0, range.start - first.1));
+                assert_eq!(shown.row_at(range.start), index);
+                let next = rows
+                    .get(index + 1)
+                    .map_or(text.len(), |(_, next)| next.start);
+                assert_eq!(shown.next(index), next);
+            }
+            let last = shown.row_of_line(*lines.last().unwrap());
+            assert_eq!(shown.row_of_line(1_000_000), last);
+            assert_eq!(shown.row_of_line(0), 0);
+        }
+    }
+
+    #[test]
+    fn texts_need_little_more_memory_than_their_files() {
+        const MB: usize = 1 << 20;
+        let ending = |line: &str| line.repeat(32 * MB / line.len()).into_bytes();
+        // Those with more lines are read in parts.
+        let line = "x".repeat(33) + "\n";
+        for data in [ending(&line), ending("x"), ending("中")] {
+            assert!(!has_many_lines(&data));
+            let (text, needed) = peak(|| Text::new(data, true, None));
+            assert!(text.whole().len() > 31 * MB);
+            // The file itself was there before.
+            assert!(needed < 100 * MB as u64, "{needed}");
+        }
+        for line in ["\n", "a\r\n", "short\n"] {
+            assert!(has_many_lines(&ending(line)));
+        }
+        assert!(!has_many_lines("\n".repeat(MANY).as_bytes()));
+        assert!(has_many_lines("\n".repeat(MANY + 1).as_bytes()));
     }
 
     #[test]
