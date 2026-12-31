@@ -20,6 +20,7 @@ use crate::{
     streams::{is_same, read},
     trash::trash,
 };
+use ferro_memory::{Busy, Doing, doing};
 use ferro_vfs::*;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -57,6 +58,7 @@ pub fn run(action: &Action, shared: &Shared) -> Step<()> {
         archive: None,
         can_replace: true,
         goal: None,
+        packing: None,
         originals: Vec::new(),
         unchecked: Vec::new(),
         open_folders: Vec::new(),
@@ -275,6 +277,8 @@ struct Runner<'a> {
     can_replace: bool,
     /// Where everything goes, and how much it can be if that is only known roughly.
     goal: Option<(Location, Option<u64>)>,
+    /// From the first change in an archive on.
+    packing: Option<Busy>,
     /// What a move deletes once the archive has everything, and whether it is a folder.
     originals: Vec<(VPath, bool)>,
     /// Files that can only be read again when the archive is complete, with their size and
@@ -522,6 +526,7 @@ impl Runner<'_> {
             self.goal = Some((place, None));
             return Ok(Some(fs.clone()));
         };
+        self.packing = Some(doing(Doing::Packing));
         let old = file.fs.stat(&file.path).map_or(0, |entry| entry.size);
         let needed = old.saturating_add(bytes);
         self.goal = Some((place.clone(), Some(needed)));

@@ -2062,6 +2062,7 @@ dependencies = [
  "egui_software_backend",
  "encoding_rs",
  "ferro-core",
+ "ferro-memory",
  "ferro-plugin",
  "ferro-plugin-archive",
  "ferro-plugin-memory",
@@ -2112,6 +2113,7 @@ dependencies = [
  "chardetng",
  "crc32fast",
  "encoding_rs",
+ "ferro-memory",
  "ferro-temporary",
  "ferro-vfs",
  "imara-diff",
@@ -2130,6 +2132,10 @@ dependencies = [
  "windows-sys 0.61.2",
  "xxhash-rust",
 ]
+
+[[package]]
+name = "ferro-memory"
+version = "1.9.3"
 
 [[package]]
 name = "ferro-net"
@@ -2151,6 +2157,7 @@ dependencies = [
 name = "ferro-plugin"
 version = "1.9.3"
 dependencies = [
+ "ferro-memory",
  "ferro-plugin",
  "ferro-plugin-memory",
  "ferro-temporary",

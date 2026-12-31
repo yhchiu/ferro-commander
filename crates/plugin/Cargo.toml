@@ -17,6 +17,7 @@ default = []
 host = ["dep:libloading"]
 
 [dependencies]
+ferro-memory.workspace = true
 ferro-temporary.workspace = true
 ferro-vfs.workspace = true
 log = { workspace = true, features = ["std"] }

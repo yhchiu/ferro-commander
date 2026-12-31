@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ferro-memory.workspace = true
 ferro-temporary.workspace = true
 ferro-vfs.workspace = true
 blake3 = { version = "1", default-features = false, features = ["std", "pure"] }

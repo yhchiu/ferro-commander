@@ -31,6 +31,7 @@ use ferro_core::{
     rename::{self, Case, Failure, Outcome, Problem, Row, Rule},
     sort::natural,
 };
+use ferro_memory::Doing;
 use ferro_vfs::{Entry, VPath};
 use std::{
     collections::{HashMap, HashSet},
@@ -753,6 +754,10 @@ impl Page for RenamePage {
         CentralPanel::default()
             .frame(frame(8))
             .show_inside(ui, |ui| self.table(ui));
+    }
+
+    fn doing(&self) -> Doing {
+        Doing::Files
     }
 
     fn is_idle(&self) -> bool {

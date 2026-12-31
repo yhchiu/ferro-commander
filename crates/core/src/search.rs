@@ -10,6 +10,7 @@ use crate::{
 use encoding_rs::{
     BIG5, CoderResult, Decoder, Encoding, GBK, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE,
 };
+use ferro_memory::{Doing, doing};
 use ferro_vfs::{Entry, Kind, Need, Result, VPath, Vfs, VfsError};
 use regex::bytes::{Regex, RegexBuilder};
 use std::{
@@ -123,6 +124,7 @@ impl Search {
             stop: search.stop.clone(),
         };
         std::thread::spawn(move || {
+            let _busy = doing(Doing::Searching);
             let _ = seeker.look(&place);
             lock(&shared).status.over = true;
             notify();
@@ -538,6 +540,7 @@ impl Measure {
         let shared = Arc::new(Mutex::new((Size::default(), false)));
         let measure = Self(shared.clone());
         std::thread::spawn(move || {
+            let _busy = doing(Doing::Files);
             let everything = |_: &Entry| true;
             walk(
                 &*place.fs,

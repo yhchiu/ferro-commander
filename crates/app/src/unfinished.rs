@@ -4,6 +4,7 @@
 //! one that starts finds the lists of those that ended, and asks the user what to do with the
 //! files. On servers it does not look for them.
 
+use crate::locks::{self, now};
 use ferro_vfs::{
     Caps, Entry, ErrorKind, Kind, LocalFs, Unfinished, VPath, Vfs, WriteOptions,
     unfinished::is_part,
@@ -14,16 +15,12 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{
-        Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU32, Ordering},
-    },
-    time::{Duration, SystemTime},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 /// The names of the lists.
 const START: &str = "unfinished-";
-const END: &str = ".txt";
 /// The drive must know about a file from this size on before the file begins. Those that are
 /// smaller are complete before that would be done.
 const LARGE: u64 = 16 << 20;
@@ -98,15 +95,7 @@ struct List {
 
 impl List {
     fn new(folder: &Path) -> io::Result<Self> {
-        fs::create_dir_all(folder)?;
-        static COUNTER: AtomicU32 = AtomicU32::new(0);
-        let (time, count) = (now(), COUNTER.fetch_add(1, Ordering::Relaxed));
-        let name = format!("{START}{}-{time}-{count}{END}", std::process::id());
-        let (path, new) = (folder.join(&name), folder.join(format!("{name}.new")));
-        let file = File::create(&new)?;
-        // Without that, another program could take it for one that was left.
-        file.try_lock()?;
-        fs::rename(new, &path)?;
+        let (path, file) = locks::create(folder, START)?;
         Ok(Self { path, file, len: 0 })
     }
 
@@ -168,11 +157,6 @@ impl State {
             _ => list.write_anew(notes.iter()),
         });
     }
-}
-
-fn now() -> i64 {
-    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    time.map_or(0, |time| time.as_millis() as i64)
 }
 
 fn place_of(fs: &dyn Vfs, path: &VPath) -> Place {
@@ -253,27 +237,13 @@ impl Notes {
     }
 
     fn take_over(&self) {
-        let Ok(entries) = fs::read_dir(&self.folder) else {
-            return;
-        };
         let own = self.lock().file.as_ref().map(|list| list.path.clone());
-        for entry in entries.flatten() {
-            let (path, name) = (entry.path(), entry.file_name());
-            let is_list = |name: &str| name.starts_with(START) && name.ends_with(END);
-            if !name.to_str().is_some_and(is_list) || own.as_ref() == Some(&path) {
+        for (path, mut file) in locks::left(&self.folder, START) {
+            let mut text = Vec::new();
+            if own.as_ref() == Some(&path) || file.read_to_end(&mut text).is_err() {
                 continue;
             }
-            let read = || {
-                let mut file = File::options().read(true).write(true).open(&path)?;
-                file.try_lock()?;
-                let mut text = Vec::new();
-                file.read_to_end(&mut text)?;
-                io::Result::Ok((file, parse(&String::from_utf8_lossy(&text))))
-            };
-            // Mostly because that program still runs.
-            let Ok((file, notes)) = read() else {
-                continue;
-            };
+            let notes = parse(&String::from_utf8_lossy(&text));
             let mut state = self.lock();
             if !notes.is_empty() {
                 state.left.extend(notes);

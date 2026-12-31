@@ -125,6 +125,9 @@ If something goes wrong inside the program, it writes a report to `crash.txt` in
 the folder of its settings, usually `~/.config/ferro-commander` or
 `%APPDATA%\Ferro Commander`, and says so at the next start. The report contains
 no names of files, folders or servers, and is not sent anywhere.
+It also says so if it had to end because the system had no memory left, and what it was
+doing then. If the system stopped it for that reason, as Linux may do, it can only say
+that it was stopped.
 
 NFS servers trust the user numbers that computers tell them, and many only listen to
 the ports that Linux reserves for root. For ordinary Linux users, such a server needs
@@ -197,6 +200,7 @@ makes one that is only for testing.
 | [`crates/app`](crates/app) | The window |
 | [`crates/net`](crates/net) | What several network plugins need: certificates and proxy servers |
 | [`crates/temporary`](crates/temporary) | Temporary files of the program and its plugins, and the room for them |
+| [`crates/memory`](crates/memory) | Notices when there is no memory left, in the program and its plugins |
 | [`plugins`](plugins) | The plugins that come with it, and an example |
 
 [`docs/adr`](docs/adr) explains the larger decisions and

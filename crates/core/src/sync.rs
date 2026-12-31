@@ -13,6 +13,7 @@ use crate::{
     pattern::Pattern,
     streams::is_same,
 };
+use ferro_memory::{Doing, doing};
 use ferro_vfs::*;
 use std::{
     collections::HashMap,
@@ -386,6 +387,7 @@ impl Comparison {
             // Folders can be nested deeply.
             .stack_size(16 << 20)
             .spawn(move || {
+                let _busy = doing(Doing::Comparing);
                 let plan = if overlap(&places) {
                     Err(Failure::Overlap)
                 } else {

@@ -8,6 +8,7 @@ use crate::{
     crash,
     dragging::{DragOut, Dragged, Dragging, Pointer},
     drives::{Drive, Drives, Notify, Outcome, Provider, Wish},
+    ending,
     favorites::{self, Favorite, Way},
     fetched::Fetched,
     fonts::{self, Fonts},
@@ -358,8 +359,8 @@ pub struct App {
     v_is_down: bool,
     pasted: bool,
     may_quit: bool,
-    /// Whether the user knows about crashes of the last run.
-    has_told_of_crash: bool,
+    /// Whether the user knows how the last run ended.
+    has_told_of_ending: bool,
     has_told_of_settings: bool,
     temporary: Arc<Store>,
     /// Finds out whether other programs have left any.
@@ -474,7 +475,7 @@ impl App {
             v_is_down: false,
             pasted: false,
             may_quit: false,
-            has_told_of_crash: false,
+            has_told_of_ending: false,
             has_told_of_settings: false,
             temporary: options.temporary,
             fetched: Vec::new(),
@@ -495,11 +496,15 @@ impl App {
         let context = self.context.clone();
         self.has_menu = egui::Popup::is_any_open(&context) || ui::fields::has_menu(&context);
         ui::fields::keys(&context);
+        ending::forget();
         // Not in the first frame, since the window may fail to appear.
-        if !self.has_told_of_crash && context.cumulative_frame_nr() > 0 {
-            self.has_told_of_crash = true;
-            if let Some(report) = crash::take(&self.storage) {
-                self.open_dialog(Dialog::Crash(report));
+        if !self.has_told_of_ending && context.cumulative_frame_nr() > 0 {
+            self.has_told_of_ending = true;
+            let crash = crash::take(&self.storage).map(Dialog::Crash);
+            let ending = ending::take(&self.storage).map(Dialog::Ending);
+            // A report says more about it.
+            if let Some(dialog) = crash.or(ending) {
+                self.open_dialog(dialog);
             }
         }
         self.poll();
@@ -526,6 +531,7 @@ impl App {
                         note.show(ui, area, &mut acts);
                     });
             }
+            let _busy = ferro_memory::doing(page.doing());
             panel.show_inside(ui, |ui| page.show(ui, &mut acts));
         } else {
             self.keys(ui, &mut acts);

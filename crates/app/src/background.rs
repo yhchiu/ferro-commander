@@ -40,7 +40,8 @@ impl<T: Send + 'static> Task<T> {
         Self::start_with(context, |_| work())
     }
 
-    /// For work that ends early when nobody waits for it anymore.
+    /// For work that ends early when nobody waits for it anymore. It counts as a part of what
+    /// this thread does.
     pub fn start_with(
         context: &Context,
         work: impl FnOnce(&Wish) -> Result<T> + Send + 'static,
@@ -49,7 +50,9 @@ impl<T: Send + 'static> Task<T> {
         let wish = Arc::<AtomicBool>::default();
         let seen = Wish(wish.clone());
         let context = context.clone();
+        let reason = ferro_memory::inherited();
         std::thread::spawn(move || {
+            let _busy = ferro_memory::doing(reason);
             let result = work(&seen);
             // Fails if nobody waits anymore.
             let _ = sender.send(result);

@@ -48,6 +48,7 @@ pub mod sdk;
 mod serve;
 mod session;
 
+pub use ferro_memory as memory;
 pub use ferro_temporary as temporary;
 pub use ferro_vfs as vfs;
 pub use manifest::{Choice, ConnectRequest, Field, FieldKind, FileType, Manifest, Text, keys};

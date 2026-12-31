@@ -28,6 +28,7 @@ use ferro_core::{
     jobs::Action,
     trash::{self, Trashed},
 };
+use ferro_memory::Doing;
 use ferro_vfs::{Kind, VfsError, names::display};
 use std::cmp::Reverse;
 
@@ -277,6 +278,10 @@ impl Page for TrashPage {
                 );
                 self.list = list;
             });
+    }
+
+    fn doing(&self) -> Doing {
+        Doing::Files
     }
 
     fn is_idle(&self) -> bool {

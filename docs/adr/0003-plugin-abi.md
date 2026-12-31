@@ -48,7 +48,9 @@ instead of connecting to something. See [ADR 0006](0006-archives-as-file-systems
 Version 1.9.4 added members to the table that the plugin gets from the host. With them, a
 plugin asks where temporary files go, and whether there is room for them, before it writes any.
 In an older host it decides on its own. See
-[ADR 0011](0011-room-for-temporary-files.md).
+[ADR 0011](0011-room-for-temporary-files.md). A library also has its own allocator, so the
+SDK puts one into each plugin that calls `memory_missing` when there is no memory left. The
+host then notes that down before the program ends.
 
 The table also names the version of the interface. It only changes if older members
 change their meaning, and then a host refuses the plugin and says which side is too

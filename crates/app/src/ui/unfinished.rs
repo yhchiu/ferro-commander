@@ -19,6 +19,7 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_core::jobs::Action;
+use ferro_memory::Doing;
 use ferro_vfs::{LocalFs, VfsError, names::display};
 use std::sync::Arc;
 
@@ -225,6 +226,10 @@ impl Page for UnfinishedPage {
                 });
                 self.list = list;
             });
+    }
+
+    fn doing(&self) -> Doing {
+        Doing::Files
     }
 
     fn is_idle(&self) -> bool {

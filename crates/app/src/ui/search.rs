@@ -28,6 +28,7 @@ use ferro_core::{
     pattern::{Names, Pattern},
     search::{Found, Needle, Query, Search, Status},
 };
+use ferro_memory::Doing;
 use ferro_vfs::{VPath, Vfs};
 use std::{
     collections::HashSet,
@@ -610,6 +611,10 @@ impl Page for SearchPage {
         CentralPanel::default()
             .frame(frame(8))
             .show_inside(ui, |ui| self.results(ui, acts));
+    }
+
+    fn doing(&self) -> Doing {
+        Doing::Searching
     }
 
     fn is_idle(&self) -> bool {

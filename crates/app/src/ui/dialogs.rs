@@ -25,6 +25,7 @@ use super::{
 use crate::{
     app::Act,
     background::Task,
+    ending::Ending,
     format,
     i18n::{fill, t},
     network::Site,
@@ -42,6 +43,7 @@ use ferro_core::{
     pattern::Pattern,
     rename,
 };
+use ferro_memory::Doing;
 use ferro_vfs::{Caps, LocalFs, VPath, VfsError, WriteMode, WriteOptions};
 use std::path::PathBuf;
 
@@ -98,6 +100,8 @@ pub enum Dialog {
     About,
     /// Tells where the report about a crash is.
     Crash(PathBuf),
+    /// Tells how the program ended the last time, if there is no report.
+    Ending(Ending),
     /// Another program changed the copy of this file of a server.
     Upload(u64, Location),
     Quit,
@@ -283,6 +287,14 @@ impl Open {
                 }
                 choice.is_none()
             }
+            Dialog::Ending(ending) => {
+                let (title, text) = explain(*ending);
+                let choice = window(context, id, 440.0, title, |ui| {
+                    ui.label(text);
+                    close_footer(ui, is_new)
+                });
+                choice.is_none()
+            }
             Dialog::Quit => {
                 let choice = window(context, id, 420.0, t().quit_title, |ui| {
                     note(ui, t().quit_note);
@@ -295,6 +307,31 @@ impl Open {
             }
         }
     }
+}
+
+/// A title and a text.
+fn explain(ending: Ending) -> (&'static str, String) {
+    let Ending::NoMemory { bytes, doing } = ending else {
+        return (t().stopped_title, t().stopped_note.to_owned());
+    };
+    let what = match doing {
+        Doing::Something => "",
+        Doing::Viewing => t().memory_viewing,
+        Doing::Pictures => t().memory_pictures,
+        Doing::Editing => t().memory_editing,
+        Doing::Comparing => t().memory_comparing,
+        Doing::Searching => t().memory_searching,
+        Doing::Archives => t().memory_archives,
+        Doing::Packing => t().memory_packing,
+        Doing::Files => t().memory_files,
+    };
+    let mut text = fill(t().memory_note, &[&format::size(bytes)]);
+    for more in [what, t().memory_hint] {
+        if !more.is_empty() {
+            text = fill(t().two_sentences, &[&text, &more]);
+        }
+    }
+    (t().memory_title, text)
 }
 
 /// Around the content of a window.

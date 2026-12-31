@@ -4,6 +4,7 @@
 use ferro_app::{
     App, Options, dragging,
     drives::Drives,
+    ending,
     placing::{self, Start},
     plugins,
     programs::Installed,
@@ -23,6 +24,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+
+#[global_allocator]
+static MEMORY: ferro_memory::Watched = ferro_memory::Watched;
 
 const TITLE: &str = "Ferro Commander";
 const HELP: &str = "\
@@ -172,6 +176,7 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
+    ending::begin(&arguments.storage);
     let temporary = Arc::new(ferro_temporary::Store::default());
     ferro_temporary::install(temporary.clone());
     temporary.choose(settings.temporary());
@@ -213,6 +218,7 @@ fn main() -> ExitCode {
     if let Some(notes) = unfinished {
         notes.close();
     }
+    ending::close();
     result
 }
 
@@ -325,6 +331,7 @@ fn restart_if_opening_panics() {
 /// process. Returns whether it succeeded.
 fn restart_with_software(reason: &dyn std::fmt::Display) -> bool {
     log::warn!("OpenGL does not work, drawing with software: {reason}");
+    ending::close();
     let mut arguments: Vec<OsString> = vec!["--renderer".into(), "software".into()];
     arguments.extend(std::env::args_os().skip(1));
     let result = std::env::current_exe().and_then(|program| {

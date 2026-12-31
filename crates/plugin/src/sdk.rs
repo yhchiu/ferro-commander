@@ -55,10 +55,14 @@ pub trait Plugin: 'static {
 }
 
 /// Makes a [`Plugin`] available to the program. Use it once, in a library with
-/// `crate-type = ["cdylib"]`.
+/// `crate-type = ["cdylib"]`. The library cannot have a `#[global_allocator]` of its own,
+/// since this has one that tells the program if there is no memory left.
 #[macro_export]
 macro_rules! export_plugin {
     ($plugin:ty) => {
+        #[global_allocator]
+        static MEMORY: $crate::memory::Watched = $crate::memory::Watched;
+
         /// Entry point called by the host.
         ///
         /// # Safety
@@ -86,6 +90,10 @@ pub unsafe fn entry<P: Plugin>(host: *const HostTable) -> *const PluginTable {
     // SAFETY: promised by the caller.
     if let Some(host) = unsafe { HostTable::read(host) } {
         HostLogger::install(&host);
+        if let Some(missing) = host.memory_missing {
+            // SAFETY: the program allows this at any time.
+            unsafe { ferro_memory::watch(missing) };
+        }
         if let Some(room) = HostRoom::of(&host) {
             ferro_temporary::install(Arc::new(room));
             // All of this is new in version 1.9.4.

@@ -35,6 +35,7 @@ use ferro_core::{
     encoding::is_binary,
     sync::{Pair, Side},
 };
+use ferro_memory::Doing;
 use ferro_vfs::{Caps, Entry, ErrorKind, Need, VfsError};
 use std::ops::Range;
 
@@ -108,6 +109,7 @@ impl ComparePage {
         if self.has_changes() || self.is_saving() {
             return;
         }
+        let _busy = ferro_memory::doing(Doing::Comparing);
         let (files, options) = (self.files.clone(), self.options);
         let encodings = self.encodings;
         let owned = context.clone();
@@ -640,6 +642,10 @@ impl Page for ComparePage {
             .frame(frame(6))
             .show_inside(ui, |ui| self.body(ui, acts));
         self.ask(&context, acts);
+    }
+
+    fn doing(&self) -> Doing {
+        Doing::Comparing
     }
 
     fn is_idle(&self) -> bool {

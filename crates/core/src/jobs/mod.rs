@@ -14,6 +14,7 @@ use crate::{
     sync::{Plan, Side, Step},
     trash::Trashed,
 };
+use ferro_memory::{Doing, doing};
 use ferro_vfs::{Caps, Entry, LocalFs, Shortage, VPath, Vfs, VfsError};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -694,6 +695,7 @@ impl Job {
                 if turn.is_none() {
                     return;
                 }
+                let _busy = doing(Doing::Files);
                 before(&action);
                 if run::run(&action, &shared).is_ok() {
                     end.state = State::Finished;

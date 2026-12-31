@@ -107,6 +107,10 @@ pub struct HostTable {
 
     /// Releases what the other functions returned.
     pub free: Option<unsafe extern "C" fn(buffer: Buffer)>,
+
+    /// To be called if the system has no memory for so many bytes, before the plugin fails
+    /// or ends the program. Works on any thread, and hardly needs memory itself.
+    pub memory_missing: Option<unsafe extern "C" fn(bytes: u64)>,
 }
 
 impl HostTable {
@@ -488,6 +492,7 @@ mod tests {
                 take_room: None,
                 give_room_back: Some(give_back),
                 free: Some(free),
+                memory_missing: Some(give_back),
             };
             let mut memory = vec![0u64; size.div_ceil(8)];
             // SAFETY: both sides have that many bytes, and the copy says how many.
@@ -499,10 +504,10 @@ mod tests {
             }
         };
         let old = read(HostTable::MIN_SIZE, ABI_VERSION).unwrap();
-        assert!(old.give_room_back.is_none() && old.free.is_none());
+        assert!(old.give_room_back.is_none() && old.memory_missing.is_none());
         for size in [now, now + 64] {
             let host = read(size, ABI_VERSION).unwrap();
-            assert!(host.give_room_back.is_some() && host.free.is_some());
+            assert!(host.give_room_back.is_some() && host.memory_missing.is_some());
         }
         assert!(read(now, ABI_VERSION + 1).is_none());
         // SAFETY: null is allowed.

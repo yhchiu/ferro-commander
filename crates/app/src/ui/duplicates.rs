@@ -28,6 +28,7 @@ use ferro_core::{
     duplicates::{Copy, Group, Query, Search, Status},
     pattern::{Names, Pattern},
 };
+use ferro_memory::Doing;
 use ferro_vfs::VPath;
 use std::{cmp::Reverse, collections::HashSet, time::Duration};
 
@@ -539,6 +540,10 @@ impl Page for DuplicatesPage {
                 });
                 self.list = list;
             });
+    }
+
+    fn doing(&self) -> Doing {
+        Doing::Searching
     }
 
     fn is_idle(&self) -> bool {

@@ -31,6 +31,7 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_core::{Location, room};
+use ferro_memory::Doing;
 use ferro_vfs::{Entry, ErrorKind, Need, VfsError};
 use field::{Field, View};
 use std::ops::Range;
@@ -76,6 +77,7 @@ fn text_id() -> Id {
 
 impl Editor {
     pub fn new(place: Location, entry: Entry, context: &egui::Context) -> Self {
+        let _busy = ferro_memory::doing(Doing::Editing);
         let from = place.clone();
         let load = move |wish: &Wish| {
             from.fs.prepare(Need::Contents, wish.stop())?;
@@ -509,6 +511,10 @@ impl Page for Editor {
             .frame(frame(8))
             .show_inside(ui, |ui| self.body(ui, acts));
         self.farewell(&ui.ctx().clone(), acts);
+    }
+
+    fn doing(&self) -> Doing {
+        Doing::Editing
     }
 
     fn is_idle(&self) -> bool {

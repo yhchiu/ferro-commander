@@ -17,6 +17,7 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
+use ferro_memory::Doing;
 use ferro_vfs::Kind;
 use std::time::Duration;
 
@@ -86,6 +87,7 @@ impl QuickView {
     }
 
     pub fn show(&mut self, ui: &mut Ui, area: Rect, tab: &Tab, acts: &mut Vec<Act>) {
+        let _busy = ferro_memory::doing(Doing::Viewing);
         self.follow(tab);
         let p = palette(ui);
         let radius = CornerRadius::same(theme::PANE_RADIUS);

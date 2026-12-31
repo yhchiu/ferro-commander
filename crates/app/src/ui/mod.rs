@@ -64,6 +64,7 @@ use egui::{
 };
 
 use ferro_core::{Location, jobs::Action};
+use ferro_memory::Doing;
 use ferro_vfs::{Shortage, VfsError};
 use std::{borrow::Cow, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
@@ -83,6 +84,9 @@ pub trait Page {
 
     /// For tests: whether nothing is being loaded.
     fn is_idle(&self) -> bool;
+
+    /// What it needs memory for.
+    fn doing(&self) -> Doing;
 
     /// The file that it shows, if that may take long.
     fn place(&self) -> Option<&Location> {

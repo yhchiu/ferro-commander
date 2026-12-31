@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 ferro-core.workspace = true
 ferro-plugin = { workspace = true, features = ["host"] }
+ferro-memory.workspace = true
 ferro-temporary.workspace = true
 ferro-vfs.workspace = true
 ferro-volumes.workspace = true
@@ -102,6 +103,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

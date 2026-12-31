@@ -32,6 +32,7 @@ use ferro_core::{
         Comparison, Failure, Item, Mode, Pair, Plan, Relation, Rules, Side, Status, Step, Totals,
     },
 };
+use ferro_memory::Doing;
 use ferro_vfs::{Caps, ErrorKind, VfsError};
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
@@ -855,6 +856,10 @@ impl Page for SyncPage {
             .frame(frame(6))
             .show_inside(ui, |ui| self.list_items(ui, acts));
         self.confirm(&context, acts);
+    }
+
+    fn doing(&self) -> Doing {
+        Doing::Comparing
     }
 
     fn is_idle(&self) -> bool {

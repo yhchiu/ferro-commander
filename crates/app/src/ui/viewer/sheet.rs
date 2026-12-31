@@ -35,6 +35,7 @@ use egui::{
     TextureOptions, Ui, Vec2, WidgetInfo, WidgetType, text::LayoutJob, vec2,
 };
 use ferro_core::{Location, encoding::is_binary, seek::Wanted};
+use ferro_memory::Doing;
 use ferro_vfs::{Entry, Need, Result, VfsError};
 use image::ImageError;
 use std::{
@@ -387,7 +388,16 @@ impl Sheet {
         }));
     }
 
+    /// What it needs memory for.
+    pub fn doing(&self) -> Doing {
+        match self.mode {
+            Some(Mode::Picture) => Doing::Pictures,
+            _ => Doing::Viewing,
+        }
+    }
+
     pub fn load_picture(&mut self, ui: &Ui) {
+        let _busy = ferro_memory::doing(Doing::Pictures);
         let (place, manner) = (self.place.clone(), self.manner);
         let largest = largest_texture(ui).min(8192);
         let progress = self.follow(ui.ctx());

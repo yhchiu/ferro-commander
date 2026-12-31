@@ -30,6 +30,7 @@ static HOST: HostTable = HostTable {
     take_room: Some(take_room),
     give_room_back: Some(give_room_back),
     free: Some(ffi::free),
+    memory_missing: Some(memory_missing),
 };
 
 /// For the file systems that the host hands over.
@@ -82,6 +83,11 @@ unsafe extern "C" fn take_room(
 unsafe extern "C" fn give_room_back(bytes: u64) {
     // There is nobody to tell about a panic, and it must not reach the plugin.
     let _ = catch_unwind(|| ferro_temporary::room().give_back(bytes));
+}
+
+/// Plugins have an allocator of their own.
+unsafe extern "C" fn memory_missing(bytes: u64) {
+    ferro_memory::tell(bytes);
 }
 
 /// Passes a question on to the [`User`] that `context` points to.

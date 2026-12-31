@@ -27,6 +27,7 @@ use crate::{
 use egui::{Event, Frame, Key, Label, Margin, Panel, RichText, Ui};
 use egui_phosphor::regular as icon;
 use ferro_core::Location;
+use ferro_memory::Doing;
 use ferro_vfs::Entry;
 use std::time::Duration;
 
@@ -392,6 +393,10 @@ impl Page for Viewer {
 
     fn place(&self) -> Option<&Location> {
         Some(self.sheet.place())
+    }
+
+    fn doing(&self) -> Doing {
+        self.sheet.doing()
     }
 
     fn is_idle(&self) -> bool {

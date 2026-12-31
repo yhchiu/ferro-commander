@@ -5,6 +5,7 @@ use crate::{
     streams::{read_full, unless},
     sync::{Pair, Side},
 };
+use ferro_memory::{Doing, doing};
 use ferro_vfs::{ErrorKind, VfsError};
 use std::{
     ops::Range,
@@ -56,6 +57,7 @@ impl Search {
         };
         let (shared, stop) = (search.shared.clone(), search.stop.clone());
         std::thread::spawn(move || {
+            let _busy = doing(Doing::Comparing);
             let result = compare(&places, &shared, &stop);
             let mut runs = lock(&shared);
             runs.error = result.err();

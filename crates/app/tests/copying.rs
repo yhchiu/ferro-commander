@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{ALT, CTRL, SHIFT, Window, tar, tar_gz, zip, zip_with};
+use common::{ALT, CTRL, SHIFT, Window, noise, tar, tar_gz, zip, zip_with};
 use egui::Key;
 use ferro_app::{
     i18n::Language,
@@ -33,17 +33,6 @@ const COPY: &str = "Copy and open";
 fn alone() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// So many bytes that cannot be made smaller.
-fn noise(len: usize) -> Vec<u8> {
-    let mut state = 1u64;
-    let next = |_| {
-        state = state.wrapping_mul(6_364_136_223_846_793_005);
-        state = state.wrapping_add(1);
-        (state >> 56) as u8
-    };
-    (0..len).map(next).collect()
 }
 
 /// An archive with a text and enough else to be so many megabytes large.

@@ -1,0 +1,12 @@
+[package]
+name = "ferro-memory"
+description = "Tells Ferro Commander that the system has no memory left"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

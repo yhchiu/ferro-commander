@@ -7,6 +7,7 @@ use crate::{
     streams::{read, read_full, unless},
     walk::walk,
 };
+use ferro_memory::{Doing, doing};
 use ferro_vfs::{Entry, ErrorKind, Kind, Result, VPath};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -100,6 +101,7 @@ impl Search {
             stop: search.stop.clone(),
         };
         std::thread::spawn(move || {
+            let _busy = doing(Doing::Searching);
             let _ = seeker.look();
             seeker.note(|status| status.over = true);
             notify();

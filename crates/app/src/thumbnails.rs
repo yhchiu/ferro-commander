@@ -10,6 +10,7 @@ use crate::{
 };
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use ferro_core::Location;
+use ferro_memory::{Doing, doing};
 use ferro_vfs::{Caps, Entry};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -323,9 +324,11 @@ fn run(work: &Work, sender: &Sender<Made>, context: &Context) {
         queue.running.push((job.key.clone(), stop.clone()));
         drop(queue);
 
+        let busy = doing(Doing::Pictures);
         // Files from anywhere may show errors of the library for pictures.
         let made = catch_unwind(AssertUnwindSafe(|| make(&job, &work.store, &stop)));
         let made = made.unwrap_or(Ok(None));
+        drop(busy);
 
         queue = work.queue();
         queue.running.retain(|(key, _)| *key != job.key);

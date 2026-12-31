@@ -11,6 +11,7 @@ use ferro_core::{
     Location,
     search::{Found, OpenArchive},
 };
+use ferro_memory::{Doing, doing};
 use ferro_plugin::{
     Answer, Field, FileMode, FileRequest, FileType, Nobody, Question, User,
     host::{LoadedPlugin, OpenedFile},
@@ -620,6 +621,7 @@ impl Archive {
     }
 
     fn open(&self, values: &Values) -> Result<OpenedFile> {
+        let _busy = doing(Doing::Archives);
         self.has_answered.store(false, Ordering::Relaxed);
         let around = &self.file.fs;
         around.prepare(
