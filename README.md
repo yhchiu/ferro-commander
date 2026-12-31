@@ -121,6 +121,12 @@ download them for thumbnails. Before it searches in such files, calculates their
 or compares their contents, to find duplicates or to synchronise folders, it says how much
 that would download, and can leave them out.
 
+Some archives have to be copied or unpacked before the program can show what is in them,
+such as RAR on a server or an archive in another one. It asks before it does that with
+more than 100 MB. Temporary files always leave a tenth of the disk free, up to 2 GB. The
+page "Temporary files" in the settings shows them, and can give them another folder or
+a limit.
+
 If something goes wrong inside the program, it writes a report to `crash.txt` in
 the folder of its settings, usually `~/.config/ferro-commander` or
 `%APPDATA%\Ferro Commander`, and says so at the next start. The report contains

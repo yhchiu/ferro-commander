@@ -85,3 +85,22 @@ files. The numbers are for the whole program, of which the window needs about 28
 
 Not tried, only read in the source: Windows, and programs with 32 bits. With a limit of 2 GB of
 memory, the editor ends the program for the text of 8 MB, so that is to be expected with 32 bits.
+
+## Result
+
+The same measurements as before the plan, with version 1.9.4.
+
+| What | Before | Now |
+|------|--------|-----|
+| F3 on a text of 5 GiB in a zip on a server | 1696 MiB fetched | 1 MiB |
+| The same in a tar.gz on this computer | 5120 MiB of temporary files | None |
+| Opening an iso of 5 GiB on a server | 5120 MiB copied without a question | A question first. Without enough room, a message at once |
+| Opening an archive that another one only stores | 5120 MiB of temporary files | None |
+| Three rar archives on a server, one after the other | 1269 MiB stay until the tab closes | All gone a minute after leaving them |
+| Changing a text of 8 MB | 3778 MiB of memory | 60 MiB, and 200 MiB for the whole Windows version with 32 bits |
+| The end of a tar.gz with 1 GiB of room | The disk is full while it reads | Reads on without a temporary file |
+| Killed while it copies an archive | Up to 2.7 GiB stay for ever | Removed at the next start, or listed |
+| No memory left | Not a word | A message at the next start |
+
+The Windows versions were only run in Wine, and on a real Windows by the automatic tests.
+What needs other computers is on the list of tests that are done once at the end.

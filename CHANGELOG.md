@@ -2,6 +2,44 @@
 
 What is new for people who use Ferro Commander. The first version with downloads is 1.9.0.
 
+## 1.9.4 (2026-12-31)
+
+Large files no longer fill the memory or the disk of this computer without asking.
+
+Temporary files:
+
+- All of them are in one folder, and always leave a tenth of the disk free, but not more than
+  2 GB of it. The settings have a page with the folder, how much is in use, and a limit for
+  those who want one. If `/tmp` is in memory, as in Debian 13, they go to `/var/tmp`
+- Some archives have to be copied to this computer before they can be opened: rar, iso and
+  others on a server, and packed archives in other ones. From 100 MB on, a question says how
+  much that is and where it goes. The pane shows the progress and has a button to stop
+- Archives that are only stored in another one are read where they are, without a copy
+- An archive closes a minute after you have left it, and its temporary files go away
+- If there is no room to unpack a file for going back in it, a line says why that takes long
+
+After a sudden end:
+
+- What was left of temporary files is removed at the next start. If files were not completely
+  written, a page lists them, and you decide whether to delete them
+- The program says if it had to end because there was no memory left, how much was missing, and
+  what it was doing
+
+Memory and time:
+
+- Editing a text of 8 MB needs about 100 MB of memory instead of 3.7 GB, and no longer stalls
+  while you type
+- Opening a text in a packed file only unpacks the beginning, and closing the viewer ends
+  reading at once. While you go to the end, it shows how far it is
+
+Fixed:
+
+- "The disk is full" now says which one, how much is needed and how much is free. Making and
+  changing archives looks for room before it begins
+- Files that are too large for FAT32 or a server have a message of their own
+- Deleting a folder on a Samba share failed right after an archive in it was looked at
+- Going back to a folder that was deleted showed the same error every time
+
 ## 1.9.3 (2026-12-30)
 
 More about files:

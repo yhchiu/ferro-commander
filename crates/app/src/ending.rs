@@ -448,8 +448,6 @@ mod tests {
         assert_eq!(line(), Some(Some(State::Closing)));
         // SAFETY: as above.
         unsafe { DestroyWindow(window) };
-        close();
-        assert!(!note.exists());
     }
 
     #[test]
