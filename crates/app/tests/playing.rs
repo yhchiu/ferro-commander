@@ -454,6 +454,64 @@ fn disconnecting_while_something_plays_asks_first() {
     assert!(!window.has(question) && !window.has("“film.mkv” has stopped"));
 }
 
+#[test]
+fn films_have_their_subtitles() {
+    let film = noise(MB);
+    let files: &[(&str, &[u8])] = &[
+        ("film.mkv", &film),
+        ("film.srt", b"first"),
+        ("film.zh-TW.srt", b"second"),
+        ("other.mkv", &film),
+        ("third.srt", b"third"),
+    ];
+    let (mut window, _server) = window(settings(), files);
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let archive = zip_with(files, stored);
+    fs::write(window.path("left/all.zip"), archive).unwrap();
+    window.press_with(CTRL, Key::R);
+
+    let read = |window: &Window| {
+        let subtitles = window.programs.subtitles.lock().unwrap().clone();
+        let read = |address: &String| {
+            let name = address.rsplit('/').next().unwrap().to_owned();
+            let text = Player::start(address, 0).unwrap().rest();
+            format!("{name}: {}", String::from_utf8(text).unwrap())
+        };
+        let texts: Vec<_> = subtitles.iter().map(read).collect();
+        (texts.join(", "), subtitles)
+    };
+    let both = "film.srt: first, film.zh-TW.srt: second";
+    open(&mut window, "film.mkv");
+    let (texts, addresses) = read(&window);
+    assert_eq!(texts, both);
+    open(&mut window, "other.mkv");
+    assert_eq!(read(&window).0, "");
+    // The same ones as before, except for those that are new.
+    fs::write(window.path("left/film.srt"), b"better").unwrap();
+    window.press_with(CTRL, Key::R);
+    open(&mut window, "film.mkv");
+    let (texts, now) = read(&window);
+    assert_eq!(texts, "film.srt: better, film.zh-TW.srt: second");
+    assert!(now[1] == addresses[1] && !addresses.contains(&now[0]));
+
+    // All files of a folder and those below it in one list.
+    fs::create_dir(window.path("left/more")).unwrap();
+    for name in ["a.mkv", "a.srt"] {
+        fs::write(window.path("left/more").join(name), name).unwrap();
+    }
+    window.app().run(Command::Flat);
+    window.settle();
+    open(&mut window, "more/a.mkv");
+    assert_eq!(read(&window).0, "a.srt: a.srt");
+    window.app().run(Command::Flat);
+    window.settle();
+
+    open(&mut window, "all.zip");
+    open(&mut window, "film.mkv");
+    assert_eq!(read(&window).0, both);
+}
+
 /// A player that has the address asks at once, and again after a while.
 #[test]
 fn players_that_play_are_left_alone() {

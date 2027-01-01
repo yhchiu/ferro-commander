@@ -2329,7 +2329,12 @@ impl App {
         let context = &self.context;
         let is_done = self.jobs.open_as_well(&place, &program)
             || self.borrowed.reopen(&place, &program, context)
-            || is_played && (self.playing).start(&place, &program, &self.programs, context);
+            || is_played && {
+                let tabs = self.panes.iter().flat_map(|pane| &pane.tabs);
+                let folder = { tabs }.find_map(|tab| tab.folder_of(&place));
+                let folder = folder.into_iter().flatten();
+                (self.playing).start(&place, &program, folder, &self.programs, context)
+            };
         if !is_done {
             self.fetch_and_open(place, program);
         }

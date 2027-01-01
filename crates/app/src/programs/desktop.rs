@@ -2,7 +2,7 @@
 //! has a file that says how to start it and which types of files it opens. Other
 //! files know the types, and which programs the user prefers.
 
-use super::{Offer, Registered};
+use super::{Offer, Player, Registered};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
@@ -482,6 +482,20 @@ pub fn words(program: &Registered, file: &Path) -> Vec<OsString> {
     words
 }
 
+/// The same for an address, and for those of subtitles if the player takes them.
+pub fn words_to_play(program: &Registered, address: &str, subtitles: &[String]) -> Vec<OsString> {
+    let mut words = words(program, Path::new(address));
+    // Flatpak and others come before the player.
+    let player = words.iter().enumerate();
+    let player = player.filter_map(|(index, word)| Some((index, Player::of(word.to_str()?)?)));
+    if let Some((index, player)) = { player }.next() {
+        let (arguments, is_before) = player.arguments(subtitles);
+        let at = if is_before { index + 1 } else { words.len() };
+        words.splice(at..at, arguments.into_iter().map(OsString::from));
+    }
+    words
+}
+
 /// Name, program and arguments from the file of a program, without those for files. `None` if
 /// there is nothing to start.
 pub fn launcher(text: &str, languages: &[String]) -> Option<(String, Vec<String>)> {
@@ -867,6 +881,57 @@ Exec=gedit --new
             words(r#"sh -c "echo \\$1 \\\\ \\"x\\"" "" %f"#),
             r#"sh|-c|echo $1 \ "x"||/a b.txt"#
         );
+    }
+
+    #[test]
+    fn known_players_get_subtitles() {
+        let words = |line: &str, subtitles: &[&str]| {
+            let program = Registered {
+                name: "Player".into(),
+                is_usual: false,
+                fits: true,
+                line: line.into(),
+                in_terminal: false,
+                takes_addresses: true,
+                id: String::new(),
+            };
+            let subtitles: Vec<_> = subtitles.iter().map(|&it| it.to_owned()).collect();
+            let words = words_to_play(&program, "FILM", &subtitles);
+            let words: Vec<_> = words.iter().map(|word| word.to_str().unwrap()).collect();
+            words.join(" ")
+        };
+        const MPV: &str = "mpv --player-operation-mode=pseudo-gui -- %U";
+        assert_eq!(
+            words(MPV, &["A", "B"]),
+            "mpv --sub-file=A --sub-file=B --player-operation-mode=pseudo-gui -- FILM"
+        );
+        assert_eq!(
+            words(MPV, &[]),
+            "mpv --player-operation-mode=pseudo-gui -- FILM"
+        );
+        assert_eq!(
+            words("/usr/bin/vlc --started-from-file %U", &["A", "B"]),
+            "/usr/bin/vlc --started-from-file FILM :input-slave=A#B"
+        );
+        assert_eq!(
+            words(
+                "/usr/bin/flatpak run --command=/app/bin/mpv --file-forwarding io.mpv.Mpv -- \
+                 @@u %U @@",
+                &["A"]
+            ),
+            "/usr/bin/flatpak run --command=/app/bin/mpv --file-forwarding io.mpv.Mpv \
+             --sub-file=A -- @@u FILM @@"
+        );
+        assert_eq!(
+            words(
+                "/usr/bin/flatpak run --command=/app/bin/vlc --file-forwarding org.videolan.VLC \
+                 --started-from-file @@u %U @@",
+                &["A"]
+            ),
+            "/usr/bin/flatpak run --command=/app/bin/vlc --file-forwarding org.videolan.VLC \
+             --started-from-file @@u FILM @@ :input-slave=A"
+        );
+        assert_eq!(words("totem %U", &["A"]), "totem FILM");
     }
 
     #[test]

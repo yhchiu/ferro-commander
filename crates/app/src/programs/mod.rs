@@ -49,7 +49,8 @@ pub trait Provider: Send + Sync {
     fn start(&self, program: &Registered, file: &Path) -> io::Result<()>;
 
     /// Starts a program with an address of this computer. Only for those that take them.
-    fn play(&self, program: &Registered, address: &str) -> io::Result<()>;
+    /// `subtitles` are addresses, too, for players that are known to take them.
+    fn play(&self, program: &Registered, address: &str, subtitles: &[String]) -> io::Result<()>;
 
     /// Whether the system has a dialog of its own to choose a program. Can take a while.
     fn has_dialog(&self) -> bool;
@@ -75,6 +76,46 @@ pub trait Provider: Send + Sync {
     fn make_usual(&self, kind: &str, program: &Registered) -> io::Result<()>;
 }
 
+/// Players that take subtitles together with a film. Each of them was tried.
+#[derive(Clone, Copy)]
+enum Player {
+    Mpv,
+    Vlc,
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code, reason = "nothing is played"))]
+impl Player {
+    /// What a program is, from its path or from what Flatpak calls it.
+    fn of(program: &str) -> Option<Self> {
+        if program.starts_with('-') {
+            return None;
+        }
+        let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+        match name.strip_suffix(".exe").unwrap_or(&name) {
+            "mpv" | "io.mpv.mpv" => Some(Self::Mpv),
+            "vlc" | "org.videolan.vlc" => Some(Self::Vlc),
+            _ => None,
+        }
+    }
+
+    /// The arguments for subtitles, and whether they have to come before the film. There is
+    /// nothing in an address of this program that would need quotation marks.
+    fn arguments(self, subtitles: &[String]) -> (Vec<String>, bool) {
+        if subtitles.is_empty() {
+            return (Vec::new(), false);
+        }
+        match self {
+            Self::Mpv => {
+                let each = subtitles.iter().map(|it| format!("--sub-file={it}"));
+                (each.collect(), true)
+            }
+            // With a colon it belongs to the film before it, also if that plays in a window
+            // that is open already.
+            Self::Vlc => (vec![format!(":input-slave={}", subtitles.join("#"))], false),
+        }
+    }
+}
+
 /// The programs of this computer.
 pub struct Installed;
 
@@ -98,8 +139,8 @@ impl Provider for Installed {
         crate::system::start(&desktop::words(program, file), file.parent())
     }
 
-    fn play(&self, program: &Registered, address: &str) -> io::Result<()> {
-        crate::system::play(&desktop::words(program, Path::new(address)))
+    fn play(&self, program: &Registered, address: &str, subtitles: &[String]) -> io::Result<()> {
+        crate::system::play(&desktop::words_to_play(program, address, subtitles))
     }
 
     #[cfg(target_os = "linux")]
@@ -149,9 +190,9 @@ impl Provider for Installed {
         crate::system::start_raw(&program, &rest, file.parent())
     }
 
-    fn play(&self, program: &Registered, address: &str) -> io::Result<()> {
+    fn play(&self, program: &Registered, address: &str, subtitles: &[String]) -> io::Result<()> {
         let exists = |path: &Path| registry::Registry::exists(&windows::Real, path);
-        let (program, rest) = registry::command(&program.line, Path::new(address), &exists);
+        let (program, rest) = registry::command_to_play(&program.line, address, subtitles, &exists);
         crate::system::play_raw(&program, &rest)
     }
 
@@ -188,7 +229,7 @@ impl Provider for Installed {
         Err(io::ErrorKind::Unsupported.into())
     }
 
-    fn play(&self, _: &Registered, _: &str) -> io::Result<()> {
+    fn play(&self, _: &Registered, _: &str, _: &[String]) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
 

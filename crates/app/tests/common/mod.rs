@@ -152,6 +152,8 @@ pub struct FakePrograms {
     pub started: Mutex<Vec<(String, PathBuf)>>,
     /// Name of the program and the address.
     pub played: Mutex<Vec<(String, String)>>,
+    /// The addresses of subtitles for the last of them.
+    pub subtitles: Mutex<Vec<String>>,
     /// Files for the dialog of the system, if there is one.
     pub asked: Mutex<Option<Vec<PathBuf>>>,
     /// Pages in the browser, if there is one.
@@ -167,6 +169,7 @@ impl Default for FakePrograms {
             players: Mutex::new(vec![("Cinema", true), ("Projector", false)]),
             started: Mutex::default(),
             played: Mutex::default(),
+            subtitles: Mutex::default(),
             asked: Mutex::new(Some(Vec::new())),
             pages: Mutex::new(Some(Vec::new())),
             opened: Mutex::default(),
@@ -237,8 +240,9 @@ impl programs::Provider for FakePrograms {
         self.started.lock().unwrap().push(started);
         Ok(())
     }
-    fn play(&self, program: &Registered, address: &str) -> io::Result<()> {
+    fn play(&self, program: &Registered, address: &str, subtitles: &[String]) -> io::Result<()> {
         let played = (program.name.clone(), address.to_owned());
+        *self.subtitles.lock().unwrap() = subtitles.to_vec();
         self.played.lock().unwrap().push(played);
         Ok(())
     }

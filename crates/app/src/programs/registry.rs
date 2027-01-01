@@ -1,7 +1,7 @@
 //! Programs as Windows registers them. The endings of names lead to classes of
 //! files, which have command lines for what can be done with them.
 
-use super::{Offer, Registered};
+use super::{Offer, Player, Registered};
 use std::{collections::HashSet, ffi::OsString, path::Path};
 
 /// Reading in the registry. Paths begin with `HKCR\` for the classes, with `HKCU\` for what
@@ -265,6 +265,30 @@ pub fn command(line: &str, file: &Path, exists: &dyn Fn(&Path) -> bool) -> (OsSt
         filled.push(mark);
     }
     (program.into(), filled)
+}
+
+/// The same for an address, and for those of subtitles if the player takes them.
+pub fn command_to_play(
+    line: &str,
+    address: &str,
+    subtitles: &[String],
+    exists: &dyn Fn(&Path) -> bool,
+) -> (OsString, OsString) {
+    let (program, rest) = command(line, Path::new(address), exists);
+    let player = program.to_str().and_then(Player::of);
+    let (arguments, is_before) =
+        player.map_or_else(Default::default, |player| player.arguments(subtitles));
+    if arguments.is_empty() {
+        return (program, rest);
+    }
+    let arguments = OsString::from(arguments.join(" "));
+    let (mut all, second) = match is_before {
+        true => (arguments, rest),
+        false => (rest, arguments),
+    };
+    all.push(" ");
+    all.push(second);
+    (program, all)
 }
 
 /// Where files of a type have an icon of their own.
@@ -556,13 +580,25 @@ mod tests {
         assert_eq!(taking, ["MPV", "number", "protocols", "vlc", "word"]);
 
         // They get it where the file would be, and it stays as it is.
-        let address = Path::new("http://127.0.0.1:1/x/a%20b%251.mp4");
-        let (program, rest) = command(&programs[0].line, address, &|_| true);
-        assert_eq!(program, r"C:\Program Files\VideoLAN\VLC\vlc.exe");
+        let play = |player: &str, subtitles: &[&str]| {
+            let mut players = programs.iter();
+            let player = players.find(|program| program.line.contains(player));
+            let subtitles: Vec<_> = subtitles.iter().map(|&it| it.to_owned()).collect();
+            let address = "http://127.0.0.1:1/x/a%20b%251.mp4";
+            let line = &player.unwrap().line;
+            let (program, rest) = command_to_play(line, address, &subtitles, &|_| true);
+            format!("{}|{}", program.display(), rest.display())
+        };
         assert_eq!(
-            rest,
-            r#"--started-from-file "http://127.0.0.1:1/x/a%20b%251.mp4""#
+            play("vlc", &[]),
+            r#"C:\Program Files\VideoLAN\VLC\vlc.exe|--started-from-file "http://127.0.0.1:1/x/a%20b%251.mp4""#
         );
+        assert!(play("vlc", &["A", "B"]).ends_with(r#"b%251.mp4" :input-slave=A#B"#));
+        assert_eq!(
+            play("MPV", &["A", "B"]),
+            r#"C:\mpv\MPV.EXE|--sub-file=A --sub-file=B --player-operation-mode=pseudo-gui -- "http://127.0.0.1:1/x/a%20b%251.mp4""#
+        );
+        assert!(!play("number", &["A"]).contains('A'));
     }
 
     #[test]

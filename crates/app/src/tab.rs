@@ -20,7 +20,7 @@ use ferro_core::{
     pattern::Pattern,
     sort::{self, Column},
 };
-use ferro_vfs::{Caps, ErrorKind, Kind, Space, VPath, Vfs, VfsError};
+use ferro_vfs::{Caps, Entry, ErrorKind, Kind, Space, VPath, Vfs, VfsError};
 use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
@@ -969,6 +969,26 @@ impl Tab {
 
     pub fn place(&self, item: &Item) -> Location {
         self.holder(item).child(&item.name)
+    }
+
+    /// Everything that is in the same folder as a file, if that is in the list.
+    pub fn folder_of(&self, file: &Location) -> Option<Vec<&Entry>> {
+        if !Arc::ptr_eq(&self.location.fs, &file.fs) {
+            return None;
+        }
+        let folder = file.path.parent()?;
+        let is_there = |item: &&Item| self.holder(item).path == folder;
+        let items: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(is_there)
+            .map(|item| &**item)
+            .collect();
+        let name = file.path.name()?;
+        items
+            .iter()
+            .any(|entry| entry.name == name)
+            .then_some(items)
     }
 
     /// How the list tells an item from others, see [`Item::key`].

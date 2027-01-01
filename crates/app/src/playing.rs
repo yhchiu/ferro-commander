@@ -3,6 +3,8 @@
 //! The programs get an address of this computer, and read from there whatever they need, see
 //! ADR 0013. All of this is only there if the user wants it.
 
+mod subtitles;
+
 use crate::{
     background::Task,
     jobs::Program,
@@ -70,6 +72,7 @@ pub enum Trouble {
 struct Wish {
     place: Location,
     program: Program,
+    subtitles: Vec<Entry>,
     since: Instant,
     looking: Task<Found>,
 }
@@ -81,11 +84,16 @@ struct Found {
 }
 
 /// A file with an address, which is there until the program ends. The player may come back.
-struct Show {
+struct Given {
     place: Location,
     entry: Entry,
     offered: Offered,
     steady: Steady,
+}
+
+struct Show {
+    film: Given,
+    subtitles: Vec<Given>,
     /// The last program that got it.
     program: Registered,
     /// When that was, and how often somebody had asked for the file before. Until it does.
@@ -102,17 +110,20 @@ pub struct Playing {
 }
 
 impl Playing {
-    /// Plays a file with a program. Returns whether that is possible, as far as it is known
-    /// now. Everything else is in [`Playing::poll`].
-    pub fn start(
+    /// Plays a file with a program. `folder` are the files next to it, as far as they are
+    /// known. Returns whether that is possible, as far as it is known now. Everything else is
+    /// in [`Playing::poll`].
+    pub fn start<'a>(
         &mut self,
         place: &Location,
         program: &Program,
+        folder: impl Iterator<Item = &'a Entry>,
         programs: &Arc<dyn Provider>,
         context: &Context,
     ) -> bool {
         let is_chosen = matches!(program, Program::Usual | Program::Registered(_));
-        if !is_chosen || !is_playable(place.path.name().unwrap_or_default()) {
+        let name = place.path.name().unwrap_or_default();
+        if !is_chosen || !is_playable(name) {
             return false;
         }
         let is_known = |wish: &Wish| wish.place == *place && wish.program == *program;
@@ -121,6 +132,7 @@ impl Playing {
             self.wishes.push(Wish {
                 place: place.clone(),
                 program: program.clone(),
+                subtitles: subtitles::find(name, folder),
                 since: Instant::now(),
                 looking: Task::start(context, move || look(&at, by, &*programs)),
             });
@@ -158,8 +170,7 @@ impl Playing {
             }
         }
         for (wish, found) in found {
-            let name = names::display(wish.place.path.name().unwrap_or_default());
-            let show = match self.show(&wish.place, &name, &found, context) {
+            let show = match self.show(&wish, &found, context) {
                 Ok(show) => show,
                 Err(error) => {
                     log::warn!("films cannot be played from servers: {error}");
@@ -167,16 +178,22 @@ impl Playing {
                     continue;
                 }
             };
-            match programs.play(&found.program, show.offered.address()) {
+            let film = &show.film.offered;
+            let subtitles = show.subtitles.iter();
+            let subtitles: Vec<_> = subtitles
+                .map(|given| given.offered.address().to_owned())
+                .collect();
+            match programs.play(&found.program, film.address(), &subtitles) {
                 Ok(()) => {
-                    show.waiting = Some((Instant::now(), show.offered.asked()));
+                    show.waiting = Some((Instant::now(), film.asked()));
                     show.program = found.program;
                 }
                 Err(error) => outcomes.push(Outcome::Unstarted(found.program, error)),
             }
         }
         for show in &mut self.shows {
-            let asked = show.offered.asked();
+            let film = &show.film;
+            let asked = film.offered.asked();
             let mut trouble = None;
             if let Some((since, before)) = show.waiting {
                 let rest = self.patience.player.checked_sub(since.elapsed());
@@ -190,37 +207,22 @@ impl Playing {
                     context.request_repaint_after(rest);
                 }
             }
-            if let Some(error) = show.offered.take_failure() {
-                trouble = Some(match show.steady.has_changed() {
+            if let Some(error) = film.offered.take_failure() {
+                trouble = Some(match film.steady.has_changed() {
                     true => Trouble::Changed,
                     false => Trouble::Failed(error),
                 });
             }
             if let Some(trouble) = trouble {
-                let (place, program) = (show.place.clone(), show.program.clone());
+                let (place, program) = (film.place.clone(), show.program.clone());
                 outcomes.push(Outcome::Stopped(place, program, trouble));
             }
         }
         outcomes
     }
 
-    /// Gives a file an address. It is the same as the last time if the file is, too.
-    fn show(
-        &mut self,
-        place: &Location,
-        name: &str,
-        found: &Found,
-        context: &Context,
-    ) -> Result<&mut Show> {
-        let entry = &found.entry;
-        let version = |entry: &Entry| (entry.size, entry.modified);
-        let is_same = |show: &Show| show.place == *place && version(&show.entry) == version(entry);
-        if let Some(index) = self.shows.iter().position(is_same) {
-            return Ok(&mut self.shows[index]);
-        }
-        // Somebody may still play an older one.
-        self.shows
-            .retain(|show| show.place != *place || show.offered.readers() > 0);
+    /// Gives a film and its subtitles addresses.
+    fn show(&mut self, wish: &Wish, found: &Found, context: &Context) -> Result<&mut Show> {
         let service = match &self.service {
             Some(service) => service,
             None => {
@@ -229,31 +231,64 @@ impl Playing {
                 self.service.insert(service)
             }
         };
-        let steady = Steady::new(place.clone(), entry, self.patience.breaks);
-        let offered = service.offer(name, entry.size, Box::new(steady.opener()))?;
-        self.shows.push(Show {
-            place: place.clone(),
-            entry: entry.clone(),
-            offered,
-            steady,
-            program: found.program.clone(),
-            waiting: None,
-        });
-        Ok(self.shows.last_mut().expect("there is at least this one"))
+        let give = |place: &Location, entry: &Entry| -> Result<Given> {
+            let name = names::display(place.path.name().unwrap_or_default());
+            let steady = Steady::new(place.clone(), entry, self.patience.breaks);
+            Ok(Given {
+                offered: service.offer(&name, entry.size, Box::new(steady.opener()))?,
+                place: place.clone(),
+                entry: entry.clone(),
+                steady,
+            })
+        };
+        let mut shows = self.shows.iter();
+        let index = match shows.position(|show| show.film.is(&wish.place, &found.entry)) {
+            Some(index) => index,
+            None => {
+                // Somebody may still play an older one.
+                let is_needed = |film: &Given| film.place != wish.place || film.is_read();
+                let film = give(&wish.place, &found.entry)?;
+                self.shows.retain(|show| is_needed(&show.film));
+                self.shows.push(Show {
+                    film,
+                    subtitles: Vec::new(),
+                    program: found.program.clone(),
+                    waiting: None,
+                });
+                self.shows.len() - 1
+            }
+        };
+        let show = &mut self.shows[index];
+        if wish.subtitles.is_empty() {
+            // Maybe nobody knows the folder any longer.
+            return Ok(show);
+        }
+        let mut before = std::mem::take(&mut show.subtitles);
+        for entry in &wish.subtitles {
+            let folder = wish.place.path.parent().unwrap_or_default();
+            let place = Location::new(wish.place.fs.clone(), folder.child(&entry.name));
+            let known = before.iter().position(|given| given.is(&place, entry));
+            show.subtitles.push(match known {
+                Some(index) => before.swap_remove(index),
+                None => give(&place, entry)?,
+            });
+        }
+        Ok(show)
     }
 
-    /// The files that somebody reads at the moment, out of those at such places.
+    /// The films that somebody reads at the moment, out of those at such places.
     pub fn read_now(&self, is_there: impl Fn(&Location) -> bool) -> Vec<String> {
-        let shows = self.shows.iter();
-        let read = shows.filter(|show| show.offered.readers() > 0 && is_there(&show.place));
-        read.map(|show| names::display(show.place.path.name().unwrap_or_default()).into_owned())
+        let films = self.shows.iter().map(|show| &show.film);
+        let read = films.filter(|film| film.is_read() && is_there(&film.place));
+        read.map(|film| names::display(film.place.path.name().unwrap_or_default()).into_owned())
             .collect()
     }
 
     /// Lets go of a file system for good.
     pub fn forget(&mut self, fs: &Arc<dyn Vfs>) {
         self.wishes.retain(|wish| !Arc::ptr_eq(&wish.place.fs, fs));
-        self.shows.retain(|show| !Arc::ptr_eq(&show.place.fs, fs));
+        self.shows
+            .retain(|show| !Arc::ptr_eq(&show.film.place.fs, fs));
     }
 
     /// The port at which the service listens, if it is there.
@@ -264,6 +299,18 @@ impl Playing {
     /// For tests: whether nothing happens in the background.
     pub fn is_idle(&self) -> bool {
         self.wishes.is_empty()
+    }
+}
+
+impl Given {
+    /// Whether this is such a file, and nobody has changed it since then.
+    fn is(&self, place: &Location, entry: &Entry) -> bool {
+        let version = |entry: &Entry| (entry.size, entry.modified);
+        self.place == *place && version(&self.entry) == version(entry)
+    }
+
+    fn is_read(&self) -> bool {
+        self.offered.readers() > 0
     }
 }
 
