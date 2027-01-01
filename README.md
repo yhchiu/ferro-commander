@@ -177,6 +177,7 @@ for Windows 7 are possible with a current Rust.
 |---------|--------------|---------------|
 | `scripts/check.sh` | Formatting, lints and all tests that need nothing else, also of the user interface | |
 | `scripts/integration-tests.sh` | All protocols with real servers, also through proxy servers, and archives of other programs | Docker, and the programs that the script names |
+| `scripts/large-files-tests.sh [PART]` | Measures memory, temporary files and network for files of 5 GB, on this computer and with real servers. The two above do the same with small files and the same limits | Docker, 22 GB of room and half an hour |
 | `scripts/volume-tests.sh` | Mounting and unlocking with a real UDisks2 and disk images | root, udisks2, cryptsetup |
 | `scripts/volume-tests-vm.sh [IMAGE]` | The same in a virtual machine with Debian 13, or the given image | Docker, QEMU |
 | `scripts/drag-tests.sh x11` and `wayland` | Dragging files to another program and from it | Xvfb and xdotool, or sway, and Python with GTK 3 |
@@ -187,7 +188,8 @@ for Windows 7 are possible with a current Rust.
 | `scripts/test-installer.sh INSTALLER` | Installs, updates and removes the program in Wine | The same |
 | `scripts/test-installer.ps1 FOLDER` | The same with both installers on a real Windows | A Windows that is thrown away afterwards |
 
-GitHub runs them for every push, except those that need a virtual machine or a desktop.
+GitHub runs them for every push, except those that need a virtual machine, a desktop or files
+of 5 GB.
 
 To make a release, raise the version in `Cargo.toml` and describe it in `CHANGELOG.md`. Then
 open [Release](https://github.com/yhchiu/ferro-commander/actions/workflows/release.yml) in the

@@ -8,26 +8,16 @@ set -eu
 cd "$(dirname "$0")/.."
 
 name=ferro-test-servers
-docker build --quiet --network host --tag "$name" scripts/test-servers
+. scripts/test-servers/containers.sh
+build_image
 keys=$(mktemp -d)
-run() {
-    docker run --detach --rm --tmpfs /srv/small:size=4m \
-        --tmpfs /srv/nfs --tmpfs /srv/nfs/small:size=4m --cap-add DAC_READ_SEARCH \
-        --tmpfs /srv/webdav/small:size=4m --tmpfs /srv/s3/small:size=4m "$@"
-}
 hidden=
 container=$(run --network host --env OWNER="$(id -u)" --volume "$keys:/keys" "$name")
 trap 'docker stop --time 1 "$container" $hidden >/dev/null; rm -rf "$keys"' EXIT
 hidden=$(run --add-host hidden.example:127.0.0.1 --add-host files.hidden.example:127.0.0.1 \
     --publish 127.0.0.1:3128:3128 --publish 127.0.0.1:1080:1080 "$name" /servers/hidden.sh)
 
-for one in "$container" "$hidden"; do
-    for _ in $(seq 20); do
-        docker logs "$one" 2>&1 | grep -q '^ready$' && break
-        sleep 1
-    done
-done
-sleep 1
+wait_for "$container" "$hidden"
 
 docker cp --quiet "$container:/usr/local/bin/rclone" "$keys/rclone"
 export FERRO_TEST_SERVER=127.0.0.1 FERRO_TEST_KEYS="$keys" FERRO_RCLONE="$keys/rclone"

@@ -1,6 +1,6 @@
 //! What the program needs for large files: each task is done by a program of its own, which
 //! tells how much memory, room for temporary files and network it took. The limits are the
-//! same for all sizes.
+//! same for all sizes. `scripts/large-files-tests.sh` does this with files of 5 GB.
 
 #![cfg(target_os = "linux")]
 
