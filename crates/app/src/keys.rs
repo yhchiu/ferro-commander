@@ -39,6 +39,7 @@ commands! {
     Open: cmd_open, icon::ARROW_SQUARE_OUT;
     OpenUsual: cmd_open_usual, icon::APP_WINDOW;
     OpenWith: cmd_open_with, icon::SQUARES_FOUR;
+    OpenCopy: cmd_open_copy, icon::DOWNLOAD_SIMPLE;
     Pack: cmd_pack, icon::BOX_ARROW_DOWN;
     Extract: cmd_extract, icon::BOX_ARROW_UP;
     TestArchive: cmd_test_archive, icon::SEAL_CHECK;

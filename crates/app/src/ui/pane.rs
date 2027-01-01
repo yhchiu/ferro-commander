@@ -200,7 +200,8 @@ fn tabs(
         let area =
             Rect::from_center_size(bar.left_center() + vec2(MENU / 2.0, 0.0), Vec2::splat(MENU));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
-        super::toolbar::menu_button(&mut ui, MENU, acts);
+        let plays = shared.settings.play_from_servers;
+        super::toolbar::menu_button(&mut ui, MENU, plays, acts);
         bar.min.x += MENU + 4.0;
     }
     let room = bar.width() - 30.0;

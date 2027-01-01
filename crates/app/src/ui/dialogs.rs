@@ -30,6 +30,7 @@ use crate::{
     i18n::{fill, t},
     jobs::Program,
     network::Site,
+    programs::Registered,
     settings::MainButton,
     theme::{self, palette},
     ui::{history::History, keys::KeyList, open_with::OpenWith, viewer::Series},
@@ -108,6 +109,8 @@ pub enum Dialog {
     Upload(u64, Location),
     /// Which one to open if only the copy for other programs has some changes.
     Reopen(u64, Location, Program),
+    /// The program runs, but has not asked for this file of a server.
+    Unplayed(Location, Registered),
     Quit,
 }
 
@@ -295,6 +298,19 @@ impl Open {
                     Some(Which::Neither) | None => None,
                 };
                 acts.extend(loan.map(|loan| Act::Reopen(loan, place.clone(), program.clone())));
+                choice.is_none()
+            }
+            Dialog::Unplayed(place, program) => {
+                let name = ferro_vfs::names::display(place.path.name().unwrap_or_default());
+                let title = fill(t().unplayed_title, &[&name]);
+                let choice = window(context, id, 460.0, &title, |ui| {
+                    note(ui, fill(t().unplayed_note, &[&program.name]));
+                    footer(ui, t().cmd_open_copy, false, true, is_new, false)
+                });
+                if choice == Some(Choice::Go) {
+                    let program = Program::Registered(program.clone());
+                    acts.push(Act::OpenCopy(place.clone(), program));
+                }
                 choice.is_none()
             }
             Dialog::Crash(path) => {

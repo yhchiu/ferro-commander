@@ -253,6 +253,9 @@ pub struct Settings {
     /// Command line of the terminal program. Empty for the usual one.
     pub terminal: String,
     pub proxy: Proxy,
+    /// Whether players get the address of a film on a server, and no copy. Needs a service at
+    /// which they can ask for it.
+    pub play_from_servers: bool,
     /// What new archives are like.
     #[serde(skip_serializing_if = "Packing::is_usual")]
     pub packing: Packing,
@@ -371,6 +374,7 @@ impl Default for Settings {
             comparer: String::new(),
             terminal: String::new(),
             proxy: Proxy::default(),
+            play_from_servers: false,
             packing: Packing::default(),
             plugins_off: BTreeMap::new(),
             renaming: Vec::new(),

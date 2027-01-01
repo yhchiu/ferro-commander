@@ -182,6 +182,8 @@ fn every_command_can_be_run_from_the_menu() {
         let settings = Settings {
             // Starts nothing here.
             terminal: "terminal".into(),
+            // Not all of them are there otherwise.
+            play_from_servers: true,
             ..Settings::default()
         };
         let files = [("a.txt", "abc"), ("docs/b.txt", "")];

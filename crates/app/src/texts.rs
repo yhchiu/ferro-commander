@@ -21,6 +21,7 @@ texts! {
     cmd_open: "Open", "開啟";
     cmd_open_usual: "Open with the usual program", "用預設程式開啟";
     cmd_open_with: "Open with…", "開啟方式…";
+    cmd_open_copy: "Copy and open", "複製後開啟";
     cmd_pack: "Pack…", "壓縮…";
     cmd_extract: "Extract…", "解壓縮…";
     cmd_checksums: "Checksums…", "校驗碼…";
@@ -496,6 +497,8 @@ texts! {
     reopen_note: "The copy on this computer has changes of another program that are not in the original:", "本機的複本有其他程式的修改，這些修改不在原檔中：";
     open_copy: "Changed copy", "修改過的複本";
     open_original: "Original", "原檔";
+    unplayed_title: "“{0}” is not playing", "「{0}」沒有播放";
+    unplayed_note: "{0} has not asked for the file. Maybe it cannot open addresses, or a proxy server or a firewall is in the way. Every program can open a copy on this computer.", "{0} 沒有讀取這個檔案。它可能不支援開啟網址，或是被代理伺服器或防火牆擋住。複製到這台電腦之後，任何程式都能開啟。";
     update_title: "Update “{0}” in the archive?", "要更新壓縮檔中的「{0}」嗎？";
     update: "Update", "更新";
     keep_packed: "Don't update", "不要更新";
@@ -882,6 +885,9 @@ texts! {
     user: "User, or empty if everybody may pass", "使用者，不需登入時留空";
     password: "Password", "密碼";
     proxy_note: "New connections with these plugins go through the proxy server: {0}. The options of a server can turn that off.", "這些外掛的新連線會經過代理伺服器：{0}。可在個別伺服器的選項中關閉。";
+    play_from_servers: "Play films and music on servers without copying them", "直接播放伺服器上的影音，不先複製";
+    play_from_servers_note: "This turns on an HTTP server inside Ferro Commander, which starts with the first film. Only programs on this computer can reach it, and it gives players only the files that you open with them. Without it, the whole file is copied before it plays.", "會啟用 Ferro Commander 內建的 HTTP 伺服器，播放第一個檔案時才啟動。只有這台電腦上的程式連得到，而且只提供您用播放器開啟的檔案。關閉時，會先把整個檔案複製到這台電腦再播放。";
+    play_from_servers_programs: "It works with players that say that they can open addresses, and with VLC, mpv and MPC-HC. Others still get a copy.", "適用於標明能開啟網址的播放器，以及 VLC、mpv 與 MPC-HC。其他播放器仍會先複製。";
     proxy_password_note: "The system keeps the password in its keyring.", "密碼由系統的密碼管理員保存。";
     without_proxy: "Connect without the proxy server", "不經過代理伺服器連線";
     plugins: "Plugins", "外掛";

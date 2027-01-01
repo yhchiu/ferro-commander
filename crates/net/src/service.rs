@@ -56,7 +56,8 @@ struct Offer {
 #[derive(Default)]
 struct State {
     is_over: bool,
-    is_asked: bool,
+    /// How often somebody has begun to read.
+    asked: usize,
     failure: Option<VfsError>,
     /// Who reads at the moment.
     readers: Vec<(SocketAddr, TcpStream)>,
@@ -135,9 +136,9 @@ impl Offered {
         &self.address
     }
 
-    /// Whether anybody has read something yet.
-    pub fn is_asked(&self) -> bool {
-        lock(&self.offer.state).is_asked
+    /// How often somebody has begun to read from it.
+    pub fn asked(&self) -> usize {
+        lock(&self.offer.state).asked
     }
 
     /// How many connections read it at the moment.
@@ -315,7 +316,7 @@ fn give(
         if state.is_over {
             return Ok(());
         }
-        state.is_asked = true;
+        state.asked += 1;
         state.readers.push((who, stream.try_clone()?));
     }
     (shared.notify)();

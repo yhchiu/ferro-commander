@@ -24,7 +24,7 @@ use crate::{
     i18n::{fill, t},
     keys::Command,
     orders::COLUMNS,
-    remarks,
+    playing, remarks,
     settings::{Settings, View},
     tab::{Row, Tab, Waiting},
     theme::{self, palette},
@@ -538,8 +538,10 @@ fn item_menu(
     super::bars::long_menu(ui, |ui| {
         let current = tab.current();
         let is_for_viewer = current.is_some_and(|item| settings.prefers_viewer(item));
-        super::bars::menu_items(ui, PaneMenu::Item, tab, is_for_viewer, acts);
         let is_known = |item| tab.is_known_to_others(Some(item));
+        let is_played = settings.play_from_servers
+            && current.is_some_and(|item| playing::is_playable(&item.name) && !is_known(item));
+        super::bars::menu_items(ui, PaneMenu::Item, tab, is_for_viewer, is_played, acts);
         if has_system_menu && tab.current().is_some_and(is_known) {
             ui.separator();
             if super::bars::entry(ui, icon::LIST_PLUS, t().menu_of_system, "").clicked() {
@@ -551,6 +553,6 @@ fn item_menu(
 
 fn folder_menu(ui: &mut Ui, tab: &Tab, acts: &mut Vec<Act>) {
     super::bars::long_menu(ui, |ui| {
-        super::bars::menu_items(ui, PaneMenu::Folder, tab, false, acts)
+        super::bars::menu_items(ui, PaneMenu::Folder, tab, false, false, acts)
     });
 }

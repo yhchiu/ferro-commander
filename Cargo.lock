@@ -2063,6 +2063,7 @@ dependencies = [
  "encoding_rs",
  "ferro-core",
  "ferro-memory",
+ "ferro-net",
  "ferro-plugin",
  "ferro-plugin-archive",
  "ferro-plugin-memory",

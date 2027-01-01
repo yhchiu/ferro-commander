@@ -4,7 +4,7 @@ use super::Window;
 use ferro_core::Location;
 use ferro_vfs::*;
 use std::{
-    io::{self, Write},
+    io::{self, Read, Write},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
@@ -16,6 +16,8 @@ use std::{
 pub struct Server {
     /// How often somebody began to read a file.
     pub reads: AtomicU64,
+    /// Bytes that were read.
+    pub read: AtomicU64,
     /// Bytes that were written.
     pub written: AtomicU64,
     /// Nothing works anymore.
@@ -24,6 +26,8 @@ pub struct Server {
     pub is_weak: AtomicBool,
     /// Whoever wants to read a file has to wait.
     pub is_slow: AtomicBool,
+    /// Files can only be read from their beginning.
+    pub is_one_way: AtomicBool,
     pub is_read_only: AtomicBool,
 }
 
@@ -72,6 +76,17 @@ impl WriteStream for Writer {
     }
 }
 
+struct Reader(ReadStream, Arc<Server>);
+
+impl Read for Reader {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        self.1.check()?;
+        let count = self.0.read(data)?;
+        self.1.read.fetch_add(count as u64, Relaxed);
+        Ok(count)
+    }
+}
+
 struct Remote(Arc<Server>);
 
 impl Vfs for Remote {
@@ -97,8 +112,12 @@ impl Vfs for Remote {
             std::thread::sleep(Duration::from_millis(5));
         }
         self.0.check()?;
+        if offset > 0 && self.0.is_one_way.load(Relaxed) {
+            return Err(ErrorKind::Unsupported.into());
+        }
         self.0.reads.fetch_add(1, Relaxed);
-        LocalFs.open_read(path, offset)
+        let stream = LocalFs.open_read(path, offset)?;
+        Ok(Box::new(Reader(stream, self.0.clone())))
     }
     fn open_write(&self, path: &VPath, options: &WriteOptions) -> Result<Box<dyn WriteStream>> {
         self.0.check()?;

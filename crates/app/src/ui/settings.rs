@@ -521,6 +521,10 @@ fn connections(
     if proxy.kind != ProxyKind::None {
         note(ui, t().proxy_password_note);
     }
+    ui.separator();
+    ui.checkbox(&mut settings.play_from_servers, t().play_from_servers);
+    note(ui, t().play_from_servers_note);
+    note(ui, t().play_from_servers_programs);
 }
 
 fn plugins(

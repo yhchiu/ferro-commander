@@ -22,7 +22,7 @@ fn is_possible(command: Command, tab: &Tab) -> bool {
     let is_folder = current.is_some_and(|item| item.kind.is_dir_like());
     match command {
         Command::View | Command::Rename => current.is_some(),
-        Command::Edit => current.is_some() && !is_folder,
+        Command::Edit | Command::OpenCopy => current.is_some() && !is_folder,
         // Other programs get copies of files, but not of folders.
         Command::OpenUsual | Command::OpenWith => {
             current.is_some() && (!is_folder || tab.is_known_to_others(current))
@@ -71,6 +71,7 @@ const ITEM: Items = &[
     Some(Command::Open),
     Some(Command::OpenUsual),
     Some(Command::OpenWith),
+    Some(Command::OpenCopy),
     Some(Command::OpenOther),
     Some(Command::View),
     Some(Command::Edit),
@@ -112,12 +113,13 @@ const FOLDER: Items = &[
 ];
 
 /// `is_for_viewer` tells whether the item opens there, so that there must be another way to its
-/// program.
+/// program. `is_played` tells whether its program would not get a copy.
 pub fn menu_items(
     ui: &mut Ui,
     menu: PaneMenu,
     tab: &Tab,
     is_for_viewer: bool,
+    is_played: bool,
     acts: &mut Vec<Act>,
 ) {
     let entries = match menu {
@@ -125,7 +127,11 @@ pub fn menu_items(
         PaneMenu::Folder => FOLDER,
     };
     let entries = entries.iter().copied();
-    let entries = entries.filter(|entry| *entry != Some(Command::OpenUsual) || is_for_viewer);
+    let entries = entries.filter(|entry| match entry {
+        Some(Command::OpenUsual) => is_for_viewer,
+        Some(Command::OpenCopy) => is_played,
+        _ => true,
+    });
     items(ui, entries, |command| is_possible(command, tab), acts);
 }
 
@@ -172,6 +178,7 @@ const FILES: Items = &[
     Some(Command::Open),
     Some(Command::OpenUsual),
     Some(Command::OpenWith),
+    Some(Command::OpenCopy),
     Some(Command::View),
     Some(Command::Edit),
     Some(Command::Copy),
@@ -302,13 +309,16 @@ pub const PROGRAM: [Command; 4] = [
     Command::Quit,
 ];
 
-pub fn main_menu(ui: &mut Ui, acts: &mut Vec<Act>) {
+/// `plays` tells whether programs may get something else than a copy.
+pub fn main_menu(ui: &mut Ui, plays: bool, acts: &mut Vec<Act>) {
     long_menu(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (symbol, title, entries) in menus() {
             let label = (RichText::new(symbol).size(16.0), format!(" {title}"));
+            let entries = entries.iter().copied();
+            let entries = entries.filter(|entry| plays || *entry != Some(Command::OpenCopy));
             ui.menu_button(label, |ui| {
-                long_menu(ui, |ui| items(ui, entries.iter().copied(), |_| true, acts))
+                long_menu(ui, |ui| items(ui, entries, |_| true, acts))
             });
         }
         ui.separator();

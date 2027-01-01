@@ -2,6 +2,7 @@
 #![allow(dead_code, reason = "not every test uses everything")]
 
 pub mod fonts;
+pub mod player;
 pub mod server;
 
 use egui::{Color32, ColorImage, Key, Modifiers, ViewportCommand, accesskit::Role};
@@ -145,6 +146,8 @@ impl Provider for FakeDrives {
 /// Programs that exist only here, and what became of them.
 pub struct FakePrograms {
     pub names: Mutex<Vec<&'static str>>,
+    /// Programs for films, and whether they take addresses. The first one is the usual one.
+    pub players: Mutex<Vec<(&'static str, bool)>>,
     /// Name of the program and the file.
     pub started: Mutex<Vec<(String, PathBuf)>>,
     /// Name of the program and the address.
@@ -161,6 +164,7 @@ impl Default for FakePrograms {
     fn default() -> Self {
         Self {
             names: Mutex::new(vec!["Writer", "Painter", "Player"]),
+            players: Mutex::new(vec![("Cinema", true), ("Projector", false)]),
             started: Mutex::default(),
             played: Mutex::default(),
             asked: Mutex::new(Some(Vec::new())),
@@ -184,9 +188,26 @@ impl programs::Provider for FakePrograms {
             takes_addresses: false,
             id: (*name).to_owned(),
         };
+        let mut programs: Vec<_> = names.iter().enumerate().map(program).collect();
+        let is_film = ferro_app::playing::is_playable(name);
+        if is_film {
+            let players = self.players.lock().unwrap();
+            let player = |(index, (name, takes_addresses)): (usize, &(&str, bool))| Registered {
+                name: (*name).to_owned(),
+                is_usual: index == 0,
+                fits: true,
+                line: String::new(),
+                in_terminal: false,
+                takes_addresses: *takes_addresses,
+                id: (*name).to_owned(),
+            };
+            programs.splice(0..0, players.iter().enumerate().map(player));
+        }
+        let kind = [(is_known, "text"), (is_film, "film")];
+        let kind = kind.into_iter().find(|(is_it, _)| *is_it);
         Offer {
-            programs: names.iter().enumerate().map(program).collect(),
-            kind: is_known.then(|| "text".to_owned()),
+            programs,
+            kind: kind.map(|(_, kind)| kind.to_owned()),
         }
     }
     fn offer_for_folders(&self) -> Offer {

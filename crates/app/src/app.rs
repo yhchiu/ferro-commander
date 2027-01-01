@@ -22,6 +22,7 @@ use crate::{
     orders::Orders,
     pane::{self, Pane},
     placing::{self, Desktop, Follower},
+    playing::{self, Playing},
     plugins::{self, Done},
     programs, remarks,
     secrets::Secrets,
@@ -192,6 +193,8 @@ pub enum Act {
     Renamed(Location, Vec<(VPath, VPath)>),
     View(Series),
     OpenWith(Location, Program),
+    /// Opens a copy of a file, even if the program could do without.
+    OpenCopy(Location, Program),
     /// Shows the menu of the system for what is chosen in a pane.
     SystemMenu(usize),
     /// Whether the changes of another program should go to the server.
@@ -341,6 +344,7 @@ pub struct App {
     /// Files that become buttons, with the place of these in the toolbar.
     new_buttons: Vec<(usize, Task<Made>)>,
     borrowed: Borrowed,
+    pub playing: Playing,
     keymap: Arc<Keymap>,
     /// What it was made of.
     keymap_changes: keys::Changes,
@@ -454,6 +458,7 @@ impl App {
             choices: Vec::new(),
             new_buttons: Vec::new(),
             borrowed: Borrowed::default(),
+            playing: Playing::default(),
             keymap: Arc::default(),
             keymap_changes: keys::Changes::new(),
             programs: options.programs,
@@ -601,6 +606,7 @@ impl App {
         self.drag_out = None;
         // Fails on Windows as long as a program shows one of the files.
         self.borrowed.clear();
+        self.playing = Playing::default();
     }
 
     // Drawing
@@ -1100,6 +1106,19 @@ impl App {
                 Reopen::Fetch(place, program) => self.fetch_and_open(place, program),
                 Reopen::Ask(loan, place, program) => {
                     self.open_dialog(Dialog::Reopen(loan, place, program));
+                }
+            }
+        }
+        let is_wanted = self.settings.play_from_servers;
+        for outcome in self.playing.poll(is_wanted, &*self.programs, &context) {
+            match outcome {
+                playing::Outcome::Copy(place, program) => self.fetch_and_open(place, program),
+                playing::Outcome::Unstarted(program, error) => {
+                    let title = fill(t().cannot_run, &[&program.name]);
+                    self.toasts.failed(title, &error.into());
+                }
+                playing::Outcome::Ignored(place, program) => {
+                    self.open_dialog(Dialog::Unplayed(place, program));
                 }
             }
         }
@@ -1662,6 +1681,7 @@ impl App {
                 }
             },
             Act::OpenWith(place, program) => self.open_with(place, program),
+            Act::OpenCopy(place, program) => self.open_copy(place, program),
             Act::SystemMenu(side) => {
                 let tab = self.panes[side].tab();
                 let paths = tab.chosen_paths().into_iter();
@@ -1911,6 +1931,7 @@ impl App {
             tab.forget(fs, pane::local(pane::home()), &self.context);
         }
         self.clipboard.forget(fs);
+        self.playing.forget(fs);
         self.search.take_if(|search| search.is_on(fs));
     }
 
@@ -2271,18 +2292,29 @@ impl App {
 
     /// Opens a file of any file system with another program.
     fn open_with(&mut self, place: Location, program: Program) {
+        let is_played = self.settings.play_from_servers;
+        self.open_outside(place, program, is_played);
+    }
+
+    /// The same, but the program gets a copy if the file is on a server.
+    fn open_copy(&mut self, place: Location, program: Program) {
+        self.open_outside(place, program, false);
+    }
+
+    /// `is_played` tells whether players get the address of a file on a server.
+    fn open_outside(&mut self, place: Location, program: Program, is_played: bool) {
         let path = place.fs.native_path(&place.path);
         let is_folder = path.as_ref().is_some_and(|path| path.is_dir());
         self.visited(&place, !is_folder);
-        match path {
-            Some(path) => self.start_with(&path, &program),
-            None => {
-                let is_there = self.jobs.open_as_well(&place, &program)
-                    || self.borrowed.reopen(&place, &program, &self.context);
-                if !is_there {
-                    self.fetch_and_open(place, program);
-                }
-            }
+        if let Some(path) = path {
+            return self.start_with(&path, &program);
+        }
+        let context = &self.context;
+        let is_done = self.jobs.open_as_well(&place, &program)
+            || self.borrowed.reopen(&place, &program, context)
+            || is_played && (self.playing).start(&place, &program, &self.programs, context);
+        if !is_done {
+            self.fetch_and_open(place, program);
         }
     }
 
@@ -2456,13 +2488,17 @@ impl App {
                     self.open_dialog(Dialog::ArchiveOptions(form));
                 }
             }
-            Command::OpenUsual => {
+            Command::OpenUsual | Command::OpenCopy => {
                 let tab = self.tab();
                 let known =
                     |item: &&Item| !item.kind.is_dir_like() || tab.is_known_to_others(Some(item));
                 let place = tab.current().filter(known).map(|item| tab.place(item));
-                if let Some(place) = place {
-                    self.open_with(place, Program::Usual);
+                match place {
+                    Some(place) if command == Command::OpenCopy => {
+                        self.open_copy(place, Program::Usual);
+                    }
+                    Some(place) => self.open_with(place, Program::Usual),
+                    None => {}
                 }
             }
             Command::OpenWith => {
@@ -2883,6 +2919,7 @@ impl App {
             && self.unfinished.is_none()
             && self.measures.is_empty()
             && self.borrowed.is_idle()
+            && self.playing.is_idle()
             && self.new_buttons.is_empty()
             && self.dialogs.iter().all(Open::is_idle)
             && self.network.is_idle()

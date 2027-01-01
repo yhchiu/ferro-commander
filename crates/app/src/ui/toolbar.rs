@@ -25,13 +25,13 @@ const SEPARATOR: f32 = 13.0;
 const GAP: f32 = 2.0;
 
 /// The menu of the program. Without the bar it is next to the tabs, because
-/// there must be a way to it.
-pub fn menu_button(ui: &mut Ui, size: f32, acts: &mut Vec<Act>) {
+/// there must be a way to it. `plays` is the setting, see [`bars::main_menu`].
+pub fn menu_button(ui: &mut Ui, size: f32, plays: bool, acts: &mut Vec<Act>) {
     let symbol = RichText::new(icon::LIST).size(size * 0.6);
     let button = Button::new(symbol.color(palette(ui).dim))
         .min_size(Vec2::splat(size))
         .frame_when_inactive(false);
-    let (menu, _) = MenuButton::from_button(button).ui(ui, |ui| bars::main_menu(ui, acts));
+    let (menu, _) = MenuButton::from_button(button).ui(ui, |ui| bars::main_menu(ui, plays, acts));
     menu.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, t().menu));
 }
 
@@ -42,7 +42,7 @@ pub fn show(ui: &mut Ui, shared: &Shared, can_be_button: bool, acts: &mut Vec<Ac
     background.context_menu(|ui| own_menu(ui, acts));
     let bar = ui.interact(ui.max_rect(), ui.id().with("bar"), Sense::hover());
     ui.horizontal_centered(|ui| {
-        menu_button(ui, BUTTON, acts);
+        menu_button(ui, BUTTON, shared.settings.play_from_servers, acts);
         let items = shared.settings.toolbar_items().iter().enumerate();
         let is_known =
             |item: &Item| matches!(item, Item::Separator | Item::Space) || item.icon().is_some();

@@ -183,7 +183,7 @@ fn parts_are_understood() {
 fn films_are_given_in_parts() {
     let service = start();
     let (film, source) = offer(&service, "film.MP4", 300_000);
-    assert_eq!((film.is_asked(), film.readers()), (false, 0));
+    assert_eq!((film.asked(), film.readers()), (0, 0));
     assert_eq!(source.opened.load(SeqCst), 0, "nobody has asked yet");
 
     let all = get(&service, &film, "");
@@ -193,7 +193,7 @@ fn films_are_given_in_parts() {
     assert_eq!(all.header("content-type"), "video/mp4");
     assert_eq!(all.header("cache-control"), "no-store");
     assert!(all.body == bytes(0..300_000));
-    assert!(film.is_asked());
+    assert_eq!(film.asked(), 1);
 
     for (wish, range) in [
         ("0-", 0..300_000),
@@ -315,7 +315,7 @@ fn whoever_does_not_know_the_address_gets_nothing() {
         let answer = ask(&service, &request);
         assert_eq!((answer.status, answer.body.len()), (status, 0), "{request}");
     }
-    assert!(!film.is_asked() && source.opened.load(SeqCst) == 0);
+    assert_eq!((film.asked(), source.opened.load(SeqCst)), (0, 0));
     // The name is only there for people.
     let answer = ask(
         &service,
