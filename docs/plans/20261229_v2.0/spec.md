@@ -56,7 +56,7 @@ A rough order. Each one gets a plan of its own before it starts.
 | Version | Contents |
 |---------|----------|
 | v2.1 | A command line below the panes, a terminal inside the window, one window for all starts |
-| v2.2 | Trying again as administrator, keeping owners, copies that share their data on Btrfs and XFS, a log of operations, several queues, connecting network drives |
+| v2.2 | Trying again as administrator, keeping owners, copies that share their data on Btrfs and XFS, a log of operations, several queues, connecting network drives, servers as a virtual disk for all programs |
 | v2.3 | Files for translations, more languages, packages as rpm and AppImage, ARM64 |
 | v2.4 | More for searching and renaming, collecting files from many folders, more kinds of pictures, phones |
 
@@ -71,6 +71,11 @@ What was tried or looked up for them:
 - **Administrator.** Windows can do single operations with higher rights itself and asks the
   user for it, so no program of ours needs these rights there. Linux needs a small helper that
   belongs to root, so it will only be there with an installed package
+- **Virtual disk.** Every program could open files on servers and in archives without a copy. On
+  Linux that worked with FUSE in a trial for users without special rights, see
+  [v1.9.6](../20270101_v1.9.6/spec.md#other-ways). On Windows it needs the driver of WinFsp, so it
+  will only be there for those who have installed that. It reads with what plays films since 1.9.6.
+  If the program is killed, the folder of the disk has to be cleared at the next start
 - **ARM64.** All parts pass the compiler for Linux on ARM64 without a change. They have not
   run there yet. GitHub has such computers for the checks of public repositories
 
