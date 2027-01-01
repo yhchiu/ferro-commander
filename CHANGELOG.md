@@ -30,6 +30,11 @@ Texts and pictures:
 - So do large pictures and their thumbnails. All pictures together
   take at most a quarter of what the computer has, and a message says so if one is too large
 
+The program itself:
+
+- It has a new icon, which looks like that of Ferro Commander for Android, but has the colours
+  of this program
+
 Fixed:
 
 - Some long texts in UTF-8 were shown as Big5 or another encoding
