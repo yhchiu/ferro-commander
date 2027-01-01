@@ -514,6 +514,12 @@ pub fn navigate(tab: &mut Tab, key: Key, modifiers: Modifiers) -> bool {
     if modifiers.command || modifiers.alt {
         return false;
     }
+    let key = match (tab.view(), key) {
+        // Nothing is at the sides of this list, so they are a short way to its ends.
+        (View::Details, Key::ArrowLeft) => Key::Home,
+        (View::Details, Key::ArrowRight) => Key::End,
+        _ => key,
+    };
     let Some(to) = tab.grid.step(key, tab.cursor(), tab.row_count()) else {
         return false;
     };

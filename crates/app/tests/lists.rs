@@ -3,7 +3,7 @@
 mod common;
 
 use common::{ALT, CTRL, CTRL_SHIFT, SHIFT, Window, frames};
-use egui::Key;
+use egui::{Key, Modifiers};
 use ferro_app::{
     keys::Command,
     settings::{Settings, ThumbnailSize, View},
@@ -270,12 +270,45 @@ fn the_list_follows_the_cursor() {
     window.press(Key::PageDown);
     window.press(Key::PageDown);
     assert_eq!(window.cursor(), "file 500.txt");
-    // There is nothing at the sides.
-    window.press(Key::ArrowLeft);
-    window.press(Key::ArrowRight);
-    assert_eq!(window.cursor(), "file 500.txt");
     window.press(Key::Home);
     assert!(window.has("file 1.txt"));
+}
+
+#[test]
+fn arrows_to_the_sides_lead_to_the_ends_of_the_list_with_details() {
+    let mut window = crowd(200);
+    let go = |window: &mut Window, modifiers, key| {
+        window.press_with(modifiers, key);
+        window.app().panes[0].tab().cursor()
+    };
+    const NONE: Modifiers = Modifiers::NONE;
+    assert_eq!(go(&mut window, NONE, Key::ArrowRight), 199);
+    assert!(window.has("file 200.txt") && !window.has("file 1.txt"));
+    assert_eq!(go(&mut window, NONE, Key::ArrowRight), 199);
+    assert_eq!(go(&mut window, NONE, Key::ArrowLeft), 0);
+    assert!(window.has("file 1.txt") && !window.has("file 200.txt"));
+    assert_eq!(go(&mut window, NONE, Key::ArrowLeft), 0);
+
+    // With Shift they mark the items on the way, like Home and End.
+    for (key, like) in [(Key::ArrowLeft, Key::Home), (Key::ArrowRight, Key::End)] {
+        let mut marked = Vec::new();
+        for key in [key, like] {
+            window.select("file 9.txt");
+            marked.push((go(&mut window, SHIFT, key), chosen(&mut window)));
+            window.press_with(CTRL, Key::D);
+        }
+        assert!(marked[0].1.len() >= 8, "{marked:?}");
+        assert_eq!(marked[0], marked[1]);
+    }
+
+    // While something is typed in the filter, they move there.
+    window.press(Key::Home);
+    window.type_text("9");
+    let before = window.cursor();
+    for key in [Key::ArrowLeft, Key::ArrowRight] {
+        window.press(key);
+        assert_eq!(window.cursor(), before);
+    }
 }
 
 #[test]

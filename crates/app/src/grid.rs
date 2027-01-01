@@ -105,8 +105,6 @@ impl Grid {
             (Key::ArrowDown, Flow::Down) | (Key::ArrowRight, Flow::Right) => {
                 self.by_lines(1, cursor, last)
             }
-            // There is nothing at the side of a list with one column.
-            (Key::ArrowLeft | Key::ArrowRight, Flow::Down) if self.per_line == 1 => return None,
             (Key::ArrowLeft, Flow::Down) | (Key::ArrowUp, Flow::Right) => cursor.saturating_sub(1),
             (Key::ArrowRight, Flow::Down) | (Key::ArrowDown, Flow::Right) => (cursor + 1).min(last),
             _ => return None,
@@ -165,10 +163,10 @@ mod tests {
             keys.map(|key| grid.step(key, cursor, count).map_or(-1, |to| to as i32))
         };
         let grid = details();
-        assert_eq!(steps(grid, 0, 100), [0, 1, -1, -1, 0, 9, 0, 99]);
-        assert_eq!(steps(grid, 50, 100), [49, 51, -1, -1, 41, 59, 0, 99]);
-        assert_eq!(steps(grid, 95, 100), [94, 96, -1, -1, 86, 99, 0, 99]);
-        assert_eq!(steps(grid, 99, 100), [98, 99, -1, -1, 90, 99, 0, 99]);
+        assert_eq!(steps(grid, 0, 100), [0, 1, 0, 1, 0, 9, 0, 99]);
+        assert_eq!(steps(grid, 50, 100), [49, 51, 49, 51, 41, 59, 0, 99]);
+        assert_eq!(steps(grid, 95, 100), [94, 96, 94, 96, 86, 99, 0, 99]);
+        assert_eq!(steps(grid, 99, 100), [98, 99, 98, 99, 90, 99, 0, 99]);
         // Columns 0-9, 10-19, 20-24
         let grid = brief();
         assert_eq!(steps(grid, 3, 25), [2, 4, 0, 13, 0, 23, 0, 24]);
