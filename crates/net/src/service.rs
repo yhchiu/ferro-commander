@@ -169,11 +169,27 @@ impl Offer {
         }
     }
 
-    fn fail(&self, error: VfsError) {
+    /// Nobody has to know about it if the other program has left in the meantime.
+    fn fail(&self, error: VfsError, stream: &TcpStream) {
+        let has_left = has_left(stream);
         let mut state = lock(&self.state);
-        if !state.is_over {
+        if !state.is_over && !has_left {
             state.failure = Some(error);
         }
+    }
+}
+
+/// Whether the other program has closed its connection.
+fn has_left(stream: &TcpStream) -> bool {
+    let look = || {
+        stream.set_nonblocking(true)?;
+        let found = stream.peek(&mut [0]);
+        stream.set_nonblocking(false)?;
+        found
+    };
+    match look() {
+        Ok(count) => count == 0,
+        Err(error) => error.kind() != io::ErrorKind::WouldBlock,
     }
 }
 
@@ -335,7 +351,7 @@ fn send(offer: &Offer, stream: &mut TcpStream, head: &str, range: Range<u64>) ->
         _ => match (offer.open)(range.start) {
             Ok(contents) => contents,
             Err(error) => {
-                offer.fail(error);
+                offer.fail(error, stream);
                 return refuse(stream, "502 Bad Gateway", "");
             }
         },
@@ -350,7 +366,7 @@ fn send(offer: &Offer, stream: &mut TcpStream, head: &str, range: Range<u64>) ->
             Ok(len) => len,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => {
-                offer.fail(error.into());
+                offer.fail(error.into(), stream);
                 break;
             }
         };

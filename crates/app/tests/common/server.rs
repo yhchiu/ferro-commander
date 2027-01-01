@@ -6,7 +6,7 @@ use ferro_vfs::*;
 use std::{
     io::{self, Read, Write},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     time::Duration,
@@ -22,6 +22,8 @@ pub struct Server {
     pub written: AtomicU64,
     /// Nothing works anymore.
     pub is_broken: AtomicBool,
+    /// The connection breaks as soon as so many bytes were read, one after the other.
+    pub breaks: Mutex<Vec<u64>>,
     /// Breaks as soon as somebody has written a megabyte.
     pub is_weak: AtomicBool,
     /// Whoever wants to read a file has to wait.
@@ -81,6 +83,14 @@ struct Reader(ReadStream, Arc<Server>);
 impl Read for Reader {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
         self.1.check()?;
+        let mut breaks = self.1.breaks.lock().unwrap();
+        if breaks
+            .pop_if(|at| self.1.read.load(Relaxed) >= *at)
+            .is_some()
+        {
+            return Err(VfsError::from(ErrorKind::ConnectionFailed).into());
+        }
+        drop(breaks);
         let count = self.0.read(data)?;
         self.1.read.fetch_add(count as u64, Relaxed);
         Ok(count)

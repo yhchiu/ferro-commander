@@ -498,6 +498,13 @@ texts! {
     open_copy: "Changed copy", "修改過的複本";
     open_original: "Original", "原檔";
     unplayed_title: "“{0}” is not playing", "「{0}」沒有播放";
+    stopped_playing_title: "“{0}” has stopped", "「{0}」已停止播放";
+    stopped_playing_note: "{0} did not give {1} the rest of the file, not even after several tries:", "重試多次後，{0} 仍無法提供這個檔案其餘的內容給 {1}：";
+    changed_playing_note: "There is another file with this name on {0} now, so {1} cannot go on.", "{0} 上的這個檔案已經改變，{1} 無法繼續播放。";
+    try_again: "Try again", "再試一次";
+    quit_playing_title: "Quit while something is playing?", "影音仍在播放，確定要結束嗎？";
+    disconnect_playing_title: "Disconnect while something is playing?", "影音仍在播放，確定要中斷連線嗎？";
+    playing_note: "Players read these files through Ferro Commander, so they will stop:", "播放器正透過 Ferro Commander 讀取下列檔案，之後會停止播放：";
     unplayed_note: "{0} has not asked for the file. Maybe it cannot open addresses, or a proxy server or a firewall is in the way. Every program can open a copy on this computer.", "{0} 沒有讀取這個檔案。它可能不支援開啟網址，或是被代理伺服器或防火牆擋住。複製到這台電腦之後，任何程式都能開啟。";
     update_title: "Update “{0}” in the archive?", "要更新壓縮檔中的「{0}」嗎？";
     update: "Update", "更新";

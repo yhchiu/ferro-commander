@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{SHIFT, Window, noise, player::Player, server::Server, tar, zip, zip_with};
+use common::{CTRL, SHIFT, Window, noise, player::Player, server::Server, tar, zip, zip_with};
 use egui::Key;
 use ferro_app::{
     i18n::{Language, t},
@@ -308,6 +308,150 @@ fn players_that_do_nothing_are_noticed() {
             if program == "Cinema" && fs::read(copy).unwrap() == film));
         drop(Player::start(&address, 0).unwrap());
     }
+}
+
+/// Lets a player read a part, and then something happens.
+fn play(window: &mut Window, film: &[u8]) -> (String, Player) {
+    window.app().playing.patience.breaks = [Duration::ZERO; 3];
+    open(window, "film.mkv");
+    let address = played_one(window);
+    let mut player = Player::start(&address, 0).unwrap();
+    assert!(player.take(MB).unwrap() == film[..MB]);
+    window.settle();
+    (address, player)
+}
+
+#[test]
+fn players_do_not_notice_short_breaks() {
+    let film = noise(32 * MB);
+    let (mut window, server) = window(settings(), &[("film.mkv", &film)]);
+    let (_, player) = play(&mut window, &film);
+    let read = server.read.load(Relaxed);
+    *server.breaks.lock().unwrap() = [9, 9, 3].map(|part| read + part * MB as u64).into();
+    let opened = server.reads.load(Relaxed);
+    assert!(player.rest() == film[MB..]);
+    assert_eq!(server.reads.load(Relaxed), opened + 3);
+    window.settle();
+    assert!(!window.has("“film.mkv” has stopped"), "{}", window.text());
+}
+
+#[test]
+fn long_breaks_have_a_message() {
+    for (language, picture) in [
+        (Language::English, "playing-broken"),
+        (Language::TraditionalChinese, "playing-broken-chinese"),
+    ] {
+        let film = noise(32 * MB);
+        let settings = Settings {
+            language,
+            theme: Theme::Dark,
+            ..settings()
+        };
+        let (mut window, server) = window(settings, &[("film.mkv", &film)]);
+        let title = t().stopped_playing_title.replace("{0}", "film.mkv");
+        let (address, player) = play(&mut window, &film);
+        server.is_broken.store(true, Relaxed);
+        assert!(player.rest().len() < 31 * MB, "it is not complete");
+        window.wait("the message", |window| window.has(&title));
+        let text = window.text();
+        assert!(
+            text.contains("server.example") && text.contains("Cinema"),
+            "{text}"
+        );
+        window.picture(picture);
+        server.is_broken.store(false, Relaxed);
+        window.answer(t().try_again);
+        assert_eq!(played_one(&window), address);
+        assert!(Player::start(&address, 0).unwrap().rest() == film);
+
+        // Nobody has to know if the player has ended meanwhile.
+        let (_, player) = play(&mut window, &film);
+        window.app().playing.patience.breaks = [Duration::from_millis(200); 3];
+        server.is_broken.store(true, Relaxed);
+        drop(player);
+        window.wait("the end", |window| {
+            window.app().playing.read_now(|_| true).is_empty()
+        });
+        window.settle();
+        assert!(!window.has(&title));
+    }
+}
+
+#[test]
+fn two_films_do_not_become_one() {
+    let film = noise(32 * MB);
+    let (mut window, server) = window(settings(), &[("film.mkv", &film)]);
+    let (address, player) = play(&mut window, &film);
+    fs::write(window.path("left/film.mkv"), b"another film").unwrap();
+    server.breaks.lock().unwrap().push(0);
+    assert!(player.rest().len() < 31 * MB);
+    window.wait("the message", |window| window.has("“film.mkv” has stopped"));
+    window.picture("playing-changed");
+    window.click("Copy and open");
+    let started = window.programs.started.lock().unwrap().clone();
+    assert!(matches!(&*started, [(program, copy)]
+        if program == "Cinema" && fs::read(copy).unwrap() == b"another film"));
+    assert!(Player::start(&address, 0).unwrap().status >= 400);
+}
+
+#[test]
+fn quitting_while_something_plays_asks_first() {
+    let question = "Quit while something is playing?";
+    let film = noise(32 * MB);
+    let (mut window, _server) = window(settings(), &[("film.mkv", &film)]);
+    let (address, player) = play(&mut window, &film);
+    for _ in 0..2 {
+        window.close();
+        assert!(
+            !window.is_closed && window.has(question),
+            "{}",
+            window.text()
+        );
+    }
+    assert!(window.text().contains("film.mkv"));
+    window.picture("playing-quit");
+    window.answer("Cancel");
+    assert!(player.rest() == film[MB..]);
+    window.settle();
+
+    // A player that has stopped does not count.
+    drop(Player::start(&address, 0).unwrap());
+    window.wait("the end", |window| {
+        window.app().playing.read_now(|_| true).is_empty()
+    });
+    window.close();
+    assert!(window.is_closed && !window.has(question));
+}
+
+#[test]
+fn disconnecting_while_something_plays_asks_first() {
+    let question = "Disconnect while something is playing?";
+    let film = noise(16 * MB);
+    let mut window = Window::with_settings(&[], settings());
+    fs::write(window.path("left/film.mkv"), &film).unwrap();
+    window.press_with(CTRL, Key::R);
+    window.press(Key::Tab);
+    window.press_with(CTRL, Key::N);
+    window.click("Memory");
+    window.type_text("films");
+    window.press(Key::Enter);
+    window.press(Key::Tab);
+    window.select("film.mkv");
+    window.press(Key::F5);
+    window.press(Key::Enter);
+    window.wait("the copy", |window| window.names(1) == ["film.mkv"]);
+    window.press(Key::Tab);
+    for answer in ["Cancel", "Disconnect"] {
+        let (_, player) = play(&mut window, &film);
+        window.click("Disconnect Memory");
+        assert!(window.has(question), "{}", window.text());
+        window.answer(answer);
+        let is_connected = window.has("Disconnect Memory");
+        assert_eq!(is_connected, answer == "Cancel");
+        assert_eq!(player.rest() == film[MB..], is_connected);
+        window.settle();
+    }
+    assert!(!window.has(question) && !window.has("“film.mkv” has stopped"));
 }
 
 /// A player that has the address asks at once, and again after a while.

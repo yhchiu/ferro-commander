@@ -9,7 +9,10 @@ use crate::{
     programs::{Provider, Registered},
 };
 use egui::Context;
-use ferro_core::Location;
+use ferro_core::{
+    Location,
+    steady::{self, Steady},
+};
 use ferro_net::service::{self, Offered, Service};
 use ferro_vfs::{Entry, ErrorKind, Result, Vfs, VfsError, names};
 use std::{
@@ -29,6 +32,8 @@ pub struct Patience {
     pub server: Duration,
     /// For the player to ask for the file.
     pub player: Duration,
+    /// Before each new try if the server fails while somebody reads.
+    pub breaks: [Duration; 3],
 }
 
 impl Default for Patience {
@@ -36,6 +41,7 @@ impl Default for Patience {
         Self {
             server: Duration::from_secs(5),
             player: Duration::from_secs(10),
+            breaks: steady::WAITS,
         }
     }
 }
@@ -46,8 +52,18 @@ pub enum Outcome {
     Copy(Location, Program),
     /// The program cannot be started.
     Unstarted(Registered, io::Error),
-    /// The program runs, but does not ask for the file.
-    Ignored(Location, Registered),
+    /// The program runs, but does not play the file, or not any longer.
+    Stopped(Location, Registered, Trouble),
+}
+
+/// Why a program does not play a file.
+#[derive(Clone, Debug)]
+pub enum Trouble {
+    /// It has not asked for the file.
+    Ignored,
+    /// There is another file now.
+    Changed,
+    Failed(VfsError),
 }
 
 /// Somebody wants to play a file.
@@ -69,15 +85,11 @@ struct Show {
     place: Location,
     entry: Entry,
     offered: Offered,
-    /// The last program that got it, until it has asked for the file.
-    waiting: Option<Waiting>,
-}
-
-struct Waiting {
+    steady: Steady,
+    /// The last program that got it.
     program: Registered,
-    since: Instant,
-    /// How often somebody had asked for the file before.
-    asked: usize,
+    /// When that was, and how often somebody had asked for the file before. Until it does.
+    waiting: Option<(Instant, usize)>,
 }
 
 #[derive(Default)]
@@ -147,49 +159,64 @@ impl Playing {
         }
         for (wish, found) in found {
             let name = names::display(wish.place.path.name().unwrap_or_default());
-            let address = match self.address(&wish.place, &name, &found.entry, context) {
-                Ok(address) => address,
+            let show = match self.show(&wish.place, &name, &found, context) {
+                Ok(show) => show,
                 Err(error) => {
                     log::warn!("films cannot be played from servers: {error}");
                     outcomes.push(Outcome::Copy(wish.place, wish.program));
                     continue;
                 }
             };
-            match programs.play(&found.program, &address) {
-                Ok(()) => self.wait_for(&address, found.program),
+            match programs.play(&found.program, show.offered.address()) {
+                Ok(()) => {
+                    show.waiting = Some((Instant::now(), show.offered.asked()));
+                    show.program = found.program;
+                }
                 Err(error) => outcomes.push(Outcome::Unstarted(found.program, error)),
             }
         }
         for show in &mut self.shows {
             let asked = show.offered.asked();
-            let Some(waiting) = show.waiting.take_if(|waiting| {
-                let rest = self.patience.player.checked_sub(waiting.since.elapsed());
+            let mut trouble = None;
+            if let Some((since, before)) = show.waiting {
+                let rest = self.patience.player.checked_sub(since.elapsed());
                 let rest = rest.unwrap_or_default();
-                context.request_repaint_after(rest);
-                rest.is_zero() || asked > waiting.asked
-            }) else {
-                continue;
-            };
-            if asked == waiting.asked {
-                let place = show.place.clone();
-                outcomes.push(Outcome::Ignored(place, waiting.program));
+                if asked > before {
+                    show.waiting = None;
+                } else if rest.is_zero() {
+                    show.waiting = None;
+                    trouble = Some(Trouble::Ignored);
+                } else {
+                    context.request_repaint_after(rest);
+                }
+            }
+            if let Some(error) = show.offered.take_failure() {
+                trouble = Some(match show.steady.has_changed() {
+                    true => Trouble::Changed,
+                    false => Trouble::Failed(error),
+                });
+            }
+            if let Some(trouble) = trouble {
+                let (place, program) = (show.place.clone(), show.program.clone());
+                outcomes.push(Outcome::Stopped(place, program, trouble));
             }
         }
         outcomes
     }
 
-    /// The address of a file. It is the same as the last time if the file is, too.
-    fn address(
+    /// Gives a file an address. It is the same as the last time if the file is, too.
+    fn show(
         &mut self,
         place: &Location,
         name: &str,
-        entry: &Entry,
+        found: &Found,
         context: &Context,
-    ) -> Result<String> {
+    ) -> Result<&mut Show> {
+        let entry = &found.entry;
         let version = |entry: &Entry| (entry.size, entry.modified);
-        let is_same = |show: &&Show| show.place == *place && version(&show.entry) == version(entry);
-        if let Some(show) = self.shows.iter().find(is_same) {
-            return Ok(show.offered.address().to_owned());
+        let is_same = |show: &Show| show.place == *place && version(&show.entry) == version(entry);
+        if let Some(index) = self.shows.iter().position(is_same) {
+            return Ok(&mut self.shows[index]);
         }
         // Somebody may still play an older one.
         self.shows
@@ -202,28 +229,25 @@ impl Playing {
                 self.service.insert(service)
             }
         };
-        let (fs, path) = (place.fs.clone(), place.path.clone());
-        let open = Box::new(move |at| fs.open_read(&path, at));
-        let offered = service.offer(name, entry.size, open)?;
-        let address = offered.address().to_owned();
+        let steady = Steady::new(place.clone(), entry, self.patience.breaks);
+        let offered = service.offer(name, entry.size, Box::new(steady.opener()))?;
         self.shows.push(Show {
             place: place.clone(),
             entry: entry.clone(),
             offered,
+            steady,
+            program: found.program.clone(),
             waiting: None,
         });
-        Ok(address)
+        Ok(self.shows.last_mut().expect("there is at least this one"))
     }
 
-    fn wait_for(&mut self, address: &str, program: Registered) {
-        let mut shows = self.shows.iter_mut();
-        if let Some(show) = shows.find(|show| show.offered.address() == address) {
-            show.waiting = Some(Waiting {
-                program,
-                since: Instant::now(),
-                asked: show.offered.asked(),
-            });
-        }
+    /// The files that somebody reads at the moment, out of those at such places.
+    pub fn read_now(&self, is_there: impl Fn(&Location) -> bool) -> Vec<String> {
+        let shows = self.shows.iter();
+        let read = shows.filter(|show| show.offered.readers() > 0 && is_there(&show.place));
+        read.map(|show| names::display(show.place.path.name().unwrap_or_default()).into_owned())
+            .collect()
     }
 
     /// Lets go of a file system for good.

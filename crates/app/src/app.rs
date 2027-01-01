@@ -183,7 +183,9 @@ pub enum Act {
     ForgetVisits,
     /// Every folder gets the usual order.
     ForgetOrders,
+    /// Asks before something stops that is being played.
     Disconnect(u64),
+    DisconnectNow(u64),
     Start(Action),
     /// Makes an archive.
     Pack(Box<Order>),
@@ -1117,8 +1119,12 @@ impl App {
                     let title = fill(t().cannot_run, &[&program.name]);
                     self.toasts.failed(title, &error.into());
                 }
-                playing::Outcome::Ignored(place, program) => {
-                    self.open_dialog(Dialog::Unplayed(place, program));
+                playing::Outcome::Stopped(place, program, trouble) => {
+                    let is_same = |open: &Open| matches!(&open.dialog, Dialog::Unplayed(at, ..) if *at == place);
+                    // Players have more than one connection.
+                    if !self.dialogs.iter().any(is_same) {
+                        self.open_dialog(Dialog::Unplayed(place, program, trouble));
+                    }
                 }
             }
         }
@@ -1630,7 +1636,18 @@ impl App {
                     self.panes[self.active].go(to, select, &context);
                 }
             }
-            Act::Disconnect(site) => self.disconnect(site),
+            Act::Disconnect(site) => {
+                let session = self.network.session(site);
+                let played = session.map_or(Vec::new(), |session| {
+                    let is_there = |at: &Location| Arc::ptr_eq(&at.outermost().fs, &session.fs);
+                    self.playing.read_now(is_there)
+                });
+                match played.is_empty() {
+                    true => self.disconnect(site),
+                    false => self.open_dialog(Dialog::Disconnect(site, played)),
+                }
+            }
+            Act::DisconnectNow(site) => self.disconnect(site),
             Act::Dropped(dragged, to) => match &*dragged {
                 Dragged::Side(side) => {
                     self.transfer(*side, to, context.input(|input| input.modifiers.shift));
@@ -2850,13 +2867,15 @@ impl App {
             return;
         }
         let is_working = self.pages.iter().any(|page| page.is_working());
-        if !self.jobs.is_busy() && !is_working && self.borrowed.is_idle() {
+        let is_busy = self.jobs.is_busy() || is_working || !self.borrowed.is_idle();
+        let played = self.playing.read_now(|_| true);
+        if !is_busy && played.is_empty() {
             return;
         }
         self.stay();
-        let is_asked = |open: &Open| matches!(open.dialog, Dialog::Quit);
+        let is_asked = |open: &Open| matches!(open.dialog, Dialog::Quit(..));
         if !self.dialogs.iter().any(is_asked) {
-            self.open_dialog(Dialog::Quit);
+            self.open_dialog(Dialog::Quit(is_busy, played));
         }
     }
 

@@ -30,6 +30,7 @@ use crate::{
     i18n::{fill, t},
     jobs::Program,
     network::Site,
+    playing::Trouble,
     programs::Registered,
     settings::MainButton,
     theme::{self, palette},
@@ -109,9 +110,12 @@ pub enum Dialog {
     Upload(u64, Location),
     /// Which one to open if only the copy for other programs has some changes.
     Reopen(u64, Location, Program),
-    /// The program runs, but has not asked for this file of a server.
-    Unplayed(Location, Registered),
-    Quit,
+    /// The program runs, but does not play this file of a server.
+    Unplayed(Location, Registered, Trouble),
+    /// The site, and what is being played from there.
+    Disconnect(u64, Vec<String>),
+    /// Whether files are being processed, and what is being played.
+    Quit(bool, Vec<String>),
 }
 
 /// A dialog on the screen.
@@ -300,16 +304,60 @@ impl Open {
                 acts.extend(loan.map(|loan| Act::Reopen(loan, place.clone(), program.clone())));
                 choice.is_none()
             }
-            Dialog::Unplayed(place, program) => {
+            Dialog::Unplayed(place, program, trouble) => {
                 let name = ferro_vfs::names::display(place.path.name().unwrap_or_default());
-                let title = fill(t().unplayed_title, &[&name]);
-                let choice = window(context, id, 460.0, &title, |ui| {
-                    note(ui, fill(t().unplayed_note, &[&program.name]));
-                    footer(ui, t().cmd_open_copy, false, true, is_new, false)
+                let title = match trouble {
+                    Trouble::Ignored => t().unplayed_title,
+                    _ => t().stopped_playing_title,
+                };
+                // What is more likely to help comes first.
+                let copies = matches!(trouble, Trouble::Ignored);
+                let (mut copy, mut again) = (false, false);
+                let choice = window(context, id, 480.0, &fill(title, &[&name]), |ui| {
+                    let server = place.outermost().fs.label();
+                    let program = &program.name;
+                    note(
+                        ui,
+                        match trouble {
+                            Trouble::Ignored => fill(t().unplayed_note, &[program]),
+                            Trouble::Changed => fill(t().changed_playing_note, &[&server, program]),
+                            Trouble::Failed(_) => {
+                                fill(t().stopped_playing_note, &[&server, program])
+                            }
+                        },
+                    );
+                    if let Trouble::Failed(error) = trouble {
+                        ui.label(format::error(error));
+                    }
+                    let (first, second) = match copies {
+                        true => (t().cmd_open_copy, t().try_again),
+                        false => (t().try_again, t().cmd_open_copy),
+                    };
+                    let mut is_second = false;
+                    let choice = footer_with(ui, first, false, true, is_new, false, |ui| {
+                        is_second = ui.button(second).clicked();
+                    });
+                    let is_first = choice == Some(Choice::Go);
+                    copy = if copies { is_first } else { is_second };
+                    again = if copies { is_second } else { is_first };
+                    choice.or(is_second.then_some(Choice::Go))
+                });
+                let program = || Program::Registered(program.clone());
+                if copy {
+                    acts.push(Act::OpenCopy(place.clone(), program()));
+                } else if again {
+                    acts.push(Act::OpenWith(place.clone(), program()));
+                }
+                choice.is_none()
+            }
+            Dialog::Disconnect(site, played) => {
+                let title = t().disconnect_playing_title;
+                let choice = window(context, id, 440.0, title, |ui| {
+                    list_played(ui, played);
+                    footer(ui, t().disconnect, true, true, is_new, false)
                 });
                 if choice == Some(Choice::Go) {
-                    let program = Program::Registered(program.clone());
-                    acts.push(Act::OpenCopy(place.clone(), program));
+                    acts.push(Act::DisconnectNow(*site));
                 }
                 choice.is_none()
             }
@@ -347,9 +395,18 @@ impl Open {
                 });
                 choice.is_none()
             }
-            Dialog::Quit => {
-                let choice = window(context, id, 420.0, t().quit_title, |ui| {
-                    note(ui, t().quit_note);
+            Dialog::Quit(is_busy, played) => {
+                let title = match is_busy {
+                    true => t().quit_title,
+                    false => t().quit_playing_title,
+                };
+                let choice = window(context, id, 440.0, title, |ui| {
+                    if *is_busy {
+                        note(ui, t().quit_note);
+                    }
+                    if !played.is_empty() {
+                        list_played(ui, played);
+                    }
                     footer(ui, t().cmd_quit, true, true, is_new, false)
                 });
                 if choice == Some(Choice::Go) {
@@ -358,6 +415,14 @@ impl Open {
                 choice.is_none()
             }
         }
+    }
+}
+
+/// Files that stop if somebody goes on.
+fn list_played(ui: &mut Ui, played: &[String]) {
+    note(ui, t().playing_note);
+    for name in played {
+        ui.add(egui::Label::new(name).truncate());
     }
 }
 

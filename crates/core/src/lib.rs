@@ -20,6 +20,7 @@ pub mod room;
 pub mod search;
 pub mod seek;
 pub mod sort;
+pub mod steady;
 mod streams;
 pub mod sync;
 pub mod trash;
