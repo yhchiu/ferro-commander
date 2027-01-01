@@ -121,9 +121,25 @@ fn line(window: &Window, items: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_brief_view_tells_about_the_file_under_the_cursor() {
-    let mut window = Window::new(&[("a.txt", "some text"), ("folder/b.txt", "12345"), ("c", "")]);
-    window.app().run(Command::Brief);
+fn views_without_columns_tell_about_the_file_under_the_cursor() {
+    for (view, picture) in [
+        (Command::Brief, "about-brief"),
+        (Command::Thumbnails, "about-thumbnails"),
+    ] {
+        for theme in [Theme::Light, Theme::Dark] {
+            tell_about_the_file_under_the_cursor(view, theme, &format!("{picture}-{theme:?}"));
+        }
+    }
+}
+
+fn tell_about_the_file_under_the_cursor(view: Command, theme: Theme, picture: &str) {
+    let files = [("a.txt", "some text"), ("folder/b.txt", "12345"), ("c", "")];
+    let settings = Settings {
+        theme,
+        ..Settings::default()
+    };
+    let mut window = Window::with_settings(&files, settings);
+    window.app().run(view);
     window.settle();
     assert_eq!(line(&window, "3 items"), [".."]);
 
@@ -136,11 +152,10 @@ fn the_brief_view_tells_about_the_file_under_the_cursor() {
     let letters = if cfg!(windows) { "RHSAI" } else { "rwx-" };
     assert!(shown[3].chars().all(|c| letters.contains(c)), "{shown:?}");
     assert_eq!(shown.len(), 4);
-    window.picture("about-brief");
+    window.picture(picture);
 
     // A folder has no size until it is counted.
-    window.press(Key::Home);
-    window.press(Key::ArrowDown);
+    window.select("folder");
     let shown = line(&window, "3 items");
     assert_eq!((&*shown[0], shown.len()), ("folder", 3), "{shown:?}");
     window.press(Key::Space);
@@ -150,7 +165,7 @@ fn the_brief_view_tells_about_the_file_under_the_cursor() {
     assert_eq!(shown[..2], ["folder", "5 B"]);
     assert_eq!(shown.len(), 4);
 
-    // Other views have no such line.
+    // The view with columns has no such line.
     window.app().run(Command::Details);
     window.settle();
     assert!(line(&window, marked).is_empty());
@@ -158,18 +173,41 @@ fn the_brief_view_tells_about_the_file_under_the_cursor() {
 
 #[test]
 fn the_line_is_always_there() {
-    let mut window = Window::new(&[("empty/x", ""), ("full/a.txt", "")]);
-    fs::remove_file(window.path("left/empty/x")).unwrap();
-    window.app().run(Command::Brief);
-    window.settle();
-    let place = window.place_of_drawn("2 items");
-    window.select("empty");
-    window.press(Key::Enter);
-    assert_eq!(line(&window, "0 items"), [".."]);
-    assert_eq!(
-        window.place_of_drawn("0 items").center().y,
-        place.center().y
-    );
+    for view in [Command::Brief, Command::Thumbnails] {
+        let mut window = Window::new(&[("empty/x", ""), ("full/a.txt", "")]);
+        fs::remove_file(window.path("left/empty/x")).unwrap();
+        window.app().run(view);
+        window.settle();
+        let place = window.place_of_drawn("2 items");
+        window.select("empty");
+        window.press(Key::Enter);
+        assert_eq!(line(&window, "0 items"), [".."]);
+        assert_eq!(
+            window.place_of_drawn("0 items").center().y,
+            place.center().y
+        );
+    }
+}
+
+/// The line takes some of the room of the list.
+#[test]
+fn the_cursor_stays_in_sight_above_the_line() {
+    let names: Vec<_> = (1..=60).map(|n| format!("file {n}.txt")).collect();
+    let files: Vec<_> = names.iter().map(|name| (&**name, "text")).collect();
+    let mut window = Window::new(&files);
+    window.resize([900.0, 420.0]);
+    for view in [Command::Thumbnails, Command::Brief] {
+        window.app().run(view);
+        window.settle();
+        for key in [Key::End, Key::PageUp, Key::ArrowUp, Key::PageDown, Key::End] {
+            window.press(key);
+            let name = window.cursor();
+            let item = window.place_of(&name);
+            let below = window.place_of_drawn("60 items").center().y - 32.0;
+            assert!(item.bottom() <= below + 1.0, "{name}: {item:?}, {below}");
+            assert_eq!(line(&window, "60 items")[0], name);
+        }
+    }
 }
 
 #[test]

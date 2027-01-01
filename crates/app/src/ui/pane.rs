@@ -60,9 +60,9 @@ pub fn show(
     rest.min.y += files::HEADER;
     let above_status = rest.split_top_bottom_at_y(rest.bottom() - 30.0);
     rest = above_status.0;
-    // The brief view shows only names. A line of its own tells more about one item.
+    // These views show only names. A line of its own tells more about one item.
     let mut about = Rect::NOTHING;
-    if tab.view() == View::Brief {
+    if matches!(tab.view(), View::Brief | View::Thumbnails) {
         (rest, about) = rest.split_top_bottom_at_y(rest.bottom() - files::about::LINE);
     }
     let shortage = shared.archives.shortage(&tab.location);
