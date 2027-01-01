@@ -2,6 +2,33 @@
 
 What is new for people who use Ferro Commander. The first version with downloads is 1.9.0.
 
+## 1.9.6 (2027-01-01)
+
+Films and music on servers can play at once, without copying them first.
+
+Films and music:
+
+- This is off until you turn it on: “Play films and music on servers without copying them” in
+  the settings, under Network. It starts an HTTP server inside Ferro Commander with the first
+  film. Only this computer can reach that, and it only gives the files that you play, at
+  addresses that nobody can guess
+- It works with VLC, mpv, MPC-HC and other players that say that they can open addresses, and
+  with every kind of server. Films that are not packed in an archive play from there, too
+- Others still get a copy. So do all players if the server cannot read from the middle of a
+  file. “Copy and open” in the menu of a file is for everyone who wants a copy
+- VLC and mpv also get the subtitles next to a film, such as `film.srt` and `film.en.srt`
+- If the connection breaks, or the server closes it during a long pause, the film goes on. If the
+  server does not come back, a message says so
+- Quitting and disconnecting ask first while something is playing
+
+The window:
+
+- The main button of dialogs, such as OK, can be on the left. The setting is under Appearance
+- Below thumbnails there is a line about the file at the cursor, as in the brief view
+- In the list with details, the left and right arrows go to the first and the last item
+- The name of a new folder begins with that of the item at the cursor, without the ending of
+  a file. It is selected, so that typing replaces it
+
 ## 1.9.5 (2026-12-31)
 
 Large files on servers and in archives open without waiting, and with less memory.

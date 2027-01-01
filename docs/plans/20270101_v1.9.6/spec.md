@@ -81,6 +81,16 @@ With mpv 0.37 and VLC 3.0.20 on Linux:
 - **Subtitles** can have an address, too: `--sub-file` of mpv and `--input-slave` of VLC
 - **Another user** of the computer was recognised with `/proc/net/tcp` and refused
 
+The same with the finished program, on Linux:
+
+- **Enter on a film on a Samba share** starts mpv and VLC, and both show the film and the subtitle
+  next to it. There is no temporary file. Quitting asks first
+- **The start and two other places** of a file, each followed by going away, move 7 to 26 MiB from
+  each of the six servers, no matter whether the file has 256 MiB or 1 GiB. The limit in the tests
+  is 44 MiB
+- **A connection that breaks** in the middle does not matter with any of them: the player gets
+  everything up to the end
+
 What systems know about programs:
 
 - **Linux**: a program with `%u` or `%U` in its entry takes addresses. mpv, Celluloid and Totem

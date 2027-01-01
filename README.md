@@ -5,6 +5,10 @@ English | [繁體中文](README.zh-TW.md)
 A modern, cross-platform, dual-pane file manager written in Rust, in the spirit
 of [Double Commander](https://github.com/doublecmd/doublecmd).
 
+**Large files on servers, without copying them first:** play films, browse zip archives and read
+long texts right from Samba, SFTP, FTP, NFS, WebDAV and S3. Playing films has to be turned on,
+see [below](#what-it-does).
+
 ![Two panes with files, and drives and servers at the side](docs/images/main-en.png)
 
 ## What it does
@@ -34,6 +38,13 @@ of [Double Commander](https://github.com/doublecmd/doublecmd).
   Passwords are only kept if you ask for it, in the keyring of
   the system. The settings install, turn off and remove plugins, and say what is wrong
   with those that cannot be used.
+- **Films and music right from servers**: they play at once, without copying the file
+  first, in VLC, mpv and other players that can open addresses. You can go to any place in
+  them, VLC and mpv also get the subtitles next to a film, and short breaks of the
+  connection do not matter. This is off at first. “Play films and music on servers without
+  copying them” in the settings, under Network, turns it on. That starts an HTTP server
+  inside Ferro Commander, which only this computer can reach, and which only gives the files
+  that you play.
 - **Archives like folders**: zip, 7z and tar with every usual compression, RAR, and with
   7-Zip also iso, cab, deb and many others. Files can be copied out of them, searched and
   viewed right in the archive, also on a server or in another archive. New archives can

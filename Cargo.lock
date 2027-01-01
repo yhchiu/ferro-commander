@@ -2051,7 +2051,7 @@ checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
 
 [[package]]
 name = "ferro-commander"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "arboard",
  "dirs",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-core"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "blake3",
  "chardetng",
@@ -2141,11 +2141,11 @@ dependencies = [
 
 [[package]]
 name = "ferro-memory"
-version = "1.9.5"
+version = "1.9.6"
 
 [[package]]
 name = "ferro-net"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "bytes 1.12.2",
  "ferro-vfs",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "ferro-memory",
  "ferro-plugin",
@@ -2179,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-archive"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "aes",
  "bzip2",
@@ -2209,7 +2209,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-ftp"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "encoding_rs",
  "ferro-net",
@@ -2223,7 +2223,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-memory"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "ferro-net",
  "ferro-plugin",
@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-nfs"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "async-trait",
  "bytes 1.12.2",
@@ -2249,7 +2249,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-rclone"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "ferro-net",
  "ferro-plugin",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-s3"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "bytes 1.12.2",
  "ferro-net",
@@ -2288,7 +2288,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-sftp"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "ferro-net",
  "ferro-plugin",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-smb"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "ferro-plugin",
  "ferro-vfs",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-plugin-webdav"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "bytes 1.12.2",
  "digest_auth",
@@ -2331,7 +2331,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-temporary"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "ferro-vfs",
  "log",
@@ -2341,7 +2341,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-vfs"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "ferro-vfs",
  "libc",
@@ -2353,7 +2353,7 @@ dependencies = [
 
 [[package]]
 name = "ferro-volumes"
-version = "1.9.5"
+version = "1.9.6"
 dependencies = [
  "ferro-vfs",
  "libc",
