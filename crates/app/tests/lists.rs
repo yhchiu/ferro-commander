@@ -468,7 +468,9 @@ fn thumbnails_are_shown() {
     window.press(Key::Insert);
     window.picture("thumbnails");
     let kept = window.path("config/cache/thumbnails");
-    // Two are so small that they are read again next time.
+    // The others are so small that they are read again next time. And nothing is made of files
+    // that are out of sight.
+    window.select("wide.png");
     let count = || std::fs::read_dir(&kept).unwrap().count();
     let before = count();
     assert!(before >= 1, "{before}");

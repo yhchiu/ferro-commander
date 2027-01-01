@@ -352,35 +352,42 @@ mod tests {
         );
     }
 
-    /// Needs a program that writes what it gets.
+    /// Is the player of the next test as well, which starts it again with a file and an address.
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn a_player_writes_what_it_gets() {
+        let words: Vec<String> = std::env::args().collect();
+        let [.., file, address] = &words[..] else {
+            return;
+        };
+        if address.starts_with("http:") {
+            let others = std::env::var("no_proxy").unwrap();
+            let unfinished = format!("{file}.part");
+            fs::write(&unfinished, format!("{address} {others}")).unwrap();
+            fs::rename(unfinished, file).unwrap();
+        }
+    }
+
     #[test]
     #[cfg(not(target_os = "macos"))]
     fn players_get_the_address_as_it_is() {
         const ADDRESS: &str = "http://127.0.0.1:1/x/a%20b%25PATH%25.mp4";
+        const PLAYER: [&str; 2] = ["--exact", "system::tests::a_player_writes_what_it_gets"];
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("got");
+        let program: OsString = std::env::current_exe().unwrap().into();
         #[cfg(unix)]
         {
-            let script = r#"echo "$2 $no_proxy" > "$1.part"; mv "$1.part" "$1""#;
-            let mut words = ["sh", "-c", script, "sh"].map(OsString::from).to_vec();
+            let mut words = vec![program];
+            words.extend(PLAYER.map(OsString::from));
             words.extend([file.clone().into(), ADDRESS.into()]);
             play(&words).unwrap();
         }
         #[cfg(windows)]
         {
-            let script = folder.path().join("player.ps1");
-            fs::write(
-                &script,
-                "Set-Content -NoNewline \"$($args[0]).part\" \"$($args[1]) $env:no_proxy\"\n\
-                 Move-Item \"$($args[0]).part\" $args[0]",
-            )
-            .unwrap();
-            let line = format!(
-                "-NoProfile -ExecutionPolicy Bypass -File \"{}\" \"{}\" \"{ADDRESS}\"",
-                script.display(),
-                file.display()
-            );
-            play_raw(&"powershell.exe".into(), &line.into()).unwrap();
+            let player = PLAYER.join(" ");
+            let line = format!("{player} \"{}\" \"{ADDRESS}\"", file.display());
+            play_raw(&program, &line.into()).unwrap();
         }
         for _ in 0..6000 {
             if file.exists() {
