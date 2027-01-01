@@ -2154,8 +2154,10 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "serde_json",
+ "socket2 0.6.7",
  "tokio",
  "webpki-roots",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

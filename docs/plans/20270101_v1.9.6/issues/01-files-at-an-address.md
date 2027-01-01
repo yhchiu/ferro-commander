@@ -12,14 +12,15 @@ A service inside the program gives files of any file system to other programs, b
   the other program takes. If it closes the connection, reading ends at once
 - Requests are refused that name another host, so that no web page can get there through a browser
 - On Linux, requests from other users are refused. `/proc/net/tcp` has the user of a connection.
-  On Windows, `GetExtendedTcpTable` has its process. Whether that is needed depends on who can see
-  the command lines of others there, which is looked up first
+  On Windows, only administrators can see the command lines of others, which the automatic tests
+  check
 - At most 16 connections at the same time. Whoever sends half a request has 10 seconds
 - What opens and reads the files is a part of its own that knows nothing about HTTP
 
 The way back from the browser for logins is such a service already, see
 [`crates/net/src/browser.rs`](../../../../crates/net/src/browser.rs). Both read requests with the
-same code. Why there is a service, and no file system of its own, gets an ADR.
+same code. Why there is a service, and no file system of its own, is in
+[ADR 0013](../../../adr/0013-films-at-an-address-of-this-computer.md).
 
 Tests
 - Unit: all kinds of parts, also of an empty file and one of more than 4 GB; names with spaces,

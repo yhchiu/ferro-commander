@@ -2,11 +2,15 @@
 
 pub mod browser;
 pub mod certificates;
+mod door;
 #[cfg(feature = "http")]
 pub mod http;
 #[cfg(feature = "http")]
 pub mod login;
+mod neighbor;
 pub mod proxy;
+mod request;
+pub mod service;
 
 /// Letters for bytes, as in passwords for HTTP servers.
 pub fn base64(bytes: &[u8]) -> String {

@@ -28,3 +28,7 @@ rustls-native-certs = "0.8"
 serde_json = { workspace = true, optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"], optional = true }
 webpki-roots = "1"
+
+[target.'cfg(windows)'.dependencies]
+socket2 = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }

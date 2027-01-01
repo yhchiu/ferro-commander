@@ -1,20 +1,19 @@
 //! The way back from the browser, for logins on the page of a service. See RFC 8252.
 
-use crate::base64;
+use crate::{
+    base64, door,
+    request::{Heard, Request, Visitor},
+};
 use ferro_vfs::{ErrorKind, Result, VfsError};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{
     collections::BTreeMap,
-    io::{ErrorKind::WouldBlock, Read, Write},
+    io::Write,
     net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-/// Browsers open connections that they do not use in the end.
-const PATIENCE: Duration = Duration::from_secs(10);
 const MAX_VISITORS: usize = 16;
-/// Bytes of a request.
-const MAX_REQUEST: usize = 32 << 10;
 
 /// Letters that cannot be guessed, and that can be part of an address.
 pub fn random_letters() -> Result<String> {
@@ -53,20 +52,14 @@ pub struct Browser {
     state: String,
 }
 
-struct Visitor {
-    stream: TcpStream,
-    request: Vec<u8>,
-    since: Instant,
-}
-
 impl Browser {
     pub fn new(way: WayBack) -> Result<Self> {
-        let first = TcpListener::bind((Ipv4Addr::LOCALHOST, way.port))?;
+        let first = door::open(Ipv4Addr::LOCALHOST.into(), way.port)?;
         let port = first.local_addr()?.port();
         let mut doors = vec![first];
         if way.host == "localhost" {
             // Some browsers only try this one, and some computers do not have it.
-            doors.extend(TcpListener::bind((Ipv6Addr::LOCALHOST, port)));
+            doors.extend(door::open(Ipv6Addr::LOCALHOST.into(), port));
         }
         for door in &doors {
             door.set_nonblocking(true)?;
@@ -99,19 +92,14 @@ impl Browser {
                 && let Ok((stream, _)) = door.accept()
             {
                 if stream.set_nonblocking(true).is_ok() {
-                    self.visitors.push(Visitor {
-                        stream,
-                        request: Vec::new(),
-                        since: Instant::now(),
-                    });
+                    self.visitors.push(Visitor::new(stream));
                 }
             }
         }
         let mut waiting = Vec::new();
         for mut visitor in std::mem::take(&mut self.visitors) {
-            match visitor.read() {
-                Some(true) => {
-                    let request = String::from_utf8_lossy(&visitor.request).into_owned();
+            match visitor.listen() {
+                Heard::Request(request) => {
                     let (status, found) = self.judge(&request);
                     // Whether the page arrives does not matter.
                     let _ = answer(visitor.stream, status, &request);
@@ -119,8 +107,8 @@ impl Browser {
                         return found;
                     }
                 }
-                Some(false) => waiting.push(visitor),
-                None => {}
+                Heard::Waiting => waiting.push(visitor),
+                Heard::Nothing => {}
             }
         }
         self.visitors = waiting;
@@ -128,12 +116,11 @@ impl Browser {
     }
 
     /// What to answer, and what the browser brought if it is the right one.
-    fn judge(&self, request: &str) -> (Status, Option<Parameters>) {
-        let mut words = request.split(' ');
-        let (method, target) = (words.next(), words.next().unwrap_or_default());
+    fn judge(&self, request: &Request) -> (Status, Option<Parameters>) {
+        let target = &request.target;
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         // An address without a path has one in the request.
-        if method != Some("GET") || path.trim_matches('/') != self.path.trim_matches('/') {
+        if request.method != "GET" || path.trim_matches('/') != self.path.trim_matches('/') {
             return (Status::NotFound, None);
         }
         let found = parameters(query);
@@ -144,29 +131,6 @@ impl Browser {
             (Status::Refused, Some(found))
         } else {
             (Status::Done, Some(found))
-        }
-    }
-}
-
-impl Visitor {
-    /// Whether the request is complete. `None` if it never will be.
-    fn read(&mut self) -> Option<bool> {
-        let mut block = [0; 4096];
-        loop {
-            match self.stream.read(&mut block) {
-                Ok(0) => return None,
-                Ok(len) => self.request.extend_from_slice(&block[..len]),
-                Err(error) if error.kind() == WouldBlock => {
-                    return (self.since.elapsed() < PATIENCE).then_some(false);
-                }
-                Err(_) => return None,
-            }
-            if self.request.windows(4).any(|end| end == b"\r\n\r\n") {
-                return Some(true);
-            }
-            if self.request.len() > MAX_REQUEST {
-                return None;
-            }
         }
     }
 }
@@ -207,12 +171,9 @@ enum Status {
 }
 
 /// Shows a page in the browser.
-fn answer(mut stream: TcpStream, status: Status, request: &str) -> std::io::Result<()> {
-    let mut lines = request.lines().map(str::to_ascii_lowercase);
-    let is_chinese = lines.any(|line| {
-        let languages = line.strip_prefix("accept-language:");
-        languages.is_some_and(|languages| languages.trim().starts_with("zh"))
-    });
+fn answer(mut stream: TcpStream, status: Status, request: &Request) -> std::io::Result<()> {
+    let languages = request.header("accept-language").unwrap_or_default();
+    let is_chinese = languages.to_ascii_lowercase().starts_with("zh");
     let (code, english, chinese) = match status {
         Status::Done => (
             "200 OK",
@@ -265,6 +226,10 @@ pub fn refusal(found: &Parameters) -> Option<VfsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{ErrorKind::WouldBlock, Read},
+        time::Instant,
+    };
 
     const WAY: WayBack = WayBack {
         host: "127.0.0.1",

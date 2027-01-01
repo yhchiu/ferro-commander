@@ -57,7 +57,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - run: scripts/test-firewall.ps1 -Before
       - run: cargo test --workspace --no-fail-fast
+      - run: scripts/test-firewall.ps1
 
   debian-package:
     runs-on: ubuntu-24.04
