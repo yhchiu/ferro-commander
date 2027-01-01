@@ -1,9 +1,18 @@
-//! Going on after the connection to a real server broke in the middle of a copy.
+//! Going on after the connection to a real server broke in the middle of a copy or a film.
 //! Run with `scripts/integration-tests.sh`.
 
-use ferro_core::{Location, jobs::*};
+#[path = "common/player.rs"]
+mod player;
+
+use ferro_core::{
+    Location,
+    jobs::*,
+    steady::{Steady, WAITS},
+};
+use ferro_net::service::Service;
 use ferro_plugin::{ConnectRequest, User, host::LoadedPlugin};
 use ferro_vfs::*;
+use player::Player;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -211,6 +220,22 @@ fn copy(relay: &Relay, from: Location, to: Location, questions: u32) {
     );
 }
 
+/// Plays a whole film while the connection breaks. The player does not notice.
+fn play(relay: &Relay, film: &Location, data: &[u8]) {
+    relay.left.store(CUT, Ordering::Relaxed);
+    let steady = Steady::new(film.clone(), &film.fs.stat(&film.path).unwrap(), WAITS);
+    let service = Service::start(|| {}).unwrap();
+    let offered = service.offer("film.mkv", SIZE as u64, Box::new(steady.opener()));
+    let offered = offered.unwrap();
+    let mut player = Player::start(offered.address(), 0).unwrap();
+    assert_eq!(player.status, 206);
+    let mut played = player.take(SIZE / 8).unwrap();
+    played.extend(player.rest());
+    assert!(offered.take_failure().is_none());
+    assert!(played == data, "{} bytes, or other ones", played.len());
+    assert_eq!(relay.left.load(Ordering::Relaxed), u64::MAX, "it did break");
+}
+
 fn check(protocol: &str, port: u16, folder: &str) {
     let relay = Relay::new(protocol);
     let fs = relay.connect(protocol, port);
@@ -238,6 +263,7 @@ fn check(protocol: &str, port: u16, folder: &str) {
     assert_eq!(names.len(), 1, "nothing else is left: {names:?}");
 
     let film = folder.child("film");
+    play(&relay, &Location::new(fs.clone(), film.clone()), &data);
     copy(
         &relay,
         Location::new(fs.clone(), film.clone()),

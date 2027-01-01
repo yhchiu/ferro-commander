@@ -8,21 +8,23 @@ mod common;
 #[path = "common/usage.rs"]
 mod usage;
 
-use common::{CTRL, SHIFT, Window};
+use common::{CTRL, SHIFT, Window, player::Player};
 use egui::Key;
 use ferro_app::archives::Archives;
 use ferro_core::{
     Location, checksum, diff, duplicates,
     jobs::*,
     search,
+    steady::{Steady, WAITS},
     sync::{self, Pair},
 };
+use ferro_net::service::Service;
 use ferro_plugin::{ConnectRequest, FileMode, User, host::LoadedPlugin};
 use ferro_vfs::*;
 use std::{
     fmt::Write,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
     thread::sleep,
@@ -559,23 +561,60 @@ fn copying(name: &'static str, port: u16, folder: &'static str) -> Vec<Task> {
         network: 1.1,
         ..LITTLE
     };
+    // For each place, the server sends some MiB that nobody takes anymore. That is the same for
+    // all sizes.
+    let little = || Most {
+        network: 40.0 * MB as f64 / size() as f64,
+        ..LITTLE
+    };
+    let on_server = move |files: &Files| {
+        let there = connect(name, port, folder);
+        let file = there.child(LOG);
+        if file.fs.stat(&file.path).is_err() {
+            copy(files.here(LOG), there, false);
+        }
+        file
+    };
     vec![
         task(&format!("{name}: copying there"), once(), move |files| {
             let (log, to) = (files.here(LOG), connect(name, port, folder));
             Box::new(move || copy(log, to, false))
         }),
+        task(
+            &format!("{name}: playing it there"),
+            little(),
+            move |files| {
+                let (file, log) = (on_server(files), files.native(LOG));
+                Box::new(move || play(&file, &log))
+            },
+        ),
         task(&format!("{name}: copying back"), once(), move |files| {
-            let there = connect(name, port, folder);
-            let (file, back) = (there.child(LOG), files.folder("back"));
-            if file.fs.stat(&file.path).is_err() {
-                copy(files.here(LOG), there, false);
-            }
+            let (file, back) = (on_server(files), files.folder("back"));
             Box::new(move || {
                 copy(file.clone(), back, false);
                 file.fs.remove_file(&file.path).unwrap();
             })
         }),
     ]
+}
+
+/// The start and two other places, as players do it that somebody lets go somewhere else. They
+/// ask for everything up to the end, and close the connection when they have enough.
+fn play(film: &Location, same: &Path) {
+    use std::os::unix::fs::FileExt;
+    const PART: usize = MB as usize;
+    let same = fs::File::open(same).unwrap();
+    let steady = Steady::new(film.clone(), &film.fs.stat(&film.path).unwrap(), WAITS);
+    let service = Service::start(|| {}).unwrap();
+    let offered = service.offer("film.mkv", size(), Box::new(steady.opener()));
+    let offered = offered.unwrap();
+    for from in [0, size() / 3, size() - MB] {
+        let mut player = Player::start(offered.address(), from).unwrap();
+        let mut expected = vec![0; PART];
+        same.read_exact_at(&mut expected, from).unwrap();
+        assert!(player.take(PART).unwrap() == expected, "from {from}");
+    }
+    assert!(offered.take_failure().is_none());
 }
 
 fn zip_on_server() -> Vec<Task> {

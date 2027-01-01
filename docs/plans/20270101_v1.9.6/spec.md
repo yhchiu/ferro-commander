@@ -124,8 +124,9 @@ The first two are on the list for [later versions](../20261229_v2.0/spec.md#late
 
 ## When it is done
 
-- The tasks with large files get two more: playing the start and two other places of a film on
-  each server. That may read a tenth of the file at most, and writes no temporary file
+- The tasks with large files get one more for each server: playing the start and two other places
+  of a film there. That may move 44 MiB at most, however large the film is, and writes no
+  temporary file
 - The readme tells about both in its first lines: looking into archives on servers, and playing
   from them, without a copy. It says where to turn the second one on, and what that starts
 - What needs Windows with real players is on the list of tests that are done once at the end
