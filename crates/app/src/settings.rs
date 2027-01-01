@@ -98,6 +98,15 @@ impl ThumbnailSize {
     }
 }
 
+/// Where the main button of a dialog is among the others, such as "OK" next to "Cancel".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MainButton {
+    Left,
+    #[default]
+    Right,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyKind {
@@ -177,6 +186,7 @@ fn escape(text: &str) -> String {
 pub struct Settings {
     pub language: Language,
     pub theme: Theme,
+    pub main_button: MainButton,
     pub file_icons: FileIcons,
     pub zoom: f32,
     /// For the contents of files. It does not depend on the other one.
@@ -323,6 +333,7 @@ impl Default for Settings {
         Self {
             language: Language::Auto,
             theme: Theme::System,
+            main_button: MainButton::Right,
             file_icons: FileIcons::Own,
             zoom: 1.0,
             text_zoom: 1.0,

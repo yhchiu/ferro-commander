@@ -30,13 +30,14 @@ use crate::{
     i18n::{fill, t},
     jobs::Program,
     network::Site,
+    settings::MainButton,
     theme::{self, palette},
     ui::{history::History, keys::KeyList, open_with::OpenWith, viewer::Series},
 };
 use egui::text_edit::TextEditOutput;
 use egui::{
-    Align, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, ScrollArea, TextEdit, Ui,
-    WidgetInfo, WidgetType,
+    Align, Context, Frame, Id, Key, Layout, Margin, Modal, Rect, RichText, ScrollArea, TextEdit,
+    Ui, UiBuilder, WidgetInfo, WidgetType, vec2,
 };
 use ferro_core::{
     Location,
@@ -462,12 +463,58 @@ impl Leave for Which {
     }
 }
 
-/// The place for the buttons at the end of a dialog. The first is on the right.
-pub fn buttons<T>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> T) -> T {
+/// The place for the buttons at the end of a dialog without a main one. The first is on
+/// the right.
+pub fn plain_buttons<T>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> T) -> T {
     ui.add_space(6.0);
-    let size = egui::vec2(ui.available_width(), 28.0);
+    let size = vec2(ui.available_width(), HEIGHT);
     let layout = Layout::right_to_left(Align::Center);
     ui.allocate_ui_with_layout(size, layout, content).inner
+}
+
+/// The place for the buttons at the end of a dialog. The first is the main one.
+pub fn buttons<T>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> T) -> T {
+    ui.add_space(6.0);
+    let size = vec2(ui.available_width(), HEIGHT);
+    let row = Rect::from_min_size(ui.cursor().min, size);
+    answers(ui, row, content)
+}
+
+const HEIGHT: f32 = 28.0;
+
+/// Sets where the main button of dialogs is from now on.
+pub fn set_main_button(context: &Context, place: MainButton) {
+    context.data_mut(|data| data.insert_temp(Id::new(MAIN_BUTTON), place));
+}
+
+const MAIN_BUTTON: &str = "main-button";
+
+/// Puts buttons at the right end of `row`. The first is the main one, which is the first or
+/// the last of them there, as the user likes it.
+pub fn answers<T>(ui: &mut Ui, row: Rect, content: impl FnOnce(&mut Ui) -> T) -> T {
+    let place = ui.data(|data| data.get_temp::<MainButton>(Id::new(MAIN_BUTTON)));
+    if place.unwrap_or_default() == MainButton::Right {
+        let layout = Layout::right_to_left(Align::Center);
+        let place = UiBuilder::new().max_rect(row).layout(layout);
+        return ui.scope_builder(place, content).inner;
+    }
+    // Where the first one begins depends on all of them. They are as wide as in the last
+    // picture, and if not, this one is drawn again before anybody sees it.
+    let id = ui.id().with("width-of-buttons");
+    let known = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or(0.0);
+    let layout = Layout::left_to_right(Align::Center);
+    let place = UiBuilder::new().max_rect(row.with_min_x(row.right() - known));
+    let mut buttons = ui.new_child(place.layout(layout));
+    let answer = content(&mut buttons);
+    let used = buttons.min_rect();
+    // If they were too wide, the dialog must not become wider for that.
+    ui.advance_cursor_after_rect(Rect::from_x_y_ranges(row.x_range(), used.y_range()));
+    if (used.width() - known).abs() > 0.1 {
+        ui.data_mut(|data| data.insert_temp(id, used.width()));
+        ui.ctx().request_discard("the buttons have another width");
+        ui.ctx().request_repaint();
+    }
+    answer
 }
 
 /// Whether Enter was pressed while nothing else has the keyboard, such as after
@@ -517,7 +564,7 @@ pub fn footer_with(
 }
 
 pub fn close_footer(ui: &mut Ui, take_keyboard: bool) -> Option<Choice> {
-    let close = buttons(ui, |ui| ui.button(t().close));
+    let close = plain_buttons(ui, |ui| ui.button(t().close));
     if take_keyboard {
         close.request_focus();
     }

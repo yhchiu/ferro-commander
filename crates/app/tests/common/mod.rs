@@ -1336,6 +1336,11 @@ impl Window {
         buttons.last().unwrap()
     }
 
+    /// Where a button is. It is that of a dialog if there are others.
+    pub fn place_of_button(&self, label: &str) -> egui::Rect {
+        self.button(label).rect()
+    }
+
     /// What has the keyboard, as far as it has a name.
     pub fn focused(&self) -> Option<String> {
         use egui_kittest::kittest::NodeT;

@@ -2,7 +2,7 @@
 
 use super::{
     complaint,
-    dialogs::{Leave, buttons, field, is_confirmed, window},
+    dialogs::{Leave, buttons, field, is_confirmed, plain_buttons, window},
     note, primary_button,
     question::{QuestionForm, Reply, input, to_compare},
 };
@@ -320,7 +320,7 @@ impl ConnectForm {
         {
             ui.checkbox(&mut self.keep_secret, text);
         }
-        buttons(ui, |ui| {
+        plain_buttons(ui, |ui| {
             let mut step = None;
             if ui.button(t().cancel).clicked() {
                 step = Some(Step::Leave);

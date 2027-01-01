@@ -2,7 +2,7 @@
 
 use super::{
     complaint,
-    dialogs::{Choice, buttons, field, field_with_hint, password_field, window},
+    dialogs::{Choice, field, field_with_hint, password_field, plain_buttons, window},
     dropdown,
     files::column_title,
     font_list, icon_button, line, note,
@@ -18,7 +18,7 @@ use crate::{
     network::Network,
     orders::{COLUMNS, Orders},
     plugins::{Found, State},
-    settings::{FileIcons, ProxyKind, Settings, Theme, ThumbnailSize},
+    settings::{FileIcons, MainButton, ProxyKind, Settings, Theme, ThumbnailSize},
     theme::{self, palette},
     viewable::EXCEPTIONS,
 };
@@ -156,7 +156,7 @@ pub fn show(
             let mut right = ui.new_child(UiBuilder::new().max_rect(rest));
             content(&mut right, id, page, &mut settings, sources, acts);
         }
-        let close = buttons(ui, |ui| ui.button(t().close).clicked());
+        let close = plain_buttons(ui, |ui| ui.button(t().close).clicked());
         close.then_some(Choice::Leave)
     });
     if settings != *sources.settings {
@@ -342,6 +342,12 @@ fn appearance(ui: &mut Ui, id: Id, settings: &mut Settings, sources: Sources) {
             choice,
             sources.fonts,
         );
+        let places = [
+            (MainButton::Right, t().main_button_right),
+            (MainButton::Left, t().main_button_left),
+        ];
+        let place = &mut settings.main_button;
+        dropdown(ui, id.with("main-button"), t().main_button, place, places);
     });
     ui.checkbox(&mut settings.keep_window, t().keep_window);
     note(ui, t().keep_window_note);

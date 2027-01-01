@@ -1,7 +1,7 @@
 //! Progress and questions of jobs.
 
 use super::{
-    dialogs::{Leave, describe, field, window},
+    dialogs::{self, Leave, describe, field, window},
     icon_button, line, note, online, primary_button, settings_link,
 };
 use crate::{
@@ -547,13 +547,13 @@ pub fn question(context: &Context, jobs: &mut Jobs, acts: &mut Vec<Act>) -> bool
     true
 }
 
-/// Lays out the answers, and the way out on the left.
+/// Lays out the answers, the main one first, and the way out on the left.
 fn buttons(ui: &mut Ui, answers: impl FnOnce(&mut Ui) -> Option<Answer>) -> Option<Reply> {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let stop = ui.button(t().stop_job).clicked().then_some(Reply::Stop);
-        let layout = Layout::right_to_left(Align::Center);
-        let answer = ui.with_layout(layout, answers).inner;
+        let row = ui.available_rect_before_wrap();
+        let answer = dialogs::answers(ui, row, answers);
         answer.map(Reply::Answer).or(stop)
     })
     .inner

@@ -2,7 +2,7 @@
 
 use super::{
     bars,
-    dialogs::{Choice, buttons, field, window},
+    dialogs::{Choice, field, plain_buttons, window},
     icon_button, line, note, primary_button, text_width,
 };
 use crate::{
@@ -375,7 +375,7 @@ impl KeyList {
     }
 
     fn footer(&mut self, ui: &mut Ui, changes: &mut Changes) -> Option<Choice> {
-        buttons(ui, |ui| {
+        plain_buttons(ui, |ui| {
             let choice = ui.button(t().close).clicked().then_some(Choice::Leave);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 if !changes.is_empty() {

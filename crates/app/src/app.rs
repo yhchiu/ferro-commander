@@ -379,6 +379,7 @@ impl App {
         theme::install(context);
         Dragging::install(context, options.pointer);
         context.set_theme(egui::ThemePreference::from(settings.theme));
+        ui::dialogs::set_main_button(context, settings.main_button);
         // Its steps would be others.
         context.options_mut(|options| {
             options.zoom_with_keyboard = false;
@@ -1771,6 +1772,7 @@ impl App {
         }
         self.context
             .set_theme(egui::ThemePreference::from(new.theme));
+        ui::dialogs::set_main_button(&self.context, new.main_button);
         self.context.set_zoom_factor(new.zoom);
         self.fonts
             .set(&self.context, [&new.interface_font, &new.text_font]);

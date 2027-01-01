@@ -811,6 +811,9 @@ texts! {
     light: "Light", "淺色";
     dark: "Dark", "深色";
     file_icons: "Icons of files", "檔案圖示";
+    main_button: "Main button of dialogs", "對話窗的主要按鈕";
+    main_button_right: "On the right: Cancel, OK", "在右側：取消、確定";
+    main_button_left: "On the left: OK, Cancel", "在左側：確定、取消";
     icons_own: "Built-in", "內建";
     icons_system: "Those of the system", "系統的圖示";
     compact: "Narrow rows", "緊湊的列高";

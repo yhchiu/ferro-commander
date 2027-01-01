@@ -5,8 +5,9 @@ Windows has it in front of "Cancel". The user can choose.
 
 - Settings > Appearance: "Main button of dialogs", with "On the right" and "On the left". It is on
   the right until the user changes it, as now
-- On the left means in front of the other buttons of its row, with "Cancel" at the end. The row as
-  a whole stays at the right edge of the dialog
+- On the left means in front of the other buttons of its row, which are the other way round then.
+  The row as a whole stays at the right edge of the dialog
+- Rows without a main button stay as they are, such as a single "Close"
 - It is the same for all dialogs, also for those that jobs, logins and the editor open. "Stop" in
   the questions of jobs stays apart at the other edge
 - The Tab key goes to the main button first in both cases, and Enter does the same as before
