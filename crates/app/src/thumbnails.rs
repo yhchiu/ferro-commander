@@ -220,7 +220,11 @@ impl Thumbnails {
         let mut queue = self.work.queue();
         let keys: HashSet<&Key> = self.wanted.iter().map(|job| &job.key).collect();
         for (key, stop) in &queue.running {
-            stop.store(!keys.contains(key), Ordering::Relaxed);
+            // This cannot be taken back, since they may be giving up already. A file that is
+            // wanted again is read from its start, once they are done.
+            if !keys.contains(key) {
+                stop.store(true, Ordering::Relaxed);
+            }
         }
         let running: HashSet<Key> = queue.running.iter().map(|(key, _)| key.clone()).collect();
         let jobs = std::mem::take(&mut self.wanted).into_iter();
@@ -524,6 +528,8 @@ mod tests {
         given_up: Arc<Mutex<usize>>,
         /// Nothing arrives as long as somebody has this.
         gate: Arc<Mutex<()>>,
+        /// Nor can files be closed then.
+        exit: Arc<Mutex<()>>,
     }
 
     struct Stream(Endless);
@@ -541,6 +547,7 @@ mod tests {
     impl Drop for Stream {
         fn drop(&mut self) {
             *self.0.given_up.lock().unwrap() += 1;
+            drop(self.0.exit.lock().unwrap());
         }
     }
 
@@ -578,6 +585,16 @@ mod tests {
         }
     }
 
+    fn wait_until(is_done: &dyn Fn() -> bool) {
+        for _ in 0..5000 {
+            if is_done() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        panic!("it takes too long");
+    }
+
     #[test]
     fn work_that_nobody_wants_is_given_up() {
         let fs = Endless::default();
@@ -595,15 +612,6 @@ mod tests {
         assert!(matches!(found, Thumbnail::None));
         settings.server_thumbnails = true;
 
-        let wait_until = |is_done: &dyn Fn() -> bool| {
-            for _ in 0..5000 {
-                if is_done() {
-                    return;
-                }
-                thread::sleep(Duration::from_millis(2));
-            }
-            panic!("it takes too long");
-        };
         let has_opened = |first: &str| {
             let opened = fs.opened.lock().unwrap();
             opened.iter().any(|path| &**path >= first)
@@ -631,6 +639,45 @@ mod tests {
         assert_eq!(opened.len(), *fs.given_up.lock().unwrap(), "all are closed");
         assert!(opened.len() <= 2 * WORKERS, "{opened:?}");
         assert!(thumbnails.known.is_empty(), "nothing is known of them");
+    }
+
+    #[test]
+    fn files_that_come_back_into_view_are_read_again() {
+        let fs = Endless::default();
+        let place = Location::new(Arc::new(fs.clone()), VPath::root());
+        let file = Entry {
+            size: LARGEST_FILE_OF_SERVER,
+            ..Entry::new("a.jpg".to_owned(), Kind::File)
+        };
+        let settings = Settings {
+            server_thumbnails: true,
+            ..Settings::default()
+        };
+        let mut thumbnails = thumbnails(None);
+        let opened = || fs.opened.lock().unwrap().len();
+        let mut show = |is_visible: bool| {
+            if is_visible {
+                let found = thumbnails.get(&place, &file, 100.0, &settings);
+                assert!(matches!(found, Thumbnail::Waiting));
+            }
+            thumbnails.end_frame();
+        };
+        show(true);
+        wait_until(&|| opened() == 1);
+        // It is given up, and comes back before that has ended.
+        let closed = fs.exit.lock().unwrap();
+        show(false);
+        wait_until(&|| *fs.given_up.lock().unwrap() == 1);
+        show(true);
+        drop(closed);
+        for _ in 0..5000 {
+            if opened() == 2 {
+                break;
+            }
+            show(true);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(opened(), 2);
     }
 
     #[test]

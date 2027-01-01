@@ -25,6 +25,8 @@ The window:
 
 - The main button of dialogs, such as OK, can be on the left. The setting is under Appearance
 - Below thumbnails there is a line about the file at the cursor, as in the brief view
+- Pictures that go out of view and come back at once while the list scrolls no longer stay without
+  a thumbnail
 - In the list with details, the left and right arrows go to the first and the last item
 - The name of a new folder begins with that of the item at the cursor, without the ending of
   a file. It is selected, so that typing replaces it
