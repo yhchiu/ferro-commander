@@ -4,7 +4,7 @@ mod common;
 
 use common::{CTRL, SHIFT, Way, Window};
 use egui::{Key, pos2, vec2};
-use ferro_app::{dragging::End, keys::Command};
+use ferro_app::{dragging::End, keys::Command, settings::Settings};
 use std::path::PathBuf;
 
 const FILES: &[(&str, &str)] = &[
@@ -311,6 +311,69 @@ fn folders_and_files_are_created() {
     window.press(Key::Enter);
     assert_eq!(window.read("left/a.txt2"), "");
     assert_eq!(window.read("left/a.txt"), "new a");
+}
+
+#[test]
+fn new_folders_can_be_called_like_the_item_at_the_cursor() {
+    let files = [
+        ("album/", ""),
+        ("album.2/", ""),
+        (".profile", ""),
+        ("film.part1.mkv", ""),
+        ("影片.mp4", ""),
+        ("notes", ""),
+    ];
+    let settings = Settings {
+        show_hidden: true,
+        ..Settings::default()
+    };
+    let mut window = Window::with_settings(&files, settings);
+    for (item, name) in [
+        ("album", "album"),
+        // Only files have an extension.
+        ("album.2", "album.2"),
+        (".profile", ".profile"),
+        ("film.part1.mkv", "film.part1"),
+        ("影片.mp4", "影片"),
+        ("notes", "notes"),
+    ] {
+        window.select(item);
+        window.press(Key::F7);
+        assert_eq!(window.field("Name"), name, "{item}");
+        window.press(Key::Escape);
+    }
+
+    // A file can get a folder of its own with two keys.
+    window.select("film.part1.mkv");
+    window.press(Key::F7);
+    window.picture("new-folder");
+    window.press(Key::Enter);
+    assert!(window.path("left/film.part1").is_dir());
+    assert_eq!(window.cursor(), "film.part1");
+    // The same name again is not possible, but something can be added to it.
+    window.press(Key::F7);
+    window.press(Key::Enter);
+    assert!(window.has("It exists already."), "{}", window.text());
+    window.press(Key::End);
+    window.type_text(" (2)");
+    window.press(Key::Enter);
+    assert!(window.path("left/film.part1 (2)").is_dir());
+
+    // Everything is selected, so typing replaces it.
+    window.select("影片.mp4");
+    window.press(Key::F7);
+    window.type_text("films");
+    window.press(Key::Enter);
+    assert!(window.path("left/films").is_dir());
+
+    // The way up is no item, and new files are not called like others.
+    window.press(Key::Home);
+    window.press(Key::F7);
+    assert_eq!(window.field("Name"), "");
+    window.press(Key::Escape);
+    window.select("notes");
+    window.press_with(SHIFT, Key::F4);
+    assert_eq!(window.field("Name"), "");
 }
 
 #[test]

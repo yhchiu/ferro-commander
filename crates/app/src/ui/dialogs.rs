@@ -815,11 +815,12 @@ pub struct NameForm {
 }
 
 impl NameForm {
-    pub fn new(kind: NameKind, dir: Location) -> Self {
+    /// `name` is there at the beginning, and typing replaces it.
+    pub fn new(kind: NameKind, dir: Location, name: String) -> Self {
         Self {
             kind,
             dir,
-            text: String::new(),
+            text: name,
             work: None,
             error: None,
         }

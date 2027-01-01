@@ -24,8 +24,9 @@ As of 1.9.5.
 | The main button of dialogs on the left | Missing. It is always on the right | [06](issues/06-main-button.md) |
 | More about a file while looking at pictures | Partly. The brief view has a line for that, the thumbnails do not | [07](issues/07-about-a-picture.md) |
 | To the first and last item with the arrows to the sides | Missing in the list with details, where these keys do nothing | [08](issues/08-arrows-to-the-sides.md) |
+| A new folder called like the item at the cursor | Missing. The field for the name is empty | [09](issues/09-name-of-a-new-folder.md) |
 
-Ticket 03 needs 01 and 02. 04 and 05 need 03. The last three need nothing.
+Ticket 03 needs 01 and 02. 04 and 05 need 03. The last four need nothing.
 
 Windows shares that are opened as `\\server\share` are files for every program, so they already
 play without a copy. This plan is about the servers that plugins connect to.

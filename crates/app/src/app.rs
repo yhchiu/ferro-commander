@@ -2506,7 +2506,14 @@ impl App {
                 } else {
                     NameKind::NewFile
                 };
-                let form = NameForm::new(kind, self.tab().location.clone());
+                let tab = self.tab();
+                // Folders are often called like something that is there, such as a file that
+                // is going to be in it.
+                let name = match (&kind, tab.current()) {
+                    (NameKind::NewFolder, Some(item)) => item.split_name().0.to_owned(),
+                    _ => String::new(),
+                };
+                let form = NameForm::new(kind, tab.location.clone(), name);
                 self.open_dialog(Dialog::Name(form));
             }
             Command::Trash => self.remove(false),
