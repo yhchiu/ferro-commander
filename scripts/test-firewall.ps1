@@ -42,26 +42,42 @@ if ((Rules $program).Count -gt $rulesBefore -or $asks) {
 $other | Wait-Process -Timeout 60
 
 # Players have the address in their command line. Another user needs a handle to read that.
+# A task has a session of its own, like somebody else at this computer. A program that is
+# started with the password of another user shares the session, and may see more.
 $name = 'somebody'
 $password = [guid]::NewGuid().ToString('N') + 'aA1!'
-$secret = ConvertTo-SecureString $password -AsPlainText -Force
-New-LocalUser $name -Password $secret | Out-Null
+New-LocalUser $name -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+# This group may run tasks.
+Add-LocalGroupMember -SID 'S-1-5-32-559' -Member $name
 $answer = "$env:PUBLIC\answer.txt"
 $script = "$env:PUBLIC\look.ps1"
 Set-Content $script @"
-Add-Type -Namespace Test -Name Programs -MemberDefinition '[DllImport("kernel32", SetLastError = true)] public static extern System.IntPtr OpenProcess(uint access, bool inherit, int id);'
-`$own = [Test.Programs]::OpenProcess(0x1000, `$false, `$PID)
-`$other = [Test.Programs]::OpenProcess(0x1000, `$false, $PID)
-`$error = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
-`$line = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID").CommandLine
-"own=`$(`$own -ne 0) other=`$(`$other -ne 0) error=`$error line=`$([bool]`$line)" | Set-Content '$answer'
+`$ErrorActionPreference = 'Stop'
+`$said = try {
+    Add-Type -Namespace Test -Name Programs -MemberDefinition '[DllImport("kernel32", SetLastError = true)] public static extern System.IntPtr OpenProcess(uint access, bool inherit, int id);'
+    `$own = [Test.Programs]::OpenProcess(0x1000, `$false, `$PID)
+    `$other = [Test.Programs]::OpenProcess(0x1000, `$false, $PID)
+    `$code = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    `$line = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID").CommandLine
+    "own=`$(`$own -ne [IntPtr]::Zero) other=`$(`$other -ne [IntPtr]::Zero) code=`$code line=`$([bool]`$line)"
+} catch { "could not look: `$_" }
+Set-Content '$answer.new' `$said
+Move-Item '$answer.new' '$answer'
 "@
-$user = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
-$look = Start-Process powershell -Credential $user -PassThru -WorkingDirectory $env:PUBLIC `
-    -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script
-$look | Wait-Process -Timeout 120
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -File $script"
+Register-ScheduledTask 'look' -Action $action -User "$env:COMPUTERNAME\$name" -Password $password |
+    Start-ScheduledTask
+foreach ($second in 1..120) {
+    if (Test-Path $answer) { break }
+    Start-Sleep 1
+}
+if (-not (Test-Path $answer)) {
+    Get-ScheduledTaskInfo 'look' | Format-List LastRunTime, LastTaskResult
+    throw 'Another user said nothing.'
+}
 $said = Get-Content $answer
 "Another user: $said"
 if ($said -notlike 'own=True other=False*line=False') {
-    throw 'Another user can see the command line of a program of this user.'
+    throw 'Another user could not look, or can see the command line of a program of this user.'
 }
