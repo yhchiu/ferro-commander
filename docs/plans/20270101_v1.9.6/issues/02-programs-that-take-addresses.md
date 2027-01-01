@@ -18,5 +18,5 @@ Tests
   the two values
 - Unit: command lines with an address, and `no_proxy` when there is none, when it has others, and
   when it has this one
-- In the automatic tests on a real Windows: a program that is registered for the test gets the
-  address as it is
+- On Linux and in the automatic tests on a real Windows: a program gets the address as it is, and
+  the variable with it

@@ -4,12 +4,13 @@
 use super::{Offer, Registered};
 use std::{collections::HashSet, ffi::OsString, path::Path};
 
-/// Reading in the registry. Paths begin with `HKCR\` for the classes and with
-/// `HKCU\` for what belongs to the user.
+/// Reading in the registry. Paths begin with `HKCR\` for the classes, with `HKCU\` for what
+/// belongs to the user, and with `HKLM\` for what belongs to the computer.
 pub trait Registry {
     /// A text, with its variables replaced. An empty name means the value that
     /// has none.
     fn text(&self, key: &str, name: &str) -> Option<String>;
+    fn number(&self, key: &str, name: &str) -> Option<u32>;
     fn value_names(&self, key: &str) -> Vec<String>;
     fn keys(&self, key: &str) -> Vec<String>;
     /// What a program says about itself, and only if it exists.
@@ -18,6 +19,10 @@ pub trait Registry {
 }
 
 const EXTENSIONS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts";
+const PROGRAMS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
+
+/// Players that can read from the web without saying so there, as their code shows.
+const PLAYERS: [&str; 4] = ["vlc.exe", "mpv.exe", "mpc-hc.exe", "mpc-hc64.exe"];
 
 /// The programs for a file.
 pub fn offer(registry: &dyn Registry, name: &str) -> Offer {
@@ -42,6 +47,7 @@ pub fn offer_for_folders(registry: &dyn Registry, explorer: &str) -> Offer {
             fits: true,
             line: format!("\"{explorer}\""),
             in_terminal: false,
+            takes_addresses: false,
             id: String::new(),
         });
     }
@@ -157,13 +163,38 @@ impl<'a> Found<'a> {
             id: key.to_owned(),
             line,
             in_terminal: false,
+            takes_addresses: takes_addresses(registry, &program),
         });
     }
 }
 
-/// The name of a program without folder and ending, on every system.
+/// Whether a program can read from the web.
+fn takes_addresses(registry: &dyn Registry, program: &str) -> bool {
+    let name = file_name(program).to_ascii_lowercase();
+    // Scripts would understand the signs in an address as their own.
+    if !name.ends_with(".exe") {
+        return false;
+    }
+    PLAYERS.contains(&&*name)
+        || ["HKCU", "HKLM"].iter().any(|root| {
+            let key = format!(r"{root}\{PROGRAMS}\{name}");
+            // It should be a number, but some write a text.
+            let is_said = registry.number(&key, "UseUrl") == Some(1)
+                || registry.text(&key, "UseUrl").as_deref() == Some("1");
+            let protocols = registry.text(&key, "SupportedProtocols");
+            let mut protocols = protocols.iter().flat_map(|list| list.split([':', ';']));
+            is_said || protocols.any(|protocol| protocol.trim().eq_ignore_ascii_case("http"))
+        })
+}
+
+/// The last part of a path, on every system.
+fn file_name(program: &str) -> &str {
+    program.rsplit(['\\', '/']).next().unwrap_or_default()
+}
+
+/// The name of a program without folder and ending.
 fn stem(program: &str) -> String {
-    let name = program.rsplit(['\\', '/']).next().unwrap_or_default();
+    let name = file_name(program);
     let end = name.len().saturating_sub(4);
     match name.get(end..) {
         Some(ending) if ending.eq_ignore_ascii_case(".exe") => name[..end].to_owned(),
@@ -194,7 +225,7 @@ fn divide(line: &str, exists: &dyn Fn(&Path) -> bool) -> (String, String) {
     (line[..end].to_owned(), line[end..].trim_start().to_owned())
 }
 
-/// The program and the rest of its command line for a file.
+/// The program and the rest of its command line for a file, or for an address.
 pub fn command(line: &str, file: &Path, exists: &dyn Fn(&Path) -> bool) -> (OsString, OsString) {
     let (program, template) = divide(line, exists);
     let mut filled = OsString::new();
@@ -293,6 +324,10 @@ mod tests {
     impl Registry for Sample {
         fn text(&self, key: &str, name: &str) -> Option<String> {
             self.0.get(key)?.get(name).cloned()
+        }
+        fn number(&self, key: &str, name: &str) -> Option<u32> {
+            let digits = self.0.get(key)?.get(name)?.strip_prefix("dword:")?;
+            u32::from_str_radix(digits, 16).ok()
         }
         fn value_names(&self, key: &str) -> Vec<String> {
             let values = self.0.get(key);
@@ -457,6 +492,76 @@ mod tests {
         assert_eq!(
             filled(r#"C:\rundll32.exe "C:\p.dll", View %1"#),
             r#"C:\rundll32.exe|"C:\p.dll", View D:\a b.txt"#
+        );
+    }
+
+    #[test]
+    fn programs_say_whether_they_take_addresses() {
+        // What the installers of VLC and mpv write, and what a player of Windows has.
+        let registry = Sample::new(
+            r#"
+            [HKCR\.mkv]
+            @=VLC.mkv
+            [HKCR\.mkv\OpenWithProgids]
+            io.mpv.file=
+            WMP.Film=
+            Number=
+            Zero=
+            Word=
+            Protocols=
+            Others=
+            Script=
+            [HKCR\VLC.mkv\shell\Open\command]
+            [HKCR\VLC.mkv\shell]
+            @=Open
+            [HKCR\VLC.mkv\shell\Open\command]
+            @="C:\Program Files\VideoLAN\VLC\vlc.exe" --started-from-file "%1"
+            [HKCR\io.mpv.file\shell\open\command]
+            @="C:\mpv\MPV.EXE" --player-operation-mode=pseudo-gui -- "%L"
+            [HKCR\WMP.Film\shell\open\command]
+            @="C:\Program Files\Windows Media Player\wmplayer.exe" /prefetch:6 /Open "%L"
+            [HKCR\Number\shell\open\command]
+            @=C:\number.exe "%1"
+            [HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\number.exe]
+            UseUrl=dword:00000001
+            [HKCR\Zero\shell\open\command]
+            @=C:\zero.exe "%1"
+            [HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\zero.exe]
+            UseUrl=dword:00000000
+            [HKCR\Word\shell\open\command]
+            @=C:\word.exe "%1"
+            [HKCU\Software\Microsoft\Windows\CurrentVersion\App Paths\word.exe]
+            UseUrl=1
+            [HKCR\Protocols\shell\open\command]
+            @=C:\protocols.exe "%1"
+            [HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\protocols.exe]
+            SupportedProtocols=HTTP:https
+            [HKCR\Others\shell\open\command]
+            @=C:\others.exe "%1"
+            [HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\others.exe]
+            SupportedProtocols=rtsp:https
+            [HKCR\Script\shell\open\command]
+            @=C:\script.bat "%1"
+            [HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\script.bat]
+            UseUrl=dword:00000001
+            "#,
+        );
+        let programs = offer(&registry, "film.mkv").programs;
+        assert_eq!(programs.len(), 9);
+        let taking = programs.iter().filter(|program| program.takes_addresses);
+        let mut taking: Vec<_> = taking
+            .map(|program| stem(&divide(&program.line, &|_| true).0))
+            .collect();
+        taking.sort();
+        assert_eq!(taking, ["MPV", "number", "protocols", "vlc", "word"]);
+
+        // They get it where the file would be, and it stays as it is.
+        let address = Path::new("http://127.0.0.1:1/x/a%20b%251.mp4");
+        let (program, rest) = command(&programs[0].line, address, &|_| true);
+        assert_eq!(program, r"C:\Program Files\VideoLAN\VLC\vlc.exe");
+        assert_eq!(
+            rest,
+            r#"--started-from-file "http://127.0.0.1:1/x/a%20b%251.mp4""#
         );
     }
 

@@ -211,6 +211,7 @@ struct App {
     name: String,
     exec: String,
     in_terminal: bool,
+    takes_addresses: bool,
     is_shown: bool,
     kinds: Vec<String>,
 }
@@ -301,14 +302,30 @@ fn app(id: String, text: &str, languages: &[String], aliases: &HashMap<&str, &st
     let name = languages.iter().find_map(translated).or(get("Name"))?;
     let kinds = list(get("MimeType").unwrap_or_default());
     let kinds = kinds.map(|kind| (*aliases.get(kind).unwrap_or(&kind)).to_owned());
+    let exec = unescape(get("Exec")?);
     Some(App {
         name: unescape(name),
-        exec: unescape(get("Exec")?),
+        takes_addresses: takes_addresses(&exec, get("X-KDE-Protocols")),
+        exec,
         in_terminal: is("Terminal"),
         is_shown: !is("NoDisplay"),
         kinds: kinds.collect(),
         id,
     })
+}
+
+/// Whether a program can read from the web. Some say what else they know besides files.
+fn takes_addresses(exec: &str, protocols: Option<&str>) -> bool {
+    let has_place = |word: &String| {
+        // Two of them mean one that is meant as it is.
+        let word = word.replace("%%", "");
+        word.contains("%u") || word.contains("%U")
+    };
+    let mut protocols = protocols.map(|list| list.split([',', ';']).map(str::trim));
+    split(exec).iter().any(has_place)
+        && protocols
+            .as_mut()
+            .is_none_or(|list| list.any(|protocol| protocol == "http"))
 }
 
 fn exists(program: &str) -> bool {
@@ -447,16 +464,20 @@ fn programs(dirs: &Dirs, languages: &[String], kinds: &[String]) -> Vec<Register
         fits: rank(app).is_some(),
         line: app.exec.clone(),
         in_terminal: app.in_terminal,
+        takes_addresses: app.takes_addresses,
         id: app.id.clone(),
     });
     programs.collect()
 }
 
-/// The program and its arguments for a file.
+/// The program and its arguments for a file, or for an address if it takes them.
 pub fn words(program: &Registered, file: &Path) -> Vec<OsString> {
     let (mut words, has_file) = fill(&program.line, &program.name, Some(file));
     if !has_file {
         words.push(file.into());
+    }
+    if program.in_terminal {
+        words.splice(0..0, TERMINAL.map(Into::into));
     }
     words
 }
@@ -823,13 +844,15 @@ Exec=gedit --new
                 is_usual: false,
                 fits: true,
                 line: unescape(line),
-                in_terminal: false,
+                in_terminal: line.starts_with("top"),
+                takes_addresses: false,
                 id: String::new(),
             };
             let words = words(&program, Path::new("/a b.txt"));
             let words = words.iter().map(|word| word.to_string_lossy().into_owned());
             words.collect::<Vec<_>>().join("|")
         };
+        assert_eq!(words("top %f"), "x-terminal-emulator|-e|top|/a b.txt");
         assert_eq!(
             words("gedit --name=%c %U"),
             "gedit|--name=My Editor|/a b.txt"
@@ -844,6 +867,47 @@ Exec=gedit --new
             words(r#"sh -c "echo \\$1 \\\\ \\"x\\"" "" %f"#),
             r#"sh|-c|echo $1 \ "x"||/a b.txt"#
         );
+    }
+
+    #[test]
+    fn programs_say_whether_they_take_addresses() {
+        const WEB: Option<&str> = Some("ftp,http,https,mms,rtmp,rtsp,sftp,smb");
+        for (line, protocols, is_taken) in [
+            // mpv, VLC, Videos of GNOME, and mpv from Flatpak
+            ("mpv --player-operation-mode=pseudo-gui -- %U", WEB, true),
+            ("/usr/bin/vlc --started-from-file %U", WEB, true),
+            ("totem %U", None, true),
+            (
+                "/usr/bin/flatpak run --branch=stable --command=mpv --file-forwarding io.mpv.Mpv \
+                 --player-operation-mode=pseudo-gui -- @@u %U @@",
+                WEB,
+                true,
+            ),
+            ("player --open=%u", Some("http;https;"), true),
+            // Only files, and only others than those from the web
+            ("player %F", WEB, false),
+            ("player %f", None, false),
+            ("player", None, false),
+            ("player %U", Some("ftp, smb"), false),
+            ("player %U", Some("https"), false),
+            ("player %U", Some(""), false),
+            ("player 100%%U", None, false),
+        ] {
+            assert_eq!(takes_addresses(line, protocols), is_taken, "{line}");
+        }
+        // They get it where the file would be.
+        let (words, _) = fill(
+            "mpv --name=%c -- %U",
+            "a player",
+            Some(Path::new("http://127.0.0.1:1/x/a%20b%25.mp4")),
+        );
+        let expected = [
+            "mpv",
+            "--name=a player",
+            "--",
+            "http://127.0.0.1:1/x/a%20b%25.mp4",
+        ];
+        assert_eq!(words, expected);
     }
 
     #[test]

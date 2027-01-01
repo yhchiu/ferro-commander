@@ -22,6 +22,8 @@ pub struct Registered {
     /// The command line as the system writes it.
     pub line: String,
     pub in_terminal: bool,
+    /// Whether it can read from the web, and not only from files.
+    pub takes_addresses: bool,
     /// What the system calls it.
     pub id: String,
 }
@@ -45,6 +47,9 @@ pub trait Provider: Send + Sync {
     fn offer_for_folders(&self) -> Offer;
 
     fn start(&self, program: &Registered, file: &Path) -> io::Result<()>;
+
+    /// Starts a program with an address of this computer. Only for those that take them.
+    fn play(&self, program: &Registered, address: &str) -> io::Result<()>;
 
     /// Whether the system has a dialog of its own to choose a program. Can take a while.
     fn has_dialog(&self) -> bool;
@@ -90,11 +95,11 @@ impl Provider for Installed {
     }
 
     fn start(&self, program: &Registered, file: &Path) -> io::Result<()> {
-        let mut words = desktop::words(program, file);
-        if program.in_terminal {
-            words.splice(0..0, desktop::TERMINAL.map(Into::into));
-        }
-        crate::system::start(&words, file.parent())
+        crate::system::start(&desktop::words(program, file), file.parent())
+    }
+
+    fn play(&self, program: &Registered, address: &str) -> io::Result<()> {
+        crate::system::play(&desktop::words(program, Path::new(address)))
     }
 
     #[cfg(target_os = "linux")]
@@ -144,6 +149,12 @@ impl Provider for Installed {
         crate::system::start_raw(&program, &rest, file.parent())
     }
 
+    fn play(&self, program: &Registered, address: &str) -> io::Result<()> {
+        let exists = |path: &Path| registry::Registry::exists(&windows::Real, path);
+        let (program, rest) = registry::command(&program.line, Path::new(address), &exists);
+        crate::system::play_raw(&program, &rest)
+    }
+
     fn has_dialog(&self) -> bool {
         true
     }
@@ -174,6 +185,10 @@ impl Provider for Installed {
     }
 
     fn start(&self, _: &Registered, _: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn play(&self, _: &Registered, _: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
 

@@ -147,6 +147,8 @@ pub struct FakePrograms {
     pub names: Mutex<Vec<&'static str>>,
     /// Name of the program and the file.
     pub started: Mutex<Vec<(String, PathBuf)>>,
+    /// Name of the program and the address.
+    pub played: Mutex<Vec<(String, String)>>,
     /// Files for the dialog of the system, if there is one.
     pub asked: Mutex<Option<Vec<PathBuf>>>,
     /// Pages in the browser, if there is one.
@@ -160,6 +162,7 @@ impl Default for FakePrograms {
         Self {
             names: Mutex::new(vec!["Writer", "Painter", "Player"]),
             started: Mutex::default(),
+            played: Mutex::default(),
             asked: Mutex::new(Some(Vec::new())),
             pages: Mutex::new(Some(Vec::new())),
             opened: Mutex::default(),
@@ -178,6 +181,7 @@ impl programs::Provider for FakePrograms {
             fits: is_known && index + 1 < names.len(),
             line: String::new(),
             in_terminal: false,
+            takes_addresses: false,
             id: (*name).to_owned(),
         };
         Offer {
@@ -192,6 +196,7 @@ impl programs::Provider for FakePrograms {
             fits: is_usual,
             line: String::new(),
             in_terminal: false,
+            takes_addresses: false,
             id: name.to_owned(),
         };
         let others = self.names.lock().unwrap();
@@ -209,6 +214,11 @@ impl programs::Provider for FakePrograms {
         }
         let started = (program.name.clone(), file.to_owned());
         self.started.lock().unwrap().push(started);
+        Ok(())
+    }
+    fn play(&self, program: &Registered, address: &str) -> io::Result<()> {
+        let played = (program.name.clone(), address.to_owned());
+        self.played.lock().unwrap().push(played);
         Ok(())
     }
     fn has_dialog(&self) -> bool {

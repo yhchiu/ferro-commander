@@ -236,6 +236,58 @@ pub fn start_raw(program: &OsString, line: &OsString, folder: Option<&Path>) -> 
     launch(command.raw_arg(line))
 }
 
+/// Starts a player with an address of this computer among its arguments.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn play(words: &[OsString]) -> io::Result<()> {
+    let (program, arguments) = words.split_first().ok_or(io::ErrorKind::NotFound)?;
+    play_with(Command::new(program).args(arguments))
+}
+
+/// The same with arguments that are already one line.
+#[cfg(windows)]
+pub fn play_raw(program: &OsString, line: &OsString) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    play_with(Command::new(program).raw_arg(line))
+}
+
+/// There is no folder that has to do with an address.
+#[cfg(not(target_os = "macos"))]
+fn play_with(command: &mut Command) -> io::Result<()> {
+    let [small, large] = NO_PROXY.map(|name| std::env::var(name).ok());
+    command.envs(without_proxy(small, large));
+    launch(command.current_dir(std::env::temp_dir()))
+}
+
+/// Variables with the addresses that programs do not ask a proxy server for. Some programs read
+/// only one of them.
+const NO_PROXY: [&str; 2] = ["no_proxy", "NO_PROXY"];
+
+/// What they have to be for a program that gets an address of this computer. A proxy server would
+/// look for it on its own one.
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "no program is started")
+)]
+fn without_proxy(small: Option<String>, large: Option<String>) -> [(&'static str, String); 2] {
+    const HERE: &str = "127.0.0.1";
+    let with = |list: &str| {
+        let list = list.trim();
+        let mut known = list.split([',', ' ']);
+        match known.any(|host| [HERE, "*"].contains(&host)) {
+            true => list.to_owned(),
+            false if list.is_empty() => HERE.to_owned(),
+            false => format!("{list},{HERE}"),
+        }
+    };
+    // A new one would make programs forget what stands in the other.
+    let lists = [
+        small.as_ref().or(large.as_ref()),
+        large.as_ref().or(small.as_ref()),
+    ];
+    let [small, large] = lists.map(|list| with(list.map_or("", String::as_str)));
+    [(NO_PROXY[0], small), (NO_PROXY[1], large)]
+}
+
 /// Opens the terminal of the system in a folder. Returns the name of the program
 /// if it could not be started.
 #[cfg(windows)]
@@ -279,6 +331,71 @@ pub fn open_terminal(folder: &Path) -> Result<(), (String, io::Error)> {
 mod tests {
     use super::*;
     use std::{fs, thread::sleep, time::Duration};
+
+    #[test]
+    fn players_do_not_ask_a_proxy_server() {
+        let lists = |small: Option<&str>, large: Option<&str>| {
+            let lists = without_proxy(small.map(Into::into), large.map(Into::into));
+            lists.map(|(_, list)| list).join(" | ")
+        };
+        let here = "127.0.0.1 | 127.0.0.1";
+        assert_eq!(lists(None, None), here);
+        assert_eq!(lists(Some(""), None), here);
+        let more = "a.example,.lan,127.0.0.1 | a.example,.lan,127.0.0.1";
+        assert_eq!(lists(Some("a.example,.lan"), None), more);
+        assert_eq!(lists(None, Some("a.example,.lan")), more);
+        assert_eq!(lists(Some("a"), Some("b")), "a,127.0.0.1 | b,127.0.0.1");
+        assert_eq!(lists(Some("*"), Some("b, 127.0.0.1")), "* | b, 127.0.0.1");
+        assert_eq!(
+            lists(Some("127.0.0.10"), Some("*")),
+            "127.0.0.10,127.0.0.1 | *"
+        );
+    }
+
+    /// Needs a program that writes what it gets.
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn players_get_the_address_as_it_is() {
+        const ADDRESS: &str = "http://127.0.0.1:1/x/a%20b%25PATH%25.mp4";
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("got");
+        #[cfg(unix)]
+        {
+            let script = r#"echo "$2 $no_proxy" > "$1.part"; mv "$1.part" "$1""#;
+            let mut words = ["sh", "-c", script, "sh"].map(OsString::from).to_vec();
+            words.extend([file.clone().into(), ADDRESS.into()]);
+            play(&words).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let script = folder.path().join("player.ps1");
+            fs::write(
+                &script,
+                "Set-Content -NoNewline \"$($args[0]).part\" \"$($args[1]) $env:no_proxy\"\n\
+                 Move-Item \"$($args[0]).part\" $args[0]",
+            )
+            .unwrap();
+            let line = format!(
+                "-NoProfile -ExecutionPolicy Bypass -File \"{}\" \"{}\" \"{ADDRESS}\"",
+                script.display(),
+                file.display()
+            );
+            play_raw(&"powershell.exe".into(), &line.into()).unwrap();
+        }
+        for _ in 0..6000 {
+            if file.exists() {
+                break;
+            }
+            sleep(Duration::from_millis(10));
+        }
+        let got = fs::read_to_string(file).unwrap();
+        let (address, others) = got.trim().split_once(' ').unwrap();
+        assert_eq!(address, ADDRESS);
+        assert!(
+            others.split(',').any(|host| host == "127.0.0.1"),
+            "{others}"
+        );
+    }
 
     #[test]
     fn programs_are_started_in_a_folder() {

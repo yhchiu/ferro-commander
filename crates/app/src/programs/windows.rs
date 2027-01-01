@@ -14,8 +14,9 @@ use windows_sys::{
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
             Registry::{
-                HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey,
-                RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
+                HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+                RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegEnumValueW,
+                RegGetValueW, RegOpenKeyExW,
             },
         },
         UI::Shell::{
@@ -71,6 +72,7 @@ fn split(key: &str) -> Option<(HKEY, Vec<u16>)> {
     let root = match root {
         "HKCR" => HKEY_CLASSES_ROOT,
         "HKCU" => HKEY_CURRENT_USER,
+        "HKLM" => HKEY_LOCAL_MACHINE,
         _ => return None,
     };
     Some((root, wide(rest)))
@@ -141,6 +143,25 @@ impl Registry for Real {
             buffer.resize(size as usize / 2 + 1, 0);
         }
         None
+    }
+
+    fn number(&self, key: &str, name: &str) -> Option<u32> {
+        let (root, path) = split(key)?;
+        let name = wide(name);
+        let (mut number, mut size) = (0_u32, 4_u32);
+        // SAFETY: the texts are NUL-terminated and `size` is that of the number.
+        let result = unsafe {
+            RegGetValueW(
+                root,
+                path.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                null_mut(),
+                (&raw mut number).cast(),
+                &mut size,
+            )
+        };
+        (result == ERROR_SUCCESS).then_some(number)
     }
 
     fn value_names(&self, key: &str) -> Vec<String> {
