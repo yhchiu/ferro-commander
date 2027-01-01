@@ -1,6 +1,10 @@
 //! Uses a real rclone with folders of this computer in place of a service. Run with
 //! `scripts/integration-tests.sh`.
 
+#[cfg(target_os = "linux")]
+#[path = "../../../crates/app/tests/common/usage.rs"]
+mod usage;
+
 use crate::{
     find,
     fs::{Habits, RcloneFs},
@@ -294,4 +298,43 @@ fn it_ends_when_the_program_crashes() {
         assert!(Instant::now() < until, "rclone is still there");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// As `crates/app/tests/large_files.rs` does it with the other servers. The large file is not
+/// kept in the memory of this program.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs rclone"]
+fn large_files_need_little() {
+    use usage::{Usage, Watch, size, write_log};
+    let folder = tempfile::tempdir().unwrap();
+    let fs = open(folder.path());
+    let here = folder.path().join("here");
+    write_log(&here, size());
+    let options = WriteOptions {
+        size: Some(size()),
+        ..WriteOptions::new(WriteMode::Overwrite)
+    };
+    println!("\n{}", Usage::heading());
+    // What arrives in the folder of the service is no temporary file.
+    let check = |task: &str, arrives: u64, work: &mut dyn FnMut() -> u64| {
+        let watch = Watch::begin(&std::env::temp_dir());
+        assert_eq!(work(), size());
+        let mut usage = watch.end();
+        usage.temporary = usage.temporary.saturating_sub(arrives);
+        println!("{}", usage.row(task));
+        assert!(usage.memory < 100 << 20, "{} bytes", usage.memory);
+        assert!(usage.temporary < 4 << 20, "{} bytes", usage.temporary);
+    };
+    check("rclone: copying there", size(), &mut || {
+        let mut from = std::fs::File::open(&here).unwrap();
+        let mut to = fs.open_write(&VPath::new("/there"), &options).unwrap();
+        let count = std::io::copy(&mut from, &mut to).unwrap();
+        to.finish().unwrap();
+        count
+    });
+    check("rclone: copying back", 0, &mut || {
+        let mut from = fs.open_read(&VPath::new("/there"), 0).unwrap();
+        std::io::copy(&mut from, &mut std::io::sink()).unwrap()
+    });
 }

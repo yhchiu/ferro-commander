@@ -17,7 +17,7 @@ use ferro_core::{
     search,
     sync::{self, Pair},
 };
-use ferro_plugin::{FileMode, host::LoadedPlugin};
+use ferro_plugin::{ConnectRequest, FileMode, User, host::LoadedPlugin};
 use ferro_vfs::*;
 use std::{
     fmt::Write,
@@ -188,6 +188,8 @@ fn run(action: Action) -> Job {
 fn copy(from: Location, to: Location, verify: bool) {
     let options = CopyOptions {
         verify,
+        // A server still has what an earlier test did not get to remove.
+        overwrite: true,
         ..CopyOptions::default()
     };
     run(Action::Copy(Transfer {
@@ -499,6 +501,124 @@ fn texts() -> Vec<Task> {
     ]
 }
 
+// --- The same with servers ---
+
+/// Name, port and folder of the servers in `scripts/test-servers`.
+const SERVERS: [(&str, u16, &str); 6] = [
+    ("smb", 4455, "/files"),
+    ("ftp", 2121, ""),
+    ("sftp", 2242, ""),
+    ("nfs", 20490, "/open"),
+    ("webdav", 8480, ""),
+    ("s3", 7070, "/files"),
+];
+
+/// Trusts every server.
+struct Trusting;
+
+impl User for Trusting {
+    fn ask(&self, _: &ferro_plugin::Question) -> Result<ferro_plugin::Answer> {
+        Ok(ferro_plugin::Answer::default())
+    }
+}
+
+/// A folder of its own on a server.
+fn connect(name: &str, port: u16, folder: &str) -> Location {
+    let mut request = ConnectRequest::default();
+    let port = port.to_string();
+    let host = match name {
+        "webdav" => "http://127.0.0.1/dav",
+        "s3" => "http://127.0.0.1",
+        _ => "127.0.0.1",
+    };
+    for (key, value) in [
+        ("host", host),
+        ("port", &*port),
+        ("user", "tester"),
+        ("password", "not-a-secret"),
+        ("security", "none"),
+        ("version", "4.1"),
+    ] {
+        request.values.insert(key.into(), value.into());
+    }
+    let fs = plugin(name).connect(&request, &Trusting).unwrap();
+    let folder = fs.home().resolve(folder).child("large-files");
+    if fs.stat(&folder).is_err() {
+        fs.create_dir(&folder).unwrap();
+    }
+    Location::new(fs, folder)
+}
+
+fn on_servers() -> Groups {
+    let copying = SERVERS.map(|(name, port, folder)| copying(name, port, folder));
+    copying.into_iter().chain([zip_on_server()]).collect()
+}
+
+fn copying(name: &'static str, port: u16, folder: &'static str) -> Vec<Task> {
+    let once = || Most {
+        network: 1.1,
+        ..LITTLE
+    };
+    vec![
+        task(&format!("{name}: copying there"), once(), move |files| {
+            let (log, to) = (files.here(LOG), connect(name, port, folder));
+            Box::new(move || copy(log, to, false))
+        }),
+        task(&format!("{name}: copying back"), once(), move |files| {
+            let there = connect(name, port, folder);
+            let (file, back) = (there.child(LOG), files.folder("back"));
+            if file.fs.stat(&file.path).is_err() {
+                copy(files.here(LOG), there, false);
+            }
+            Box::new(move || {
+                copy(file.clone(), back, false);
+                file.fs.remove_file(&file.path).unwrap();
+            })
+        }),
+    ]
+}
+
+fn zip_on_server() -> Vec<Task> {
+    const ZIP: &str = "log.zip";
+    let zip = |files: &Files| {
+        let (name, port, folder) = SERVERS[0];
+        let there = connect(name, port, folder);
+        let file = there.child(ZIP);
+        if file.fs.stat(&file.path).is_err() {
+            copy(files.archive("zip"), there, false);
+            fs::remove_file(files.native(ZIP)).unwrap();
+        }
+        file
+    };
+    // The archive is less than half as large as the file in it.
+    let times = |times: f64| Most {
+        network: times / 2.0,
+        ..LITTLE
+    };
+    vec![
+        task("smb: extracting a zip there", times(1.0), move |files| {
+            let top = archives().contents(zip(files));
+            let to = files.folder("extracted");
+            Box::new(move || extract(top, to))
+        }),
+        // Once to get to the end, and once to search. Everything else needs nearly nothing.
+        task("smb: looking at a zip there", times(2.2), move |files| {
+            zip(files);
+            let mut window = Window::new(&[]);
+            window.press_with(CTRL, Key::L);
+            window.type_text("smb://tester@127.0.0.1:4455/files/large-files");
+            window.press(Key::Enter);
+            window.press(Key::Enter);
+            window.type_text("not-a-secret");
+            window.press(Key::Enter);
+            window.wait("the connection", |window| window.has(ZIP));
+            window.settle();
+            open_archive(&mut window, ZIP);
+            Box::new(move || look_around(&mut window))
+        }),
+    ]
+}
+
 // --- Measuring ---
 
 /// What the programs for the tasks do.
@@ -509,7 +629,7 @@ fn one_task() {
         return;
     };
     let files = Files(std::env::var_os(FOLDER).unwrap().into());
-    let mut tasks = on_this_computer().into_iter().flatten();
+    let mut tasks = on_this_computer().into_iter().chain(on_servers()).flatten();
     let task = tasks.find(|task| task.name == name).unwrap();
     let work = (task.prepare)(&files);
     let watch = Watch::begin(&std::env::temp_dir());
@@ -610,4 +730,10 @@ fn measure(mut groups: Groups) {
 #[test]
 fn large_files_need_little() {
     measure(on_this_computer());
+}
+
+#[test]
+#[ignore = "needs servers"]
+fn large_files_on_servers_need_little() {
+    measure(on_servers());
 }
